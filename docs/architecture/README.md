@@ -41,7 +41,9 @@ Este diretório documenta a estratégia oficial para evoluir o monorepo **PetiMi
 ## Relação com o código atual
 
 - Backend: `backend/src/` (Express + TypeScript + Supabase).
-- Frontend web: `frontend/src/` (CRA + React Router).
+- Site institucional: `apps/petmi-web/` (Vite) — domínio alvo `https://petmi.app` (ver cutover em `apps/petmi-web/README.md`).
+- PetMi Hub: `apps/hub-web/` + `packages/hub-ui/`.
+- PetMi Shift (staffing): `frontend/src/` (CRA + React Router) — domínio alvo `https://shift.petmi.app`.
 - Migrações SQL: `backend/database_migrations/` (`petimi_vet/`, `petimi_hub/`) e `supabase/migrations/`.
 
 Documentos operacionais existentes (multi-unidade, demandas, marketplace) permanecem em `docs/` na raiz; este subdiretório é a **fonte de verdade** para evolução multi-produto.

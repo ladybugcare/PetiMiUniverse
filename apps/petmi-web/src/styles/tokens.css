@@ -1,0 +1,39 @@
+:root {
+  /* Institucional */
+  --pm-off-white: #faf8f5;
+  --pm-graphite: #292725;
+  --pm-sand: #e8ddd2;
+  --pm-white: #ffffff;
+  --pm-muted: #6b635c;
+  --pm-border: rgba(41, 39, 37, 0.1);
+
+  /* Hub (paleta institucional da landing) */
+  --hub-primary: #c9795b;
+  --hub-primary-hover: #a65f45;
+  --hub-surface: #f6f1ec;
+  --hub-cream: #f6f1ec;
+
+  /* Match (SVGs oficiais) */
+  --match-primary: #5b21b6;
+  --match-accent: #963cf0;
+  --match-soft: #dcbefa;
+  --match-ink: #281e32;
+
+  /* Shift (identidade existente) */
+  --shift-primary: #c46c6a;
+  --shift-soft: #f5d1d0;
+  --shift-deep: #8b3f3f;
+
+  /* Tipografia / layout */
+  --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --space-section: clamp(5rem, 11vw, 8rem);
+  --space-gutter: clamp(1.25rem, 4vw, 2.75rem);
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 28px;
+  --shadow-soft: 0 24px 60px rgba(41, 39, 37, 0.07);
+  --header-h: 4.5rem;
+  --max-w: 1160px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --focus-ring: 0 0 0 3px rgba(201, 121, 91, 0.35);
+}

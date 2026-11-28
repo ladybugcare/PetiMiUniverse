@@ -1,0 +1,139 @@
+@media (prefers-reduced-motion: no-preference) {
+  .pm-reveal {
+    opacity: 0;
+    transform: translateY(14px);
+    animation: pm-fade-up 0.7s var(--ease-out) forwards;
+  }
+
+  .pm-reveal-delay-1 {
+    animation-delay: 0.08s;
+  }
+
+  .pm-reveal-delay-2 {
+    animation-delay: 0.16s;
+  }
+
+  .pm-reveal-delay-3 {
+    animation-delay: 0.24s;
+  }
+
+  .pm-card {
+    transition:
+      transform 0.4s var(--ease-out),
+      box-shadow 0.4s var(--ease-out),
+      border-color 0.3s var(--ease-out);
+  }
+
+  .pm-card:hover {
+    transform: translateY(-4px);
+    box-shadow: var(--shadow-soft);
+  }
+
+  .pm-btn {
+    transition:
+      background-color 0.22s var(--ease-out),
+      color 0.22s var(--ease-out),
+      border-color 0.22s var(--ease-out),
+      transform 0.22s var(--ease-out),
+      box-shadow 0.22s var(--ease-out);
+  }
+
+  .pm-btn:hover {
+    transform: translateY(-1px);
+  }
+
+  .pm-nav-link {
+    transition: color 0.2s var(--ease-out);
+  }
+
+  .pm-logo img,
+  .pm-footer__logo img {
+    transition: opacity 0.2s var(--ease-out), transform 0.25s var(--ease-out);
+  }
+
+  .pm-logo:hover img,
+  .pm-footer__logo:hover img {
+    opacity: 0.88;
+    transform: translateY(-1px);
+  }
+
+  .pm-orbit-spin {
+    animation: pm-orbit-rotate 42s linear infinite;
+  }
+
+  .pm-orbit-spin-slow {
+    animation: pm-orbit-rotate 56s linear infinite;
+  }
+
+  .pm-orbit__node {
+    animation: pm-orbit-counter 42s linear infinite;
+  }
+
+  .pm-hero-compose__shot {
+    transition: transform 0.5s var(--ease-out);
+  }
+
+  .pm-card--hub:hover .pm-hub-shots__main {
+    transform: translateY(-4px) rotate(-0.4deg);
+  }
+
+  .pm-hub-shots__main {
+    transition: transform 0.5s var(--ease-out);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pm-reveal,
+  .pm-reveal-delay-1,
+  .pm-reveal-delay-2,
+  .pm-reveal-delay-3 {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
+
+  .pm-card,
+  .pm-btn,
+  .pm-nav-link,
+  .pm-logo img,
+  .pm-footer__logo img,
+  .pm-hub-shots__main,
+  .pm-hero-compose__shot {
+    transition: none;
+  }
+
+  .pm-orbit-spin,
+  .pm-orbit-spin-slow,
+  .pm-orbit__node {
+    animation: none;
+  }
+}
+
+@keyframes pm-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pm-orbit-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pm-orbit-counter {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}

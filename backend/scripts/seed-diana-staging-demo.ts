@@ -222,15 +222,41 @@ async function ensureClinic(userId: string) {
   return unitId;
 }
 
+const DIANA_OPERATIONAL_AREAS = [
+  'clinica',
+  'cirurgia',
+  'internacao',
+  'banho_tosa',
+  'hotel_creche',
+  'leva_traz',
+] as const;
+
+/** Grupos que a Diana executa na agenda (além dos já ligados). */
+const DIANA_STAFF_SERVICE_GROUPS = ['clinica', 'cirurgia', 'internacao'] as const;
+
 async function ensureDianaStaff(unitId: string, clinicUserId: string | null): Promise<string> {
   const { data: existing } = await admin
     .from('hub_staff_members')
-    .select('id')
+    .select('id, operational_areas')
     .eq('clinic_id', CLINIC_ID)
     .ilike('full_name', FULL_NAME)
     .is('deleted_at', null)
     .maybeSingle();
-  if (existing?.id) return existing.id as string;
+  if (existing?.id) {
+    const areas = new Set((existing.operational_areas as string[] | null) ?? []);
+    for (const a of DIANA_OPERATIONAL_AREAS) areas.add(a);
+    await admin
+      .from('hub_staff_members')
+      .update({
+        operational_areas: [...areas],
+        accepts_appointments: true,
+        active: true,
+        default_unit_id: unitId,
+        clinic_user_id: clinicUserId,
+      })
+      .eq('id', existing.id);
+    return existing.id as string;
+  }
   const created = must(
     await admin
       .from('hub_staff_members')
@@ -246,7 +272,7 @@ async function ensureDianaStaff(unitId: string, clinicUserId: string | null): Pr
         accepts_appointments: true,
         default_unit_id: unitId,
         clinic_user_id: clinicUserId,
-        operational_areas: ['clinica', 'cirurgia', 'internacao', 'banho_tosa', 'hotel_creche', 'leva_traz'],
+        operational_areas: [...DIANA_OPERATIONAL_AREAS],
         agenda_color: '#7b1fa2',
         internal_notes: MARKER,
       })
@@ -255,6 +281,31 @@ async function ensureDianaStaff(unitId: string, clinicUserId: string | null): Pr
     'staff Diana',
   ) as { id: string };
   return created.id;
+}
+
+/** Liga tipos de serviço dos grupos clínica/cirurgia/internação ao staff da Diana. */
+async function ensureDianaStaffServices(staffId: string) {
+  const { data: types, error } = await admin
+    .from('hub_service_types')
+    .select('id')
+    .eq('clinic_id', CLINIC_ID)
+    .in('service_group', [...DIANA_STAFF_SERVICE_GROUPS])
+    .is('deleted_at', null);
+  if (error) throw error;
+  if (!types?.length) return;
+
+  const { data: existing } = await admin
+    .from('hub_staff_service_types')
+    .select('service_type_id')
+    .eq('staff_id', staffId);
+  const have = new Set((existing ?? []).map((r) => r.service_type_id as string));
+  const rows = types
+    .filter((t) => !have.has(t.id as string))
+    .map((t) => ({ staff_id: staffId, service_type_id: t.id as string }));
+  if (!rows.length) return;
+  const { error: ie } = await admin.from('hub_staff_service_types').insert(rows);
+  if (ie) throw ie;
+  console.log(`  Staff Diana: +${rows.length} serviço(s) (clínica/cirurgia/internação).`);
 }
 
 async function ensureCatalog(unitId: string) {
@@ -630,6 +681,7 @@ async function main() {
     .maybeSingle();
   const staffId = await ensureDianaStaff(unitId, (cu?.id as string) || null);
   await ensureCatalog(unitId);
+  await ensureDianaStaffServices(staffId);
   await ensureClientsAndAgenda(staffId, unitId);
 
   const out = path.join(ROOT, '.env.diana.staging.local');

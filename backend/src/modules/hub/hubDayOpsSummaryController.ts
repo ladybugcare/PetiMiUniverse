@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { supabaseAdmin } from '../../config/supabase';
 import { checkPermission } from '../../middleware/authMiddleware';
 import { dayBoundsFromYmdSaoPaulo } from './boardingOperational';
+import { summarizeDayOpsFinance } from './hubDayOpsFinanceSummary';
+import { fetchPostedAndLineRefundByReceivableIds } from './hubFinanceLedger';
 import { computeBalances } from './hubInventoryController';
 import { ensurePayableScheduleHorizon, summarizePayableDueAlerts } from './hubPayablesService';
 import { loadClinicSeriesEndingSoon } from './hubSeriesEndingSoonQuery';
@@ -27,13 +29,10 @@ const GROOMING_IN_SERVICE = new Set(['in_service', 'finishing']);
 const GROOMING_READY = new Set(['ready']);
 const GROOMING_DONE = new Set(['delivered', 'closed']);
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
 /**
  * GET /api/hub/day-ops-summary
  * Resumo leve do dia operacional por unidade. Blocos opcionais por permissão.
+ * Financeiro: saldo = balanceDue (posted − line refunds), unidade estrita, dia civil SP.
  */
 export const getHubDayOpsSummary = async (req: Request, res: Response) => {
   try {
@@ -401,44 +400,34 @@ export const getHubDayOpsSummary = async (req: Request, res: Response) => {
                   total: 0,
                 }));
               })(),
+              // Unidade estrita (igual ao aging): unit_id null NÃO entra.
               supabaseAdmin
                 .from('hub_receivables')
-                .select('id, final_amount, due_date')
+                .select('id, final_amount, due_date, unit_id')
                 .eq('clinic_id', clinic_id)
-                .or(`unit_id.eq.${unit_id},unit_id.is.null`)
+                .eq('unit_id', unit_id)
                 .is('deleted_at', null)
                 .in('status', ['pending', 'partially_paid']),
+              // Dia civil America/Sao_Paulo (mesmo bounds do Financeiro).
               supabaseAdmin
                 .from('hub_payments')
                 .select('amount, payment_date, receivable_id')
                 .eq('clinic_id', clinic_id)
                 .eq('status', 'posted')
-                .gte('payment_date', fromUtc)
-                .lte('payment_date', toUtc),
+                .gte('payment_date', from)
+                .lte('payment_date', to),
             ]);
 
-          const openRecsWithValue = (openRecs ?? []).filter((r) => Number(r.final_amount ?? 0) > 0.009);
-          const recIds = openRecsWithValue.map((r) => r.id as string);
-          let outstanding = 0;
-          if (recIds.length > 0) {
-            const { data: payRows } = await supabaseAdmin
-              .from('hub_payments')
-              .select('receivable_id, amount')
-              .in('receivable_id', recIds)
-              .eq('status', 'posted');
-            const paidByRec = new Map<string, number>();
-            for (const row of payRows ?? []) {
-              const id = row.receivable_id as string;
-              paidByRec.set(id, round2((paidByRec.get(id) ?? 0) + Number(row.amount ?? 0)));
-            }
-            for (const r of openRecsWithValue) {
-              outstanding = round2(
-                outstanding + round2(Number(r.final_amount ?? 0) - (paidByRec.get(r.id as string) ?? 0)),
-              );
-            }
-          }
+          const openRows = (openRecs ?? []).map((r) => ({
+            id: r.id as string,
+            final_amount: (r.final_amount as number | null) ?? null,
+            due_date: (r.due_date as string | null) ?? null,
+            unit_id: (r.unit_id as string | null) ?? null,
+          }));
+          const recIds = openRows.map((r) => r.id);
+          const { postedByRec, lineRefundByRec } =
+            await fetchPostedAndLineRefundByReceivableIds(recIds);
 
-          // Filtra pagamentos do dia pela unidade do recebível
           const payRecIds = [...new Set((payPeriod ?? []).map((p) => p.receivable_id as string))];
           const unitByRec = new Map<string, string | null>();
           if (payRecIds.length > 0) {
@@ -448,22 +437,26 @@ export const getHubDayOpsSummary = async (req: Request, res: Response) => {
               .in('id', payRecIds);
             for (const row of rrows ?? []) unitByRec.set(row.id as string, (row.unit_id as string) ?? null);
           }
-          let received_today = 0;
-          for (const p of payPeriod ?? []) {
-            const u = unitByRec.get(p.receivable_id as string);
-            if (u === unit_id || u == null) {
-              received_today = round2(received_today + Number(p.amount ?? 0));
-            }
-          }
 
-          let overdueCount = 0;
-          let overdueTotal = 0;
-          for (const r of openRecsWithValue) {
-            if (r.due_date && String(r.due_date) < dateYmd) {
-              overdueCount += 1;
-              overdueTotal = round2(overdueTotal + Number(r.final_amount ?? 0));
-            }
-          }
+          const financeSummary = summarizeDayOpsFinance({
+            selectedUnitId: unit_id,
+            asOfYmd: dateYmd,
+            dayFromIso: from,
+            dayToIso: to,
+            openReceivables: openRows,
+            postedByRec,
+            lineRefundByRec,
+            paymentsInPeriod: (payPeriod ?? []).map((p) => ({
+              amount: (p.amount as number | null) ?? null,
+              payment_date: (p.payment_date as string | null) ?? null,
+              receivable_id: p.receivable_id as string,
+            })),
+            unitByReceivable: unitByRec,
+          });
+          const outstanding = financeSummary.outstanding;
+          const received_today = financeSummary.received_today;
+          const overdueCount = financeSummary.overdue_receivables_count;
+          const overdueTotal = financeSummary.overdue_receivables_total;
 
           let payableDueAlerts = summarizePayableDueAlerts([], dateYmd);
           try {

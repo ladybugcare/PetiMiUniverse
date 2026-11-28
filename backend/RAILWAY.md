@@ -47,9 +47,9 @@ Ver também [`.env.example`](.env.example) e [ENV_SETUP.md](ENV_SETUP.md).
 
 | URL | Destino |
 |-----|---------|
-| `https://petmi.app` | Vercel (PetMi Shift / site) |
+| `https://petmi.app` | Vercel — site institucional PetMi (`apps/petmi-web`) |
 | `https://hub.petmi.app` | Vercel (Hub) |
-| `https://shift.petmi.app` | Futuro Vercel |
+| `https://shift.petmi.app` | Vercel — PetMi Shift (`frontend/`; cutover a partir do apex) |
 | `https://api.petmi.app` | Railway (API) |
 
 Se usares `www`, inclui explicitamente em `PRODUCTION_ORIGINS`.

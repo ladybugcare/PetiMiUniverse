@@ -357,6 +357,10 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 
 179. **`179_alter_hub_appointments_no_show_status.sql`** — inclui `no_show` (falta) no CHECK de `hub_appointments.status`. Executar depois do item 48.
 
+180. **`180_hub_replace_appointment_services.sql`** — RPC `hub_replace_appointment_services(p_appointment_id, p_rows)` para substituir de forma atômica as linhas de `hub_appointment_services` no patch de agendamento/série. Executar depois do item 013 (e snapshots de preço em serviços). Sem esta função, editar agendamento falha com *schema cache*.
+
+181. **`181_uniq_hub_open_presence_per_pet.sql`** — unicidade de presença clínica aberta por pet. Executar depois das entidades de encounter/internação/cirurgia relacionadas.
+
 182. **`182_uniq_hub_receivable_lines_comanda_item_cover.sql`** — P2-05: coluna `covers_comanda_item` + índice único parcial por `comanda_item_id` (anti-corrida de checkout); trigger sincroniza reissue/`cancel_rebill`; unicidade de origem sem comanda passa a excluir `refunded`. Executar depois dos itens 041 e 174.
 
 183. **`183_create_hub_assistant_oauth_and_actions.sql`** — Action Engine / ChatGPT MCP: `hub_assistant_connections`, OAuth codes/refresh, `hub_action_confirmations`, `hub_action_idempotency_keys`. Executar depois do item 182. Ver [HUB_ACTION_ENGINE_MCP_POC.md](../../docs/architecture/HUB_ACTION_ENGINE_MCP_POC.md).

@@ -81,7 +81,8 @@ Ordem sugerida (baixo risco → alto):
 - **`packages/web-core`**: Supabase singleton web, `apiRequest` / `login`, `AuthProvider`, permissões de staff clínica, `usePermissions`.
 - **`packages/hub-ui`**: tema Hub, `HubChrome`, páginas e APIs do domínio Hub.
 - **`apps/hub-web`**: app Vite dedicada (porta 3002 em dev); comando na raiz: `npm run dev:hub-web`.
-- O bundle **PetMi Shift** em `frontend/` mantém Expo/mobile; links do menu para o Hub usam `REACT_APP_HUB_WEB_URL` quando configurado (ver `frontend/.env.example`).
+- **`apps/petmi-web`**: site institucional (Vite, porta 3003); domínio alvo `https://petmi.app`. **Não** depende de `hub-ui` / `web-core`. Cutover e Vercel: `apps/petmi-web/README.md`.
+- O bundle **PetMi Shift** em `frontend/` mantém Expo/mobile (domínio alvo `https://shift.petmi.app`); links do menu para o Hub usam `REACT_APP_HUB_WEB_URL` quando configurado (ver `frontend/.env.example`).
 
 **Contrato de login partilhado**: ambas as apps chamam `POST /auth/login` no mesmo backend e recebem o mesmo payload. A persistência de sessão (`localStorage` + `supabase.auth.setSession`) é feita por `@petimi/web-core` no Hub; o Vet ainda usa uma cópia local em `frontend/src/AuthContext.tsx` e `frontend/src/services/api.ts`. A convergência do Vet para `@petimi/web-core` é o caminho de deduplicação técnica — ver pendência `vet-web-core`.
 
