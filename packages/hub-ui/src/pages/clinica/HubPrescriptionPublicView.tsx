@@ -7,6 +7,13 @@ function medicationQty(it: HubPublicPrescriptionMedication): string {
   return (it.presentation ?? '').trim();
 }
 
+function medicationDisplayName(it: HubPublicPrescriptionMedication): string {
+  const name = (it.medication_name ?? '').trim();
+  if (!name) return '';
+  if (it.medication_kind === 'human') return `${name} (uso humano)`;
+  return name;
+}
+
 function medicationInstructions(it: HubPublicPrescriptionMedication): string {
   return [it.posology, it.concentration ? `(${it.concentration})` : null, it.instructions]
     .filter(Boolean)
@@ -90,7 +97,7 @@ export const HubPrescriptionPublicView: React.FC<HubPrescriptionPublicViewProps>
                 return (
                   <li key={`${med.medication_name}-${idx}`}>
                     <div className="hub-public-rx-doc__med-line">
-                      <strong>{med.medication_name}</strong>
+                      <strong>{medicationDisplayName(med)}</strong>
                       <span className="hub-public-rx-doc__dots" aria-hidden />
                       {qty ? <span className="hub-public-rx-doc__qty">{qty}</span> : null}
                     </div>

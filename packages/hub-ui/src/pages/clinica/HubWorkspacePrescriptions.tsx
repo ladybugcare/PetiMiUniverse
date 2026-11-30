@@ -44,6 +44,7 @@ function prescriptionItemToPayload(it: HubPrescriptionItem) {
     hub_inventory_item_id: it.hub_inventory_item_id ?? null,
     administration: 'home_use' as const,
     use_route: it.use_route ?? null,
+    medication_kind: it.medication_kind === 'human' ? ('human' as const) : ('veterinary' as const),
   };
 }
 
@@ -61,6 +62,7 @@ function draftToCreateItem(draft: PrescriptionItemDraft) {
     hub_inventory_item_id: null,
     administration: 'home_use' as const,
     use_route: draft.use_route.trim() || null,
+    medication_kind: draft.medication_kind,
   };
 }
 

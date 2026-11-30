@@ -132,6 +132,8 @@ export type HubEncounterEvent = {
 
 export type HubPrescriptionAdministration = 'home_use' | 'administered_in_clinic';
 
+export type HubPrescriptionMedicationKind = 'veterinary' | 'human';
+
 export type HubPrescriptionLookupKind = 'medication' | 'presentation' | 'use_route';
 
 export type HubPrescriptionLookupOption = {
@@ -154,6 +156,8 @@ export type HubPrescriptionItem = {
   hub_inventory_item_id?: string | null;
   administration?: HubPrescriptionAdministration | string | null;
   use_route?: string | null;
+  /** veterinary (padrão) | human — remédio humano prescrito pelo veterinário. */
+  medication_kind?: HubPrescriptionMedicationKind | string | null;
 };
 
 export type HubPrescriptionDocumentStatus = 'valid' | 'revoked' | 'expired';

@@ -4,7 +4,9 @@ import {
   type HubPrescriptionAdministration,
   type HubPrescriptionLookupKind,
   type HubPrescriptionLookupOption,
+  type HubPrescriptionMedicationKind,
 } from '../../api/hubClinicalApi';
+import { HubCheckbox } from '../HubCheckbox';
 import { HubSearchableCombobox } from '../HubSearchableCombobox';
 import type { HubComboboxOption } from '../HubSearchableCombobox';
 import { useAlert } from '../AlertProvider';
@@ -21,6 +23,7 @@ export type PrescriptionItemDraft = {
   instructions: string;
   administration: HubPrescriptionAdministration;
   use_route: string;
+  medication_kind: HubPrescriptionMedicationKind;
 };
 
 export const emptyPrescriptionItemDraft = (): PrescriptionItemDraft => ({
@@ -33,7 +36,12 @@ export const emptyPrescriptionItemDraft = (): PrescriptionItemDraft => ({
   instructions: '',
   administration: 'home_use',
   use_route: '',
+  medication_kind: 'veterinary',
 });
+
+function normalizeMedicationKind(raw: string | null | undefined): HubPrescriptionMedicationKind {
+  return raw === 'human' ? 'human' : 'veterinary';
+}
 
 export function prescriptionItemToDraft(it: {
   medication_name: string;
@@ -47,6 +55,7 @@ export function prescriptionItemToDraft(it: {
   instructions?: string | null;
   administration?: string | null;
   use_route?: string | null;
+  medication_kind?: string | null;
 }): PrescriptionItemDraft {
   return {
     medication_name: it.medication_name ?? '',
@@ -58,6 +67,7 @@ export function prescriptionItemToDraft(it: {
     instructions: it.instructions ?? '',
     administration: 'home_use',
     use_route: it.use_route ?? '',
+    medication_kind: normalizeMedicationKind(it.medication_kind),
   };
 }
 
@@ -338,6 +348,33 @@ export function HubPrescriptionItemForm({
           disabled={disabled}
           onChange={(e) => set({ instructions: e.target.value })}
         />,
+        true,
+      )}
+      {field(
+        'Tipo do medicamento',
+        undefined,
+        <div className="hub-rx-item-form__kind" role="group" aria-label="Tipo do medicamento">
+          <HubCheckbox
+            id="hub-rx-kind-veterinary"
+            checked={draft.medication_kind === 'veterinary'}
+            disabled={disabled}
+            onChange={(checked) => {
+              if (checked) set({ medication_kind: 'veterinary' });
+            }}
+          >
+            Veterinário
+          </HubCheckbox>
+          <HubCheckbox
+            id="hub-rx-kind-human"
+            checked={draft.medication_kind === 'human'}
+            disabled={disabled}
+            onChange={(checked) => {
+              if (checked) set({ medication_kind: 'human' });
+            }}
+          >
+            Humano
+          </HubCheckbox>
+        </div>,
         true,
       )}
       <div className="hub-rx-item-form__actions">

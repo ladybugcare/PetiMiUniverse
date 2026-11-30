@@ -24,6 +24,7 @@ const snapshot: PrescriptionSnapshot = {
       instructions: null,
       administration: 'home_use',
       use_route: null,
+      medication_kind: 'veterinary',
     },
   ],
   notes: null,

@@ -6,7 +6,9 @@ import {
   computeDocumentStatus,
   generateValidationCode,
   maskPublicToken,
+  formatMedicationDisplayName,
   normalizeMedicationItem,
+  normalizeMedicationKind,
 } from '../prescriptionValidation';
 
 describe('prescriptionValidation', () => {
@@ -50,6 +52,26 @@ describe('prescriptionValidation', () => {
     expect(med.concentration).toBe('250mg');
     expect(med.posology).toBe('12/12h');
     expect(med.use_route).toBeNull();
+    expect(med.medication_kind).toBe('veterinary');
+  });
+
+  it('normalizeMedicationKind e formatMedicationDisplayName marcam uso humano', () => {
+    expect(normalizeMedicationKind('human')).toBe('human');
+    expect(normalizeMedicationKind(undefined)).toBe('veterinary');
+    expect(
+      formatMedicationDisplayName({
+        medication_name: 'Dipirona',
+        presentation: null,
+        concentration: null,
+        quantity: null,
+        posology: null,
+        duration: null,
+        instructions: null,
+        administration: null,
+        use_route: null,
+        medication_kind: 'human',
+      }),
+    ).toBe('Dipirona (uso humano)');
   });
 
   it('computeDocumentStatus considera revogação e expiração', () => {

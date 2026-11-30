@@ -2,6 +2,8 @@ import { getApiBaseUrl } from '@petimi/web-core';
 
 export const VALIDATION_CODE_REGEX = /^RX-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 
+export type HubPublicPrescriptionMedicationKind = 'veterinary' | 'human';
+
 export type HubPublicPrescriptionMedication = {
   medication_name: string;
   presentation: string | null;
@@ -12,6 +14,7 @@ export type HubPublicPrescriptionMedication = {
   instructions: string | null;
   administration: string | null;
   use_route?: string | null;
+  medication_kind?: HubPublicPrescriptionMedicationKind | string | null;
 };
 
 export type HubPublicPrescriptionStatus = 'valid' | 'revoked' | 'expired';

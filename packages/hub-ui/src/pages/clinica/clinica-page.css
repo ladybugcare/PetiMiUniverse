@@ -3977,6 +3977,14 @@ button.hub-clinic-case-page__generic-hint:focus-visible {
   grid-column: 1 / -1;
 }
 
+.hub-rx-item-form__kind {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
 .hub-rx-item-form__label {
   font-size: 12px;
   font-weight: 600;

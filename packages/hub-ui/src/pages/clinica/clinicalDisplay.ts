@@ -27,8 +27,13 @@ export function prescriptionItemKindLabel(it: HubPrescriptionItem): string {
   return isClinicAdministration(it) ? 'Prescrição' : 'Receita';
 }
 
+export function prescriptionMedicationKindLabel(it: HubPrescriptionItem): string {
+  return it.medication_kind === 'human' ? 'Uso humano' : 'Uso veterinário';
+}
+
 export function prescriptionItemFacts(it: HubPrescriptionItem): PrescriptionItemFact[] {
   const facts: PrescriptionItemFact[] = [];
+  facts.push({ label: 'Tipo', value: prescriptionMedicationKindLabel(it) });
   if (it.presentation) facts.push({ label: 'Apresentação', value: it.presentation });
   if (it.use_route) facts.push({ label: 'Uso', value: it.use_route });
   if (it.concentration) facts.push({ label: 'Concentração', value: it.concentration });
@@ -40,6 +45,7 @@ export function prescriptionItemFacts(it: HubPrescriptionItem): PrescriptionItem
 
 export function formatPrescriptionItemMeta(it: HubPrescriptionItem): string {
   const parts = [
+    prescriptionMedicationKindLabel(it),
     it.presentation ? `Apresentação: ${it.presentation}` : null,
     it.use_route ? `Uso: ${it.use_route}` : null,
     it.concentration ? `Concentração: ${it.concentration}` : it.dosage ? `Dose: ${it.dosage}` : null,

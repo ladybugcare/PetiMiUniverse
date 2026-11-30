@@ -42,6 +42,8 @@ export type PrescriptionSnapshotGuardian = {
   postal_code?: string | null;
 };
 
+export type PrescriptionMedicationKind = 'veterinary' | 'human';
+
 export type PrescriptionSnapshotMedication = {
   medication_name: string;
   presentation: string | null;
@@ -52,7 +54,12 @@ export type PrescriptionSnapshotMedication = {
   instructions: string | null;
   administration: string | null;
   use_route: string | null;
+  medication_kind: PrescriptionMedicationKind;
 };
+
+export function normalizeMedicationKind(raw: unknown): PrescriptionMedicationKind {
+  return raw === 'human' ? 'human' : 'veterinary';
+}
 
 export type PrescriptionSnapshot = {
   version: 1;
@@ -154,7 +161,19 @@ export function normalizeMedicationItem(item: Record<string, unknown>): Prescrip
     instructions: (item.instructions as string | null | undefined) ?? null,
     administration: (item.administration as string | null | undefined) ?? null,
     use_route: (item.use_route as string | null | undefined) ?? null,
+    medication_kind: normalizeMedicationKind(item.medication_kind),
   };
+}
+
+export function medicationKindLabel(kind: PrescriptionMedicationKind): string {
+  return kind === 'human' ? 'Uso humano' : 'Uso veterinário';
+}
+
+export function formatMedicationDisplayName(med: PrescriptionSnapshotMedication): string {
+  const name = (med.medication_name ?? '').trim();
+  if (!name) return '';
+  if (med.medication_kind === 'human') return `${name} (uso humano)`;
+  return name;
 }
 
 export function formatAgeFromBirthDate(birthDate: string | null | undefined, now = new Date()): string {
@@ -319,6 +338,7 @@ export function snapshotToPdfView(
     posology: string | null;
     administration: string | null;
     use_route: string | null;
+    medication_kind: PrescriptionMedicationKind;
     order_index: number;
   }>;
   clinic: PrescriptionSnapshotClinic;
@@ -350,6 +370,7 @@ export function snapshotToPdfView(
       instructions: med.instructions,
       administration: med.administration,
       use_route: med.use_route,
+      medication_kind: med.medication_kind,
       order_index: idx,
     })),
     clinic: snapshot.clinic,

@@ -196,6 +196,7 @@ const prescriptionItemInputSchema = z.object({
   hub_inventory_item_id: uuidStr.optional().nullable(),
   administration: z.enum(['home_use', 'administered_in_clinic']).optional().default('home_use'),
   use_route: z.string().trim().max(200).optional().nullable(),
+  medication_kind: z.enum(['veterinary', 'human']).optional().default('veterinary'),
 });
 
 function mapPrescriptionItemInsert(prescriptionId: string, it: z.infer<typeof prescriptionItemInputSchema>, orderIndex: number) {
@@ -213,6 +214,7 @@ function mapPrescriptionItemInsert(prescriptionId: string, it: z.infer<typeof pr
     hub_inventory_item_id: it.hub_inventory_item_id ?? null,
     administration: it.administration ?? 'home_use',
     use_route: it.use_route ?? null,
+    medication_kind: it.medication_kind ?? 'veterinary',
     order_index: orderIndex,
   };
 }

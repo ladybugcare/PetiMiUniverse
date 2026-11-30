@@ -46,6 +46,7 @@ export function prescriptionItemRow(overrides: Record<string, unknown> = {}) {
     instructions: null,
     administration: 'home_use',
     use_route: 'Oral',
+    medication_kind: 'veterinary',
     order_index: 0,
     ...overrides,
   };
@@ -80,6 +81,7 @@ export function issuedDocumentRow(overrides: Record<string, unknown> = {}) {
           instructions: null,
           administration: 'home_use',
           use_route: 'Oral',
+          medication_kind: 'veterinary',
         },
       ],
       notes: 'Observação clínica',

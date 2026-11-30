@@ -5,6 +5,7 @@ import {
   formatAgeFromBirthDate,
   formatClinicAddress,
   formatGuardianAddress,
+  formatMedicationDisplayName,
   formatMedicationInstructions,
   formatMedicationQuantityLine,
   formatTaxIdDisplay,
@@ -252,7 +253,7 @@ function drawPrescriptionBodyInner(
         y = margin;
       }
       const qty = formatMedicationQuantityLine(item);
-      y = drawDottedMedicationLine(doc, item.medication_name, qty, margin, y, pageW);
+      y = drawDottedMedicationLine(doc, formatMedicationDisplayName(item), qty, margin, y, pageW);
       const instructions = formatMedicationInstructions(item);
       if (instructions) {
         doc.font('Helvetica').fontSize(10).fillColor(TEXT_DARK).text(instructions, margin, y, {
