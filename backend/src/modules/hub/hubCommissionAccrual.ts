@@ -13,14 +13,22 @@ import {
 import {
   computeCommissionAmount,
   matchRuleForLine,
+  rulesHaveServiceGroup,
   type CommissionRuleBasis,
   type CommissionRuleRow,
 } from './hubCommissionCalc';
 
-export type CommissionStaffSource = 'service_executor' | 'sale_author' | 'none';
+export type CommissionStaffSource = 'service_executor' | 'sale_author' | 'none' | 'planned_driver';
 
 export type { CommissionRuleBasis, CommissionRuleRow };
-export { computeCommissionAmount, matchRuleForLine };
+export {
+  computeCommissionAmount,
+  matchRuleForLine,
+  rulesHaveServiceGroup,
+  CommissionGroupMapRequiredError,
+  isHubCommissionServiceGroup,
+  HUB_COMMISSION_SERVICE_GROUPS,
+} from './hubCommissionCalc';
 
 export type CommissionSnapshotFields = {
   commission_staff_member_id: string | null;
@@ -68,12 +76,20 @@ export type AccrueCommissionsOpts = {
   accruedAt?: string;
   /** Regras pré-carregadas (evita N+1). Se omitido, carrega da clínica. */
   rules?: CommissionRuleRow[];
+  /** Mapa tipo→grupo; se omitido e houver regras de grupo, carrega da clínica. */
+  groupByTypeId?: Map<string, string> | null;
+};
+
+export type ServiceExecutorResolution = {
+  staffId: string | null;
+  /** service_executor = definitivo; planned_driver = L&T provisório; null = sem staff. */
+  source: 'service_executor' | 'planned_driver' | null;
 };
 
 export async function loadActiveCommissionRules(clinicId: string): Promise<CommissionRuleRow[]> {
   const { data, error } = await supabaseAdmin
     .from('hub_commission_rules')
-    .select('id, hub_service_type_id, hub_inventory_item_id, basis, rate')
+    .select('id, hub_service_type_id, hub_inventory_item_id, service_group, basis, rate')
     .eq('clinic_id', clinicId)
     .eq('active', true)
     .is('deleted_at', null);
@@ -82,9 +98,32 @@ export async function loadActiveCommissionRules(clinicId: string): Promise<Commi
     id: r.id as string,
     hub_service_type_id: (r.hub_service_type_id as string | null) ?? null,
     hub_inventory_item_id: (r.hub_inventory_item_id as string | null) ?? null,
+    service_group: (r.service_group as string | null) ?? null,
     basis: r.basis as CommissionRuleBasis,
     rate: Number(r.rate ?? 0),
   }));
+}
+
+/** Carrega mapa hub_service_type_id → service_group para a clínica (multi-tenant). */
+export async function loadServiceGroupByTypeId(
+  clinicId: string,
+  typeIds: Array<string | null | undefined>,
+): Promise<Map<string, string>> {
+  const ids = [...new Set(typeIds.filter((id): id is string => Boolean(id)))];
+  const map = new Map<string, string>();
+  if (ids.length === 0) return map;
+  const { data, error } = await supabaseAdmin
+    .from('hub_service_types')
+    .select('id, service_group')
+    .eq('clinic_id', clinicId)
+    .in('id', ids);
+  if (error) throw new Error(error.message);
+  for (const row of data ?? []) {
+    const id = row.id as string;
+    const g = (row.service_group as string | null) ?? null;
+    if (g) map.set(id, g);
+  }
+  return map;
 }
 
 async function assertStaffInClinic(clinicId: string, staffId: string): Promise<boolean> {
@@ -103,9 +142,9 @@ export async function resolveServiceExecutorStaff(opts: {
   clinicId: string;
   originType: string | null;
   originId: string | null;
-}): Promise<string | null> {
+}): Promise<ServiceExecutorResolution> {
   const { clinicId, originType, originId } = opts;
-  if (!originType || !originId) return null;
+  if (!originType || !originId) return { staffId: null, source: null };
 
   if (originType === 'appointment_service') {
     const { data: svc } = await supabaseAdmin
@@ -113,42 +152,72 @@ export async function resolveServiceExecutorStaff(opts: {
       .select('id, executed_by_staff_id, appointment_id')
       .eq('id', originId)
       .maybeSingle();
-    if (!svc) return null;
+    if (!svc) return { staffId: null, source: null };
     if (svc.executed_by_staff_id) {
       const ok = await assertStaffInClinic(clinicId, svc.executed_by_staff_id as string);
-      return ok ? (svc.executed_by_staff_id as string) : null;
+      return ok
+        ? { staffId: svc.executed_by_staff_id as string, source: 'service_executor' }
+        : { staffId: null, source: null };
     }
-    // L&T: motorista da rota, se o agendamento for pickup_route
+    // L&T: rota definitiva → previsto no agendamento
     const appointmentId = svc.appointment_id as string | null;
-    if (!appointmentId) return null;
+    if (!appointmentId) return { staffId: null, source: null };
     const { data: appt } = await supabaseAdmin
       .from('hub_appointments')
-      .select('id, appointment_kind')
+      .select('id, appointment_kind, hub_staff_member_id')
       .eq('id', appointmentId)
       .eq('clinic_id', clinicId)
       .maybeSingle();
-    if (String(appt?.appointment_kind ?? '') !== 'pickup_route') return null;
+    const apptKind = String(appt?.appointment_kind ?? '');
+    const plannedStaffId = (appt?.hub_staff_member_id as string | null) ?? null;
+    if (apptKind !== 'pickup_route') {
+      return { staffId: null, source: null };
+    }
     const { data: stop } = await supabaseAdmin
       .from('hub_pickup_stops')
       .select('hub_pickup_route_id')
       .eq('hub_appointment_id', appointmentId)
       .maybeSingle();
-    if (!stop?.hub_pickup_route_id) return null;
-    const { data: route } = await supabaseAdmin
-      .from('hub_pickup_routes')
-      .select('driver_staff_id')
-      .eq('id', stop.hub_pickup_route_id as string)
-      .eq('clinic_id', clinicId)
-      .maybeSingle();
-    const driverId = (route?.driver_staff_id as string | null) ?? null;
-    if (!driverId) return null;
-    const ok = await assertStaffInClinic(clinicId, driverId);
-    return ok ? driverId : null;
+    const routeId = (stop?.hub_pickup_route_id as string | null) ?? null;
+    if (routeId) {
+      const { data: route } = await supabaseAdmin
+        .from('hub_pickup_routes')
+        .select('driver_staff_id')
+        .eq('id', routeId)
+        .eq('clinic_id', clinicId)
+        .maybeSingle();
+      const routeDriverId = (route?.driver_staff_id as string | null) ?? null;
+      if (routeDriverId && (await assertStaffInClinic(clinicId, routeDriverId))) {
+        return { staffId: routeDriverId, source: 'service_executor' };
+      }
+    }
+    if (plannedStaffId && (await assertStaffInClinic(clinicId, plannedStaffId))) {
+      return { staffId: plannedStaffId, source: 'planned_driver' };
+    }
+    return { staffId: null, source: null };
   }
 
   if (originType === 'grooming_extra') {
-    // created_by_staff_id = cadastro, não executor — Sem profissional
-    return null;
+    // created_by_staff_id = cadastro, não executor — usar tosador da sessão
+    const { data: extra } = await supabaseAdmin
+      .from('hub_grooming_session_extras')
+      .select('id, hub_grooming_session_id, clinic_id')
+      .eq('id', originId)
+      .eq('clinic_id', clinicId)
+      .maybeSingle();
+    if (!extra?.hub_grooming_session_id) return { staffId: null, source: null };
+    const { data: session } = await supabaseAdmin
+      .from('hub_grooming_sessions')
+      .select('id, hub_staff_member_id, clinic_id')
+      .eq('id', extra.hub_grooming_session_id as string)
+      .eq('clinic_id', clinicId)
+      .is('deleted_at', null)
+      .maybeSingle();
+    const sid = (session?.hub_staff_member_id as string | null) ?? null;
+    if (!sid) return { staffId: null, source: null };
+    return (await assertStaffInClinic(clinicId, sid))
+      ? { staffId: sid, source: 'service_executor' }
+      : { staffId: null, source: null };
   }
 
   if (originType === 'vaccination') {
@@ -159,8 +228,10 @@ export async function resolveServiceExecutorStaff(opts: {
       .eq('clinic_id', clinicId)
       .maybeSingle();
     const sid = (data?.hub_staff_member_id as string | null) ?? null;
-    if (!sid) return null;
-    return (await assertStaffInClinic(clinicId, sid)) ? sid : null;
+    if (!sid) return { staffId: null, source: null };
+    return (await assertStaffInClinic(clinicId, sid))
+      ? { staffId: sid, source: 'service_executor' }
+      : { staffId: null, source: null };
   }
 
   if (originType === 'medication_service') {
@@ -170,13 +241,15 @@ export async function resolveServiceExecutorStaff(opts: {
       .eq('id', originId)
       .maybeSingle();
     const sid = (data?.hub_staff_member_id as string | null) ?? null;
-    if (!sid) return null;
-    return (await assertStaffInClinic(clinicId, sid)) ? sid : null;
+    if (!sid) return { staffId: null, source: null };
+    return (await assertStaffInClinic(clinicId, sid))
+      ? { staffId: sid, source: 'service_executor' }
+      : { staffId: null, source: null };
   }
 
   if (originType === 'clinical_exam') {
     // requested_by = solicitante — proibido; Sem profissional
-    return null;
+    return { staffId: null, source: null };
   }
 
   if (originType === 'surgery_service') {
@@ -185,7 +258,7 @@ export async function resolveServiceExecutorStaff(opts: {
       .select('surgery_id')
       .eq('id', originId)
       .maybeSingle();
-    if (!ss?.surgery_id) return null;
+    if (!ss?.surgery_id) return { staffId: null, source: null };
     const { data: surg } = await supabaseAdmin
       .from('hub_surgeries')
       .select('hub_staff_member_id')
@@ -193,8 +266,10 @@ export async function resolveServiceExecutorStaff(opts: {
       .eq('clinic_id', clinicId)
       .maybeSingle();
     const sid = (surg?.hub_staff_member_id as string | null) ?? null;
-    if (!sid) return null;
-    return (await assertStaffInClinic(clinicId, sid)) ? sid : null;
+    if (!sid) return { staffId: null, source: null };
+    return (await assertStaffInClinic(clinicId, sid))
+      ? { staffId: sid, source: 'service_executor' }
+      : { staffId: null, source: null };
   }
 
   if (originType === 'encounter_service') {
@@ -204,7 +279,7 @@ export async function resolveServiceExecutorStaff(opts: {
       .eq('id', originId)
       .eq('clinic_id', clinicId)
       .maybeSingle();
-    if (!es?.hub_encounter_id) return null;
+    if (!es?.hub_encounter_id) return { staffId: null, source: null };
     const { data: enc } = await supabaseAdmin
       .from('hub_encounters')
       .select('hub_staff_member_id')
@@ -212,12 +287,14 @@ export async function resolveServiceExecutorStaff(opts: {
       .eq('clinic_id', clinicId)
       .maybeSingle();
     const sid = (enc?.hub_staff_member_id as string | null) ?? null;
-    if (!sid) return null;
-    return (await assertStaffInClinic(clinicId, sid)) ? sid : null;
+    if (!sid) return { staffId: null, source: null };
+    return (await assertStaffInClinic(clinicId, sid))
+      ? { staffId: sid, source: 'service_executor' }
+      : { staffId: null, source: null };
   }
 
   if (originType === 'hospitalization_daily') {
-    return null;
+    return { staffId: null, source: null };
   }
 
   if (originType === 'hospitalization_charge') {
@@ -228,12 +305,14 @@ export async function resolveServiceExecutorStaff(opts: {
       .eq('hospitalization_charge_id', originId)
       .maybeSingle();
     const sid = (dose?.administered_by_staff_id as string | null) ?? null;
-    if (!sid) return null;
-    return (await assertStaffInClinic(clinicId, sid)) ? sid : null;
+    if (!sid) return { staffId: null, source: null };
+    return (await assertStaffInClinic(clinicId, sid))
+      ? { staffId: sid, source: 'service_executor' }
+      : { staffId: null, source: null };
   }
 
   // boarding_*, quote_line, package_purchase, manual_line, etc.
-  return null;
+  return { staffId: null, source: null };
 }
 
 export async function resolveLineStaff(opts: {
@@ -262,12 +341,14 @@ export async function resolveLineStaff(opts: {
 
   // Serviço
   const originId = line.origin_id ?? line.source_line_id ?? null;
-  const executor = await resolveServiceExecutorStaff({
+  const resolved = await resolveServiceExecutorStaff({
     clinicId,
     originType: line.origin_type,
     originId,
   });
-  if (executor) return { staffId: executor, source: 'service_executor' };
+  if (resolved.staffId && resolved.source) {
+    return { staffId: resolved.staffId, source: resolved.source };
+  }
   return { staffId: null, source: 'none' };
 }
 
@@ -280,6 +361,14 @@ export async function accrueCommissionSnapshots(
 ): Promise<Map<string, CommissionSnapshotFields>> {
   const accruedAt = opts.accruedAt ?? new Date().toISOString();
   const rules = opts.rules ?? (await loadActiveCommissionRules(opts.clinicId));
+  let groupByTypeId = opts.groupByTypeId ?? null;
+  if (rulesHaveServiceGroup(rules) && !groupByTypeId) {
+    groupByTypeId = await loadServiceGroupByTypeId(
+      opts.clinicId,
+      opts.lines.map((l) => l.hub_service_type_id),
+    );
+  }
+
   const liquids = allocateLiquidLineAmounts({
     lineTotals: opts.lines.map((l) => Number(l.line_total ?? 0)),
     originalAmount: opts.originalAmount,
@@ -302,7 +391,7 @@ export async function accrueCommissionSnapshots(
     const line = opts.lines[i]!;
     const liquidBase = liquids[i] ?? 0;
     const staff = staffByLine[i]!;
-    const rule = matchRuleForLine(rules, line);
+    const rule = matchRuleForLine(rules, line, groupByTypeId);
     const commission = computeCommissionAmount(
       rule,
       liquidBase,
@@ -410,8 +499,10 @@ export async function assertServiceLinesHaveExecutor(
   if (serviceIds.length === 0) return { ok: true };
 
   const rules = await loadActiveCommissionRules(clinicId);
-  const hasServiceRules = rules.some((r) => Boolean(r.hub_service_type_id));
-  if (!hasServiceRules) return { ok: true };
+  const hasServiceOrGroupRules = rules.some(
+    (r) => Boolean(r.hub_service_type_id) || Boolean(r.service_group),
+  );
+  if (!hasServiceOrGroupRules) return { ok: true };
 
   const { data: svcRows, error: svcErr } = await supabaseAdmin
     .from('hub_appointment_services')
@@ -429,6 +520,13 @@ export async function assertServiceLinesHaveExecutor(
       },
     ]),
   );
+
+  const groupByTypeId = rulesHaveServiceGroup(rules)
+    ? await loadServiceGroupByTypeId(
+        clinicId,
+        [...byId.values()].map((r) => r.hub_service_type_id),
+      )
+    : null;
 
   const appointmentIds = [
     ...new Set(
@@ -462,10 +560,15 @@ export async function assertServiceLinesHaveExecutor(
     if (!row?.appointment_id) continue;
     if (kindByAppt.get(row.appointment_id) === 'pickup_route') continue;
     if (row.executed_by_staff_id) continue;
-    const rule = matchRuleForLine(rules, {
-      hub_service_type_id: row.hub_service_type_id,
-      hub_inventory_item_id: null,
-    });
+    const rule = matchRuleForLine(
+      rules,
+      {
+        hub_service_type_id: row.hub_service_type_id,
+        hub_inventory_item_id: null,
+        item_kind: 'service',
+      },
+      groupByTypeId,
+    );
     if (!rule) continue;
     missing.push({ origin_id: sid, description: descByOrigin.get(sid) ?? null });
   }
@@ -479,8 +582,9 @@ export async function assertServiceLinesHaveExecutor(
 }
 
 /**
- * Preenche `commission_staff_member_id` em linhas de L&T já cobradas sem profissional,
- * quando a rota ganha (ou já tem) motorista. Não altera valor/regra congelados nem staff existente.
+ * Preenche / promove staff de L&T já cobrado quando a rota tem motorista.
+ * Atualiza linhas com staff null/none ou source planned_driver.
+ * Não altera valor/regra congelados nem staff definitivo (service_executor / sale_author).
  */
 export async function backfillPickupLegCommissionStaff(
   clinicId: string,
@@ -520,6 +624,24 @@ export async function backfillPickupLegCommissionStaff(
   const serviceIds = (svcRows ?? []).map((r) => r.id as string);
   if (serviceIds.length === 0) return { updated: 0 };
 
+  const { data: candidates, error: candErr } = await supabaseAdmin
+    .from('hub_receivable_lines')
+    .select('id, commission_staff_member_id, commission_staff_source')
+    .eq('clinic_id', clinicId)
+    .in('source_line_id', serviceIds);
+  if (candErr) throw new Error(candErr.message);
+
+  const idsToUpdate = (candidates ?? [])
+    .filter((row) => {
+      const source = String(row.commission_staff_source ?? '');
+      const staff = row.commission_staff_member_id as string | null;
+      if (!staff) return true;
+      return source === 'planned_driver' || source === 'none';
+    })
+    .map((row) => row.id as string);
+
+  if (idsToUpdate.length === 0) return { updated: 0 };
+
   const now = new Date().toISOString();
   const { data: updatedRows, error: updErr } = await supabaseAdmin
     .from('hub_receivable_lines')
@@ -529,8 +651,7 @@ export async function backfillPickupLegCommissionStaff(
       commission_attributed_at: now,
     })
     .eq('clinic_id', clinicId)
-    .in('source_line_id', serviceIds)
-    .is('commission_staff_member_id', null)
+    .in('id', idsToUpdate)
     .select('id');
   if (updErr) throw new Error(updErr.message);
   return { updated: (updatedRows ?? []).length };

@@ -364,3 +364,5 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 182. **`182_uniq_hub_receivable_lines_comanda_item_cover.sql`** — P2-05: coluna `covers_comanda_item` + índice único parcial por `comanda_item_id` (anti-corrida de checkout); trigger sincroniza reissue/`cancel_rebill`; unicidade de origem sem comanda passa a excluir `refunded`. Executar depois dos itens 041 e 174.
 
 183. **`183_create_hub_assistant_oauth_and_actions.sql`** — Action Engine / ChatGPT MCP: `hub_assistant_connections`, OAuth codes/refresh, `hub_action_confirmations`, `hub_action_idempotency_keys`. Executar depois do item 182. Ver [HUB_ACTION_ENGINE_MCP_POC.md](../../docs/architecture/HUB_ACTION_ENGINE_MCP_POC.md).
+
+185. **`185_alter_hub_commission_rules_service_group.sql`** — alvo `service_group` em `hub_commission_rules` (XOR com tipo/produto; índice único parcial; CHECK de slugs); amplia `commission_staff_source` com `planned_driver` (L&T provisório). Executar depois dos itens 160 e 171. Ver [HUB_FINANCIAL_MODEL.md](../../docs/architecture/HUB_FINANCIAL_MODEL.md) (comissões).

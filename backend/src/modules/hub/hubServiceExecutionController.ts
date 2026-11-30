@@ -8,7 +8,9 @@ import { supabaseAdmin } from '../../config/supabase';
 import {
   backfillServiceExecutorCommissionStaff,
   loadActiveCommissionRules,
+  loadServiceGroupByTypeId,
   matchRuleForLine,
+  rulesHaveServiceGroup,
 } from './hubCommissionAccrual';
 
 const uuidStr = z.string().uuid();
@@ -169,6 +171,25 @@ export const getHubFinanceServiceExecutionLines = async (req: Request, res: Resp
     if (svcErr) return res.status(500).json({ error: svcErr.message });
 
     const rules = await loadActiveCommissionRules(clinicId);
+    const groupByTypeId = rulesHaveServiceGroup(rules)
+      ? await loadServiceGroupByTypeId(
+          clinicId,
+          (svcRows ?? []).map((row) => (row.hub_service_type_id as string | null) ?? null),
+        )
+      : null;
+    // Preferir grupo embutido no join quando disponível (evita buraco no mapa).
+    if (groupByTypeId) {
+      for (const row of svcRows ?? []) {
+        const hubServiceTypeId = (row.hub_service_type_id as string | null) ?? null;
+        if (!hubServiceTypeId || groupByTypeId.has(hubServiceTypeId)) continue;
+        const serviceType = row.service_type as
+          | { service_group?: string | null }
+          | { service_group?: string | null }[]
+          | null;
+        const st = Array.isArray(serviceType) ? serviceType[0] ?? null : serviceType;
+        if (st?.service_group) groupByTypeId.set(hubServiceTypeId, String(st.service_group));
+      }
+    }
 
     const lines = (svcRows ?? []).map((row) => {
       const serviceType = row.service_type as
@@ -178,10 +199,15 @@ export const getHubFinanceServiceExecutionLines = async (req: Request, res: Resp
       const st = Array.isArray(serviceType) ? serviceType[0] ?? null : serviceType;
       const hubServiceTypeId = (row.hub_service_type_id as string | null) ?? null;
       const executedBy = (row.executed_by_staff_id as string | null) ?? null;
-      const rule = matchRuleForLine(rules, {
-        hub_service_type_id: hubServiceTypeId,
-        hub_inventory_item_id: null,
-      });
+      const rule = matchRuleForLine(
+        rules,
+        {
+          hub_service_type_id: hubServiceTypeId,
+          hub_inventory_item_id: null,
+          item_kind: 'service',
+        },
+        groupByTypeId,
+      );
       return {
         id: row.id as string,
         appointment_id: row.appointment_id as string,

@@ -100,6 +100,45 @@ describe('assertServiceLinesHaveExecutor', () => {
     }
   });
 
+  it('bloqueia banho sem executor quando há regra de grupo Banho & Tosa', async () => {
+    configureSupabaseMock({
+      tables: baseTables({
+        hub_commission_rules: [
+          {
+            id: RULE_BANHO,
+            clinic_id: CLINIC,
+            hub_service_type_id: null,
+            hub_inventory_item_id: null,
+            service_group: 'banho_tosa',
+            basis: 'percent_of_sale',
+            rate: 10,
+            active: true,
+            deleted_at: null,
+          },
+        ],
+        hub_service_types: [
+          {
+            id: SVC_TYPE_BANHO,
+            clinic_id: CLINIC,
+            service_group: 'banho_tosa',
+            name: 'Banho',
+          },
+        ],
+      }),
+    });
+    const result = await assertServiceLinesHaveExecutor(CLINIC, [
+      {
+        origin_type: 'appointment_service',
+        origin_id: SVC_BANHO,
+        description: 'Banho',
+      },
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.missing[0]!.origin_id).toBe(SVC_BANHO);
+    }
+  });
+
   it('não bloqueia quando a regra ativa é só de produto (outro alvo)', async () => {
     configureSupabaseMock({
       tables: baseTables({

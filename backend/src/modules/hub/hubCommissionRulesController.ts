@@ -1,6 +1,15 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { supabaseAdmin } from '../../config/supabase';
+import {
+  computeCommissionAmount,
+  isHubCommissionServiceGroup,
+  loadActiveCommissionRules,
+  loadServiceGroupByTypeId,
+  matchRuleForLine,
+  rulesHaveServiceGroup,
+  type CommissionRuleRow,
+} from './hubCommissionAccrual';
 
 const uuidStr = z.string().uuid();
 
@@ -9,6 +18,9 @@ function round2(n: number): number {
 }
 
 const basisSchema = z.enum(['percent_of_sale', 'fixed_per_sale', 'fixed_per_unit']);
+const serviceGroupSchema = z
+  .string()
+  .refine((v) => isHubCommissionServiceGroup(v), { message: 'service_group inválido' });
 
 const RULE_SELECT = `
   *,
@@ -60,6 +72,7 @@ const upsertRuleBodySchema = z
     clinic_id: uuidStr,
     hub_service_type_id: uuidStr.optional().nullable(),
     hub_inventory_item_id: uuidStr.optional().nullable(),
+    service_group: serviceGroupSchema.optional().nullable(),
     basis: basisSchema,
     rate: z.number().nonnegative(),
     notes: z.string().trim().max(2000).optional().nullable(),
@@ -69,10 +82,19 @@ const upsertRuleBodySchema = z
   .superRefine((v, ctx) => {
     const hasService = Boolean(v.hub_service_type_id);
     const hasProduct = Boolean(v.hub_inventory_item_id);
-    if (hasService === hasProduct) {
+    const hasGroup = Boolean(v.service_group);
+    const count = Number(hasService) + Number(hasProduct) + Number(hasGroup);
+    if (count !== 1) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Informe exatamente um alvo: hub_service_type_id ou hub_inventory_item_id',
+        message:
+          'Informe exatamente um alvo: hub_service_type_id, hub_inventory_item_id ou service_group',
+      });
+    }
+    if (v.service_group && !isHubCommissionServiceGroup(v.service_group)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'service_group inválido',
       });
     }
   });
@@ -86,6 +108,7 @@ export const postHubCommissionRule = async (req: Request, res: Response) => {
     const { clinic_id, basis, rate, notes, active } = parsed.data;
     const hub_service_type_id = parsed.data.hub_service_type_id ?? null;
     const hub_inventory_item_id = parsed.data.hub_inventory_item_id ?? null;
+    const service_group = parsed.data.service_group ?? null;
     if (basis === 'percent_of_sale' && rate > 100) {
       return res.status(400).json({ error: 'Percentagem não pode exceder 100' });
     }
@@ -117,8 +140,10 @@ export const postHubCommissionRule = async (req: Request, res: Response) => {
       .is('deleted_at', null);
     if (hub_service_type_id) {
       existingQuery = existingQuery.eq('hub_service_type_id', hub_service_type_id);
+    } else if (hub_inventory_item_id) {
+      existingQuery = existingQuery.eq('hub_inventory_item_id', hub_inventory_item_id);
     } else {
-      existingQuery = existingQuery.eq('hub_inventory_item_id', hub_inventory_item_id as string);
+      existingQuery = existingQuery.eq('service_group', service_group as string);
     }
     const { data: existing } = await existingQuery.maybeSingle();
 
@@ -126,6 +151,7 @@ export const postHubCommissionRule = async (req: Request, res: Response) => {
       clinic_id,
       hub_service_type_id,
       hub_inventory_item_id,
+      service_group,
       basis,
       rate: round2(rate),
       notes: notes ?? null,
@@ -137,6 +163,7 @@ export const postHubCommissionRule = async (req: Request, res: Response) => {
         .from('hub_commission_rules')
         .update(row)
         .eq('id', existing.id as string)
+        .eq('clinic_id', clinic_id)
         .select(RULE_SELECT)
         .single();
       if (error) return res.status(500).json({ error: error.message });
@@ -257,26 +284,6 @@ const previewQuerySchema = z
   })
   .strict();
 
-function applyCommissionRule(
-  lineTotal: number,
-  rule: { basis: string; rate: number } | undefined,
-  quantity = 1,
-): { commission: number; basis: string | null; rate: number | null } {
-  if (!rule) return { commission: 0, basis: null, rate: null };
-  const basis = rule.basis;
-  const rate = rule.rate;
-  const qty = Number.isFinite(quantity) && quantity > 0 ? quantity : 1;
-  let commission: number;
-  if (rule.basis === 'percent_of_sale') {
-    commission = round2(lineTotal * (rule.rate / 100));
-  } else if (rule.basis === 'fixed_per_unit') {
-    commission = round2(Math.min(rule.rate * qty, lineTotal));
-  } else {
-    commission = round2(Math.min(rule.rate, lineTotal));
-  }
-  return { commission, basis, rate };
-}
-
 export const getHubCommissionPreview = async (req: Request, res: Response) => {
   try {
     const parsed = previewQuerySchema.safeParse(req.query);
@@ -289,15 +296,19 @@ export const getHubCommissionPreview = async (req: Request, res: Response) => {
       .from('hub_receivables')
       .select('id, clinic_id, final_amount')
       .eq('id', receivable_id)
+      .eq('clinic_id', clinic_id)
       .maybeSingle();
-    if (recErr || !rec || rec.clinic_id !== clinic_id) return res.status(404).json({ error: 'Recebível não encontrado' });
+    if (recErr || !rec || rec.clinic_id !== clinic_id) {
+      return res.status(404).json({ error: 'Recebível não encontrado' });
+    }
 
     const { data: lines, error: lnErr } = await supabaseAdmin
       .from('hub_receivable_lines')
       .select(
-        'id, hub_service_type_id, hub_inventory_item_id, description, quantity, line_total, commission_accrued_at, commission_basis_amount, commission_original_amount, commission_rule_basis, commission_rule_rate',
+        'id, hub_service_type_id, hub_inventory_item_id, description, quantity, line_total, line_kind, commission_accrued_at, commission_basis_amount, commission_original_amount, commission_rule_basis, commission_rule_rate',
       )
       .eq('receivable_id', receivable_id)
+      .eq('clinic_id', clinic_id)
       .order('sort_order', { ascending: true });
     if (lnErr) return res.status(500).json({ error: lnErr.message });
 
@@ -337,38 +348,44 @@ export const getHubCommissionPreview = async (req: Request, res: Response) => {
         });
       }
     } else {
-      const { data: rules, error: ruErr } = await supabaseAdmin
-        .from('hub_commission_rules')
-        .select('hub_service_type_id, hub_inventory_item_id, basis, rate, active')
-        .eq('clinic_id', clinic_id)
-        .eq('active', true)
-        .is('deleted_at', null);
-      if (ruErr) {
-        if (String(ruErr.message || '').includes('hub_commission_rules')) {
+      let rules: CommissionRuleRow[];
+      try {
+        rules = await loadActiveCommissionRules(clinic_id);
+      } catch (e: unknown) {
+        const msg = (e as Error)?.message || '';
+        if (msg.includes('hub_commission_rules')) {
           return res.status(503).json({
             error: 'Tabela hub_commission_rules não encontrada. Aplique 038_create_hub_commission_rules.sql.',
           });
         }
-        return res.status(500).json({ error: ruErr.message });
+        throw e;
       }
 
-      const ruleByService = new Map<string, { basis: string; rate: number }>();
-      const ruleByProduct = new Map<string, { basis: string; rate: number }>();
-      for (const r of rules ?? []) {
-        const entry = { basis: String(r.basis), rate: Number(r.rate ?? 0) };
-        const sid = r.hub_service_type_id as string | null;
-        const pid = r.hub_inventory_item_id as string | null;
-        if (sid) ruleByService.set(sid, entry);
-        if (pid) ruleByProduct.set(pid, entry);
-      }
+      const groupByTypeId = rulesHaveServiceGroup(rules)
+        ? await loadServiceGroupByTypeId(
+            clinic_id,
+            (lines ?? []).map((ln) => (ln.hub_service_type_id as string | null) ?? null),
+          )
+        : null;
 
       for (const ln of lines ?? []) {
         const lineTotal = round2(Number(ln.line_total ?? 0));
         const qty = Number(ln.quantity ?? 1) || 1;
         const stId = (ln.hub_service_type_id as string) ?? null;
         const itemId = (ln.hub_inventory_item_id as string) ?? null;
-        const rule = stId ? ruleByService.get(stId) : itemId ? ruleByProduct.get(itemId) : undefined;
-        const { commission, basis, rate } = applyCommissionRule(lineTotal, rule, qty);
+        const lineKind = String(ln.line_kind ?? '');
+        const itemKind =
+          lineKind === 'product' || (itemId && !stId) ? 'product' : stId ? 'service' : null;
+        const rule = matchRuleForLine(
+          rules,
+          {
+            hub_service_type_id: stId,
+            hub_inventory_item_id: itemId,
+            item_kind: itemKind,
+          },
+          groupByTypeId,
+        );
+        const commission = computeCommissionAmount(rule, lineTotal, qty);
         total = round2(total + commission);
         out.push({
           line_id: ln.id as string,
@@ -376,8 +393,8 @@ export const getHubCommissionPreview = async (req: Request, res: Response) => {
           line_total: lineTotal,
           hub_service_type_id: stId,
           hub_inventory_item_id: itemId,
-          basis,
-          rate,
+          basis: rule?.basis ?? null,
+          rate: rule != null ? Number(rule.rate) : null,
           commission_amount: commission,
           from_snapshot: false,
         });

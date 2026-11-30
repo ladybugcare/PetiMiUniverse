@@ -499,6 +499,8 @@ export type HubCommissionRule = {
   clinic_id: string;
   hub_service_type_id: string | null;
   hub_inventory_item_id?: string | null;
+  /** Alvo por grupo (slug); XOR com tipo/produto. */
+  service_group?: string | null;
   basis: HubCommissionBasis;
   rate: number;
   active: boolean;
@@ -1966,6 +1968,7 @@ export const hubFinancialApi = {
     clinic_id: string;
     hub_service_type_id?: string | null;
     hub_inventory_item_id?: string | null;
+    service_group?: string | null;
     basis: HubCommissionBasis;
     rate: number;
     notes?: string | null;

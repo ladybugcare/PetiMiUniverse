@@ -25,10 +25,10 @@ import { HubCancelButton } from '../../components/HubCancelButton';
 import { HubLoading } from '../../components/HubLoading';
 import { HubSearchableCombobox, type HubComboboxOption } from '../../components/HubSearchableCombobox';
 import { HubSidePanel } from '../../components/HubSidePanel';
-import { serviceGroupLabel } from '../../utils/serviceTypeSlug';
+import { SERVICE_GROUP_OPTIONS, serviceGroupLabel } from '../../utils/serviceTypeSlug';
 import { formatComandaOriginLabel } from './comandaListPreview';
 
-type CommissionTargetKind = 'service' | 'product';
+type CommissionTargetKind = 'service' | 'group' | 'product';
 
 function formatBrl(n: number): string {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
@@ -136,6 +136,13 @@ function targetOf(
       };
     }
     return { kind: 'product', name: 'Produto removido', meta: 'Produto' };
+  }
+  if (rule.service_group) {
+    return {
+      kind: 'group',
+      name: serviceGroupLabel(rule.service_group),
+      meta: 'Grupo de serviço',
+    };
   }
   const emb = embedOne(rule.hub_service_types);
   if (emb) {
@@ -258,6 +265,16 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
     [products],
   );
 
+  const groupOptions: HubComboboxOption[] = useMemo(
+    () =>
+      SERVICE_GROUP_OPTIONS.map((g) => ({
+        value: g.value,
+        label: g.label,
+        searchText: g.label,
+      })),
+    [],
+  );
+
   const selectedService = useMemo(
     () => (targetKind === 'service' ? serviceTypes.find((s) => s.id === targetId) ?? null : null),
     [serviceTypes, targetId, targetKind],
@@ -266,6 +283,11 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
   const selectedProduct = useMemo(
     () => (targetKind === 'product' ? products.find((p) => p.id === targetId) ?? null : null),
     [products, targetId, targetKind],
+  );
+
+  const selectedGroupLabel = useMemo(
+    () => (targetKind === 'group' && targetId ? serviceGroupLabel(targetId) : null),
+    [targetId, targetKind],
   );
 
   const receivableOptions: HubComboboxOption[] = useMemo(
@@ -314,6 +336,9 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
     if (rule.hub_inventory_item_id) {
       setTargetKind('product');
       setTargetId(rule.hub_inventory_item_id);
+    } else if (rule.service_group) {
+      setTargetKind('group');
+      setTargetId(rule.service_group);
     } else {
       setTargetKind('service');
       setTargetId(rule.hub_service_type_id ?? '');
@@ -336,7 +361,13 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
       return;
     }
     if (!targetId) {
-      showError(targetKind === 'product' ? 'Escolha um produto.' : 'Escolha um tipo de serviço.');
+      showError(
+        targetKind === 'product'
+          ? 'Escolha um produto.'
+          : targetKind === 'group'
+            ? 'Escolha um grupo de serviço.'
+            : 'Escolha um tipo de serviço.',
+      );
       return;
     }
     const value = parseRateInput(rate);
@@ -354,6 +385,7 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
         clinic_id: clinicId,
         hub_service_type_id: targetKind === 'service' ? targetId : null,
         hub_inventory_item_id: targetKind === 'product' ? targetId : null,
+        service_group: targetKind === 'group' ? targetId : null,
         basis,
         rate: value,
         notes: notes.trim() || null,
@@ -459,7 +491,9 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
         <div>
           <strong>Como a comissão é atribuída</strong>
           <p className="hub-commissions__callout-text">
-            Serviços: comissão de quem <strong>realizou</strong> o serviço. Produtos: de quem{' '}
+            Serviços e grupos: comissão de quem <strong>realizou</strong> o serviço (tipo específico
+            vence grupo; 0% no tipo zera aquele serviço). Variantes de preço não são alvo — o %
+            incide sobre o valor cobrado da linha. Produtos: de quem{' '}
             <strong>vendeu</strong>. A regra olha cada item (ex.: Banho de {formatBrl(EXAMPLE_ITEM_AMOUNT)}{' '}
             com 10% → {formatBrl(8)}). Alterar ou desativar uma regra afeta somente apurações futuras — o
             valor na venda fica congelado.
@@ -515,7 +549,7 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
           <p className="hub-finance-page__empty-desc">
             {filtersNarrowed
               ? 'Limpe a busca ou escolha outra situação.'
-              : 'Cadastre uma regra por serviço ou produto (ex.: Banho 10%) para estimar a comissão na simulação abaixo.'}
+              : 'Cadastre uma regra por serviço, grupo ou produto (ex.: Banho & Tosa 10%) para estimar a comissão abaixo.'}
           </p>
           {canWrite && !filtersNarrowed ? (
             <button type="button" className="hub-clientes__btn hub-clientes__btn--primary" style={{ marginTop: 12 }} onClick={openCreate}>
@@ -544,7 +578,11 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
                     <td>
                       <span className="hub-payables__payee">{target.name}</span>
                       <span className="hub-expenses__notes">
-                        {target.kind === 'product' ? 'Produto' : 'Serviço'}
+                        {target.kind === 'product'
+                          ? 'Produto'
+                          : target.kind === 'group'
+                            ? 'Grupo'
+                            : 'Serviço'}
                         {target.meta ? ` · ${target.meta}` : ''}
                         {rule.notes ? ` · ${rule.notes}` : ''}
                       </span>
@@ -717,8 +755,8 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
           titleIcon={<Scale size={20} strokeWidth={1.75} aria-hidden />}
           subtitle={
             editingId
-              ? 'Atualiza a regra deste alvo. Salvar de novo no mesmo serviço ou produto substitui a anterior.'
-              : 'Uma regra por serviço ou produto. A comissão é calculada em cada item correspondente na cobrança.'
+              ? 'Atualiza a regra deste alvo. Salvar de novo no mesmo serviço, grupo ou produto substitui a anterior.'
+              : 'Uma regra por serviço, grupo ou produto. Tipo específico vence grupo; o % usa o valor da linha (variante).'
           }
           contentKey={editingId ?? 'create'}
           footer={
@@ -748,6 +786,7 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
                 {(
                   [
                     { id: 'service' as const, label: 'Serviço' },
+                    { id: 'group' as const, label: 'Grupo' },
                     { id: 'product' as const, label: 'Produto' },
                   ] as const
                 ).map((opt) => (
@@ -772,18 +811,44 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
 
             <div className="hub-clientes__field hub-finance-page__field-span-6">
               <label className="hub-clientes__label" htmlFor="fin-comm-target">
-                {targetKind === 'product' ? 'Produto' : 'Tipo de serviço'}
+                {targetKind === 'product'
+                  ? 'Produto'
+                  : targetKind === 'group'
+                    ? 'Grupo de serviço'
+                    : 'Tipo de serviço'}
               </label>
               <HubSearchableCombobox
                 id="fin-comm-target"
-                options={targetKind === 'product' ? productOptions : serviceOptions}
+                options={
+                  targetKind === 'product'
+                    ? productOptions
+                    : targetKind === 'group'
+                      ? groupOptions
+                      : serviceOptions
+                }
                 value={targetId}
                 onChange={setTargetId}
-                placeholder={targetKind === 'product' ? 'Escolher produto…' : 'Escolher serviço…'}
-                searchPlaceholder={
-                  targetKind === 'product' ? 'Buscar produto ou SKU…' : 'Buscar serviço ou setor…'
+                placeholder={
+                  targetKind === 'product'
+                    ? 'Escolher produto…'
+                    : targetKind === 'group'
+                      ? 'Escolher grupo…'
+                      : 'Escolher serviço…'
                 }
-                ariaLabel={targetKind === 'product' ? 'Produto' : 'Tipo de serviço'}
+                searchPlaceholder={
+                  targetKind === 'product'
+                    ? 'Buscar produto ou SKU…'
+                    : targetKind === 'group'
+                      ? 'Buscar grupo…'
+                      : 'Buscar serviço ou setor…'
+                }
+                ariaLabel={
+                  targetKind === 'product'
+                    ? 'Produto'
+                    : targetKind === 'group'
+                      ? 'Grupo de serviço'
+                      : 'Tipo de serviço'
+                }
                 clearable={false}
                 disabled={!!editingId}
               />
@@ -794,9 +859,13 @@ const HubCommissionsSection: React.FC<Props> = ({ clinicId, unitId, canWrite, sh
                       ? `SKU: ${selectedProduct.store_sku}`
                       : 'Produto do estoque'
                     : 'Ex.: ração, shampoo — cada um pode ter a própria regra.'
-                  : selectedService
-                    ? `Setor: ${serviceGroupLabel(selectedService.service_group)}`
-                    : 'Ex.: Banho, Tosa, Consulta — cada um pode ter a própria regra.'}
+                  : targetKind === 'group'
+                    ? selectedGroupLabel
+                      ? `Aplica a todos os tipos do grupo ${selectedGroupLabel}. Exceção por tipo específico vence o grupo.`
+                      : 'Ex.: Banho & Tosa — uma taxa para todos os serviços do grupo.'
+                    : selectedService
+                      ? `Setor: ${serviceGroupLabel(selectedService.service_group)}`
+                      : 'Ex.: Banho, Tosa, Consulta — cada um pode ter a própria regra (vence o grupo).'}
               </p>
             </div>
 

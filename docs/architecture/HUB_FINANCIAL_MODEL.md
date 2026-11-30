@@ -133,20 +133,24 @@ Receivable → PaymentIntent (pending | succeeded | failed | cancelled) → Paym
 
 Útil quando houver gateway de **cobrança ao tutor** (ex.: Asaas, Stripe) com link + webhook liquidando `hub_receivables`. Isso é independente da assinatura/plano PetiMi Hub da clínica. Até lá, `payment_link` permanece só como método de registro manual no Caixa/Financeiro. Primeira migração `hub_payment_intents` apenas quando a integração de recebíveis for prioridade de produto.
 
-## Comissões (fase 3 + produtos)
+## Comissões (fase 3 + produtos + grupo)
 
-Regras por **serviço** (`hub_service_type_id`) **ou** **produto** (`hub_inventory_item_id`) — exatamente um alvo por regra. Não usar rótulos genéricos (“Banho / Consulta”) nem o flag legado `hub_inventory_items.generates_staff_commission` (depreciado; não entra no cálculo).
+Regras por **serviço** (`hub_service_type_id`), **grupo** (`service_group`) **ou** **produto** (`hub_inventory_item_id`) — exatamente um alvo por regra. Taxas são **clinic-wide** (não por profissional/unidade). O flag legado `hub_inventory_items.generates_staff_commission` está depreciado e não entra no cálculo.
+
+**Matching (não cumulativo):** linha de produto → só regra de produto; linha de serviço → tipo específico (inclui rate 0%) **vence** regra de grupo do mesmo `service_group`. Variantes de preço (porte/pelo/faixa) **não** são alvo — o `%` incide sobre a **base líquida comercial** da linha (`commission_basis_amount`, após desconto de cabeçalho rateado). Taxas de maquininha **não** entram na base.
+
+**Staff:** serviço → executor (`executed_by` / tosador da sessão em adicional); L&T → motorista da rota (`service_executor`) ou previsto no agendamento (`planned_driver`, provisório e sobrescrevível pelo da rota); produto → vendedor (`sale_author`). Relatórios leem o snapshot; alteração de regra só afeta vendas futuras.
 
 ### `hub_commission_rules`
 
-- `clinic_id` + alvo: `hub_service_type_id` **ou** `hub_inventory_item_id` (CHECK: exatamente um preenchido).
-- No máximo uma regra activa por par clínica+serviço ou clínica+produto (índices únicos parciais com `deleted_at IS NULL`).
+- `clinic_id` + alvo: `hub_service_type_id` **ou** `hub_inventory_item_id` **ou** `service_group` (CHECK: exatamente um preenchido; slugs conhecidos).
+- No máximo uma regra activa por clínica+serviço, clínica+produto ou clínica+grupo (índices únicos parciais com `deleted_at IS NULL`).
 - `basis`:
   - `percent_of_sale` — % sobre a base líquida da linha (já escala com quantidade/desconto);
   - `fixed_per_sale` — valor fixo **uma vez por linha** (mesmo com várias unidades), limitado ao total da linha;
   - `fixed_per_unit` — valor fixo **× quantidade** da linha, limitado ao total da linha.
 - `rate` (numeric), `active`, `notes`, `created_at` / `updated_at`, `deleted_at` (soft delete).
-- Pré-visualização e relatório percorrem `hub_receivable_lines` e aplicam a regra activa cujo `hub_service_type_id` ou `hub_inventory_item_id` coincide com o da linha.
+- Apuração e preview usam o mesmo matcher; relatório gerencial / Minhas leem `commission_*` congelados em `hub_receivable_lines`.
 
 ## Permissões (alvo)
 

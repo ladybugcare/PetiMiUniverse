@@ -221,6 +221,13 @@ export const EncerrarTurnoDrawer: React.FC<EncerrarTurnoDrawerProps> = ({
           : handoffErrors;
       onClosed(merged.length > 0 ? { handoffErrors: merged } : undefined);
     } catch (e) {
+      // Retry depois que o servidor já fechou (ex.: request anterior atrasada).
+      const status = Number((e as { status?: number })?.status);
+      const msg = String((e as Error)?.message ?? '');
+      if (status === 409 || /caixa já fechado/i.test(msg)) {
+        onClosed(handoffErrors.length > 0 ? { handoffErrors } : undefined);
+        return;
+      }
       // Timeout do cliente: o servidor pode ter fechado depois do abort.
       if (isApiTimeoutError(e)) {
         try {
@@ -238,7 +245,7 @@ export const EncerrarTurnoDrawer: React.FC<EncerrarTurnoDrawerProps> = ({
           // segue para mensagem de timeout
         }
       }
-      setErrorMsg((e as Error)?.message || 'Erro ao fechar caixa.');
+      setErrorMsg(msg || 'Erro ao fechar caixa.');
     } finally {
       setBusy(false);
     }
