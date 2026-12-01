@@ -375,6 +375,9 @@ export const HubEstoqueItemDrawer: React.FC<HubEstoqueItemDrawerProps> = ({
                   aria-describedby="inv-ean-hint"
                   value={form.ean}
                   onChange={(e) => setForm((f) => ({ ...f, ean: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.preventDefault();
+                  }}
                   placeholder="Escaneie ou digite"
                 />
                 <p
