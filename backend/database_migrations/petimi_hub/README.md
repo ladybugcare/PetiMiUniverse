@@ -366,3 +366,5 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 183. **`183_create_hub_assistant_oauth_and_actions.sql`** — Action Engine / ChatGPT MCP: `hub_assistant_connections`, OAuth codes/refresh, `hub_action_confirmations`, `hub_action_idempotency_keys`. Executar depois do item 182. Ver [HUB_ACTION_ENGINE_MCP_POC.md](../../docs/architecture/HUB_ACTION_ENGINE_MCP_POC.md).
 
 185. **`185_alter_hub_commission_rules_service_group.sql`** — alvo `service_group` em `hub_commission_rules` (XOR com tipo/produto; índice único parcial; CHECK de slugs); amplia `commission_staff_source` com `planned_driver` (L&T provisório). Executar depois dos itens 160 e 171. Ver [HUB_FINANCIAL_MODEL.md](../../docs/architecture/HUB_FINANCIAL_MODEL.md) (comissões).
+
+186. **`186_hub_checkout_comanda_bill.sql`** — P2-06: RPC `hub_checkout_comanda_bill` cria recebíveis + linhas + `sale_out` na mesma transação com `FOR UPDATE` nos lotes (anti-corrida da última unidade). A API exige a RPC em preprod/produção; fallback TS só em teste / `HUB_CHECKOUT_BILL_TS_FALLBACK=1`. Executar depois dos itens 008, 162 e 182.

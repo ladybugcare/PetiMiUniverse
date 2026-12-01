@@ -44,10 +44,6 @@ export {
 import { notifyHubCancellationPending } from './hubNotifyEvents';
 import { isMissingPostgrestRelation } from '../../utils/supabaseSchemaErrors.js';
 import {
-  comandaProductOriginAlreadyStockedOut,
-  vaccinationComandaLineMissingLot,
-} from './comandaStockOut';
-import {
   assertCaseInClinic,
   assertEncounterInClinic,
   assertGuardianInClinic,
@@ -69,7 +65,6 @@ import {
 } from './hubPackagesService';
 import {
   createEncounterStockOut,
-  createSaleStockOut,
   validateLotStockForOut,
 } from './hubInventoryStockUtils';
 import { validateProductSalePricing } from './productSalePriceRules';
@@ -100,9 +95,11 @@ import {
   receivableResidualCountsTowardBalance,
 } from './hubReceivableCancelCoverage';
 import {
-  COMANDA_ITEM_ALREADY_BILLED_MESSAGE,
-  isComandaItemCoverUniqueViolation,
-} from './hubComandaItemCoverUnique';
+  billComandaCheckoutAtomic,
+  buildCheckoutStockOuts,
+  type CheckoutBillGroup,
+  type CheckoutBillLine,
+} from './hubCheckoutBill';
 
 const uuidStr = z.string().uuid();
 
@@ -4367,6 +4364,7 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
     );
     const billableGross = round2(billableGroupSubtotals.reduce((s, v) => s + Math.max(0, v), 0));
 
+    const checkoutBillGroups: CheckoutBillGroup[] = [];
     for (let gi = 0; gi < groups.length; gi++) {
       const gids = groups[gi];
       const groupItems = gids.map((id) => itemById.get(id)!);
@@ -4384,35 +4382,6 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
       }
       const finalAmount = round2(Math.max(0, subtotal - groupDiscount));
 
-      const manualSourceId = randomUUID();
-      const { data: rec, error: rErr } = await supabaseAdmin
-        .from('hub_receivables')
-        .insert({
-          clinic_id,
-          unit_id: unitId,
-          guardian_id: guardianId,
-          source_type: 'manual',
-          source_id: manualSourceId,
-          comanda_id: comandaId,
-          original_amount: subtotal,
-          final_amount: finalAmount,
-          net_amount_at_sale: finalAmount,
-          returned_amount: 0,
-          status: 'pending',
-          due_date: action === 'leave_pending' ? due_date : null,
-          notes: null,
-        })
-        .select('id')
-        .single();
-      if (rErr || !rec) {
-        console.error('checkout receivable', rErr);
-        await rollbackReceivables();
-        return res.status(500).json({ error: rErr?.message || 'Erro ao criar recebível' });
-      }
-      const receivableId = rec.id as string;
-      receivableIds.push(receivableId);
-      nonEmptyGroupIndices.push(gi);
-
       const costByItem = await loadInventoryCostByItemId(clinic_id, groupItems as Record<string, unknown>[]);
       const commissionByItem = await buildCommissionInsertFieldsForItems({
         clinicId: clinic_id,
@@ -4423,16 +4392,13 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
         // Checkout: só usa sold_by já gravado; não promove o caixa a vendedor.
         allowActingUserAsSaleAuthor: false,
       });
-      const lineRows = groupItems.map((it, sort) => {
+      const lines: CheckoutBillLine[] = groupItems.map((it, sort) => {
         const lineKind =
           String(it.item_kind ?? '') === 'product'
             ? 'product'
             : mapItemToReceivableLineKind((it.origin_type as string | null) ?? null);
         const snap = commissionByItem.get(String(it.id));
         return {
-          clinic_id,
-          receivable_id: receivableId,
-          comanda_id: comandaId,
           comanda_item_id: it.id as string,
           pet_id: (it.pet_id as string | null) ?? null,
           line_kind: lineKind,
@@ -4449,52 +4415,46 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
           ...snapshotToInsertFields(snap),
         };
       });
-      const { error: lnErr } = await supabaseAdmin.from('hub_receivable_lines').insert(lineRows);
-      if (lnErr) {
-        await rollbackReceivables();
-        if (isComandaItemCoverUniqueViolation(lnErr)) {
-          return res.status(409).json({
-            error: COMANDA_ITEM_ALREADY_BILLED_MESSAGE,
-            code: 'COMANDA_ITEM_ALREADY_BILLED',
-          });
-        }
-        return res.status(500).json({ error: lnErr.message });
-      }
+
+      checkoutBillGroups.push({
+        source_id: randomUUID(),
+        unit_id: unitId,
+        guardian_id: guardianId,
+        original_amount: subtotal,
+        final_amount: finalAmount,
+        due_date: action === 'leave_pending' ? (due_date ?? null) : null,
+        lines,
+      });
+      nonEmptyGroupIndices.push(gi);
     }
 
     const checkoutCostByItem = await loadInventoryCostByItemId(clinic_id, items as Record<string, unknown>[]);
-    for (const it of items) {
-      if (String(it.item_kind ?? '') !== 'product') continue;
-      const missingLotErr = vaccinationComandaLineMissingLot(it as Record<string, unknown>);
-      if (missingLotErr) {
-        await rollbackReceivables();
-        return res.status(400).json({ error: missingLotErr });
-      }
-      // Já baixados no atendimento (encounter_out) — não repetir sale_out no checkout
-      if (comandaProductOriginAlreadyStockedOut((it.origin_type as string | null) ?? null)) continue;
-      const invItemId = (it.hub_inventory_item_id as string | null) ?? null;
-      const invLotId = (it.hub_inventory_lot_id as string | null) ?? null;
-      if (!invItemId || !invLotId) continue;
-      const qty = Number(it.quantity ?? 1);
-      if (!(qty > 0)) continue;
-      const stockResult = await createSaleStockOut({
+    const stockPlan = buildCheckoutStockOuts({
+      comandaId,
+      items: items as Record<string, unknown>[],
+      costByItem: checkoutCostByItem,
+      createdByUserId: userId,
+    });
+    if (stockPlan.error) {
+      return res.status(400).json({ error: stockPlan.error });
+    }
+
+    if (checkoutBillGroups.length > 0) {
+      const billed = await billComandaCheckoutAtomic({
         clinicId: clinic_id,
-        itemId: invItemId,
-        lotId: invLotId,
-        qty,
-        unitCost: checkoutCostByItem.get(invItemId) ?? null,
-        notes: `Venda na comanda ${comandaId}: ${String(it.description ?? 'Produto')}`,
-        referenceType: 'hub_comanda_item',
-        referenceId: it.id as string,
-        createdBy: userId,
+        comandaId,
+        createdByUserId: userId,
+        groups: checkoutBillGroups,
+        stockOuts: stockPlan.stockOuts,
       });
-      if ('error' in stockResult) {
-        await rollbackReceivables();
-        return res.status(400).json({ error: stockResult.error });
+      if (!billed.ok) {
+        return res.status(billed.status).json({
+          error: billed.error,
+          ...(billed.code ? { code: billed.code } : {}),
+        });
       }
-      if (!stockResult.skipped) {
-        stockMovementIds.push(stockResult.id);
-      }
+      receivableIds.push(...billed.receivableIds);
+      stockMovementIds.push(...billed.movementIds);
     }
 
     if (receivableIds.length === 0) {
@@ -4958,36 +4918,6 @@ export async function leavePendingHandoffComanda(
       };
     }
 
-    const manualSourceId = randomUUID();
-    const { data: rec, error: rErr } = await supabaseAdmin
-      .from('hub_receivables')
-      .insert({
-        clinic_id: clinicId,
-        unit_id: unitId,
-        guardian_id: guardianId,
-        source_type: 'manual',
-        source_id: manualSourceId,
-        comanda_id: comandaId,
-        original_amount: subtotal,
-        final_amount: finalAmount,
-        net_amount_at_sale: finalAmount,
-        returned_amount: 0,
-        status: 'pending',
-        due_date: dueDate,
-        notes: null,
-      })
-      .select('id')
-      .single();
-    if (rErr || !rec) {
-      return {
-        comanda_id: comandaId,
-        receivable_ids: [],
-        error: rErr?.message ?? 'Erro ao criar recebível',
-      };
-    }
-    const receivableId = rec.id as string;
-    receivableIds.push(receivableId);
-
     const handoffCostByItem = await loadInventoryCostByItemId(clinicId, items as Record<string, unknown>[]);
     const commissionByItem = await buildCommissionInsertFieldsForItems({
       clinicId,
@@ -4998,16 +4928,13 @@ export async function leavePendingHandoffComanda(
       // leave_pending / auto-close: nunca inventar vendedor pelo ator do handoff.
       allowActingUserAsSaleAuthor: false,
     });
-    const lineRows = items.map((it, sort) => {
+    const lines: CheckoutBillLine[] = items.map((it, sort) => {
       const lineKind =
         String(it.item_kind ?? '') === 'product'
           ? 'product'
           : mapItemToReceivableLineKind((it.origin_type as string | null) ?? null);
       const snap = commissionByItem.get(String(it.id));
       return {
-        clinic_id: clinicId,
-        receivable_id: receivableId,
-        comanda_id: comandaId,
         comanda_item_id: it.id as string,
         pet_id: (it.pet_id as string | null) ?? null,
         line_kind: lineKind,
@@ -5024,52 +4951,44 @@ export async function leavePendingHandoffComanda(
         ...snapshotToInsertFields(snap),
       };
     });
-    const { error: lnErr } = await supabaseAdmin.from('hub_receivable_lines').insert(lineRows);
-    if (lnErr) {
-      await rollback();
-      if (isComandaItemCoverUniqueViolation(lnErr)) {
-        return {
-          comanda_id: comandaId,
-          receivable_ids: [],
-          error: COMANDA_ITEM_ALREADY_BILLED_MESSAGE,
-          code: 'COMANDA_ITEM_ALREADY_BILLED',
-        };
-      }
-      return { comanda_id: comandaId, receivable_ids: [], error: lnErr.message };
+
+    const stockPlan = buildCheckoutStockOuts({
+      comandaId,
+      items: items as Record<string, unknown>[],
+      costByItem: handoffCostByItem,
+      createdByUserId: userId,
+    });
+    if (stockPlan.error) {
+      return { comanda_id: comandaId, receivable_ids: [], error: stockPlan.error };
     }
 
-    for (const it of items) {
-      if (String(it.item_kind ?? '') !== 'product') continue;
-      const missingLotErr = vaccinationComandaLineMissingLot(it as Record<string, unknown>);
-      if (missingLotErr) {
-        await rollback();
-        return { comanda_id: comandaId, receivable_ids: [], error: missingLotErr };
-      }
-      if (comandaProductOriginAlreadyStockedOut((it.origin_type as string | null) ?? null)) continue;
-      const invItemId = (it.hub_inventory_item_id as string | null) ?? null;
-      const invLotId = (it.hub_inventory_lot_id as string | null) ?? null;
-      if (!invItemId || !invLotId) continue;
-      const qty = Number(it.quantity ?? 1);
-      if (!(qty > 0)) continue;
-      const stockResult = await createSaleStockOut({
-        clinicId,
-        itemId: invItemId,
-        lotId: invLotId,
-        qty,
-        unitCost: handoffCostByItem.get(invItemId) ?? null,
-        notes: `Venda na comanda ${comandaId}: ${String(it.description ?? 'Produto')}`,
-        referenceType: 'hub_comanda_item',
-        referenceId: it.id as string,
-        createdBy: userId,
-      });
-      if ('error' in stockResult) {
-        await rollback();
-        return { comanda_id: comandaId, receivable_ids: [], error: stockResult.error };
-      }
-      if (!stockResult.skipped) {
-        stockMovementIds.push(stockResult.id);
-      }
+    const billed = await billComandaCheckoutAtomic({
+      clinicId,
+      comandaId,
+      createdByUserId: userId,
+      groups: [
+        {
+          source_id: randomUUID(),
+          unit_id: unitId,
+          guardian_id: guardianId,
+          original_amount: subtotal,
+          final_amount: finalAmount,
+          due_date: dueDate,
+          lines,
+        },
+      ],
+      stockOuts: stockPlan.stockOuts,
+    });
+    if (!billed.ok) {
+      return {
+        comanda_id: comandaId,
+        receivable_ids: [],
+        error: billed.error,
+        ...(billed.code ? { code: billed.code } : {}),
+      };
     }
+    receivableIds.push(...billed.receivableIds);
+    stockMovementIds.push(...billed.movementIds);
 
     await supabaseAdmin
       .from('hub_comandas')
@@ -5106,7 +5025,7 @@ export async function leavePendingHandoffComanda(
           purchaseGroupId: comanda.origin_id as string,
           guardianId,
           packagePurchaseLines,
-          purchasedReceivableId: receivableId,
+          purchasedReceivableId: receivableIds[0] ?? null,
         });
       }
     }
@@ -5120,7 +5039,7 @@ export async function leavePendingHandoffComanda(
       });
     }
 
-    return { comanda_id: comandaId, receivable_ids: [receivableId] };
+    return { comanda_id: comandaId, receivable_ids: receivableIds };
   } catch (e: unknown) {
     await rollback().catch(() => undefined);
     return {
@@ -7653,33 +7572,6 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
             continue;
           }
         }
-        const manualSourceId = randomUUID();
-
-        const { data: rec, error: rErr } = await supabaseAdmin
-          .from('hub_receivables')
-          .insert({
-            clinic_id,
-            unit_id: unitId,
-            guardian_id: guardianId,
-            source_type: 'manual',
-            source_id: manualSourceId,
-            comanda_id: comandaId,
-            original_amount: subtotal,
-            final_amount: subtotal,
-            net_amount_at_sale: subtotal,
-            returned_amount: 0,
-            status: 'pending',
-            due_date: null,
-            notes: null,
-          })
-          .select('id')
-          .single();
-        if (rErr || !rec) {
-          results.push({ comanda_id: comandaId, receivable_ids: [], error: rErr?.message ?? 'Erro ao criar recebível' });
-          continue;
-        }
-        const receivableId = rec.id as string;
-
         const batchCostByItem = await loadInventoryCostByItemId(clinic_id, items as Record<string, unknown>[]);
         const commissionByItem = await buildCommissionInsertFieldsForItems({
           clinicId: clinic_id,
@@ -7689,48 +7581,77 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
           actingUserId: userId,
           allowActingUserAsSaleAuthor: false,
         });
-        const { error: linesErr } = await supabaseAdmin.from('hub_receivable_lines').insert(
-          items.map((it, sort) => {
-            const lineKind =
-              String(it.item_kind ?? '') === 'product'
-                ? 'product'
-                : mapItemToReceivableLineKind((it.origin_type as string | null) ?? null);
-            const snap = commissionByItem.get(String(it.id));
-            return {
-              clinic_id,
-              receivable_id: receivableId,
-              comanda_id: comandaId,
-              comanda_item_id: it.id as string,
-              pet_id: (it.pet_id as string | null) ?? null,
-              line_kind: lineKind,
-              source_line_id: (it.origin_id as string | null) ?? null,
-              hub_service_type_id: (it.hub_service_type_id as string | null) ?? null,
-              hub_inventory_item_id: (it.hub_inventory_item_id as string | null) ?? null,
-              hub_inventory_lot_id: (it.hub_inventory_lot_id as string | null) ?? null,
-              description: String(it.description),
-              quantity: Number(it.quantity ?? 1),
-              unit_sale_amount: Number(it.unit_amount ?? 0),
-              unit_cost_amount: productUnitCostSnapshot(batchCostByItem, it as Record<string, unknown>),
-              line_total: Number(it.line_total ?? 0),
-              sort_order: sort,
-              ...snapshotToInsertFields(snap),
-            };
-          }),
-        );
-        if (linesErr) {
-          await supabaseAdmin.from('hub_receivables').delete().eq('id', receivableId);
+        const bulkLines: CheckoutBillLine[] = items.map((it, sort) => {
+          const lineKind =
+            String(it.item_kind ?? '') === 'product'
+              ? 'product'
+              : mapItemToReceivableLineKind((it.origin_type as string | null) ?? null);
+          const snap = commissionByItem.get(String(it.id));
+          return {
+            comanda_item_id: it.id as string,
+            pet_id: (it.pet_id as string | null) ?? null,
+            line_kind: lineKind,
+            source_line_id: (it.origin_id as string | null) ?? null,
+            hub_service_type_id: (it.hub_service_type_id as string | null) ?? null,
+            hub_inventory_item_id: (it.hub_inventory_item_id as string | null) ?? null,
+            hub_inventory_lot_id: (it.hub_inventory_lot_id as string | null) ?? null,
+            description: String(it.description),
+            quantity: Number(it.quantity ?? 1),
+            unit_sale_amount: Number(it.unit_amount ?? 0),
+            unit_cost_amount: productUnitCostSnapshot(batchCostByItem, it as Record<string, unknown>),
+            line_total: Number(it.line_total ?? 0),
+            sort_order: sort,
+            ...snapshotToInsertFields(snap),
+          };
+        });
+
+        const stockPlan = buildCheckoutStockOuts({
+          comandaId,
+          items: items as Record<string, unknown>[],
+          costByItem: batchCostByItem,
+          createdByUserId: userId,
+        });
+        if (stockPlan.error) {
+          results.push({ comanda_id: comandaId, receivable_ids: [], error: stockPlan.error });
+          continue;
+        }
+
+        const billed = await billComandaCheckoutAtomic({
+          clinicId: clinic_id,
+          comandaId,
+          createdByUserId: userId,
+          groups: [
+            {
+              source_id: randomUUID(),
+              unit_id: unitId,
+              guardian_id: guardianId,
+              original_amount: subtotal,
+              final_amount: subtotal,
+              due_date: null,
+              lines: bulkLines,
+            },
+          ],
+          stockOuts: stockPlan.stockOuts,
+        });
+        if (!billed.ok) {
           results.push({
             comanda_id: comandaId,
             receivable_ids: [],
-            error: isComandaItemCoverUniqueViolation(linesErr)
-              ? COMANDA_ITEM_ALREADY_BILLED_MESSAGE
-              : (linesErr.message ?? 'Erro ao criar linhas do recebível'),
-            ...(isComandaItemCoverUniqueViolation(linesErr)
-              ? { code: 'COMANDA_ITEM_ALREADY_BILLED' as const }
-              : {}),
+            error: billed.error,
+            ...(billed.code ? { code: billed.code as 'COMANDA_ITEM_ALREADY_BILLED' } : {}),
           });
           continue;
         }
+        const receivableId = billed.receivableIds[0]!;
+        const bulkMovementIds = billed.movementIds;
+
+        const rollbackBulkBill = async () => {
+          for (const mid of bulkMovementIds) {
+            await supabaseAdmin.from('hub_stock_movements').delete().eq('id', mid);
+          }
+          await supabaseAdmin.from('hub_receivable_lines').delete().eq('receivable_id', receivableId);
+          await supabaseAdmin.from('hub_receivables').delete().eq('id', receivableId);
+        };
 
         if (action === 'receive_now' && payment_method) {
           const { insertPostedPaymentWithIdempotency, validatePaymentCashSession, recalculateReceivableFromPosted } =
@@ -7742,8 +7663,7 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
             receivableUnitId: unitId,
           });
           if (!cashCheck.ok) {
-            await supabaseAdmin.from('hub_receivable_lines').delete().eq('receivable_id', receivableId);
-            await supabaseAdmin.from('hub_receivables').delete().eq('id', receivableId);
+            await rollbackBulkBill();
             results.push({ comanda_id: comandaId, receivable_ids: [], error: cashCheck.error });
             continue;
           }
@@ -7751,8 +7671,7 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
 
           if (payment_method === 'customer_credit') {
             if (!guardianId) {
-              await supabaseAdmin.from('hub_receivable_lines').delete().eq('receivable_id', receivableId);
-              await supabaseAdmin.from('hub_receivables').delete().eq('id', receivableId);
+              await rollbackBulkBill();
               results.push({
                 comanda_id: comandaId,
                 receivable_ids: [],
@@ -7771,8 +7690,7 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
                 createdByUserId: userId,
               });
             } catch (e) {
-              await supabaseAdmin.from('hub_receivable_lines').delete().eq('receivable_id', receivableId);
-              await supabaseAdmin.from('hub_receivables').delete().eq('id', receivableId);
+              await rollbackBulkBill();
               results.push({
                 comanda_id: comandaId,
                 receivable_ids: [],
@@ -7800,8 +7718,7 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
             idempotencyKey: lineKey,
           });
           if (!inserted.ok) {
-            await supabaseAdmin.from('hub_receivable_lines').delete().eq('receivable_id', receivableId);
-            await supabaseAdmin.from('hub_receivables').delete().eq('id', receivableId);
+            await rollbackBulkBill();
             results.push({ comanda_id: comandaId, receivable_ids: [], error: inserted.error });
             continue;
           }
