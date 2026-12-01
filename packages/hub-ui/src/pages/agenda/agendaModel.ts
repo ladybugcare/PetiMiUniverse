@@ -105,6 +105,8 @@ export type AgendaAppointment = {
   isRecurring?: boolean;
   /** L&T via checkbox: busca/retorno vinculados ao principal (badges no card). */
   pickupPackage?: { hasBefore: boolean; hasAfter: boolean } | null;
+  /** L&T marcado só como adicional (sem pernas pickup_route). */
+  hasLevaTrazAddon?: boolean;
   description?: string;
   financial_notes?: string;
   /** Soma de sale_amount_applied das linhas (quando existir snapshot). */
@@ -729,11 +731,43 @@ function stripPetSuffixFromLabel(label: string, petName: string): string {
   return label;
 }
 
+/** True se há linha-addon do grupo Leva e Traz. */
+export function appointmentHasLevaTrazAddon(
+  appt: Pick<AgendaAppointment, 'services'>,
+): boolean {
+  return (appt.services ?? []).some(
+    (s) => Boolean(s.isAddon) && s.serviceGroup === 'leva_traz',
+  );
+}
+
+/** Grupo principal ou qualquer linha/grupo derivado (inclui addons). */
+export function appointmentMatchesServiceGroup(
+  appt: Pick<AgendaAppointment, 'group' | 'serviceGroups' | 'services'>,
+  group: string,
+): boolean {
+  if (!group || group === 'all') return true;
+  if (appt.group === group) return true;
+  if ((appt.serviceGroups ?? []).includes(group as HubServiceGroupValue)) return true;
+  return (appt.services ?? []).some((s) => (s.serviceGroup ?? appt.group) === group);
+}
+
+/** Tipo principal ou qualquer linha de serviço (inclui addons). */
+export function appointmentMatchesServiceType(
+  appt: Pick<AgendaAppointment, 'hub_service_type_id' | 'services'>,
+  serviceTypeId: string,
+): boolean {
+  if (!serviceTypeId || serviceTypeId === 'all') return true;
+  if (appt.hub_service_type_id === serviceTypeId) return true;
+  return (appt.services ?? []).some((s) => s.hub_service_type_id === serviceTypeId);
+}
+
 /** Monta rótulo de serviço sem repetir o nome do pet. */
 export function computeDisplayServiceLabel(appt: Pick<AgendaAppointment, 'title' | 'serviceName' | 'petName' | 'services'>): string {
   const services = appt.services ?? [];
   const mainLines = services.filter((s) => !s.isAddon && s.name);
   const addonLines = services.filter((s) => s.isAddon && s.name);
+  const ltAddonLines = addonLines.filter((s) => s.serviceGroup === 'leva_traz');
+  const otherAddonLines = addonLines.filter((s) => s.serviceGroup !== 'leva_traz');
 
   if (appt.title?.trim()) {
     return stripPetSuffixFromLabel(appt.title.trim(), appt.petName);
@@ -742,14 +776,23 @@ export function computeDisplayServiceLabel(appt: Pick<AgendaAppointment, 'title'
   if (mainLines.length > 0) {
     const first = mainLines[0]!.name;
     const extraMain = mainLines.length - 1;
-    const addonCount = addonLines.length;
     let label = first;
     if (extraMain > 0) label += ` +${extraMain}`;
-    else if (addonCount > 0) label += ` +${addonCount} adic.`;
+    if (ltAddonLines.length > 0) {
+      const ltName = ltAddonLines[0]!.name?.trim() || serviceGroupLabel('leva_traz');
+      label += ` + ${ltName}`;
+      if (ltAddonLines.length > 1) label += ` +${ltAddonLines.length - 1}`;
+    }
+    if (otherAddonLines.length > 0) {
+      label += ` +${otherAddonLines.length} adic.`;
+    }
     return label;
   }
 
   if (addonLines.length > 0) {
+    if (ltAddonLines.length === 1 && otherAddonLines.length === 0) {
+      return ltAddonLines[0]!.name?.trim() || serviceGroupLabel('leva_traz');
+    }
     return addonLines.length === 1 ? `Adicional: ${addonLines[0]!.name}` : `${addonLines.length} adicionais`;
   }
 
@@ -830,6 +873,7 @@ export function enrichAgendaCardsForGrid(list: AgendaAppointment[]): AgendaAppoi
     const serviceGroups = uniqueServiceGroups(appt.services, appt.group);
     const displayServiceLabel = computeDisplayServiceLabel(appt);
     const pickupPackage = computePickupPackage(appt, list);
+    const hasLevaTrazAddon = appointmentHasLevaTrazAddon(appt);
     const vg = appt.visit_group_id;
     const uniquePets = vg ? visitGroupPetKeys.get(vg)?.size ?? 1 : 1;
     const visitGroupSize = vg && uniquePets > 1 ? uniquePets : undefined;
@@ -843,6 +887,7 @@ export function enrichAgendaCardsForGrid(list: AgendaAppointment[]): AgendaAppoi
       displayServiceLabel,
       isRecurring: Boolean(appt.series_id),
       pickupPackage,
+      hasLevaTrazAddon,
       visitGroupSize,
       visitGroupLabel,
     };

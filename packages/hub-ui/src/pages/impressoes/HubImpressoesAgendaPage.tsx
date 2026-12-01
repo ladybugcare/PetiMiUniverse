@@ -23,6 +23,7 @@ import { mapHubAppointmentToAgenda } from '../agenda/mapHubAgenda';
 import {
   STATUS_META,
   STATUS_OPTIONS,
+  appointmentMatchesServiceGroup,
   computeDisplayServiceLabel,
   type AgendaAppointment,
 } from '../agenda/agendaModel';
@@ -33,6 +34,11 @@ import '../clientes/clientes.css';
 const GROUP_OPTIONS = SERVICE_GROUP_OPTIONS.map((g) => ({ value: g.value, label: g.label }));
 const STATUS_FILTER_OPTIONS = STATUS_OPTIONS.map((s) => ({ value: s.value, label: s.label }));
 
+function matchesPrintGroupFilter(selected: string[], appt: AgendaAppointment): boolean {
+  if (selected.length === 0) return true;
+  return selected.some((g) => appointmentMatchesServiceGroup(appt, g));
+}
+
 const HubImpressoesAgendaPage: React.FC = () => {
   const clinicId = getStoredClinicId();
   const unitId = useSelectedUnitId();
@@ -41,6 +47,7 @@ const HubImpressoesAgendaPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const dateYmd = toYmdLocal(parseYmdLocal(searchParams.get('date')));
   const fromAgenda = searchParams.get('from') === 'agenda';
+  const unitParam = (searchParams.get('unidade') ?? '').trim();
   const searchQ = (searchParams.get('q') ?? '').trim();
   const [groupFilter, setGroupFilter] = usePrintQueryMultiFilter('grupo');
   const [professionalFilter, setProfessionalFilter] = usePrintQueryMultiFilter('profissional');
@@ -93,14 +100,19 @@ const HubImpressoesAgendaPage: React.FC = () => {
           from: range.from,
           to: range.to,
         };
-        if (unitId) params.unit_id = unitId;
-        else if (persisted.unit && persisted.unit !== 'all' && isUuid(persisted.unit)) {
+        if (unitParam === '__partner__') {
+          params.care_location_kind = 'partner_clinic';
+        } else if (unitParam && isUuid(unitParam)) {
+          params.unit_id = unitParam;
+        } else if (unitId) {
+          params.unit_id = unitId;
+        } else if (persisted.unit && persisted.unit !== 'all' && isUuid(persisted.unit)) {
           params.unit_id = persisted.unit;
         }
 
         const { appointments } = await hubAgendaApi.list(params);
         if (cancelled) return;
-        // Inclui cancelados para permitir filtro explícito de status; exclusão padrão fica no filtered.
+        // Inclui cancelados/faltas para filtro explícito; exclusão padrão fica no filtered.
         const mapped = (appointments ?? [])
           .map(mapHubAppointmentToAgenda)
           .sort((a, b) => a.start.getTime() - b.start.getTime());
@@ -118,7 +130,7 @@ const HubImpressoesAgendaPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [clinicId, unitId, dateYmd, canRead, permLoading, showError]);
+  }, [clinicId, unitId, unitParam, dateYmd, canRead, permLoading, showError]);
 
   const professionalOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -169,12 +181,16 @@ const HubImpressoesAgendaPage: React.FC = () => {
     const q = searchQ.toLowerCase();
     return rows.filter((a) => {
       if (statusFilter.length === 0) {
-        if (a.status === 'cancelled') return false;
+        if (a.status === 'cancelled' || a.status === 'no_show') return false;
       } else if (!matchesPrintMultiFilter(statusFilter, a.status)) {
         return false;
       }
 
-      if (!matchesPrintMultiFilter(groupFilter, a.group)) return false;
+      if (!matchesPrintGroupFilter(groupFilter, a)) return false;
+
+      if (unitParam && unitParam !== 'all' && unitParam !== '__partner__' && !isUuid(unitParam)) {
+        if (a.unitName !== unitParam) return false;
+      }
 
       if (professionalFilter.length > 0) {
         const wantsNa = professionalFilter.includes('__na__');
@@ -213,6 +229,7 @@ const HubImpressoesAgendaPage: React.FC = () => {
     resourceFilter,
     statusFilter,
     searchQ,
+    unitParam,
   ]);
 
   const filterDefs = [
@@ -254,15 +271,20 @@ const HubImpressoesAgendaPage: React.FC = () => {
       value: statusFilter,
       options: STATUS_FILTER_OPTIONS,
       onChange: setStatusFilter,
-      placeholder: 'Todos (exceto cancelados)',
+      placeholder: 'Todos (exceto cancelados e faltas)',
     },
   ];
   const filtersSummary = describeActivePrintFilters(filterDefs);
-  const filterSummary = searchQ
-    ? filtersSummary
-      ? `${filtersSummary} · Busca: ${searchQ}`
-      : `Busca: ${searchQ}`
-    : filtersSummary;
+  const unitSummary =
+    unitParam && unitParam !== 'all'
+      ? unitParam === '__partner__'
+        ? 'Unidade: Parceiro'
+        : isUuid(unitParam)
+          ? 'Unidade filtrada'
+          : `Unidade: ${unitParam}`
+      : null;
+  const parts = [unitSummary, filtersSummary, searchQ ? `Busca: ${searchQ}` : null].filter(Boolean);
+  const filterSummary = parts.length > 0 ? parts.join(' · ') : null;
   const subtitle = useMemo(() => formatDateLongPt(dateYmd), [dateYmd]);
 
   if (!permLoading && !canRead) {
@@ -275,7 +297,7 @@ const HubImpressoesAgendaPage: React.FC = () => {
       subtitle={subtitle}
       backTo={backHref}
       backLabel={backLabel}
-      filters={<HubPrintFilters filters={filterDefs} />}
+      filters={fromAgenda ? null : <HubPrintFilters filters={filterDefs} />}
       filterSummary={filterSummary}
     >
       {loading ? (

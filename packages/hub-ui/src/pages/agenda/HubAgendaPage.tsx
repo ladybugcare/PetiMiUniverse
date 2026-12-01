@@ -67,6 +67,8 @@ import {
   canEditAgendaAppointment,
   enrichAgendaCardsForGrid,
   isPartnerCareLocation,
+  appointmentMatchesServiceGroup,
+  appointmentMatchesServiceType,
 } from './agendaModel';
 import { mapHubAppointmentToAgenda, buildDuplicateAppointmentInitial, buildSeriesRenewalInitial } from './mapHubAgenda';
 import { excludeLockedAgendaExtraBlocks, findExtraBlockChildren } from './extraBlockAgendaUtils';
@@ -1141,14 +1143,14 @@ const HubAgendaPage: React.FC = () => {
           if (a.professionalId !== null) return false;
         } else if (a.professionalId !== professionalFilter) return false;
       }
-      if (groupFilter !== 'all' && a.group !== groupFilter) return false;
+      if (groupFilter !== 'all' && !appointmentMatchesServiceGroup(a, groupFilter)) return false;
       if (statusFilter !== 'all' && a.status !== statusFilter) return false;
       if (resourceFilter !== 'all') {
         const r = (a.resourceLabel ?? '').trim();
         if (r !== resourceFilter) return false;
       }
-      if (serviceTypeFilter !== 'all') {
-        if (a.hub_service_type_id !== serviceTypeFilter) return false;
+      if (serviceTypeFilter !== 'all' && !appointmentMatchesServiceType(a, serviceTypeFilter)) {
+        return false;
       }
       if (q) {
         const blob = `${a.petName} ${a.guardianName} ${a.serviceName} ${a.professionalName} ${a.partnerClinic?.name ?? ''}`.toLowerCase();
@@ -1584,6 +1586,7 @@ const HubAgendaPage: React.FC = () => {
     const params = new URLSearchParams();
     params.set('date', toYmd(cursorDate));
     params.set('from', 'agenda');
+    if (unitFilter !== 'all') params.set('unidade', unitFilter);
     if (groupFilter !== 'all') params.set('grupo', groupFilter);
     if (serviceTypeFilter !== 'all') params.set('servico', serviceTypeFilter);
     if (professionalFilter !== 'all') params.set('profissional', professionalFilter);
@@ -1594,6 +1597,7 @@ const HubAgendaPage: React.FC = () => {
     return `/hub/impressoes/agenda?${params.toString()}`;
   }, [
     cursorDate,
+    unitFilter,
     groupFilter,
     serviceTypeFilter,
     professionalFilter,
@@ -2421,32 +2425,6 @@ const HubAgendaPage: React.FC = () => {
             nextLabel={view === 'day' ? 'Próximo dia' : view === 'week' ? 'Próxima semana' : 'Próximo mês'}
           />
 
-          {!remoteLoading && !appointmentsError ? (
-            <div className="hub-agenda__view-metrics" aria-label="Resumo da vista">
-              <span>{sidebarMetrics.total} atend.</span>
-              <span className="hub-agenda__view-metrics-sep" aria-hidden>
-                ·
-              </span>
-              <span>{sidebarMetrics.pets} pets</span>
-              <span className="hub-agenda__view-metrics-sep" aria-hidden>
-                ·
-              </span>
-              <span>{sidebarMetrics.hours}h</span>
-              {sidebarMetrics.conflicts > 0 ? (
-                <>
-                  <span className="hub-agenda__view-metrics-sep" aria-hidden>
-                    ·
-                  </span>
-                  <AgendaConflictSummary
-                    conflictIds={conflictIdsView}
-                    appointments={metricsList}
-                    onSelect={openAppointmentDetail}
-                  />
-                </>
-              ) : null}
-            </div>
-          ) : null}
-
           <AgendaFiltersBar
             activeFilterCount={activeFilterCount}
             chips={filterChips}
@@ -2475,12 +2453,47 @@ const HubAgendaPage: React.FC = () => {
             serviceGroupColors={serviceGroupColors}
           />
 
-          <p className="hub-clientes__muted" style={{ margin: '0 0 12px', fontSize: 13 }}>
-            <strong style={{ color: 'var(--hc-text, #4a3b3a)' }}>{navLabel}</strong>
-            {' · '}
-            {filtered.length} atendimento(s) no período filtrado
-            {appointmentsError ? ' · Erro ao carregar' : null}
-          </p>
+          <div className="hub-agenda__view-metrics" aria-label="Resumo da vista">
+            <span className="hub-agenda__view-metrics-period">{navLabel}</span>
+            <span className="hub-agenda__view-metrics-sep" aria-hidden>
+              ·
+            </span>
+            <span>
+              {filtered.length} atendimento{filtered.length === 1 ? '' : 's'}
+            </span>
+            {!remoteLoading && !appointmentsError ? (
+              <>
+                <span className="hub-agenda__view-metrics-sep" aria-hidden>
+                  ·
+                </span>
+                <span>{sidebarMetrics.pets} pets</span>
+                <span className="hub-agenda__view-metrics-sep" aria-hidden>
+                  ·
+                </span>
+                <span>{sidebarMetrics.hours}h</span>
+                {sidebarMetrics.conflicts > 0 ? (
+                  <>
+                    <span className="hub-agenda__view-metrics-sep" aria-hidden>
+                      ·
+                    </span>
+                    <AgendaConflictSummary
+                      conflictIds={conflictIdsView}
+                      appointments={metricsList}
+                      onSelect={openAppointmentDetail}
+                    />
+                  </>
+                ) : null}
+              </>
+            ) : null}
+            {appointmentsError ? (
+              <>
+                <span className="hub-agenda__view-metrics-sep" aria-hidden>
+                  ·
+                </span>
+                <span className="hub-agenda__view-metrics--warn">Erro ao carregar</span>
+              </>
+            ) : null}
+          </div>
 
           <div className={`hub-agenda__calendar-wrap${draggingId ? ' hub-agenda--dnd-active' : ''}`}>
             {remoteLoading && rawList.length === 0 && !appointmentsError ? (

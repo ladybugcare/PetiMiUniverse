@@ -16,7 +16,6 @@ import {
 } from '../../../api/hubPetsApi';
 import { HubClinicalTermsQuickList } from '../../../components/clinical/HubClinicalTermsQuickList';
 import { termFlowQuickListProps } from '../../../api/hubClinicalTermFlows';
-import '../../agenda/new-appointment-modal.css';
 
 export type HospDischargeStatus = 'discharged' | 'death' | 'transferred';
 
@@ -45,9 +44,20 @@ function stayLabel(admittedAt?: string | null): string {
 }
 
 function outcomeHint(status: HospDischargeStatus): string {
-  if (status === 'death') return 'O óbito será registrado no cadastro do pet. Arquivar o cadastro é opcional.';
-  if (status === 'transferred') return 'Informe para onde o pet foi transferido e qualquer orientação de continuidade.';
+  if (status === 'death') {
+    return 'No próximo passo você registra o óbito e emite os termos. Arquivar o cadastro é opcional.';
+  }
+  if (status === 'transferred') {
+    return 'Informe para onde o pet foi transferido e qualquer orientação de continuidade.';
+  }
   return 'Confirme a alta clínica. O leito será liberado e a internação sai da lista ativa.';
+}
+
+function notesPlaceholder(status: HospDischargeStatus): string {
+  if (status === 'transferred') {
+    return 'Destino, contato e orientações de continuidade…';
+  }
+  return 'Orientações ao tutor, medicações de casa, retorno…';
 }
 
 function confirmLabel(status: HospDischargeStatus): string {
@@ -156,6 +166,8 @@ const HospDischargePanel: React.FC<Props> = ({
         title="Encerrar internação"
         titleIcon={<LogOut size={18} strokeWidth={2} aria-hidden />}
         subtitle={petName}
+        size="wide"
+        contentKey={`${hospitalization?.id || ''}:${status}`}
         footer={
           <div className="hub-clientes__panel-footer">
             <HubCancelButton onClick={onClose} />
@@ -170,48 +182,41 @@ const HospDischargePanel: React.FC<Props> = ({
           </div>
         }
       >
-        <div className="hub-form-stack" style={{ display: 'grid', gap: 16 }}>
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-            <div
-              aria-hidden
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: '50%',
-                background: 'var(--hub-surface-muted, #f3f4f6)',
-                display: 'grid',
-                placeItems: 'center',
-                fontWeight: 600,
-                fontSize: 13,
-              }}
-            >
-              {petInitials(petName)}
-            </div>
-            <div>
-              <div style={{ fontWeight: 600 }}>{petName}</div>
-              <div className="hub-clientes__muted" style={{ fontSize: 13 }}>
-                {[species, HOSP_STATUS_LABEL[hospitalization?.status || 'active']].filter(Boolean).join(' · ')}
+        <div className="hub-hosp-discharge">
+          <section className="hub-hosp-discharge__card" aria-label="Resumo da internação">
+            <div className="hub-hosp-discharge__pet-head">
+              <div className="hub-hosp-discharge__avatar" aria-hidden>
+                {petInitials(petName)}
+              </div>
+              <div className="hub-hosp-discharge__pet-identity">
+                <p className="hub-hosp-discharge__pet-name">{petName}</p>
+                <p className="hub-hosp-discharge__pet-meta">
+                  {[species, HOSP_STATUS_LABEL[hospitalization?.status || 'active']]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
               </div>
             </div>
-          </div>
 
-          {facts.length ? (
-            <dl style={{ margin: 0, display: 'grid', gap: 8 }}>
-              {facts.map((f) => (
-                <div key={f.label} style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 8 }}>
-                  <dt className="hub-clientes__muted" style={{ margin: 0 }}>
-                    {f.label}
-                  </dt>
-                  <dd style={{ margin: 0 }}>{f.value}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : null}
+            {facts.length ? (
+              <dl className="hub-hosp-discharge__facts">
+                {facts.map((f) => (
+                  <div key={f.label} className="hub-hosp-discharge__fact">
+                    <dt>{f.label}</dt>
+                    <dd>{f.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+          </section>
 
-          <div className="hub-field">
-            <span>Desfecho</span>
+          <div className="hub-clientes__field">
+            <label className="hub-clientes__label" htmlFor="hosp-discharge-outcome">
+              Desfecho
+            </label>
             <HubSearchableCombobox
               id="hosp-discharge-outcome"
+              className="hub-combobox--clientes"
               options={OUTCOME_OPTIONS}
               value={status}
               onChange={(v) => setStatus((v || 'discharged') as HospDischargeStatus)}
@@ -219,21 +224,32 @@ const HospDischargePanel: React.FC<Props> = ({
               clearable={false}
               ariaLabel="Desfecho da internação"
             />
-            <p className="hub-clientes__muted" style={{ margin: '6px 0 0', fontSize: 13 }}>
-              {outcomeHint(status)}
-            </p>
+            <p className="hub-clientes__muted hub-hosp-discharge__hint">{outcomeHint(status)}</p>
           </div>
 
+          {status === 'death' ? (
+            <div className="hub-hosp-discharge__next-step" role="status">
+              <strong>Próximo passo:</strong> registro de óbito, termos e atestado ficam no modal
+              seguinte.
+            </div>
+          ) : null}
+
           {status !== 'death' ? (
-            <label className="hub-field">
-              <span>Notas de alta / transferência</span>
+            <div className="hub-clientes__field">
+              <label className="hub-clientes__label" htmlFor="hosp-discharge-notes">
+                {status === 'transferred' ? 'Notas da transferência' : 'Notas de alta'}{' '}
+                <span className="hub-clientes__muted">(opcional)</span>
+              </label>
               <textarea
+                id="hosp-discharge-notes"
+                className="hub-clientes__textarea"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 rows={4}
                 maxLength={4000}
+                placeholder={notesPlaceholder(status)}
               />
-            </label>
+            </div>
           ) : null}
 
           {status === 'discharged' && hospitalization ? (
@@ -246,6 +262,7 @@ const HospDischargePanel: React.FC<Props> = ({
               caseId={hospitalization.hub_case_id}
               hospitalizationId={hospitalization.id}
               title="Termos de alta"
+              hideWithoutPermission={false}
             />
           ) : null}
         </div>

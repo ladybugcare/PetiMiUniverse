@@ -495,6 +495,28 @@
 
 .hub-hosp-discharge__hint {
   margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.hub-hosp-discharge__next-step {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #e5dcd6;
+  background: #fdfaf8;
+  color: #4a3b3a;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.hub-hosp-discharge__next-step strong {
+  font-weight: 600;
+  color: #2d1e1c;
+}
+
+.hub-hosp-discharge .hub-ct-quick {
+  margin-top: 0;
 }
 
 @media (max-width: 640px) {

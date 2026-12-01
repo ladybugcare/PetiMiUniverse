@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { ServiceGroupIcon } from '../../components/ServiceGroupIcon';
 import { CareLocationBadge } from '../../components/CareLocationFields';
-import { resolveServiceAccentColor } from '../../utils/serviceTypeSlug';
+import { DEFAULT_GROUP_COLOR_HEX, resolveServiceAccentColor } from '../../utils/serviceTypeSlug';
 import {
   type AgendaAppointment,
   type AgendaCardSize,
@@ -105,6 +105,23 @@ function CardBadges({
     badges.push(
       <span key="pickup-after" className="hub-agenda-card__badge" title="Leva e traz: retorno">
         <Truck size={compact ? 10 : 11} style={{ transform: 'scaleX(-1)' }} aria-hidden />
+      </span>,
+    );
+  }
+
+  if (
+    !criticalOnly &&
+    appt.hasLevaTrazAddon &&
+    !appt.pickupPackage?.hasBefore &&
+    !appt.pickupPackage?.hasAfter
+  ) {
+    badges.push(
+      <span
+        key="lt-addon"
+        className="hub-agenda-card__badge hub-agenda-card__badge--lt-addon"
+        title="Leva e Traz (adicional)"
+      >
+        <Truck size={compact ? 10 : 11} aria-hidden />
       </span>,
     );
   }
@@ -280,13 +297,18 @@ export function AgendaAppointmentCard({
   onDragPointerDown,
 }: AgendaAppointmentCardProps) {
   const color = resolveServiceAccentColor(a.agendaColor, a.group);
+  const ltAddonColor = DEFAULT_GROUP_COLOR_HEX.leva_traz;
   const st = STATUS_META[a.status];
   const serviceLabel = a.displayServiceLabel ?? a.serviceName;
   const resourceLabel = showResource ? resourceDisplayLabel(a.resourceLabel) : null;
   const isWeek = variant === 'week';
   const isMonth = variant === 'month';
   const isStay = variant === 'stay';
-  const accent = cardAccentStyle(color, isWeek || isMonth ? 7 : 11);
+  const hasLtAddon = Boolean(a.hasLevaTrazAddon);
+  const accent: React.CSSProperties = {
+    ...cardAccentStyle(color, isWeek || isMonth ? 7 : 11),
+    ...(hasLtAddon ? { ['--hub-lt-addon-color']: ltAddonColor } : {}),
+  };
   const narrow = widthPx != null && widthPx < 140;
   const dragBlocked = Boolean(dragBlockedReason) && !draggable;
 
@@ -304,6 +326,7 @@ export function AgendaAppointmentCard({
     selected ? 'hub-agenda-card--selected' : '',
     a.conflict ? 'hub-agenda-card--conflict' : '',
     isPartnerCareLocation(a) ? 'hub-agenda-card--partner' : '',
+    hasLtAddon ? 'hub-agenda-card--lt-addon' : '',
     draggable ? 'hub-agenda-card--draggable' : '',
     dragging ? 'hub-agenda-card--dragging' : '',
     dragBlocked ? 'hub-agenda-card--drag-blocked' : '',

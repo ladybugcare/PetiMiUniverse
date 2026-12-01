@@ -4,9 +4,6 @@ import { ArrowLeft } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { useAlert } from '../../components/AlertProvider';
 import { HubLoading } from '../../components/HubLoading';
-import { HubSidePanel } from '../../components/HubSidePanel';
-import { HubCancelButton } from '../../components/HubCancelButton';
-import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
 import {
   hubClinicalApi,
   type HubHospitalBed,
@@ -17,6 +14,7 @@ import {
 import HospEventForm from './hospital/HospEventForm';
 import HospEventList from './hospital/HospEventList';
 import HospBedAssignPanel from './hospital/HospBedAssignPanel';
+import HospDischargePanel from './hospital/HospDischargePanel';
 import HospMedPlanPanel from './hospital/HospMedPlanPanel';
 import { formatHospDate, HOSP_STATUS_LABEL } from './hospital/hospDisplay';
 import { HubClinicalTermsQuickList } from '../../components/clinical/HubClinicalTermsQuickList';
@@ -38,9 +36,6 @@ const HubClinicHospitalizationPage: React.FC = () => {
   const [eventSubmitting, setEventSubmitting] = useState(false);
   const [assignBedOpen, setAssignBedOpen] = useState(false);
   const [dischargeOpen, setDischargeOpen] = useState(false);
-  const [dischargeStatus, setDischargeStatus] = useState<'discharged' | 'death' | 'transferred'>('discharged');
-  const [dischargeNotes, setDischargeNotes] = useState('');
-  const [dischargeSubmitting, setDischargeSubmitting] = useState(false);
 
   const reload = async () => {
     if (!clinicId || !hospitalizationId) return;
@@ -107,26 +102,6 @@ const HubClinicHospitalizationPage: React.FC = () => {
       showError((e as Error)?.message || 'Erro ao registrar evento');
     } finally {
       setEventSubmitting(false);
-    }
-  };
-
-  const confirmDischarge = async () => {
-    if (!clinicId || !hosp) return;
-    setDischargeSubmitting(true);
-    try {
-      await hubClinicalApi.patchHospitalization(hosp.id, {
-        clinic_id: clinicId,
-        status: dischargeStatus,
-        discharge_notes: dischargeNotes.trim() || null,
-      });
-      setDischargeOpen(false);
-      setDischargeNotes('');
-      await reload();
-      showSuccess('Internação encerrada');
-    } catch (e: unknown) {
-      showError((e as Error)?.message || 'Erro ao encerrar internação');
-    } finally {
-      setDischargeSubmitting(false);
     }
   };
 
@@ -200,11 +175,7 @@ const HubClinicHospitalizationPage: React.FC = () => {
             <button
               type="button"
               className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
-              onClick={() => {
-                setDischargeStatus('discharged');
-                setDischargeNotes('');
-                setDischargeOpen(true);
-              }}
+              onClick={() => setDischargeOpen(true)}
             >
               Alta / encerrar
             </button>
@@ -294,48 +265,15 @@ const HubClinicHospitalizationPage: React.FC = () => {
         />
       ) : null}
 
-      <HubSidePanel
-        open={dischargeOpen}
-        onClose={() => setDischargeOpen(false)}
-        title={`Encerrar internação — ${petName}`}
-        footer={
-          <div className="hub-clientes__panel-footer">
-            <HubCancelButton onClick={() => setDischargeOpen(false)} />
-            <button
-              type="button"
-              className="hub-clientes__btn hub-clientes__btn--primary"
-              disabled={dischargeSubmitting}
-              onClick={() => void confirmDischarge()}
-            >
-              {dischargeSubmitting ? 'Salvando…' : 'Confirmar'}
-            </button>
-          </div>
-        }
-      >
-        <div className="hub-clientes__form-stack">
-          <span className="hub-clientes__label">Tipo de encerramento</span>
-          <HubSearchableCombobox
-            id="hosp-discharge-status"
-            className="hub-combobox--clientes"
-            options={[
-              { value: 'discharged', label: 'Alta' },
-              { value: 'death', label: 'Óbito' },
-              { value: 'transferred', label: 'Transferido' },
-            ]}
-            value={dischargeStatus}
-            onChange={(v) => setDischargeStatus(v as typeof dischargeStatus)}
-            clearable={false}
-            ariaLabel="Tipo de encerramento"
-          />
-          <span className="hub-clientes__label">Observações</span>
-          <textarea
-            className="hub-clientes__textarea"
-            rows={3}
-            value={dischargeNotes}
-            onChange={(e) => setDischargeNotes(e.target.value)}
-          />
-        </div>
-      </HubSidePanel>
+      {clinicId ? (
+        <HospDischargePanel
+          open={dischargeOpen}
+          clinicId={clinicId}
+          hospitalization={hosp}
+          onClose={() => setDischargeOpen(false)}
+          onDischarged={() => reload()}
+        />
+      ) : null}
     </div>
   );
 };
