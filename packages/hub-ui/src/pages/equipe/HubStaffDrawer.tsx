@@ -425,7 +425,7 @@ const HubStaffDrawer: React.FC<HubStaffDrawerProps> = ({
 
   const isLoginLinked = loginLinked;
 
-  // Bloquear auto-edição de acesso: CADMIN não pode alterar seu próprio role/acesso.
+  // Aviso ao editar o próprio perfil (o backend só impede auto-lockout do único CADMIN).
   const isSelfEdit = Boolean(
     mode === 'edit' &&
     myClinicUserId &&
@@ -1229,7 +1229,8 @@ const HubStaffDrawer: React.FC<HubStaffDrawerProps> = ({
 
                 {isSelfEdit && (
                   <p className="hub-equipe__self-edit-warn">
-                    Você está editando seu próprio perfil. Por segurança, acesso e perfil de permissão só podem ser alterados por outro administrador.
+                    Você está editando o próprio perfil. Se for a única Admin da clínica, o sistema só impede
+                    rebaixar ou remover o seu acesso Hub (para não ficar sem administrador).
                   </p>
                 )}
 
@@ -1238,7 +1239,7 @@ const HubStaffDrawer: React.FC<HubStaffDrawerProps> = ({
                   className={`hub-equipe__section-toggle${form.has_hub_access ? ' hub-equipe__section-toggle--on' : ''}`}
                   onClick={() => setForm((f) => ({ ...f, has_hub_access: !f.has_hub_access }))}
                   aria-pressed={form.has_hub_access}
-                  disabled={!canWrite || isSelfEdit}
+                  disabled={!canWrite}
                 >
                   <span className="hub-equipe__section-toggle__copy">
                     <span className="hub-equipe__section-toggle__title">Tem acesso ao PetMi Hub</span>
@@ -1308,7 +1309,7 @@ const HubStaffDrawer: React.FC<HubStaffDrawerProps> = ({
                         placeholder="Selecionar perfil…"
                         searchPlaceholder="Buscar perfil…"
                         clearable={false}
-                        disabled={!canWrite || isSelfEdit}
+                        disabled={!canWrite}
                         ariaLabel="Perfil de permissão no Hub"
                       />
                     </div>

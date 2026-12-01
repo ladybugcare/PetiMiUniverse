@@ -368,3 +368,9 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 185. **`185_alter_hub_commission_rules_service_group.sql`** — alvo `service_group` em `hub_commission_rules` (XOR com tipo/produto; índice único parcial; CHECK de slugs); amplia `commission_staff_source` com `planned_driver` (L&T provisório). Executar depois dos itens 160 e 171. Ver [HUB_FINANCIAL_MODEL.md](../../docs/architecture/HUB_FINANCIAL_MODEL.md) (comissões).
 
 186. **`186_hub_checkout_comanda_bill.sql`** — P2-06: RPC `hub_checkout_comanda_bill` cria recebíveis + linhas + `sale_out` na mesma transação com `FOR UPDATE` nos lotes (anti-corrida da última unidade). A API exige a RPC em preprod/produção; fallback TS só em teste / `HUB_CHECKOUT_BILL_TS_FALLBACK=1`. Executar depois dos itens 008, 162 e 182.
+
+187. **`187_alter_hub_clinical_term_templates_body_text.sql`** — termos clínicos por texto (`body_text`); `file_name`/`storage_path` opcionais (legado); tabelas `hub_clinical_term_documents` + `hub_clinical_term_document_events` (emissão com snapshot, sem link público nesta fatia). Executar depois do item 168.
+
+188. **`188_alter_hub_clinical_term_templates_category_free.sql`** — remove CHECK fixo de `category`; permite categoria livre (1–80 chars) cadastrada na hora. Executar depois do item 168/187.
+
+189. **`189_alter_hub_clinical_term_documents_proof.sql`** — termos emitidos: `notes` + vínculos (`hub_case_id` / cirurgia / internação) + `signed_attachment_id`; `hub_clinical_attachments.clinical_term_document_id`; evento `signed_uploaded`. Executar depois de 187 e 025j/025q.

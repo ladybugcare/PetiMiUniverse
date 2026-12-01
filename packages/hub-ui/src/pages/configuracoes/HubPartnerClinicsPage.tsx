@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Navigate } from 'react-router-dom';
 import { Building2, Edit2, MoreVertical, Plus } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
+import { HUB_SETTINGS_BASE } from './hubSystemSettingsConfig';
 import {
   formatPartnerClinicAddress,
   hubPartnerClinicsApi,
@@ -172,7 +174,7 @@ function formFromRow(row: HubPartnerClinic): FormState {
 const FORM_ID = 'hub-partner-clinic-form';
 
 const HubPartnerClinicsPage: React.FC = () => {
-  const { hasPermission } = usePermissions();
+  const { hasPermission, loading: permLoading } = usePermissions();
   const clinicId = getStoredClinicId();
   const { showSuccess, showError } = useAlert();
 
@@ -310,8 +312,12 @@ const HubPartnerClinicsPage: React.FC = () => {
     }
   };
 
+  if (permLoading) {
+    return <p className="hub-clientes__muted">Carregando permissões…</p>;
+  }
+
   if (!canRead) {
-    return <p className="hub-clientes__muted">Sem permissão para ver clínicas parceiras.</p>;
+    return <Navigate to={HUB_SETTINGS_BASE} replace />;
   }
 
   return (

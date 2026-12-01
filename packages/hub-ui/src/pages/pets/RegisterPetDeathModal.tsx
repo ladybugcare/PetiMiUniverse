@@ -8,6 +8,7 @@ import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
 import type { HubComboboxOption } from '../../components/HubSearchableCombobox';
 import { useAlert } from '../../components/AlertProvider';
 import { HubClinicalTermsQuickList } from '../../components/clinical/HubClinicalTermsQuickList';
+import { termFlowQuickListProps } from '../../api/hubClinicalTermFlows';
 import { hubPetsApi, type HubPet, type HubPetDeathPending } from '../../api/hubPetsApi';
 import {
   DEATH_TYPE_OPTIONS,
@@ -31,6 +32,10 @@ export type RegisterPetDeathModalProps = {
   deathRefId?: string | null;
   hubCaseId?: string | null;
   hubEncounterId?: string | null;
+  /** Cirurgia de origem (quando o óbito vem da ficha de cirurgia). */
+  hubSurgeryId?: string | null;
+  /** Internação de origem (quando o óbito vem da alta/encerramento). */
+  hubHospitalizationId?: string | null;
   /**
    * Se informado, o modal NÃO chama a API de pets — devolve o payload para o fluxo clínico
    * gravar óbito + desfecho no mesmo request.
@@ -49,13 +54,10 @@ export type RegisterPetDeathModalProps = {
   }) => void;
 };
 
-const TYPE_OPTIONS: HubComboboxOption[] = [
-  { value: '', label: 'Selecione a classificação…' },
-  ...DEATH_TYPE_OPTIONS.map((o) => ({
-    value: o.value,
-    label: o.label,
-  })),
-];
+const TYPE_OPTIONS: HubComboboxOption[] = DEATH_TYPE_OPTIONS.map((o) => ({
+  value: o.value,
+  label: o.label,
+}));
 
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -78,6 +80,8 @@ export const RegisterPetDeathModal: React.FC<RegisterPetDeathModalProps> = ({
   deathRefId = null,
   hubCaseId = null,
   hubEncounterId = null,
+  hubSurgeryId = null,
+  hubHospitalizationId = null,
   onClinicalSubmit,
   onRegistered,
 }) => {
@@ -173,7 +177,7 @@ export const RegisterPetDeathModal: React.FC<RegisterPetDeathModalProps> = ({
       subtitle="Registro clínico — independente do arquivamento"
       size="lg"
       footer={
-        <div className="hub-clientes__panel-footer">
+        <div className="hub-pet-death__footer">
           <HubCancelButton onClick={onClose} disabled={submitting} />
           <button
             type="button"
@@ -241,12 +245,26 @@ export const RegisterPetDeathModal: React.FC<RegisterPetDeathModalProps> = ({
           />
         </div>
 
-        {deathType === 'euthanasia' && clinicId ? (
+        {deathType && clinicId ? (
           <HubClinicalTermsQuickList
             clinicId={clinicId}
-            categories={['eutanasia']}
-            title="Termo de eutanásia"
-            hint="Abra ou baixe o PDF para imprimir ou mostrar ao tutor. O assinado pode ir depois em Anexos."
+            {...termFlowQuickListProps('obito')}
+            petId={pet?.id ?? null}
+            encounterId={hubEncounterId}
+            lockEncounter={Boolean(hubEncounterId)}
+            caseId={hubCaseId}
+            surgeryId={hubSurgeryId}
+            hospitalizationId={hubHospitalizationId}
+            deceasedAt={
+              deceasedParts.dateIso && deceasedParts.hm
+                ? fromDateAndHm(deceasedParts.dateIso, deceasedParts.hm)
+                : null
+            }
+            title={
+              deathType === 'euthanasia'
+                ? 'Termos de eutanásia e óbito'
+                : 'Atestado / termos de óbito'
+            }
           />
         ) : null}
 

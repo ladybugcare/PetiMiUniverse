@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import { Car, ChevronDown, ChevronUp, Edit2, Package, Plus, Trash2 } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import {
@@ -13,6 +14,7 @@ import {
 import { useAlert } from '../../components/AlertProvider';
 import { HubSidePanel } from '../../components/HubSidePanel';
 import { maskLicensePlate } from '../../utils/maskLicensePlate';
+import { HUB_SETTINGS_BASE } from './hubSystemSettingsConfig';
 import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
 import './hub-pickup-settings.css';
@@ -840,7 +842,7 @@ function VehicleCard({
 // ─── Página principal ─────────────────────────────────────────────────────────
 
 const HubPickupSettingsPage: React.FC = () => {
-  const { hasPermission } = usePermissions();
+  const { hasPermission, loading: permLoading } = usePermissions();
   const clinicId = getStoredClinicId();
   const { showSuccess, showError } = useAlert();
 
@@ -990,14 +992,12 @@ const HubPickupSettingsPage: React.FC = () => {
     }
   };
 
+  if (permLoading) {
+    return <p className="hub-clientes__muted">Carregando permissões…</p>;
+  }
+
   if (!canRead) {
-    return (
-      <div className="hub-ps__state">
-        <p className="hub-clientes__muted">
-          Sem permissão para visualizar configurações de Leva e Traz.
-        </p>
-      </div>
-    );
+    return <Navigate to={HUB_SETTINGS_BASE} replace />;
   }
 
   return (

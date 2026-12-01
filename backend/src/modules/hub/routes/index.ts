@@ -264,9 +264,15 @@ import {
 } from '../hubPartnerClinicsController';
 import {
   listHubClinicalTermTemplates,
-  uploadHubClinicalTermTemplate,
+  createHubClinicalTermTemplate,
   patchHubClinicalTermTemplate,
   deleteHubClinicalTermTemplate,
+  previewHubClinicalTermDocumentPdf,
+  issueHubClinicalTermDocument,
+  listHubClinicalTermDocuments,
+  listHubClinicalTermDocumentsByPet,
+  attachHubClinicalTermSignedProof,
+  getHubClinicalTermDocumentPdf,
 } from '../hubClinicalTermTemplatesController';
 import {
   getHubGroomingSessionDrawer,
@@ -1685,10 +1691,10 @@ router.get(
   listHubClinicalTermTemplates
 );
 router.post(
-  '/clinical/term-templates/upload',
+  '/clinical/term-templates',
   authenticateUser,
   requirePermission('hub.clinic.write'), requireClinicWrite,
-  uploadHubClinicalTermTemplate
+  createHubClinicalTermTemplate
 );
 router.patch(
   '/clinical/term-templates/:id',
@@ -1701,6 +1707,42 @@ router.delete(
   authenticateUser,
   requirePermission('hub.clinic.write'), requireClinicWrite,
   deleteHubClinicalTermTemplate
+);
+router.get(
+  '/clinical/term-templates/:id/preview-pdf',
+  authenticateUser,
+  requirePermission('hub.clinic.read'), requireClinicModule,
+  previewHubClinicalTermDocumentPdf
+);
+router.post(
+  '/clinical/term-templates/:id/documents',
+  authenticateUser,
+  requirePermission('hub.clinic.write'), requireClinicWrite,
+  issueHubClinicalTermDocument
+);
+router.get(
+  '/clinical/term-templates/:id/documents',
+  authenticateUser,
+  requirePermission('hub.clinic.read'), requireClinicModule,
+  listHubClinicalTermDocuments
+);
+router.get(
+  '/clinical/term-documents',
+  authenticateUser,
+  requirePermission('hub.clinic.read'), requireClinicModule,
+  listHubClinicalTermDocumentsByPet
+);
+router.get(
+  '/clinical/term-documents/:docId/pdf',
+  authenticateUser,
+  requirePermission('hub.clinic.read'), requireClinicModule,
+  getHubClinicalTermDocumentPdf
+);
+router.post(
+  '/clinical/term-documents/:docId/signed-proof',
+  authenticateUser,
+  requirePermission('hub.clinic.write'), requireClinicWrite,
+  attachHubClinicalTermSignedProof
 );
 
 router.get(

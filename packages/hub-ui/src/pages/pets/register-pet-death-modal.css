@@ -206,7 +206,16 @@
   line-height: 1.4;
 }
 
-/* Footer do HubModal fica fora de .hub-pet-death — cores explícitas */
+/* Footer do HubModal fica fora de .hub-pet-death — layout + cores explícitas */
+.hub-pet-death__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+}
+
 .hub-pet-death__footer-primary.hub-clientes__btn--primary {
   background: #c86a4d;
   border-color: #c86a4d;

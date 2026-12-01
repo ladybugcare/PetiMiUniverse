@@ -28,6 +28,7 @@ import ClinicRecordsDetail from './clinic-records/ClinicRecordsDetail';
 import ClinicRecordsPetList from './clinic-records/ClinicRecordsPetList';
 import type { ClinicRecordsTabId } from './clinic-records/clinicRecordsUtils';
 import { defaultClinicalFlagLabel } from '../pets/petClinicalFlags';
+import { hasValidPetDeath, isPetEligibleForNewOp, type PetSituationFilter } from '../pets/petDeath';
 import StartEncounterModal from './StartEncounterModal';
 import '../clientes/clientes.css';
 import '../pets/pets-page.css';
@@ -42,6 +43,7 @@ const TAB_IDS = new Set<ClinicRecordsTabId>([
   'cirurgias',
   'internacoes',
   'exames',
+  'termos',
   'flags',
 ]);
 
@@ -99,6 +101,8 @@ const HubClinicRecordsPage: React.FC = () => {
   const [pets, setPets] = useState<HubPet[]>([]);
   const [petsLoading, setPetsLoading] = useState(false);
   const [search, setSearch] = useState('');
+  /** Prontuário é arquivo clínico: inclui falecidos por padrão. */
+  const [situationFilter, setSituationFilter] = useState<PetSituationFilter>('all');
   const [selectedId, setSelectedId] = useState(initialPetId);
   const [tab, setTab] = useState<ClinicRecordsTabId>(initialTab);
   const [encounters, setEncounters] = useState<HubEncounter[]>([]);
@@ -144,11 +148,11 @@ const HubClinicRecordsPage: React.FC = () => {
     }
     setPetsLoading(true);
     void hubPetsApi
-      .list(clinicId)
+      .list(clinicId, false, situationFilter)
       .then((r) => setPets(r.pets ?? []))
       .catch(() => setPets([]))
       .finally(() => setPetsLoading(false));
-  }, [clinicId, canRead, canReadPets]);
+  }, [clinicId, canRead, canReadPets, situationFilter]);
 
   useEffect(() => {
     if (initialPetId) setSelectedId(initialPetId);
@@ -160,7 +164,13 @@ const HubClinicRecordsPage: React.FC = () => {
 
   const filteredPets = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = q ? pets.filter((p) => p.name.toLowerCase().includes(q)) : pets;
+    const list = q
+      ? pets.filter((p) => {
+          const name = p.name.toLowerCase();
+          const guardian = (p.primary_guardian?.guardian_name ?? '').toLowerCase();
+          return name.includes(q) || guardian.includes(q);
+        })
+      : pets;
     return [...list].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   }, [pets, search]);
 
@@ -346,6 +356,14 @@ const HubClinicRecordsPage: React.FC = () => {
 
   const openStartEncounterModal = () => {
     if (!clinicId || !selectedId || !canWrite) return;
+    if (selectedPet && !isPetEligibleForNewOp(selectedPet)) {
+      showError(
+        hasValidPetDeath(selectedPet)
+          ? 'Pet falecido — não é possível iniciar atendimento, cirurgia ou internação.'
+          : 'Pet arquivado — não é possível iniciar atendimento, cirurgia ou internação.',
+      );
+      return;
+    }
     if (!getSelectedUnitId()) {
       showError('Selecione uma unidade no cabeçalho para abrir o atendimento.');
       return;
@@ -358,6 +376,14 @@ const HubClinicRecordsPage: React.FC = () => {
     opts: { hub_case_id?: string | null; create_new_case?: boolean; new_case_title?: string | null },
   ) => {
     if (!clinicId || !selectedId || !canWrite) return;
+    if (selectedPet && !isPetEligibleForNewOp(selectedPet)) {
+      showError(
+        hasValidPetDeath(selectedPet)
+          ? 'Pet falecido — não é possível iniciar atendimento, cirurgia ou internação.'
+          : 'Pet arquivado — não é possível iniciar atendimento, cirurgia ou internação.',
+      );
+      return;
+    }
     const unitId = getSelectedUnitId();
     if (!unitId) {
       showError('Selecione uma unidade no cabeçalho para abrir o atendimento.');
@@ -394,6 +420,8 @@ const HubClinicRecordsPage: React.FC = () => {
         selectedId={selectedId}
         search={search}
         onSearchChange={setSearch}
+        situationFilter={situationFilter}
+        onSituationFilterChange={setSituationFilter}
         onSelect={handleSelect}
         loading={petsLoading && !selectedPet}
       />

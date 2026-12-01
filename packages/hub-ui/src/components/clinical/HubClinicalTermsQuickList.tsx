@@ -1,61 +1,147 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, Eye, FileText } from 'lucide-react';
+import { Eye, FileText, Printer } from 'lucide-react';
 import { usePermissions } from '@petimi/web-core';
 import {
+  clinicalTermDocumentPdfPath,
+  clinicalTermTemplatePreviewPdfPath,
+  HUB_TERM_CATEGORIES,
   HUB_TERM_CATEGORY_LABELS,
   hubClinicalTermTemplatesApi,
+  hubTermCategoryLabel,
+  isStandaloneTermCategory,
+  termHasEmitableBody,
   type HubClinicalTermTemplate,
   type HubTermCategory,
 } from '../../api/hubClinicalTermTemplatesApi';
+import { openBlankPdfPreviewTab, openHubClinicalDocumentPdf } from '../../api/hubClinicalApi';
+import { useAlert } from '../AlertProvider';
+import {
+  HubSearchableCombobox,
+  type HubComboboxOption,
+} from '../HubSearchableCombobox';
+import { useMyStaffMember } from '../../hooks/useMyStaffMember';
+import {
+  HubClinicalTermIssueModal,
+  type HubClinicalTermIssuePayload,
+} from './HubClinicalTermIssueModal';
+import {
+  HubMissingStampConfirmModal,
+  resolveMissingStampFlags,
+} from './HubMissingStampConfirmModal';
 import './hub-clinical-terms-quick.css';
 
 const CONFIG_TERMS_PATH = '/hub/configuracoes-sistema/termos-clinicos';
 
+/** Filtro especial: categorias sugeridas pelo contexto (cirurgia, óbito, etc.). */
+const FILTER_PREFERRED = '__preferred__';
+/** Todas as categorias (sentinela — não pode ser '' por causa do HubSearchableCombobox). */
+const FILTER_ALL = '__all__';
+
 export type HubClinicalTermsQuickListProps = {
   clinicId: string;
-  /** Se informado, só mostra termos dessas categorias. */
+  /**
+   * Categorias sugeridas neste fluxo (filtro inicial).
+   * Não esconde as demais — o operador pode trocar para «Todas» ou outra categoria.
+   */
   categories?: HubTermCategory[];
+  /**
+   * Match livre para o filtro sugerido (ex.: óbito/atestado).
+   * Combina com `categories` no modo «Neste fluxo».
+   */
+  categoryMatch?: (category: string) => boolean;
+  /**
+   * Só modelos sem fluxo próprio (`outro` / custom).
+   * Usado no «Emitir avulso» do prontuário.
+   */
+  standaloneOnly?: boolean;
   title?: string;
   hint?: string;
   /** Quando false, oculta o bloco se não houver permissão de leitura. Default: true. */
   hideWithoutPermission?: boolean;
+  /** Pet alvo da emissão. Sem pet, a lista não emite PDF. */
+  petId?: string | null;
+  /** Veterinário responsável (carimbo). Fallback: meu staff. */
+  staffId?: string | null;
+  /** Atendimento vinculado (opcional; pré-preenche e trava no modal se lockEncounter). */
+  encounterId?: string | null;
+  lockEncounter?: boolean;
+  caseId?: string | null;
+  surgeryId?: string | null;
+  hospitalizationId?: string | null;
+  /**
+   * ISO da data/hora do óbito (registro de óbito).
+   * Preenche `{data_obito}` / `{hora_obito}` na emissão.
+   */
+  deceasedAt?: string | null;
+  /** Após emissão bem-sucedida (ex.: recarregar histórico do prontuário). */
+  onIssued?: (documentId: string) => void;
 };
 
-function openFile(row: HubClinicalTermTemplate) {
-  window.open(row.storage_path, '_blank', 'noopener,noreferrer');
-}
-
-function downloadFile(row: HubClinicalTermTemplate) {
-  const a = document.createElement('a');
-  a.href = row.storage_path;
-  a.download = row.file_name || `${row.title}.pdf`;
-  a.target = '_blank';
-  a.rel = 'noopener noreferrer';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+function matchesPreferred(
+  category: string,
+  categories: HubTermCategory[] | undefined,
+  categoryMatch: ((category: string) => boolean) | undefined,
+): boolean {
+  const byExact = categories?.length ? categories.includes(category) : false;
+  const byMatch = categoryMatch ? categoryMatch(category) : false;
+  return byExact || byMatch;
 }
 
 export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps> = ({
   clinicId,
   categories,
+  categoryMatch,
+  standaloneOnly = false,
   title = 'Termos clínicos',
   hint,
   hideWithoutPermission = true,
+  petId = null,
+  staffId = null,
+  encounterId = null,
+  lockEncounter = Boolean(encounterId),
+  caseId = null,
+  surgeryId = null,
+  hospitalizationId = null,
+  deceasedAt = null,
+  onIssued,
 }) => {
   const { hasPermission } = usePermissions();
   const canRead = hasPermission('hub.clinic.read');
+  const canWrite = hasPermission('hub.clinic.write');
+  const { showError, showSuccess } = useAlert();
+  const { myStaffMember, staffList } = useMyStaffMember();
+
+  const hasPreferred = Boolean(categories?.length || categoryMatch);
 
   const [rows, setRows] = useState<HubClinicalTermTemplate[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [schemaHint, setSchemaHint] = useState<string | null>(null);
-
-  const categoryKey = useMemo(
-    () => (categories?.length ? [...categories].sort().join(',') : ''),
-    [categories],
+  const [issuingId, setIssuingId] = useState<string | null>(null);
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const [issueTemplate, setIssueTemplate] = useState<HubClinicalTermTemplate | null>(null);
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [stampConfirmOpen, setStampConfirmOpen] = useState(false);
+  const [stampMissing, setStampMissing] = useState({ missingSignature: true, missingStamp: true });
+  const [categoryFilter, setCategoryFilter] = useState<string>(
+    hasPreferred ? FILTER_PREFERRED : FILTER_ALL,
   );
+  const pendingIssuePayloadRef = useRef<HubClinicalTermIssuePayload | null>(null);
+
+  const resolvedStaffId = staffId || myStaffMember?.id || null;
+  const resolvedStaff =
+    staffList.find((s) => s.id === resolvedStaffId) ??
+    (myStaffMember?.id === resolvedStaffId ? myStaffMember : null);
+
+  const preferredKey = useMemo(() => {
+    const cats = categories?.length ? [...categories].sort().join(',') : '';
+    return `${cats}|${categoryMatch ? 'match' : ''}|${standaloneOnly ? 'solo' : ''}`;
+  }, [categories, categoryMatch, standaloneOnly]);
+
+  useEffect(() => {
+    setCategoryFilter(hasPreferred ? FILTER_PREFERRED : FILTER_ALL);
+  }, [preferredKey, hasPreferred]);
 
   const load = useCallback(
     async (signal?: { cancelled: boolean }) => {
@@ -84,14 +170,187 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
     return () => {
       signal.cancelled = true;
     };
-  }, [load, categoryKey]);
+  }, [load]);
+
+  const activeRows = useMemo(() => {
+    const active = rows.filter((r) => r.is_active);
+    if (!standaloneOnly) return active;
+    return active.filter((r) => isStandaloneTermCategory(r.category));
+  }, [rows, standaloneOnly]);
+
+  const preferredLabel = useMemo(() => {
+    if (categories?.length === 1 && !categoryMatch) {
+      return hubTermCategoryLabel(categories[0]!);
+    }
+    if (categories?.length && !categoryMatch) {
+      return categories.map((c) => hubTermCategoryLabel(c)).join(', ');
+    }
+    return 'Neste fluxo';
+  }, [categories, categoryMatch]);
+
+  const filterOptions = useMemo((): HubComboboxOption[] => {
+    const seen = new Set<string>();
+    const opts: HubComboboxOption[] = [];
+    if (hasPreferred) {
+      opts.push({
+        value: FILTER_PREFERRED,
+        label: `Neste fluxo (${preferredLabel})`,
+      });
+      seen.add(FILTER_PREFERRED);
+    }
+    opts.push({ value: FILTER_ALL, label: standaloneOnly ? 'Todos os avulsos' : 'Todas' });
+    seen.add(FILTER_ALL);
+
+    const extras: HubComboboxOption[] = [];
+    for (const c of HUB_TERM_CATEGORIES) {
+      if (standaloneOnly && !isStandaloneTermCategory(c)) continue;
+      seen.add(c);
+      extras.push({ value: c, label: HUB_TERM_CATEGORY_LABELS[c] });
+    }
+    for (const row of activeRows) {
+      const cat = row.category?.trim();
+      if (!cat || seen.has(cat)) continue;
+      seen.add(cat);
+      extras.push({ value: cat, label: hubTermCategoryLabel(cat) });
+    }
+    extras.sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+    return [...opts, ...extras];
+  }, [activeRows, hasPreferred, preferredLabel, standaloneOnly]);
 
   const filtered = useMemo(() => {
-    const active = rows.filter((r) => r.is_active);
-    if (!categories?.length) return active;
-    const allowed = new Set(categories);
-    return active.filter((r) => allowed.has(r.category));
-  }, [rows, categories]);
+    if (categoryFilter === FILTER_ALL) return activeRows;
+    if (categoryFilter === FILTER_PREFERRED) {
+      if (!hasPreferred) return activeRows;
+      return activeRows.filter((r) => matchesPreferred(r.category, categories, categoryMatch));
+    }
+    return activeRows.filter((r) => r.category === categoryFilter);
+  }, [activeRows, categoryFilter, hasPreferred, categories, categoryMatch]);
+
+  const runIssue = async (row: HubClinicalTermTemplate, payload: HubClinicalTermIssuePayload) => {
+    if (!petId) {
+      showError('Selecione o pet para emitir o termo.');
+      return;
+    }
+    if (!resolvedStaffId) {
+      showError('Informe o veterinário responsável para emitir o termo.');
+      return;
+    }
+    if (!termHasEmitableBody(row)) {
+      showError('Este modelo ainda não tem texto. Edite em Configurações → Termos clínicos.');
+      return;
+    }
+    if (!canWrite) {
+      showError('Sem permissão para emitir termos.');
+      return;
+    }
+
+    const pdfPreviewWindow = openBlankPdfPreviewTab();
+    setIssuingId(row.id);
+    try {
+      const res = await hubClinicalTermTemplatesApi.issueDocument(row.id, {
+        clinic_id: clinicId,
+        pet_id: petId,
+        issued_by: resolvedStaffId,
+        hub_encounter_id: payload.hub_encounter_id,
+        deceased_at: deceasedAt || null,
+        notes: payload.notes,
+        hub_case_id: payload.hub_case_id,
+        hub_surgery_id: payload.hub_surgery_id,
+        hub_hospitalization_id: payload.hub_hospitalization_id,
+      });
+      const mode = await openHubClinicalDocumentPdf(
+        clinicalTermDocumentPdfPath(res.document.id, clinicId),
+        `termo-${row.title.slice(0, 24)}.pdf`,
+        pdfPreviewWindow,
+      );
+      showSuccess(
+        mode === 'download'
+          ? 'Termo emitido — PDF baixado (verifique Downloads)'
+          : 'Termo emitido — PDF aberto',
+      );
+      setIssueOpen(false);
+      setIssueTemplate(null);
+      onIssued?.(res.document.id);
+    } catch (e: unknown) {
+      pdfPreviewWindow?.close();
+      showError((e as Error)?.message || 'Erro ao emitir termo');
+    } finally {
+      setIssuingId(null);
+      pendingIssuePayloadRef.current = null;
+    }
+  };
+
+  const openPreview = async (row: HubClinicalTermTemplate) => {
+    if (!petId) {
+      showError('Selecione o pet para visualizar o termo.');
+      return;
+    }
+    if (!resolvedStaffId) {
+      showError('Informe o veterinário responsável para visualizar o termo.');
+      return;
+    }
+    if (!termHasEmitableBody(row)) {
+      showError('Este modelo ainda não tem texto. Edite em Configurações → Termos clínicos.');
+      return;
+    }
+
+    const pdfPreviewWindow = openBlankPdfPreviewTab();
+    setPreviewingId(row.id);
+    try {
+      const mode = await openHubClinicalDocumentPdf(
+        clinicalTermTemplatePreviewPdfPath(row.id, {
+          clinicId,
+          petId,
+          issuedBy: resolvedStaffId,
+          hubEncounterId: encounterId,
+          deceasedAt,
+        }),
+        `preview-${row.title.slice(0, 24)}.pdf`,
+        pdfPreviewWindow,
+      );
+      if (mode === 'download') {
+        showSuccess('Pré-visualização baixada (não emitido — verifique Downloads)');
+      }
+    } catch (e: unknown) {
+      pdfPreviewWindow?.close();
+      showError((e as Error)?.message || 'Erro ao pré-visualizar termo');
+    } finally {
+      setPreviewingId(null);
+    }
+  };
+
+  const openIssueModal = (row: HubClinicalTermTemplate) => {
+    if (!petId) {
+      showError('Selecione o pet para emitir o termo.');
+      return;
+    }
+    if (!resolvedStaffId) {
+      showError('Informe o veterinário responsável para emitir o termo.');
+      return;
+    }
+    if (!termHasEmitableBody(row)) {
+      showError('Este modelo ainda não tem texto. Edite em Configurações → Termos clínicos.');
+      return;
+    }
+    if (!canWrite) {
+      showError('Sem permissão para emitir termos.');
+      return;
+    }
+    setIssueTemplate(row);
+    setIssueOpen(true);
+  };
+
+  const confirmIssueFromModal = (payload: HubClinicalTermIssuePayload) => {
+    if (!issueTemplate) return;
+    const flags = resolveMissingStampFlags(resolvedStaff);
+    if (flags.missingAny) {
+      setStampMissing(flags);
+      pendingIssuePayloadRef.current = payload;
+      setStampConfirmOpen(true);
+      return;
+    }
+    void runIssue(issueTemplate, payload);
+  };
 
   if (!canRead) {
     if (hideWithoutPermission) return null;
@@ -102,25 +361,50 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
     );
   }
 
-  const emptyLabel =
-    categories?.length === 1
-      ? HUB_TERM_CATEGORY_LABELS[categories[0]!]
-      : categories && categories.length > 1
-        ? categories.map((c) => HUB_TERM_CATEGORY_LABELS[c]).join(', ')
-        : null;
+  const defaultHint =
+    hint ??
+    'Olho: pré-visualizar sem emitir. Impressora: emitir PDF com pet/tutor e carimbo. Observação e vínculo ficam no Hub; o assinado sobe no prontuário.';
+
+  const emptyMessage =
+    categoryFilter === FILTER_PREFERRED && hasPreferred
+      ? `Nenhum termo em «${preferredLabel}». Troque o filtro para ver outras categorias ou cadastre em `
+      : categoryFilter !== FILTER_ALL && categoryFilter !== FILTER_PREFERRED
+        ? `Nenhum termo ativo de ${hubTermCategoryLabel(categoryFilter)}. Cadastre em `
+        : standaloneOnly
+          ? 'Nenhum termo avulso ativo. Cadastre em '
+          : 'Nenhum termo clínico ativo. Cadastre em ';
 
   return (
     <div className="hub-ct-quick" role="region" aria-label={title}>
       <div className="hub-ct-quick__head">
-        <h3 className="hub-ct-quick__title">{title}</h3>
-        {hint ? <p className="hub-ct-quick__hint">{hint}</p> : null}
+        <div className="hub-ct-quick__head-row">
+          <h3 className="hub-ct-quick__title">{title}</h3>
+          {!standaloneOnly || activeRows.length > 3 ? (
+            <div className="hub-ct-quick__filter">
+              <span className="hub-ct-quick__filter-label">Categoria</span>
+              <HubSearchableCombobox
+                id="hub-ct-quick-category"
+                className="hub-ct-quick__filter-combo hub-combobox--clientes"
+                options={filterOptions}
+                value={categoryFilter}
+                onChange={(v) => setCategoryFilter(v || FILTER_ALL)}
+                allowCreate={false}
+                clearable={false}
+                placeholder="Categoria"
+                searchPlaceholder="Buscar categoria…"
+                ariaLabel="Filtrar termos por categoria"
+              />
+            </div>
+          ) : null}
+        </div>
+        <p className="hub-ct-quick__hint">{defaultHint}</p>
       </div>
 
       {schemaHint ? (
         <p className="hub-ct-quick__status" role="status">
           {schemaHint}
         </p>
-      ) : loading && filtered.length === 0 ? (
+      ) : loading && activeRows.length === 0 ? (
         <p className="hub-ct-quick__status">Carregando termos…</p>
       ) : error ? (
         <p className="hub-ct-quick__status" role="alert">
@@ -128,50 +412,103 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
         </p>
       ) : filtered.length === 0 ? (
         <p className="hub-ct-quick__empty">
-          {emptyLabel
-            ? `Nenhum termo ativo de ${emptyLabel}. `
-            : 'Nenhum termo clínico ativo. '}
-          Cadastre em{' '}
+          {emptyMessage}
           <Link to={CONFIG_TERMS_PATH}>Configurações → Termos clínicos</Link>.
         </p>
       ) : (
         <ul className="hub-ct-quick__list">
-          {filtered.map((row) => (
-            <li key={row.id} className="hub-ct-quick__item">
-              <div className="hub-ct-quick__item-main">
-                <FileText size={16} strokeWidth={2} className="hub-ct-quick__item-icon" aria-hidden />
-                <div className="hub-ct-quick__item-text">
-                  <span className="hub-ct-quick__item-title">{row.title}</span>
-                  <span className="hub-ct-quick__item-meta">
-                    {HUB_TERM_CATEGORY_LABELS[row.category] ?? row.category}
-                    {row.file_name ? ` · ${row.file_name}` : ''}
-                  </span>
+          {filtered.map((row) => {
+            const canEmit = termHasEmitableBody(row);
+            const busy = issuingId === row.id || previewingId === row.id;
+            const canPreview = canEmit && Boolean(petId) && Boolean(resolvedStaffId) && canRead;
+            return (
+              <li key={row.id} className="hub-ct-quick__item">
+                <div className="hub-ct-quick__item-main">
+                  <FileText size={16} strokeWidth={2} className="hub-ct-quick__item-icon" aria-hidden />
+                  <div className="hub-ct-quick__item-text">
+                    <span className="hub-ct-quick__item-title">{row.title}</span>
+                    <span className="hub-ct-quick__item-meta">
+                      {hubTermCategoryLabel(row.category)}
+                      {!canEmit
+                        ? ' · sem texto (edite em Configurações)'
+                        : !petId
+                          ? ' · selecione o pet para emitir'
+                          : !resolvedStaffId
+                            ? ' · informe o veterinário'
+                            : ''}
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <div className="hub-ct-quick__actions">
-                <button
-                  type="button"
-                  className="hub-ct-quick__icon-btn"
-                  title="Abrir"
-                  aria-label={`Abrir ${row.title}`}
-                  onClick={() => openFile(row)}
-                >
-                  <Eye size={16} strokeWidth={2} />
-                </button>
-                <button
-                  type="button"
-                  className="hub-ct-quick__icon-btn"
-                  title="Baixar"
-                  aria-label={`Baixar ${row.title}`}
-                  onClick={() => downloadFile(row)}
-                >
-                  <Download size={16} strokeWidth={2} />
-                </button>
-              </div>
-            </li>
-          ))}
+                <div className="hub-ct-quick__actions">
+                  <button
+                    type="button"
+                    className="hub-ct-quick__icon-btn"
+                    title={
+                      canPreview
+                        ? 'Visualizar sem emitir'
+                        : !canEmit
+                          ? 'Texto do termo ausente'
+                          : !petId
+                            ? 'Selecione o pet para visualizar'
+                            : 'Informe o veterinário para visualizar'
+                    }
+                    aria-label={`Visualizar ${row.title}`}
+                    disabled={!canPreview || busy}
+                    onClick={() => void openPreview(row)}
+                  >
+                    <Eye size={16} strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    className="hub-ct-quick__icon-btn"
+                    title={canEmit ? 'Emitir PDF' : 'Texto do termo ausente'}
+                    aria-label={`Emitir ${row.title}`}
+                    disabled={!canEmit || !petId || !resolvedStaffId || !canWrite || busy}
+                    onClick={() => openIssueModal(row)}
+                  >
+                    <Printer size={16} strokeWidth={2} />
+                  </button>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
+
+      <HubClinicalTermIssueModal
+        open={issueOpen}
+        template={issueTemplate}
+        clinicId={clinicId}
+        petId={petId || ''}
+        lockedEncounterId={lockEncounter ? encounterId : null}
+        lockedCaseId={caseId}
+        lockedSurgeryId={surgeryId}
+        lockedHospitalizationId={hospitalizationId}
+        submitting={Boolean(issuingId)}
+        onClose={() => {
+          if (issuingId) return;
+          setIssueOpen(false);
+          setIssueTemplate(null);
+        }}
+        onConfirm={confirmIssueFromModal}
+      />
+
+      <HubMissingStampConfirmModal
+        open={stampConfirmOpen}
+        missingSignature={stampMissing.missingSignature}
+        missingStamp={stampMissing.missingStamp}
+        veterinarianName={resolvedStaff?.full_name}
+        onCancel={() => {
+          setStampConfirmOpen(false);
+          pendingIssuePayloadRef.current = null;
+        }}
+        onConfirm={() => {
+          setStampConfirmOpen(false);
+          const payload = pendingIssuePayloadRef.current;
+          pendingIssuePayloadRef.current = null;
+          if (issueTemplate && payload) void runIssue(issueTemplate, payload);
+        }}
+      />
     </div>
   );
 };

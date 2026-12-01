@@ -253,6 +253,7 @@ export type HubClinicalAttachment = {
   uploaded_at?: string;
   hub_encounter_id?: string | null;
   hub_exam_id?: string | null;
+  clinical_term_document_id?: string | null;
 };
 
 export type HubClinicalAlert = {
@@ -964,6 +965,7 @@ export const hubClinicalApi = {
     petId: string;
     encounterId?: string | null;
     examId?: string | null;
+    clinicalTermDocumentId?: string | null;
     file: File;
     title?: string;
   }) {
@@ -974,6 +976,9 @@ export const hubClinicalApi = {
     if (params.encounterId) fd.append('hub_encounter_id', params.encounterId);
     if (params.title) fd.append('title', params.title);
     if (params.examId) fd.append('hub_exam_id', params.examId);
+    if (params.clinicalTermDocumentId) {
+      fd.append('clinical_term_document_id', params.clinicalTermDocumentId);
+    }
     // multipart ainda não foi parseado no requirePermission — clinic_id precisa ir na query.
     const q = new URLSearchParams({ clinic_id: params.clinicId });
     return apiRequest(`${clinicalBase}/attachments/upload?${q}`, { method: 'POST', body: fd }) as Promise<{

@@ -1,6 +1,17 @@
+import { clinicalFlagLabel } from '../pets/petClinicalFlags';
 import { behaviorTagLabel, PET_BEHAVIOR_TAG_DEFS } from '../pets/petBehaviorTags';
 
 export type AnamnesisChip = { key: string; label: string; level?: 'danger' | 'warning' | 'info' };
+
+/**
+ * Flags clínicas que semanticamente são comportamento.
+ * Continuam salvas como clinical_flag, mas na anamnese entram em "Comportamento".
+ */
+export const BEHAVIOR_LIKE_CLINICAL_FLAG_KEYS = new Set(['aggressive']);
+
+export function isBehaviorLikeClinicalFlag(flagKey: string): boolean {
+  return BEHAVIOR_LIKE_CLINICAL_FLAG_KEYS.has(flagKey);
+}
 
 export const DIET_TYPE_OPTIONS: AnamnesisChip[] = [
   { key: 'racao_seca', label: 'Ração seca' },
@@ -47,6 +58,7 @@ const PAIN_LABEL_BY_KEY = new Map(PAIN_LEVEL_OPTIONS.map((o) => [o.key, o.label]
 
 /** Tags da ficha que costumam se cruzar com dor ou manuseio. */
 const PAIN_RELEVANT_FICHA_TAGS = new Set([
+  'aggressive',
   'agressivo_pessoas',
   'agressivo_animais',
   'morde',
@@ -100,14 +112,33 @@ export function visitBehaviorOptions(species?: string | null): AnamnesisChip[] {
   return [...PAIN_BEHAVIOR_OPTIONS, ...DOG_VISIT_OPTIONS];
 }
 
-export function fichaBehaviorChips(tags: string[] | null | undefined): AnamnesisChip[] {
+export function fichaBehaviorChips(
+  tags: string[] | null | undefined,
+  flags?: Array<{ flag_key: string; label?: string | null }> | null,
+): AnamnesisChip[] {
   const list = asStringList(tags);
-  if (list.length === 0) return [];
   const defByKey = new Map(PET_BEHAVIOR_TAG_DEFS.map((d) => [d.key, d]));
-  return list.map((key) => {
+  const chips: AnamnesisChip[] = list.map((key) => {
     const def = defByKey.get(key);
     return { key, label: def?.label ?? key, level: def?.level ?? 'info' };
   });
+
+  const seen = new Set(chips.map((c) => c.key));
+  for (const flag of flags ?? []) {
+    if (!isBehaviorLikeClinicalFlag(flag.flag_key) || seen.has(flag.flag_key)) continue;
+    seen.add(flag.flag_key);
+    chips.push({
+      key: flag.flag_key,
+      label: clinicalFlagLabel(flag.flag_key, flag.label),
+      level: 'danger',
+    });
+  }
+  return chips;
+}
+
+/** Flags clínicas que devem aparecer em Saúde (exclui as de comportamento). */
+export function fichaHealthFlags<T extends { flag_key: string }>(flags: T[] | null | undefined): T[] {
+  return (flags ?? []).filter((f) => !isBehaviorLikeClinicalFlag(f.flag_key));
 }
 
 export function painRelevantFichaTags(tags: string[] | null | undefined): string[] {

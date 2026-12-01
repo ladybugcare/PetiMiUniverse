@@ -1,6 +1,8 @@
 import React from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import HubSystemSettingsShell from './HubSystemSettingsShell';
+import HubSystemSettingsHomePage from './HubSystemSettingsHomePage';
+import HubSystemSettingsDetailLayout from './HubSystemSettingsDetailLayout';
 import HubServicosConfigPage from '../servicos/HubServicosConfigPage';
 import HubMessageTemplatesPage from './HubMessageTemplatesPage';
 import HubClinicalTermsPage from './HubClinicalTermsPage';
@@ -14,22 +16,25 @@ import HubBoardingSettingsPage from '../boarding/HubBoardingSettingsPage';
 
 /**
  * Rotas aninhadas sob `/hub/configuracoes-sistema/*`.
+ * Índice = catálogo; cada slug = detalhe com guard de permissão.
  */
 const HubSystemSettingsRoutes: React.FC = () => {
   return (
     <Routes>
       <Route element={<HubSystemSettingsShell />}>
-        <Route index element={<Navigate to="servicos-funcoes" replace />} />
-        <Route path="servicos-funcoes" element={<HubServicosConfigPage />} />
-        <Route path="recursos" element={<HubResourcesSettingsPage />} />
-        <Route path="templates-mensagem" element={<HubMessageTemplatesPage />} />
-        <Route path="termos-clinicos" element={<HubClinicalTermsPage />} />
-        <Route path="checklists" element={<HubServiceGroupChecklistsPage />} />
-        <Route path="formas-pagamento" element={<HubPaymentMethodsPage />} />
-        <Route path="impressao" element={<HubPrintSettingsPage />} />
-        <Route path="clinicas-parceiras" element={<HubPartnerClinicsPage />} />
-        <Route path="leva-e-traz" element={<HubPickupSettingsPage />} />
-        <Route path="hotel-creche" element={<HubBoardingSettingsPage />} />
+        <Route index element={<HubSystemSettingsHomePage />} />
+        <Route element={<HubSystemSettingsDetailLayout />}>
+          <Route path="servicos-funcoes" element={<HubServicosConfigPage />} />
+          <Route path="recursos" element={<HubResourcesSettingsPage />} />
+          <Route path="templates-mensagem" element={<HubMessageTemplatesPage />} />
+          <Route path="termos-clinicos" element={<HubClinicalTermsPage />} />
+          <Route path="checklists" element={<HubServiceGroupChecklistsPage />} />
+          <Route path="formas-pagamento" element={<HubPaymentMethodsPage />} />
+          <Route path="impressao" element={<HubPrintSettingsPage />} />
+          <Route path="clinicas-parceiras" element={<HubPartnerClinicsPage />} />
+          <Route path="leva-e-traz" element={<HubPickupSettingsPage />} />
+          <Route path="hotel-creche" element={<HubBoardingSettingsPage />} />
+        </Route>
       </Route>
     </Routes>
   );

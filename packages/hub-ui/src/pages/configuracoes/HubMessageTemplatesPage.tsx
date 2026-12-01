@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import { MessageSquare } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { hubClinicSettingsApi } from '../../api/hubClinicSettingsApi';
@@ -10,6 +11,7 @@ import {
   type MessageTemplateKey,
 } from '../../utils/hubMessageTemplates';
 import { useAlert } from '../../components/AlertProvider';
+import { HUB_SETTINGS_BASE } from './hubSystemSettingsConfig';
 import '../clientes/clientes.css';
 import './hub-message-templates.css';
 
@@ -49,7 +51,7 @@ function insertAtCursor(
 }
 
 const HubMessageTemplatesPage: React.FC = () => {
-  const { hasPermission } = usePermissions();
+  const { hasPermission, loading: permLoading } = usePermissions();
   const clinicId = getStoredClinicId();
   const { showSuccess, showError } = useAlert();
 
@@ -145,12 +147,12 @@ const HubMessageTemplatesPage: React.FC = () => {
     });
   };
 
+  if (permLoading) {
+    return <p className="hub-clientes__muted">Carregando permissões…</p>;
+  }
+
   if (!canRead) {
-    return (
-      <div className="hub-mt__empty">
-        <p className="hub-clientes__muted">Sem permissão para visualizar configurações.</p>
-      </div>
-    );
+    return <Navigate to={HUB_SETTINGS_BASE} replace />;
   }
 
   if (loading) {

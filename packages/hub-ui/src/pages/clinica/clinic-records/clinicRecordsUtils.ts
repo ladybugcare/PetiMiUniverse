@@ -13,16 +13,18 @@ export type ClinicRecordsTabId =
   | 'cirurgias'
   | 'internacoes'
   | 'exames'
+  | 'termos'
   | 'flags';
 
 export const CLINIC_RECORDS_TABS: Array<{ id: ClinicRecordsTabId; label: string }> = [
-  { id: 'casos', label: 'Casos clínicos' },
+  { id: 'casos', label: 'Casos' },
   { id: 'timeline', label: 'Linha do tempo' },
-  { id: 'prescricoes', label: 'Prescrições e receitas' },
+  { id: 'prescricoes', label: 'Prescrições' },
   { id: 'vacinas', label: 'Vacinas' },
   { id: 'cirurgias', label: 'Cirurgias' },
   { id: 'internacoes', label: 'Internações' },
-  { id: 'exames', label: 'Exames e encaminhamentos' },
+  { id: 'exames', label: 'Exames' },
+  { id: 'termos', label: 'Termos' },
   { id: 'flags', label: 'Alertas' },
 ];
 

@@ -89,7 +89,7 @@ const StartEncounterModal: React.FC<Props> = ({ open, clinicId, item, onClose, o
 
   const petName = item?.pet?.name ?? (isEmergency ? 'A identificar' : 'Sem pet');
   const tutorName = item?.guardian?.full_name ?? (isEmergency ? 'A identificar' : '—');
-  const profName = item?.staff_member?.full_name ?? '(sem profissional)';
+  const profName = item?.staff_member?.full_name ?? 'Sem responsável — quem iniciar assume';
   const svcName = item?.service_type?.name ?? item?.title ?? 'Consulta';
   const time = formatTime(item?.starts_at ?? item?.started_at ?? undefined);
   const complaint = item?.notes ?? item?.chief_complaint ?? null;

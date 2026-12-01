@@ -152,7 +152,9 @@ const navSections: NavSection[] = [
         permission: [
           'hub.service_types.read',
           'hub.appointments.read',
+          'hub.clinic.read',
           'hub.financial.read',
+          'pickup.routes.read',
           'boarding.reservations.manage',
         ],
       },

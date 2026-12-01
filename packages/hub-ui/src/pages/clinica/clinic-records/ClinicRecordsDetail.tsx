@@ -4,9 +4,7 @@ import {
   BedDouble,
   ChevronRight,
   FileSearch,
-  FileText,
   FlaskConical,
-  FolderOpen,
   Home,
   Paperclip,
   Scissors,
@@ -17,6 +15,7 @@ import {
 import { HubLoading } from '../../../components/HubLoading';
 import { HubSearchableCombobox } from '../../../components/HubSearchableCombobox';
 import { HubTabs } from '../../../components/HubTabs';
+import { ClinicRecordsTermsPanel } from './ClinicRecordsTermsPanel';
 import { HubPrescriptionHistoryList } from '../../../components/clinical/HubPrescriptionHistoryList';
 import type {
   HubClinicalAttachment,
@@ -40,6 +39,7 @@ import { PetBehaviorTagsDisplay } from '../../pets/PetBehaviorTagsDisplay';
 import { PetProfileHistoryList } from '../../pets/PetProfileHistoryList';
 import { PET_CLINICAL_FLAG_OPTIONS, defaultClinicalFlagLabel, neuteredLabel } from '../../pets/petClinicalFlags';
 import { behaviorTagLabel } from '../../pets/petBehaviorTags';
+import { hasValidPetDeath, isPetEligibleForNewOp, petSituationLabel } from '../../pets/petDeath';
 import { petInitials, sexLabel } from '../vet-cockpit/vetCockpitUtils';
 import { HOSP_STATUS_LABEL } from '../hospital/hospDisplay';
 import { SURGERY_STATUS_LABEL } from '../surgery/surgDisplay';
@@ -220,13 +220,32 @@ const ClinicRecordsDetail: React.FC<Props> = ({
 
   const activeCasesCount = cases.filter((c) => c.status === 'active' || c.status === 'monitoring').length;
   const guardianName = pet.primary_guardian?.guardian_name;
-  const facts = [
-    { label: 'Tutor', value: guardianName || '—' },
-    { label: 'Espécie', value: pet.species || '—' },
-    { label: 'Raça', value: pet.breed || '—' },
-    { label: 'Sexo', value: sexLabel(pet.sex) },
-    { label: 'Idade', value: petAgeDetailedLabel(pet.birth_date ?? null) },
-    { label: 'Castrado(a)', value: neuteredLabel(pet.neutered) },
+  const deceased = hasValidPetDeath(pet);
+  const situation = petSituationLabel(pet);
+  const canStartNewOps = canWrite && isPetEligibleForNewOp(pet);
+  const examsBundleCount = exams.length + referrals.length + attachments.length;
+  const metaParts = [
+    guardianName ? `Tutor: ${guardianName}` : null,
+    pet.breed || pet.species || null,
+    sexLabel(pet.sex),
+    petAgeDetailedLabel(pet.birth_date ?? null),
+    `Castrado(a): ${neuteredLabel(pet.neutered)}`,
+    situation !== 'Ativo' ? situation : null,
+  ].filter((part) => part && part !== '—');
+
+  const summaryChips: Array<{
+    id: ClinicRecordsTabId;
+    label: string;
+    value: number;
+  }> = [
+    { id: 'casos', label: 'Casos', value: activeCasesCount },
+    { id: 'timeline', label: 'Atend.', value: encounters.length },
+    { id: 'prescricoes', label: 'Rx', value: prescriptions.length },
+    { id: 'vacinas', label: 'Vacinas', value: vaccinations.length },
+    { id: 'cirurgias', label: 'Cirurgias', value: surgeries.length },
+    { id: 'internacoes', label: 'Intern.', value: hospitalizations.length },
+    { id: 'exames', label: 'Exames', value: examsBundleCount },
+    { id: 'flags', label: 'Alertas', value: flags.length },
   ];
 
   return (
@@ -239,13 +258,17 @@ const ClinicRecordsDetail: React.FC<Props> = ({
               {petInitials(pet.name)}
             </div>
             <div className="hub-clinic-records__title-text">
-              <p className="hub-clinic-records__kicker">Prontuário</p>
-              <h1 className="hub-clinic-records__pet-name">{pet.name}</h1>
-              <p className="hub-clinic-records__pet-meta">
-                {[pet.breed || pet.species, sexLabel(pet.sex), petAgeDetailedLabel(pet.birth_date ?? null)]
-                  .filter((part) => part && part !== '—')
-                  .join(' • ')}
-              </p>
+              <h1 className="hub-clinic-records__pet-name">
+                {pet.name}
+                {deceased ? (
+                  <span className="hub-clinic-records__sit-badge hub-clinic-records__sit-badge--deceased hub-clinic-records__sit-badge--inline">
+                    Falecido
+                  </span>
+                ) : null}
+              </h1>
+              {metaParts.length > 0 ? (
+                <p className="hub-clinic-records__pet-meta">{metaParts.join(' · ')}</p>
+              ) : null}
             </div>
           </div>
 
@@ -264,56 +287,24 @@ const ClinicRecordsDetail: React.FC<Props> = ({
             </div>
           ) : null}
 
-          <div className="hub-clinic-records__facts">
-            {facts.map((fact) => (
-              <div key={fact.label}>
-                <span className="hub-clinic-records__fact-k">{fact.label}</span>
-                <strong className={fact.value === '—' ? 'hub-clinic-records__muted-value' : undefined}>
-                  {fact.value}
-                </strong>
-              </div>
+          <div className="hub-clinic-records__summary" aria-label="Resumo do prontuário">
+            {summaryChips.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                className={[
+                  'hub-clinic-records__summary-chip',
+                  tab === chip.id ? 'hub-clinic-records__summary-chip--active' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                onClick={() => onTabChange(chip.id)}
+                aria-pressed={tab === chip.id}
+              >
+                <span className="hub-clinic-records__summary-chip-value">{chip.value}</span>
+                <span className="hub-clinic-records__summary-chip-label">{chip.label}</span>
+              </button>
             ))}
-          </div>
-
-          <div className="hub-clinic-records__stats" aria-label="Resumo do prontuário">
-            <div className="hub-clinic-records__stat">
-              <FolderOpen size={16} aria-hidden />
-              <span className="hub-clinic-records__stat-value">{activeCasesCount}</span>
-              <span className="hub-clinic-records__stat-label">Casos ativos</span>
-            </div>
-            <div className="hub-clinic-records__stat">
-              <Stethoscope size={16} aria-hidden />
-              <span className="hub-clinic-records__stat-value">{encounters.length}</span>
-              <span className="hub-clinic-records__stat-label">Atendimentos</span>
-            </div>
-            <div className="hub-clinic-records__stat">
-              <FileText size={16} aria-hidden />
-              <span className="hub-clinic-records__stat-value">{prescriptions.length}</span>
-              <span className="hub-clinic-records__stat-label">Prescrições e receitas</span>
-            </div>
-            <div className="hub-clinic-records__stat">
-              <Syringe size={16} aria-hidden />
-              <span className="hub-clinic-records__stat-value">{vaccinations.length}</span>
-              <span className="hub-clinic-records__stat-label">Vacinas</span>
-            </div>
-            <button
-              type="button"
-              className="hub-clinic-records__stat hub-clinic-case-page__stat-btn"
-              onClick={() => onTabChange('cirurgias')}
-            >
-              <Scissors size={16} aria-hidden />
-              <span className="hub-clinic-records__stat-value">{surgeries.length}</span>
-              <span className="hub-clinic-records__stat-label">Cirurgias</span>
-            </button>
-            <button
-              type="button"
-              className="hub-clinic-records__stat hub-clinic-case-page__stat-btn"
-              onClick={() => onTabChange('internacoes')}
-            >
-              <BedDouble size={16} aria-hidden />
-              <span className="hub-clinic-records__stat-value">{hospitalizations.length}</span>
-              <span className="hub-clinic-records__stat-label">Internações</span>
-            </button>
           </div>
         </header>
 
@@ -813,6 +804,23 @@ const ClinicRecordsDetail: React.FC<Props> = ({
           </div>
         ) : null}
 
+        {tab === 'termos' ? (
+          clinicId ? (
+            <ClinicRecordsTermsPanel
+              clinicId={clinicId}
+              petId={pet.id}
+              canWrite={canWrite}
+              deceasedAt={deceased ? pet.deceased_at ?? null : null}
+            />
+          ) : (
+            <div className="hub-clinic-records__section">
+              <p className="hub-clinic-records__tab-empty">
+                Clínica não identificada para carregar os termos.
+              </p>
+            </div>
+          )
+        ) : null}
+
         {tab === 'flags' ? (
           <div className="hub-clinic-records__section hub-clinic-records__flags">
             <section className="hub-clinic-records__block">
@@ -924,29 +932,39 @@ const ClinicRecordsDetail: React.FC<Props> = ({
 
       {canWrite ? (
         <div className="hub-clinic-records__footer" role="group" aria-label="Ações a partir do prontuário">
-          <button
-            type="button"
-            className="hub-clientes__btn hub-clientes__btn--primary"
-            disabled={startingEncounter}
-            onClick={onStartEncounter}
-          >
-            <Stethoscope size={16} aria-hidden />
-            {startingEncounter ? 'Abrindo…' : 'Iniciar atendimento'}
-          </button>
-          <Link
-            to={`/hub/clinica?admit=1&pet_id=${encodeURIComponent(pet.id)}`}
-            className="hub-clientes__btn hub-clientes__btn--ghost"
-          >
-            <BedDouble size={16} aria-hidden />
-            Internar
-          </Link>
-          <Link
-            to={`/hub/clinica?surgery=1&pet_id=${encodeURIComponent(pet.id)}`}
-            className="hub-clientes__btn hub-clientes__btn--ghost"
-          >
-            <Scissors size={16} aria-hidden />
-            Cirurgia
-          </Link>
+          {canStartNewOps ? (
+            <>
+              <button
+                type="button"
+                className="hub-clientes__btn hub-clientes__btn--primary"
+                disabled={startingEncounter}
+                onClick={onStartEncounter}
+              >
+                <Stethoscope size={16} aria-hidden />
+                {startingEncounter ? 'Abrindo…' : 'Iniciar atendimento'}
+              </button>
+              <Link
+                to={`/hub/clinica?admit=1&pet_id=${encodeURIComponent(pet.id)}`}
+                className="hub-clientes__btn hub-clientes__btn--ghost"
+              >
+                <BedDouble size={16} aria-hidden />
+                Internar
+              </Link>
+              <Link
+                to={`/hub/clinica?surgery=1&pet_id=${encodeURIComponent(pet.id)}`}
+                className="hub-clientes__btn hub-clientes__btn--ghost"
+              >
+                <Scissors size={16} aria-hidden />
+                Cirurgia
+              </Link>
+            </>
+          ) : (
+            <p className="hub-clinic-records__footer-note">
+              {deceased
+                ? 'Pet falecido — só consulta do histórico. Não há atendimento, cirurgia nem internação ativos ou novos.'
+                : 'Pet arquivado — só consulta do histórico. Novos atendimentos, cirurgias e internações ficam bloqueados.'}
+            </p>
+          )}
         </div>
       ) : null}
 

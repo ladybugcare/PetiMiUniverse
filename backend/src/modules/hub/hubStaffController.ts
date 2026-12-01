@@ -153,7 +153,7 @@ const patchStaffSchema = createStaffSchema.partial().required({ clinic_id: true 
 async function assertStaffInClinic(clinicId: string, staffId: string) {
   const { data, error } = await supabaseAdmin
     .from('hub_staff_members')
-    .select('id, clinic_id, deleted_at, clinic_user_id, hub_access_role')
+    .select('id, clinic_id, deleted_at, clinic_user_id, hub_access_role, has_hub_access')
     .eq('id', staffId)
     .maybeSingle();
   if (error || !data || data.clinic_id !== clinicId || data.deleted_at) return null;
@@ -438,25 +438,52 @@ export const patchHubStaff = async (req: Request, res: Response) => {
       throw e;
     }
 
-    // Proteção contra auto-remoção de CADMIN: se o profissional sendo editado
-    // é o próprio solicitante e tem role CADMIN, bloquear mudança de role/acesso.
-    const isSensitiveChange = d.hub_access_role !== undefined || d.has_hub_access === false;
-    if (isSensitiveChange && staff.clinic_user_id) {
-      const requestingUserId = (req as { user?: { id?: string } }).user?.id;
-      if (requestingUserId) {
-        const { data: selfCU } = await supabaseAdmin
-          .from('clinic_users')
-          .select('id')
-          .eq('user_id', requestingUserId)
-          .eq('clinic_id', clinic_id)
-          .maybeSingle();
-        if (selfCU?.id === staff.clinic_user_id) {
-          const currentRole = (staff.hub_access_role as string | null)?.toUpperCase();
-          if (currentRole === 'CADMIN') {
-            return res.status(403).json({
-              error:
-                'Você não pode alterar seu próprio perfil de administrador. Peça a outro administrador da clínica para fazer essa alteração.',
-            });
+    // Auto-lockout: só bloqueia se o próprio CADMIN for se rebaixar / tirar o acesso Hub
+    // e não existir outro administrador ativo na clínica. Salvar o mesmo perfil,
+    // áreas operacionais ou demais dados continua liberado.
+    {
+      const currentRole = String((staff.hub_access_role as string | null) ?? '')
+        .trim()
+        .toUpperCase();
+      const nextRole =
+        d.hub_access_role !== undefined
+          ? String(d.hub_access_role ?? '')
+              .trim()
+              .toUpperCase()
+          : currentRole;
+      const nextHasAccess =
+        d.has_hub_access !== undefined ? Boolean(d.has_hub_access) : Boolean(staff.has_hub_access);
+      const losesAdmin =
+        currentRole === 'CADMIN' && (nextHasAccess === false || nextRole !== 'CADMIN');
+
+      if (losesAdmin && staff.clinic_user_id) {
+        const requestingUserId = (req as { user?: { id?: string } }).user?.id;
+        if (requestingUserId) {
+          const { data: selfCU } = await supabaseAdmin
+            .from('clinic_users')
+            .select('id')
+            .eq('user_id', requestingUserId)
+            .eq('clinic_id', clinic_id)
+            .maybeSingle();
+          if (selfCU?.id === staff.clinic_user_id) {
+            const { count: otherAdmins, error: otherAdminsErr } = await supabaseAdmin
+              .from('hub_staff_members')
+              .select('id', { count: 'exact', head: true })
+              .eq('clinic_id', clinic_id)
+              .eq('hub_access_role', 'CADMIN')
+              .eq('has_hub_access', true)
+              .is('deleted_at', null)
+              .neq('id', idParsed.data);
+            if (otherAdminsErr) {
+              console.error('[hub_staff] patch other-admins count', otherAdminsErr);
+              return res.status(500).json({ error: 'Erro ao validar administradores da clínica' });
+            }
+            if ((otherAdmins ?? 0) < 1) {
+              return res.status(403).json({
+                error:
+                  'Você é o único administrador da clínica. Promova outra pessoa a Admin antes de rebaixar ou remover o seu próprio acesso.',
+              });
+            }
           }
         }
       }

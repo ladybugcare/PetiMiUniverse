@@ -57,6 +57,7 @@ import { HubWorkspaceSpecialistReferrals } from './HubWorkspaceSpecialistReferra
 import { HubCwsStatusPills } from './HubCwsStatusPills';
 import { HubWorkspaceVaccinations } from '../../components/clinical/HubWorkspaceVaccinations';
 import { HubClinicalTermsQuickList } from '../../components/clinical/HubClinicalTermsQuickList';
+import { termFlowQuickListProps } from '../../api/hubClinicalTermFlows';
 import { HubWorkspaceVaccineCard } from './HubWorkspaceVaccineCard';
 import { HubWorkspaceInClinicMedications } from '../../components/clinical/HubWorkspaceInClinicMedications';
 import { HubCwsTabbedCard, HubCwsTabPanel } from './HubCwsTabbedCard';
@@ -1455,8 +1456,13 @@ function HubWorkspaceAttachments({
     <>
       <HubClinicalTermsQuickList
         clinicId={clinicId}
-        title="Modelos de termos"
-        hint="Abra ou baixe o PDF para imprimir ou mostrar ao tutor. Depois de assinar em papel, envie o PDF assinado abaixo."
+        {...termFlowQuickListProps('consulta')}
+        petId={encounter.pet_id}
+        staffId={encounter.hub_staff_member_id}
+        encounterId={encounter.id}
+        lockEncounter
+        caseId={encounter.hub_case_id}
+        title="Termos da consulta"
       />
       {!readOnly && (
         <div className="hub-clientes__form-stack" style={{ marginBottom: 16, marginTop: 16, maxWidth: 480 }}>

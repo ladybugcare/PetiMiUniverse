@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { useAuth, getStoredClinicId, usePermissions, type AppRole } from '@petimi/web-core';
+import { useAuth, getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { hubServiceGroupsApi, type HubServiceGroupRow } from '../../api/hubServiceGroupsApi';
 import { hubClinicSettingsApi } from '../../api/hubClinicSettingsApi';
 import { useAlert } from '../../components/AlertProvider';
 import { HubLoading, HubRefreshingBanner } from '../../components/HubLoading';
 import { useKeepContentLoad } from '../../hooks/useKeepContentLoad';
 import { ServiceGroupIcon } from '../../components/ServiceGroupIcon';
-import { redirectAwayFromHub } from '../../utils/redirectAwayFromHub';
 import { Check, CheckCircle, Layers, LayoutGrid, Pencil, Plus, Search, Trash2, Archive, ArchiveRestore } from 'lucide-react';
+import { HUB_SETTINGS_BASE } from '../configuracoes/hubSystemSettingsConfig';
 import { hexToSoftFill, resolveServiceAccentColor, serviceGroupLabel, slugifyServiceNameToCode } from '../../utils/serviceTypeSlug';
 import { HUB_JOB_FUNCTION_OPTIONS } from '../../constants/hubJobFunctions';
 import '../clientes/clientes.css';
@@ -33,7 +33,7 @@ const emptyDraft = () => ({
 
 const HubServicosConfigPage: React.FC = () => {
   const { showError, showSuccess, showConfirm } = useAlert();
-  const { user, role: authRole } = useAuth();
+  const { user } = useAuth();
   const { loading: permLoading, hasPermission } = usePermissions();
   const clinicId = getStoredClinicId();
   const canWrite = hasPermission('hub.service_types.write');
@@ -67,13 +67,6 @@ const HubServicosConfigPage: React.FC = () => {
       finish();
     }
   }, [clinicId, showError, begin, succeed, finish]);
-
-  useEffect(() => {
-    if (permLoading) return;
-    if (!accessAllowed) {
-      redirectAwayFromHub(authRole as AppRole);
-    }
-  }, [permLoading, accessAllowed, authRole]);
 
   useEffect(() => {
     if (!clinicId || !accessAllowed) return;
@@ -281,12 +274,16 @@ const HubServicosConfigPage: React.FC = () => {
     );
   }
 
-  if (permLoading || !accessAllowed) {
+  if (permLoading) {
     return (
       <div className="hub-clientes hub-servicos-page hub-servicos-config hub-pets-page" style={{ padding: 24 }}>
         <HubLoading variant="block" />
       </div>
     );
+  }
+
+  if (!accessAllowed) {
+    return <Navigate to={HUB_SETTINGS_BASE} replace />;
   }
 
   return (

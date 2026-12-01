@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import {
   Banknote,
   CreditCard,
@@ -12,6 +13,7 @@ import {
   WalletCards,
 } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
+import { HUB_SETTINGS_BASE } from './hubSystemSettingsConfig';
 import { hubFinancialApi, type HubPaymentMethod } from '../../api/hubFinancialApi';
 import { useAlert } from '../../components/AlertProvider';
 import { HubCheckbox } from '../../components/HubCheckbox';
@@ -158,7 +160,7 @@ function draftsToTiers(
 }
 
 const HubPaymentMethodsPage: React.FC = () => {
-  const { hasPermission } = usePermissions();
+  const { hasPermission, loading: permLoading } = usePermissions();
   const clinicId = getStoredClinicId();
   const { showSuccess, showError } = useAlert();
 
@@ -335,12 +337,12 @@ const HubPaymentMethodsPage: React.FC = () => {
     setCreditRows(tiersToDrafts(tiers));
   };
 
+  if (permLoading) {
+    return <p className="hub-clientes__muted">Carregando permissões…</p>;
+  }
+
   if (!canRead) {
-    return (
-      <div className="hub-pm__state">
-        <p className="hub-clientes__muted">Sem permissão para visualizar configurações financeiras.</p>
-      </div>
-    );
+    return <Navigate to={HUB_SETTINGS_BASE} replace />;
   }
 
   if (loading) {

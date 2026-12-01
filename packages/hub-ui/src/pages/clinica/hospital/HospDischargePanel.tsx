@@ -14,6 +14,8 @@ import {
   shouldOpenPetDeathReview,
   type HubPetDeathPending,
 } from '../../../api/hubPetsApi';
+import { HubClinicalTermsQuickList } from '../../../components/clinical/HubClinicalTermsQuickList';
+import { termFlowQuickListProps } from '../../../api/hubClinicalTermFlows';
 import '../../agenda/new-appointment-modal.css';
 
 export type HospDischargeStatus = 'discharged' | 'death' | 'transferred';
@@ -233,6 +235,19 @@ const HospDischargePanel: React.FC<Props> = ({
               />
             </label>
           ) : null}
+
+          {status === 'discharged' && hospitalization ? (
+            <HubClinicalTermsQuickList
+              clinicId={clinicId}
+              {...termFlowQuickListProps('alta')}
+              petId={hospitalization.pet_id}
+              encounterId={hospitalization.hub_encounter_id}
+              lockEncounter={Boolean(hospitalization.hub_encounter_id)}
+              caseId={hospitalization.hub_case_id}
+              hospitalizationId={hospitalization.id}
+              title="Termos de alta"
+            />
+          ) : null}
         </div>
       </HubSidePanel>
 
@@ -253,6 +268,7 @@ const HospDischargePanel: React.FC<Props> = ({
         deathRefId={hospitalization?.id}
         hubCaseId={hospitalization?.hub_case_id}
         hubEncounterId={hospitalization?.hub_encounter_id}
+        hubHospitalizationId={hospitalization?.id}
         onClinicalSubmit={async (payload) => {
           if (!hospitalization) return;
           const res = await hubClinicalApi.patchHospitalization(hospitalization.id, {

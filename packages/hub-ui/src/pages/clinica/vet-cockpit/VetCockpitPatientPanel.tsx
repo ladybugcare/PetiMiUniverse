@@ -162,32 +162,34 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
     if (!canWrite) return null;
     if (!isSurgeryPendingDestination(item, { hasActiveHospitalization })) return null;
     return (
-      <div className="vet-cockpit-panel__footer">
-        <p className="hub-clientes__muted" style={{ margin: '0 0 8px', gridColumn: '1 / -1' }}>
+      <div className="vet-cockpit-panel__footer vet-cockpit-panel__footer--destination">
+        <p className="vet-cockpit-panel__footer-note">
           Procedimento concluído — falta alta clínica ou internação.
         </p>
-        {onClinicalDischarge ? (
-          <button
-            type="button"
-            className="vet-cockpit-action-btn vet-cockpit-action-btn--primary"
-            onClick={onClinicalDischarge}
-          >
-            <DoorOpen size={18} aria-hidden />
-            Dar alta
-          </button>
-        ) : null}
-        {onAdmit ? (
-          <button type="button" className="vet-cockpit-action-btn" onClick={onAdmit}>
-            <BedDouble size={18} aria-hidden />
-            Internar
-          </button>
-        ) : null}
-        {onOpenSurgery ? (
-          <button type="button" className="vet-cockpit-action-btn" onClick={onOpenSurgery}>
-            <Scissors size={18} aria-hidden />
-            Ver ficha
-          </button>
-        ) : null}
+        <div className="vet-cockpit-panel__footer-actions">
+          {onClinicalDischarge ? (
+            <button
+              type="button"
+              className="vet-cockpit-action-btn vet-cockpit-action-btn--primary"
+              onClick={onClinicalDischarge}
+            >
+              <DoorOpen size={16} aria-hidden />
+              Dar alta
+            </button>
+          ) : null}
+          {onAdmit ? (
+            <button type="button" className="vet-cockpit-action-btn" onClick={onAdmit}>
+              <BedDouble size={16} aria-hidden />
+              Internar
+            </button>
+          ) : null}
+          {onOpenSurgery ? (
+            <button type="button" className="vet-cockpit-action-btn" onClick={onOpenSurgery}>
+              <Scissors size={16} aria-hidden />
+              Ver ficha
+            </button>
+          ) : null}
+        </div>
       </div>
     );
   };
@@ -248,6 +250,17 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
     Boolean(activeHospId && onOpenHospitalization) &&
     (isHospitalization || Boolean(context.active_hospitalization));
 
+  const surgeryTitle = isSurgery
+    ? item.surgery_title || item.title || item.service_type?.name || 'Procedimento'
+    : null;
+  const complaint = context.chief_complaint?.trim() || '';
+  const complaintRedundant =
+    Boolean(surgeryTitle && complaint) &&
+    complaint.toLowerCase().replace(/^cirurgia:\s*/i, '') ===
+      surgeryTitle.toLowerCase().replace(/^cirurgia:\s*/i, '');
+  const showComplaint = Boolean(complaint) && !(isSurgery && complaintRedundant);
+  const showFacts = Boolean(surgeryTitle || showComplaint || context.active_case);
+
   return (
     <div className="vet-cockpit-panel vet-cockpit-panel--with-footer">
       <div className="vet-cockpit-panel__scroll">
@@ -260,21 +273,35 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
           </div>
           <div className="vet-cockpit-panel__subtitle-row">
             <p className="vet-cockpit-panel__pet-line">
-              {[pet.breed || pet.species, sexLabel(pet.sex), petAgeDetailedLabel(pet.birth_date ?? null)]
-                .filter(Boolean)
-                .join(' • ')}
+              {[
+                context.guardian?.full_name ? `Tutor: ${context.guardian.full_name}` : null,
+                pet.breed || pet.species,
+                sexLabel(pet.sex),
+                petAgeDetailedLabel(pet.birth_date ?? null),
+                hasWeight ? weight : null,
+              ]
+                .filter((part) => part && part !== '—')
+                .join(' · ')}
+              {guardianPhone ? (
+                <>
+                  {' · '}
+                  <a className="vet-cockpit-panel__phone vet-cockpit-panel__phone--inline" href={`tel:${guardianPhone}`}>
+                    {guardianPhone}
+                  </a>
+                </>
+              ) : null}
             </p>
             {pet.id ? (
               <Link
                 to={`/hub/clinica/prontuarios?petId=${encodeURIComponent(pet.id)}`}
                 className="hub-clientes__link vet-cockpit-panel__prontuario-link"
               >
-                Histórico completo →
+                Histórico →
               </Link>
             ) : null}
           </div>
 
-            {emergency || isSurgery || context.flags.length > 0 ? (
+          {emergency || isSurgery || context.flags.length > 0 ? (
             <div className="vet-cockpit-panel__alerts">
               {isSurgery ? <span className="vet-cockpit-alert-chip">Cirurgia</span> : null}
               {emergency ? <span className="vet-cockpit-alert-chip">Emergência</span> : null}
@@ -286,52 +313,41 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
             </div>
           ) : null}
 
-          <div className="vet-cockpit-panel__facts">
-            <div>
-              <span className="vet-cockpit-panel__k">Tutor</span>
-              <strong>{context.guardian?.full_name || '—'}</strong>
-              {guardianPhone ? (
-                <a className="vet-cockpit-panel__phone" href={`tel:${guardianPhone}`}>
-                  {guardianPhone}
-                </a>
+          {pendingSurgeryDestination ? (
+            <p className="vet-cockpit-panel__banner" role="status">
+              Falta alta clínica ou internação.
+            </p>
+          ) : null}
+
+          {showFacts ? (
+            <div className="vet-cockpit-panel__facts">
+              {surgeryTitle ? (
+                <div>
+                  <span className="vet-cockpit-panel__k">Cirurgia</span>
+                  <strong>{surgeryTitle}</strong>
+                </div>
+              ) : null}
+              {showComplaint ? (
+                <div>
+                  <span className="vet-cockpit-panel__k">Motivo</span>
+                  <strong>{complaint}</strong>
+                </div>
+              ) : null}
+              {context.active_case ? (
+                <div>
+                  <span className="vet-cockpit-panel__k">Caso</span>
+                  <strong>{context.active_case.title}</strong>
+                  <span className="vet-cockpit-panel__fact-meta">
+                    {caseStatusLabel(context.active_case.status)}
+                    {' · '}
+                    <Link to={`/hub/clinica/casos/${context.active_case.id}`} className="hub-clientes__link">
+                      Ver caso
+                    </Link>
+                  </span>
+                </div>
               ) : null}
             </div>
-            <div>
-              <span className="vet-cockpit-panel__k">Peso</span>
-              <strong className={hasWeight ? undefined : 'vet-cockpit-panel__muted-value'}>{weight}</strong>
-            </div>
-            {isSurgery ? (
-              <div>
-                <span className="vet-cockpit-panel__k">Cirurgia</span>
-                <strong>{item.surgery_title || item.title || item.service_type?.name || 'Procedimento'}</strong>
-              </div>
-            ) : null}
-            {pendingSurgeryDestination ? (
-              <div>
-                <span className="vet-cockpit-panel__k">Destino</span>
-                <strong>Falta alta clínica ou internação</strong>
-              </div>
-            ) : null}
-            {context.chief_complaint ? (
-              <div>
-                <span className="vet-cockpit-panel__k">Motivo</span>
-                <strong>{context.chief_complaint}</strong>
-              </div>
-            ) : null}
-            {context.active_case ? (
-              <div>
-                <span className="vet-cockpit-panel__k">Caso clínico</span>
-                <strong>{context.active_case.title}</strong>
-                <span className="vet-cockpit-panel__fact-meta">
-                  {caseStatusLabel(context.active_case.status)}
-                  {' · '}
-                  <Link to={`/hub/clinica/casos/${context.active_case.id}`} className="hub-clientes__link">
-                    Ver caso
-                  </Link>
-                </span>
-              </div>
-            ) : null}
-          </div>
+          ) : null}
         </header>
 
         {context.active_hospitalization ? (
@@ -535,7 +551,7 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
             <FileText size={16} aria-hidden />
             Gerar documento
           </button>
-          {onAdmit ? (
+          {onAdmit && !pendingSurgeryDestination ? (
             <button
               type="button"
               className="vet-cockpit-action-btn"

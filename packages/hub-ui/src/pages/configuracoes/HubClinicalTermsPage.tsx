@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Eye, FileText, MoreVertical, Plus, Upload } from 'lucide-react';
+import { Navigate } from 'react-router-dom';
+import { FileText, MoreVertical, Plus } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
+import { HUB_SETTINGS_BASE } from './hubSystemSettingsConfig';
 import {
-  formatTermFileSize,
   HUB_TERM_CATEGORIES,
   HUB_TERM_CATEGORY_LABELS,
   hubClinicalTermTemplatesApi,
+  hubTermCategoryLabel,
+  resolveHubTermCategoryValue,
+  termHasEmitableBody,
   type HubClinicalTermTemplate,
   type HubTermCategory,
 } from '../../api/hubClinicalTermTemplatesApi';
@@ -19,19 +23,26 @@ import {
 } from '../../components/HubSearchableCombobox';
 import { useKeepContentLoad } from '../../hooks/useKeepContentLoad';
 import { HubSidePanel } from '../../components/HubSidePanel';
+import {
+  CLINICAL_TERM_PREVIEW_VARS,
+  CLINICAL_TERM_VAR_GROUPS,
+  insertAtCursor,
+  renderClinicalTermBody,
+} from '../../utils/hubClinicalTermTemplates';
 import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
 import './hub-clinical-terms.css';
+import './hub-message-templates.css';
 
 type FormState = {
   title: string;
   category: HubTermCategory;
   description: string;
+  body_text: string;
   is_active: boolean;
-  file: File | null;
 };
 
-const CATEGORY_OPTIONS: HubComboboxOption[] = HUB_TERM_CATEGORIES.map((c) => ({
+const PRESET_CATEGORY_OPTIONS: HubComboboxOption[] = HUB_TERM_CATEGORIES.map((c) => ({
   value: c,
   label: HUB_TERM_CATEGORY_LABELS[c],
 }));
@@ -40,8 +51,8 @@ const emptyForm = (): FormState => ({
   title: '',
   category: 'outro',
   description: '',
+  body_text: '',
   is_active: true,
-  file: null,
 });
 
 function formFromRow(row: HubClinicalTermTemplate): FormState {
@@ -49,29 +60,152 @@ function formFromRow(row: HubClinicalTermTemplate): FormState {
     title: row.title,
     category: row.category,
     description: row.description ?? '',
+    body_text: row.body_text ?? '',
     is_active: row.is_active,
-    file: null,
   };
 }
 
 const FORM_ID = 'hub-clinical-term-form';
 
+/** Dados fictícios só para preview — não vão para o PDF real. */
+const PREVIEW_FAKE = {
+  clinicName: 'Clínica Exemplo Vet',
+  clinicPhone: '(11) 4000-0000',
+  clinicEmail: 'contato@clinicaexemplo.vet',
+  clinicAddress: 'Av. Exemplo, 100 — Centro',
+  clinicCityState: 'São Paulo/SP',
+  vetName: 'Dra. Ana Exemplo',
+  vetCrmv: 'CRMV 12345-SP',
+  petName: 'Mel',
+  petSpecies: 'Canina',
+  petBreed: 'SRD',
+  petAge: '4 anos',
+  guardianName: 'João da Silva',
+  guardianAddress: 'Rua das Flores, 50 — Jardim',
+  guardianPhone: '(11) 98888-0000',
+  guardianCpf: '123.456.789-00',
+  guardianRg: '12.345.678-9',
+} as const;
+
+function formatPreviewDate(d = new Date()): string {
+  return d.toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+function ClinicalTermLivePreview({
+  title,
+  bodyText,
+}: {
+  title: string;
+  bodyText: string;
+}) {
+  const displayTitle = title.trim() || 'Título do termo';
+  const resolvedBody = bodyText.trim()
+    ? renderClinicalTermBody(bodyText, CLINICAL_TERM_PREVIEW_VARS)
+    : '';
+  const bodyLines = resolvedBody ? resolvedBody.split('\n') : [];
+
+  return (
+    <div className="hub-ct-preview">
+      <p className="hub-ct-preview__badge">Pré-visualização · dados de exemplo</p>
+      <div className="hub-ct-preview__sheet" aria-label="Pré-visualização do termo">
+        <header className="hub-ct-preview__clinic">
+          <strong>{PREVIEW_FAKE.clinicName}</strong>
+          <span>{PREVIEW_FAKE.clinicAddress}</span>
+          <span>
+            {PREVIEW_FAKE.clinicCityState} · {PREVIEW_FAKE.clinicPhone}
+          </span>
+          <span>{PREVIEW_FAKE.clinicEmail}</span>
+          <span className="hub-ct-preview__vet-inline">{PREVIEW_FAKE.vetName}</span>
+        </header>
+
+        <h3 className="hub-ct-preview__doc-title">{displayTitle}</h3>
+        <hr className="hub-ct-preview__rule" />
+
+        <div className="hub-ct-preview__parties-head">
+          <span>Identificação</span>
+          <span>Emitida: {new Date().toLocaleDateString('pt-BR')}</span>
+        </div>
+        <div className="hub-ct-preview__parties hub-ct-preview__parties--compact">
+          <p className="hub-ct-preview__line">
+            <span className="hub-ct-preview__line-label">Pet</span>
+            <strong>{PREVIEW_FAKE.petName}</strong>
+            <span className="hub-ct-preview__sep">·</span>
+            <span>
+              {PREVIEW_FAKE.petSpecies}, {PREVIEW_FAKE.petBreed}, {PREVIEW_FAKE.petAge}
+            </span>
+          </p>
+          <p className="hub-ct-preview__line">
+            <span className="hub-ct-preview__line-label">Responsável</span>
+            <strong>{PREVIEW_FAKE.guardianName}</strong>
+            <span className="hub-ct-preview__sep">·</span>
+            <span>
+              CPF {PREVIEW_FAKE.guardianCpf} · RG {PREVIEW_FAKE.guardianRg}
+            </span>
+          </p>
+          <p className="hub-ct-preview__line">
+            <span className="hub-ct-preview__line-label">Endereço</span>
+            <span>{PREVIEW_FAKE.guardianAddress}</span>
+          </p>
+          <p className="hub-ct-preview__line">
+            <span className="hub-ct-preview__line-label">Telefone</span>
+            <span>{PREVIEW_FAKE.guardianPhone}</span>
+          </p>
+        </div>
+
+        <div className="hub-ct-preview__body-label">Termo</div>
+        {bodyLines.length > 0 ? (
+          <div className="hub-ct-preview__body">
+            {bodyLines.map((line, i) =>
+              line.trim() === '' ? (
+                <div key={i} className="hub-ct-preview__blank" aria-hidden />
+              ) : (
+                <p key={i}>{line}</p>
+              ),
+            )}
+          </div>
+        ) : (
+          <p className="hub-ct-preview__body-empty">
+            O texto do termo aparece aqui enquanto você digita. Use variáveis como {'{pet}'} e{' '}
+            {'{tutor}'}.
+          </p>
+        )}
+
+        <p className="hub-ct-preview__place">
+          {PREVIEW_FAKE.clinicCityState}, {formatPreviewDate()}.
+        </p>
+
+        <div className="hub-ct-preview__stamp">
+          <div className="hub-ct-preview__stamp-line" />
+          <strong>{PREVIEW_FAKE.vetName}</strong>
+          <span>{PREVIEW_FAKE.vetCrmv}</span>
+          <span className="hub-ct-preview__stamp-hint">Assinatura / carimbo (exemplo)</span>
+        </div>
+
+        <div className="hub-ct-preview__guardian-sign">
+          <div className="hub-ct-preview__stamp-line" />
+          <span>Assinatura do(a) responsável</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 type TermRowActionsProps = {
   row: HubClinicalTermTemplate;
   canWrite: boolean;
-  onOpen: () => void;
-  onDownload: () => void;
   onEdit: () => void;
   onToggleActive: () => void;
   onRemove: () => void;
 };
 
-/** Ações compactas no padrão Clientes: ícones na linha + menu «…». */
+/** Ações compactas no padrão Clientes: menu «…». */
 const TermRowActions: React.FC<TermRowActionsProps> = ({
   row,
   canWrite,
-  onOpen,
-  onDownload,
   onEdit,
   onToggleActive,
   onRemove,
@@ -125,93 +259,75 @@ const TermRowActions: React.FC<TermRowActionsProps> = ({
     return () => document.removeEventListener('mousedown', close);
   }, [open]);
 
+  if (!canWrite) return null;
+
   return (
     <div className="hub-ct__row-actions" onClick={(e) => e.stopPropagation()}>
-      <button
-        type="button"
-        className="hub-clientes__icon-btn"
-        title="Abrir"
-        aria-label="Abrir"
-        onClick={onOpen}
-      >
-        <Eye size={16} strokeWidth={2} />
-      </button>
-      <button
-        type="button"
-        className="hub-clientes__icon-btn"
-        title="Baixar"
-        aria-label="Baixar"
-        onClick={onDownload}
-      >
-        <Download size={16} strokeWidth={2} />
-      </button>
-      {canWrite ? (
-        <div className="hub-clientes__dropdown-wrap" ref={anchorRef}>
-          <button
-            type="button"
-            className="hub-clientes__btn hub-clientes__btn--ghost"
-            style={{ padding: 6, minWidth: 0 }}
-            aria-expanded={open}
-            aria-haspopup="menu"
-            aria-label="Mais opções"
-            onClick={() => setOpen((o) => !o)}
-          >
-            <MoreVertical size={18} />
-          </button>
-          {open &&
-            menuFixedStyle &&
-            typeof document !== 'undefined' &&
-            createPortal(
-              <div
-                ref={menuRef}
-                className="hub-clientes__dropdown-menu hub-clientes__dropdown-menu--portal"
-                style={menuFixedStyle}
-                role="menu"
+      <div className="hub-clientes__dropdown-wrap" ref={anchorRef}>
+        <button
+          type="button"
+          className="hub-clientes__btn hub-clientes__btn--ghost"
+          style={{ padding: 6, minWidth: 0 }}
+          aria-expanded={open}
+          aria-haspopup="menu"
+          aria-label="Mais opções"
+          onClick={() => setOpen((o) => !o)}
+        >
+          <MoreVertical size={18} />
+        </button>
+        {open &&
+          menuFixedStyle &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              ref={menuRef}
+              className="hub-clientes__dropdown-menu hub-clientes__dropdown-menu--portal"
+              style={menuFixedStyle}
+              role="menu"
+            >
+              <button
+                type="button"
+                className="hub-clientes__dropdown-item"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onEdit();
+                }}
               >
-                <button
-                  type="button"
-                  className="hub-clientes__dropdown-item"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpen(false);
-                    onEdit();
-                  }}
-                >
-                  Editar
-                </button>
-                <button
-                  type="button"
-                  className="hub-clientes__dropdown-item"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpen(false);
-                    onToggleActive();
-                  }}
-                >
-                  {row.is_active ? 'Desativar' : 'Ativar'}
-                </button>
-                <button
-                  type="button"
-                  className="hub-clientes__dropdown-item hub-clientes__dropdown-item--danger"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpen(false);
-                    onRemove();
-                  }}
-                >
-                  Remover
-                </button>
-              </div>,
-              document.body,
-            )}
-        </div>
-      ) : null}
+                Editar
+              </button>
+              <button
+                type="button"
+                className="hub-clientes__dropdown-item"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onToggleActive();
+                }}
+              >
+                {row.is_active ? 'Desativar' : 'Ativar'}
+              </button>
+              <button
+                type="button"
+                className="hub-clientes__dropdown-item hub-clientes__dropdown-item--danger"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onRemove();
+                }}
+              >
+                Remover
+              </button>
+            </div>,
+            document.body,
+          )}
+      </div>
     </div>
   );
 };
 
 const HubClinicalTermsPage: React.FC = () => {
-  const { hasPermission } = usePermissions();
+  const { hasPermission, loading: permLoading } = usePermissions();
   const clinicId = getStoredClinicId();
   const { showSuccess, showError } = useAlert();
 
@@ -227,7 +343,24 @@ const HubClinicalTermsPage: React.FC = () => {
   const [editing, setEditing] = useState<HubClinicalTermTemplate | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const insertVar = (varName: string) => {
+    if (!canWrite) return;
+    const el = bodyTextareaRef.current;
+    const current = form.body_text;
+    const token = `{${varName}}`;
+    const start = el?.selectionStart ?? current.length;
+    const end = el?.selectionEnd ?? current.length;
+    const { next, caret } = insertAtCursor(current, token, start, end);
+    setForm((f) => ({ ...f, body_text: next }));
+    requestAnimationFrame(() => {
+      const ta = bodyTextareaRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.setSelectionRange(caret, caret);
+    });
+  };
 
   const load = useCallback(
     async (signal?: { cancelled: boolean }) => {
@@ -237,7 +370,11 @@ const HubClinicalTermsPage: React.FC = () => {
         const res = await hubClinicalTermTemplatesApi.list(clinicId, { includeInactive });
         if (signal?.cancelled) return;
         setRows(res.term_templates ?? []);
-        setSchemaHint(res.schema_ready === false ? res.migration_hint ?? null : null);
+        setSchemaHint(
+          res.schema_ready === false
+            ? res.migration_hint ?? null
+            : res.migration_hint ?? null,
+        );
         succeed();
       } catch (e: unknown) {
         if (signal?.cancelled) return;
@@ -262,6 +399,26 @@ const HubClinicalTermsPage: React.FC = () => {
     return rows.filter((r) => r.category === categoryFilter);
   }, [rows, categoryFilter]);
 
+  const categoryOptions = useMemo(() => {
+    const seen = new Set(PRESET_CATEGORY_OPTIONS.map((o) => o.value));
+    const extras: HubComboboxOption[] = [];
+    for (const row of rows) {
+      const cat = row.category?.trim();
+      if (!cat || seen.has(cat)) continue;
+      seen.add(cat);
+      extras.push({ value: cat, label: hubTermCategoryLabel(cat) });
+    }
+    extras.sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+    return [...PRESET_CATEGORY_OPTIONS, ...extras];
+  }, [rows]);
+
+  /** Inclui a categoria atual do form (ex.: acabou de criar na hora). */
+  const formCategoryOptions = useMemo(() => {
+    const cat = form.category?.trim();
+    if (!cat || categoryOptions.some((o) => o.value === cat)) return categoryOptions;
+    return [...categoryOptions, { value: cat, label: hubTermCategoryLabel(cat) }];
+  }, [categoryOptions, form.category]);
+
   const openCreate = () => {
     setEditing(null);
     setForm(emptyForm());
@@ -280,35 +437,17 @@ const HubClinicalTermsPage: React.FC = () => {
     setEditing(null);
   };
 
-  const openFile = (row: HubClinicalTermTemplate) => {
-    window.open(row.storage_path, '_blank', 'noopener,noreferrer');
-  };
-
-  const downloadFile = (row: HubClinicalTermTemplate) => {
-    const a = document.createElement('a');
-    a.href = row.storage_path;
-    a.download = row.file_name || `${row.title}.pdf`;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  };
-
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clinicId || !canWrite) return;
     const title = form.title.trim();
+    const bodyText = form.body_text.trim();
     if (!title) {
       showError('Informe o título do termo');
       return;
     }
-    if (!editing && !form.file) {
-      showError('Selecione um arquivo PDF');
-      return;
-    }
-    if (form.file && form.file.type !== 'application/pdf') {
-      showError('Apenas arquivos PDF são permitidos');
+    if (!bodyText) {
+      showError('Informe o texto do termo');
       return;
     }
 
@@ -320,16 +459,17 @@ const HubClinicalTermsPage: React.FC = () => {
           title,
           category: form.category,
           description: form.description.trim() || null,
+          body_text: bodyText,
           is_active: form.is_active,
         });
         showSuccess('Termo atualizado');
-      } else if (form.file) {
-        await hubClinicalTermTemplatesApi.upload({
-          clinicId,
-          file: form.file,
+      } else {
+        await hubClinicalTermTemplatesApi.create({
+          clinic_id: clinicId,
           title,
           category: form.category,
           description: form.description.trim() || null,
+          body_text: bodyText,
           is_active: form.is_active,
         });
         showSuccess('Termo cadastrado');
@@ -370,8 +510,12 @@ const HubClinicalTermsPage: React.FC = () => {
     }
   };
 
+  if (permLoading) {
+    return <p className="hub-clientes__muted">Carregando permissões…</p>;
+  }
+
   if (!canRead) {
-    return <p className="hub-clientes__muted">Sem permissão para ver termos clínicos.</p>;
+    return <Navigate to={HUB_SETTINGS_BASE} replace />;
   }
 
   return (
@@ -379,9 +523,9 @@ const HubClinicalTermsPage: React.FC = () => {
       <div className="hub-ct__intro">
         <h2 className="hub-ct__intro-title">Termos clínicos</h2>
         <p className="hub-ct__intro-text">
-          Biblioteca de modelos em PDF da clínica. Use estes modelos na cirurgia, internação e óbito
-          (abrir/imprimir/mostrar ao tutor). A assinatura em papel fica fora do sistema; o PDF
-          assinado vai em Anexos do atendimento.
+          Crie o texto do termo aqui. Na cirurgia, internação ou óbito, o Hub gera o PDF com dados do
+          pet, do tutor e carimbo/assinatura do veterinário. A assinatura do responsável continua em
+          papel; se precisar, o PDF assinado pode ir em Anexos.
         </p>
       </div>
 
@@ -396,13 +540,9 @@ const HubClinicalTermsPage: React.FC = () => {
           <HubSearchableCombobox
             id="ct-filter-category"
             className="hub-combobox--clientes hub-ct__filter-category"
-            options={[{ value: '', label: 'Todas as categorias' }, ...CATEGORY_OPTIONS]}
+            options={[{ value: '', label: 'Todas as categorias' }, ...categoryOptions]}
             value={categoryFilter}
-            onChange={(v) =>
-              setCategoryFilter(
-                HUB_TERM_CATEGORIES.includes(v as HubTermCategory) ? (v as HubTermCategory) : '',
-              )
-            }
+            onChange={(v) => setCategoryFilter(v.trim() ? resolveHubTermCategoryValue(v) : '')}
             placeholder="Categoria"
             searchPlaceholder="Filtrar categoria…"
             clearable
@@ -440,78 +580,86 @@ const HubClinicalTermsPage: React.FC = () => {
               <tr>
                 <th>Título</th>
                 <th>Categoria</th>
-                <th>Arquivo</th>
+                <th>Conteúdo</th>
                 <th className="hub-clientes__th-status">Status</th>
                 <th className="hub-clientes__th-actions">Ações</th>
               </tr>
             </thead>
             <tbody>
-              {filteredRows.map((row) => (
-                <tr
-                  key={row.id}
-                  className={!row.is_active ? 'hub-ct__row--inactive' : undefined}
-                  onClick={() => {
-                    if (canWrite) openEdit(row);
-                  }}
-                >
-                  <td>
-                    <div className="hub-clientes__tutor-cell">
-                      <span className="hub-clientes__avatar" aria-hidden>
-                        <FileText size={16} strokeWidth={2} />
-                      </span>
-                      <div>
-                        <button
-                          type="button"
-                          className="hub-clientes__tutor-name"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (canWrite) openEdit(row);
-                            else openFile(row);
-                          }}
-                        >
-                          {row.title}
-                        </button>
-                        {row.description ? (
-                          <span className="hub-ct__desc">{row.description}</span>
-                        ) : null}
+              {filteredRows.map((row) => {
+                const ready = termHasEmitableBody(row);
+                const legacyOnly = !ready && Boolean(row.storage_path);
+                return (
+                  <tr
+                    key={row.id}
+                    className={!row.is_active ? 'hub-ct__row--inactive' : undefined}
+                    onClick={() => {
+                      if (canWrite) openEdit(row);
+                    }}
+                  >
+                    <td>
+                      <div className="hub-clientes__tutor-cell">
+                        <span className="hub-clientes__avatar" aria-hidden>
+                          <FileText size={16} strokeWidth={2} />
+                        </span>
+                        <div>
+                          <button
+                            type="button"
+                            className="hub-clientes__tutor-name"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (canWrite) openEdit(row);
+                            }}
+                          >
+                            {row.title}
+                          </button>
+                          {row.description ? (
+                            <span className="hub-ct__desc">{row.description}</span>
+                          ) : null}
+                        </div>
                       </div>
-                    </div>
-                  </td>
-                  <td>
-                    <span className="hub-clientes__tag hub-clientes__tag--primary">
-                      {HUB_TERM_CATEGORY_LABELS[row.category] ?? row.category}
-                    </span>
-                  </td>
-                  <td>
-                    <div className="hub-ct__file-cell" title={row.file_name}>
-                      <span className="hub-ct__file-name-text">{row.file_name}</span>
-                      <span className="hub-clientes__muted">{formatTermFileSize(row.file_size_bytes)}</span>
-                    </div>
-                  </td>
-                  <td className="hub-clientes__td-status">
-                    <span
-                      className={`hub-clientes__pill ${
-                        row.is_active ? 'hub-clientes__pill--active' : 'hub-clientes__pill--inactive'
-                      }`}
-                    >
-                      {row.is_active ? 'Ativo' : 'Inativo'}
-                    </span>
-                  </td>
-                  <td className="hub-clientes__td-actions">
-                    <div className="hub-clientes__td-actions-inner">
-                      <TermRowActions
-                        row={row}
-                        canWrite={canWrite}
-                        onOpen={() => openFile(row)}
-                        onDownload={() => downloadFile(row)}
-                        onEdit={() => openEdit(row)}
-                        onToggleActive={() => void toggleActive(row)}
-                        onRemove={() => void removeRow(row)}
-                      />
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td>
+                      <span className="hub-clientes__tag hub-clientes__tag--primary">
+                        {hubTermCategoryLabel(row.category)}
+                      </span>
+                    </td>
+                    <td>
+                      {ready ? (
+                        <span className="hub-clientes__muted">
+                          Texto · {row.body_text!.trim().length.toLocaleString('pt-BR')} caracteres
+                        </span>
+                      ) : legacyOnly ? (
+                        <span className="hub-clientes__muted">
+                          PDF legado — edite e adicione o texto para emitir
+                        </span>
+                      ) : (
+                        <span className="hub-clientes__muted">Sem texto</span>
+                      )}
+                    </td>
+                    <td className="hub-clientes__td-status">
+                      <span
+                        className={`hub-clientes__pill ${
+                          row.is_active ? 'hub-clientes__pill--active' : 'hub-clientes__pill--inactive'
+                        }`}
+                      >
+                        {row.is_active ? 'Ativo' : 'Inativo'}
+                      </span>
+                    </td>
+                    <td className="hub-clientes__td-actions">
+                      <div className="hub-clientes__td-actions-inner">
+                        <TermRowActions
+                          row={row}
+                          canWrite={canWrite}
+                          onEdit={() => openEdit(row)}
+                          onToggleActive={() => void toggleActive(row)}
+                          onRemove={() => void removeRow(row)}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -520,7 +668,10 @@ const HubClinicalTermsPage: React.FC = () => {
       <HubSidePanel
         open={panelOpen}
         onClose={closePanel}
+        size="xl"
         title={editing ? 'Editar termo clínico' : 'Novo termo clínico'}
+        subtitle="O preview à direita usa dados fictícios — o PDF real preenche pet, tutor e carimbo na emissão."
+        aside={<ClinicalTermLivePreview title={form.title} bodyText={form.body_text} />}
         footer={
           canWrite ? (
             <button type="submit" form={FORM_ID} className="hub-clientes__btn hub-clientes__btn--primary" disabled={saving}>
@@ -541,7 +692,7 @@ const HubClinicalTermsPage: React.FC = () => {
               onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
               required
               maxLength={200}
-              placeholder="Ex.: Termo de castração"
+              placeholder="Ex.: Atestado de óbito"
             />
           </div>
 
@@ -552,17 +703,18 @@ const HubClinicalTermsPage: React.FC = () => {
             <HubSearchableCombobox
               id="ct-category"
               className="hub-combobox--clientes"
-              options={CATEGORY_OPTIONS}
+              options={formCategoryOptions}
               value={form.category}
               onChange={(v) =>
                 setForm((f) => ({
                   ...f,
-                  category: (HUB_TERM_CATEGORIES.includes(v as HubTermCategory)
-                    ? v
-                    : 'outro') as HubTermCategory,
+                  category: resolveHubTermCategoryValue(v || 'outro'),
                 }))
               }
-              placeholder="Selecionar categoria"
+              allowCreate={canWrite}
+              createEntityLabel="categoria"
+              createEntityGender="f"
+              placeholder="Selecionar ou criar categoria"
               searchPlaceholder="Buscar categoria…"
               clearable={false}
               ariaLabel="Categoria do termo"
@@ -578,72 +730,62 @@ const HubClinicalTermsPage: React.FC = () => {
               className="hub-clientes__textarea"
               value={form.description}
               onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-              rows={3}
+              rows={2}
               maxLength={2000}
               placeholder="Observações internas (opcional)"
             />
           </div>
 
-          {!editing ? (
-            <div className="hub-clientes__field">
-              <span className="hub-clientes__label" id="ct-file-label">
-                Arquivo PDF *
-              </span>
-              <input
-                ref={fileInputRef}
-                id="ct-file"
-                type="file"
-                accept="application/pdf,.pdf"
-                className="hub-ct__sr-only"
-                aria-labelledby="ct-file-label"
-                onChange={(e) => {
-                  const next = e.target.files?.[0] ?? null;
-                  setForm((f) => ({ ...f, file: next }));
-                }}
-              />
-              <div className="hub-ct__file-row">
-                <button
-                  type="button"
-                  className="hub-clientes__btn hub-clientes__btn--outline"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Upload size={16} strokeWidth={2} />
-                  {form.file ? 'Trocar PDF' : 'Selecionar PDF'}
-                </button>
-                {form.file ? (
-                  <button
-                    type="button"
-                    className="hub-clientes__link-btn"
-                    onClick={() => {
-                      setForm((f) => ({ ...f, file: null }));
-                      if (fileInputRef.current) fileInputRef.current.value = '';
-                    }}
-                  >
-                    Remover
-                  </button>
-                ) : null}
-              </div>
-              {form.file ? (
-                <p className="hub-ct__file-name">
-                  <FileText size={14} strokeWidth={2} aria-hidden />
-                  {form.file.name} · {formatTermFileSize(form.file.size)}
-                </p>
-              ) : (
-                <p className="hub-ct__hint">Máximo 15 MB. Apenas PDF.</p>
-              )}
+          <div className="hub-clientes__field">
+            <label className="hub-clientes__label" htmlFor="ct-body">
+              Texto do termo *
+            </label>
+            <div className="hub-ct__vars" style={{ marginBottom: 8 }}>
+              {CLINICAL_TERM_VAR_GROUPS.map((group) => (
+                <div key={group.id} className="hub-ct__vars-group">
+                  <span className="hub-ct__vars-group-label">{group.label}</span>
+                  <div className="hub-mt__vars hub-ct__vars-chips">
+                    {group.vars.map((v) => (
+                      <button
+                        key={v.key}
+                        type="button"
+                        className="hub-mt__chip"
+                        title={`${group.label}: ${v.label}`}
+                        disabled={!canWrite}
+                        onClick={() => insertVar(v.key)}
+                      >
+                        {`{${v.key}}`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
-          ) : (
-            <div className="hub-clientes__field">
-              <span className="hub-clientes__label">Arquivo atual</span>
-              <p className="hub-ct__file-name">
-                <FileText size={14} strokeWidth={2} aria-hidden />
-                {editing.file_name} · {formatTermFileSize(editing.file_size_bytes)}
-              </p>
+            <textarea
+              id="ct-body"
+              ref={bodyTextareaRef}
+              className="hub-clientes__textarea"
+              value={form.body_text}
+              onChange={(e) => setForm((f) => ({ ...f, body_text: e.target.value }))}
+              rows={12}
+              maxLength={20_000}
+              required
+              placeholder={
+                'Ex.: Atesto que o {pet}, espécie {especie}, responsável {tutor}, veio a óbito em {cidade} no dia {data_obito} às {hora_obito}. Documento emitido em {data}.'
+              }
+            />
+            <p className="hub-ct__hint">
+              Clique nas variáveis para inserir. {'{data}'}/{'{hora}'} = emissão do PDF;{' '}
+              {'{data_obito}'}/{'{hora_obito}'} = data/hora do óbito (quando informadas no registro).
+              Cabeçalho e carimbo também entram no PDF. Máximo 20.000 caracteres.
+            </p>
+            {editing?.storage_path && !form.body_text.trim() ? (
               <p className="hub-ct__hint">
-                Para trocar o PDF, remova este termo e cadastre outro.
+                Este termo ainda é um PDF legado. Adicione o texto acima para poder emitir o PDF
+                gerado pelo Hub.
               </p>
-            </div>
-          )}
+            ) : null}
+          </div>
 
           <div className="hub-ct__active-row">
             <HubCheckbox

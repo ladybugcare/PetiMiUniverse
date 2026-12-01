@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Plus, Trash2 } from 'lucide-react';
-import { apiRequest, getStoredClinicId, useAuth, usePermissions, type AppRole } from '@petimi/web-core';
+import { apiRequest, getStoredClinicId, useAuth, usePermissions } from '@petimi/web-core';
 import { hubServiceGroupsApi, type HubServiceGroupRow } from '../../api/hubServiceGroupsApi';
 import {
   hubResourcesApi,
@@ -14,8 +14,8 @@ import { HubLoading } from '../../components/HubLoading';
 import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
 import { ServiceGroupIcon } from '../../components/ServiceGroupIcon';
 import { useSelectedUnitId } from '../../utils/useSelectedUnitId';
-import { redirectAwayFromHub } from '../../utils/redirectAwayFromHub';
 import { DEFAULT_GROUP_COLOR_HEX, hexToSoftFill, type HubServiceGroupValue } from '../../utils/serviceTypeSlug';
+import { HUB_SETTINGS_BASE } from './hubSystemSettingsConfig';
 import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
 import './hub-resources.css';
@@ -35,7 +35,7 @@ function groupColor(group: HubServiceGroupRow): string {
 }
 
 const HubResourcesSettingsPage: React.FC = () => {
-  const { user, role: authRole } = useAuth();
+  const { user } = useAuth();
   const { loading: permLoading, hasPermission } = usePermissions();
   const { showError, showSuccess } = useAlert();
   const clinicId = getStoredClinicId();
@@ -104,11 +104,6 @@ const HubResourcesSettingsPage: React.FC = () => {
       showError((e as Error)?.message || 'Erro ao carregar recursos da unidade');
     }
   }, [clinicId, unitId, showError]);
-
-  useEffect(() => {
-    if (permLoading) return;
-    if (!accessAllowed) redirectAwayFromHub(authRole as AppRole);
-  }, [permLoading, accessAllowed, authRole]);
 
   useEffect(() => {
     if (!clinicId || !accessAllowed) return;
@@ -182,6 +177,9 @@ const HubResourcesSettingsPage: React.FC = () => {
   };
 
   if (!user) return <Navigate to="/login" replace />;
+  if (!permLoading && !accessAllowed) {
+    return <Navigate to={HUB_SETTINGS_BASE} replace />;
+  }
   if (permLoading || loading) {
     return (
       <div className="hub-res__state">

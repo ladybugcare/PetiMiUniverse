@@ -23,6 +23,17 @@ export function hasValidPetDeath(pet: {
   return Boolean(pet.deceased_at) && !pet.death_invalidated_at;
 }
 
+/** Elegível para novas agendas/atendimentos/cirurgias/internações. */
+export function isPetEligibleForNewOp(pet: {
+  deleted_at?: string | null;
+  deceased_at?: string | null;
+  death_invalidated_at?: string | null;
+}): boolean {
+  if (pet.deleted_at) return false;
+  if (hasValidPetDeath(pet)) return false;
+  return true;
+}
+
 export function petSituationLabel(pet: {
   deleted_at?: string | null;
   deceased_at?: string | null;

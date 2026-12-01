@@ -2,6 +2,7 @@ import { supabaseAdmin } from '../../config/supabase';
 import { isMissingPostgrestRelation } from '../../utils/supabaseSchemaErrors.js';
 import { insertSurgeryServicesBatch } from './hubClinicalBillableServicesController';
 import { recordTimelineEvent } from './hubClinicalTimelineController';
+import { dayBoardAssignedOrUnclaimedStaffOrFilter } from './hubDayBoardStaffFilter';
 
 /**
  * Espelha o slot da agenda numa ficha cirúrgica (`hub_surgeries`).
@@ -228,7 +229,10 @@ function dayBoardSurgeryQuery(clinicId: string, staffMemberId?: string) {
     .eq('clinic_id', clinicId)
     .is('deleted_at', null);
   if (staffMemberId === '__na__') query = query.is('hub_staff_member_id', null);
-  else if (staffMemberId) query = query.eq('hub_staff_member_id', staffMemberId);
+  else if (staffMemberId) {
+    // Sem responsável = fila compartilhada (aparece para qualquer vet).
+    query = query.or(dayBoardAssignedOrUnclaimedStaffOrFilter(staffMemberId));
+  }
   return query;
 }
 

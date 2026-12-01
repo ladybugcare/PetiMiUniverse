@@ -19,6 +19,8 @@ import HospEventList from './hospital/HospEventList';
 import HospBedAssignPanel from './hospital/HospBedAssignPanel';
 import HospMedPlanPanel from './hospital/HospMedPlanPanel';
 import { formatHospDate, HOSP_STATUS_LABEL } from './hospital/hospDisplay';
+import { HubClinicalTermsQuickList } from '../../components/clinical/HubClinicalTermsQuickList';
+import { termFlowQuickListProps } from '../../api/hubClinicalTermFlows';
 
 const HubClinicHospitalizationPage: React.FC = () => {
   const { hospitalizationId } = useParams<{ hospitalizationId: string }>();
@@ -224,6 +226,38 @@ const HubClinicHospitalizationPage: React.FC = () => {
           defaultIncludesMedication={Boolean(hosp.daily_includes_medication)}
           canCreateLookups={canWrite}
         />
+      ) : null}
+
+      {clinicId && isActive ? (
+        <section className="hub-hosp-detail__block">
+          <h2 className="hub-hosp-detail__block-title">Termos de internação</h2>
+          <HubClinicalTermsQuickList
+            clinicId={clinicId}
+            {...termFlowQuickListProps('internacao')}
+            petId={hosp.pet_id}
+            encounterId={hosp.hub_encounter_id}
+            lockEncounter={Boolean(hosp.hub_encounter_id)}
+            caseId={hosp.hub_case_id}
+            hospitalizationId={hosp.id}
+            title="Termos de internação"
+          />
+        </section>
+      ) : null}
+
+      {clinicId && !isActive && hosp.status === 'discharged' ? (
+        <section className="hub-hosp-detail__block">
+          <h2 className="hub-hosp-detail__block-title">Termos de alta</h2>
+          <HubClinicalTermsQuickList
+            clinicId={clinicId}
+            {...termFlowQuickListProps('alta')}
+            petId={hosp.pet_id}
+            encounterId={hosp.hub_encounter_id}
+            lockEncounter={Boolean(hosp.hub_encounter_id)}
+            caseId={hosp.hub_case_id}
+            hospitalizationId={hosp.id}
+            title="Termos de alta"
+          />
+        </section>
       ) : null}
 
       {canWrite && isActive ? (

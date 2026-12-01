@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
@@ -10,6 +11,7 @@ import { useAlert } from '../../components/AlertProvider';
 import { HubCheckbox } from '../../components/HubCheckbox';
 import { ServiceGroupIcon } from '../../components/ServiceGroupIcon';
 import { hexToSoftFill, resolveServiceAccentColor } from '../../utils/serviceTypeSlug';
+import { HUB_SETTINGS_BASE } from './hubSystemSettingsConfig';
 import '../clientes/clientes.css';
 import './hub-checklists.css';
 
@@ -30,7 +32,7 @@ function groupAccent(group: ServiceGroupChecklistRow): string {
 }
 
 const HubServiceGroupChecklistsPage: React.FC = () => {
-  const { hasPermission } = usePermissions();
+  const { hasPermission, loading: permLoading } = usePermissions();
   const clinicId = getStoredClinicId();
   const { showSuccess, showError } = useAlert();
 
@@ -158,12 +160,12 @@ const HubServiceGroupChecklistsPage: React.FC = () => {
     setDraftItems(toDraftItems(selectedGroup.items));
   };
 
+  if (permLoading) {
+    return <p className="hub-clientes__muted">Carregando permissões…</p>;
+  }
+
   if (!canRead) {
-    return (
-      <div className="hub-cl__state">
-        <p className="hub-clientes__muted">Sem permissão para visualizar configurações.</p>
-      </div>
-    );
+    return <Navigate to={HUB_SETTINGS_BASE} replace />;
   }
 
   if (loading) {

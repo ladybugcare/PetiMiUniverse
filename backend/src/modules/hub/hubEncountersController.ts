@@ -34,6 +34,8 @@ import {
   PET_OPEN_CLINICAL_MSG,
 } from './hubClinicalOpenPresence';
 import { isOpenPresenceUniqueViolation } from './hubOpenPresenceUnique';
+import { dayBoardAssignedOrUnclaimedStaffOrFilter } from './hubDayBoardStaffFilter';
+import { resolveStaffIdForUser } from './hubStaffResolve';
 
 /** Grava um snapshot versionado do documento clínico em hub_clinical_document_versions. */
 async function saveEncounterSnapshot(opts: {
@@ -748,7 +750,10 @@ export const getHubEncountersDayBoard = async (req: Request, res: Response) => {
     if (care_location_kind) apptQ = apptQ.eq('care_location_kind', care_location_kind);
     if (hub_partner_clinic_id) apptQ = apptQ.eq('hub_partner_clinic_id', hub_partner_clinic_id);
     if (hub_staff_member_id === '__na__') apptQ = apptQ.is('hub_staff_member_id', null);
-    else if (hub_staff_member_id) apptQ = apptQ.eq('hub_staff_member_id', hub_staff_member_id);
+    else if (hub_staff_member_id) {
+      // Sem responsável = fila compartilhada (aparece para qualquer vet).
+      apptQ = apptQ.or(dayBoardAssignedOrUnclaimedStaffOrFilter(hub_staff_member_id));
+    }
 
     let encQ = supabaseAdmin
       .from('hub_encounters')
@@ -766,7 +771,9 @@ export const getHubEncountersDayBoard = async (req: Request, res: Response) => {
     if (hub_partner_clinic_id) encQ = encQ.eq('hub_partner_clinic_id', hub_partner_clinic_id);
     if (status) encQ = encQ.eq('status', status);
     if (hub_staff_member_id === '__na__') encQ = encQ.is('hub_staff_member_id', null);
-    else if (hub_staff_member_id) encQ = encQ.eq('hub_staff_member_id', hub_staff_member_id);
+    else if (hub_staff_member_id) {
+      encQ = encQ.or(dayBoardAssignedOrUnclaimedStaffOrFilter(hub_staff_member_id));
+    }
 
     const [{ data: appointmentsRaw, error: apptErr }, { data: encountersRaw, error: encErr }] = await Promise.all([
       apptQ,
@@ -1531,6 +1538,41 @@ export const openHubEncounterFromAppointment = async (req: Request, res: Respons
     const encounterType: string = isEmergency ? 'emergency' : 'consultation';
     const now = new Date().toISOString();
 
+    // Slot sem responsável: quem inicia assume (fila compartilhada).
+    const existingStaffId = (apptRow.hub_staff_member_id as string | null | undefined) ?? null;
+    const actorStaffId = await resolveStaffIdForUser(clinic_id, req.user?.id);
+    let claimedStaffId = existingStaffId;
+    if (!claimedStaffId && actorStaffId) {
+      const { data: claimed, error: claimErr } = await supabaseAdmin
+        .from('hub_appointments')
+        .update({ hub_staff_member_id: actorStaffId })
+        .eq('id', hub_appointment_id)
+        .eq('clinic_id', clinic_id)
+        .is('hub_staff_member_id', null)
+        .is('deleted_at', null)
+        .select('id, hub_staff_member_id')
+        .maybeSingle();
+      if (claimErr) return res.status(500).json({ error: claimErr.message });
+      if (claimed?.hub_staff_member_id) {
+        claimedStaffId = claimed.hub_staff_member_id as string;
+      } else {
+        const { data: raced } = await supabaseAdmin
+          .from('hub_appointments')
+          .select('hub_staff_member_id')
+          .eq('id', hub_appointment_id)
+          .eq('clinic_id', clinic_id)
+          .maybeSingle();
+        const racedStaff = (raced?.hub_staff_member_id as string | null | undefined) ?? null;
+        if (racedStaff && racedStaff !== actorStaffId) {
+          return res.status(409).json({
+            error: 'Outro profissional já assumiu este atendimento. Atualize a fila.',
+            code: 'APPOINTMENT_CLAIMED_BY_OTHER',
+          });
+        }
+        claimedStaffId = racedStaff ?? actorStaffId;
+      }
+    }
+
     // Overrides do body têm precedência sobre os campos intake_* do agendamento
     const intakeCaseId = body.data.hub_case_id !== undefined
       ? body.data.hub_case_id
@@ -1575,7 +1617,7 @@ export const openHubEncounterFromAppointment = async (req: Request, res: Respons
           unit_id: apptRow.unit_id as string | null,
           pet_id: petId,
           guardian_id: apptGuardianId,
-          primary_veterinarian_id: apptRow.hub_staff_member_id as string | null,
+          primary_veterinarian_id: claimedStaffId,
           chief_complaint: apptRow.notes as string | null,
           started_at: now,
           hub_case_id: intakeCaseId,
@@ -1603,7 +1645,7 @@ export const openHubEncounterFromAppointment = async (req: Request, res: Respons
         pet_id: petId,
         guardian_id: resolvedGuardianId,
         hub_appointment_id,
-        hub_staff_member_id: apptRow.hub_staff_member_id,
+        hub_staff_member_id: claimedStaffId,
         hub_case_id: caseId,
         encounter_type: encounterType,
         status: 'in_progress',
@@ -1618,6 +1660,7 @@ export const openHubEncounterFromAppointment = async (req: Request, res: Respons
       .from('hub_appointments')
       .update({
         status: 'in_progress',
+        ...(claimedStaffId && !existingStaffId ? { hub_staff_member_id: claimedStaffId } : {}),
         intake_hub_case_id: null,
         intake_create_new_case: null,
         intake_new_case_title: null,

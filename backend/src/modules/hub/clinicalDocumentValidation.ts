@@ -161,7 +161,13 @@ export async function recordClinicalDocumentEvent(opts: {
   table: string;
   clinic_id: string;
   document_id: string;
-  event_type: 'created' | 'viewed' | 'pdf_downloaded' | 'revoked' | 'whatsapp_opened';
+  event_type:
+    | 'created'
+    | 'viewed'
+    | 'pdf_downloaded'
+    | 'revoked'
+    | 'whatsapp_opened'
+    | 'signed_uploaded';
   actor_user_id?: string | null;
   actor_ip?: string | null;
   actor_user_agent?: string | null;

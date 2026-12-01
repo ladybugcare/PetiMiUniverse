@@ -1231,6 +1231,7 @@ export const createHubClinicalAttachment = async (req: Request, res: Response) =
       pet_id: uuidStr,
       hub_encounter_id: uuidStr.optional().nullable(),
       hub_exam_id: uuidStr.optional().nullable(),
+      clinical_term_document_id: uuidStr.optional().nullable(),
       file_name: z.string().trim().min(1).max(255),
       storage_path: z.string().trim().min(1).max(500),
       mime_type: z.string().trim().max(120).optional().nullable(),
@@ -1283,6 +1284,7 @@ export const uploadHubClinicalAttachment = (req: Request, res: Response): void =
         pet_id: uuidStr,
         hub_encounter_id: uuidStr.optional().nullable(),
         hub_exam_id: uuidStr.optional().nullable(),
+        clinical_term_document_id: uuidStr.optional().nullable(),
         title: z.string().trim().max(200).optional().nullable(),
         notes: z.string().trim().max(2000).optional().nullable(),
       })
@@ -1305,28 +1307,56 @@ export const uploadHubClinicalAttachment = (req: Request, res: Response): void =
         b.clinic_id,
         b.pet_id,
       );
-      const { data, error } = await supabaseAdmin
+      const insertRow: Record<string, unknown> = {
+        clinic_id: b.clinic_id,
+        pet_id: b.pet_id,
+        hub_encounter_id: b.hub_encounter_id ?? null,
+        hub_exam_id: b.hub_exam_id ?? null,
+        file_name: req.file.originalname,
+        storage_path: url,
+        mime_type: req.file.mimetype,
+        file_size_bytes: req.file.size,
+        title: b.title ?? req.file.originalname,
+        notes: b.notes ?? null,
+      };
+      if (b.clinical_term_document_id) {
+        insertRow.clinical_term_document_id = b.clinical_term_document_id;
+      }
+      let { data, error } = await supabaseAdmin
         .from('hub_clinical_attachments')
-        .insert({
-          clinic_id: b.clinic_id,
-          pet_id: b.pet_id,
-          hub_encounter_id: b.hub_encounter_id ?? null,
-          hub_exam_id: b.hub_exam_id ?? null,
-          file_name: req.file.originalname,
-          storage_path: url,
-          mime_type: req.file.mimetype,
-          file_size_bytes: req.file.size,
-          title: b.title ?? req.file.originalname,
-          notes: b.notes ?? null,
-        })
+        .insert(insertRow)
         .select('*')
         .single();
+      if (error && /clinical_term_document_id|column/i.test(error.message) && b.clinical_term_document_id) {
+        delete insertRow.clinical_term_document_id;
+        ({ data, error } = await supabaseAdmin
+          .from('hub_clinical_attachments')
+          .insert(insertRow)
+          .select('*')
+          .single());
+      }
       if (error) {
         if (isMissingPostgrestRelation(error)) {
           return res.status(503).json({ error: CLINICAL_ATTACHMENTS_MIGRATION_HINT });
         }
         return res.status(500).json({ error: error.message });
       }
+
+      // Vincula comprovante ao documento de termo quando informado.
+      if (data && b.clinical_term_document_id) {
+        try {
+          const { attachSignedProofToTermDocument } = await import('./clinicalTermDocumentIssue');
+          await attachSignedProofToTermDocument({
+            clinicId: b.clinic_id,
+            documentId: b.clinical_term_document_id,
+            attachmentId: (data as { id: string }).id,
+            actorUserId: req.user?.id ?? null,
+          });
+        } catch {
+          /* não bloqueia o upload se a migration 189 ainda não rodou */
+        }
+      }
+
       return res.status(201).json({ attachment: data });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Erro ao enviar anexo';

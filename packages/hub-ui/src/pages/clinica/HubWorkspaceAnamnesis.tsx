@@ -10,6 +10,7 @@ import {
   DIET_TYPE_OPTIONS,
   dietTypeLabel,
   fichaBehaviorChips,
+  fichaHealthFlags,
   isCatSpecies,
   isDogSpecies,
   mergeChipValues,
@@ -46,14 +47,18 @@ export const HubWorkspaceAnamnesis: React.FC<Props> = ({
   const dietTypes = asStringList(anamnesis.diet_types);
   const visitBehaviors = asStringList(anamnesis.behavior_today);
   const painLevel = anamnesisText(anamnesis.pain);
-  const fichaChips = useMemo(() => fichaBehaviorChips(behaviorTags), [behaviorTags]);
+  const healthFlags = useMemo(() => fichaHealthFlags(flags), [flags]);
+  const fichaChips = useMemo(() => fichaBehaviorChips(behaviorTags, flags), [behaviorTags, flags]);
   const visitOptions = useMemo(() => visitBehaviorOptions(species), [species]);
-  const painFicha = useMemo(() => painRelevantFichaTags(behaviorTags), [behaviorTags]);
+  const painFicha = useMemo(
+    () => painRelevantFichaTags([...behaviorTags, ...flags.map((f) => f.flag_key)]),
+    [behaviorTags, flags],
+  );
   const examPainTrim = examPain.trim();
 
   const bringFichaBehavior = () => {
-    if (readOnly || behaviorTags.length === 0) return;
-    onPatch({ behavior_today: mergeChipValues(visitBehaviors, behaviorTags) });
+    if (readOnly || fichaChips.length === 0) return;
+    onPatch({ behavior_today: mergeChipValues(visitBehaviors, fichaChips.map((c) => c.key)) });
   };
 
   return (
@@ -71,9 +76,9 @@ export const HubWorkspaceAnamnesis: React.FC<Props> = ({
         <div className="hub-cws-ficha__rows">
           <div>
             <p className="hub-cws-ficha__label">Saúde</p>
-            {flags.length > 0 ? (
+            {healthFlags.length > 0 ? (
               <div className="hub-cws-ficha__pills">
-                {flags.map((f) => (
+                {healthFlags.map((f) => (
                   <span key={f.flag_key} className="hub-cws-ficha-pill hub-cws-ficha-pill--health">
                     {clinicalFlagLabel(f.flag_key, f.label)}
                   </span>
@@ -109,7 +114,7 @@ export const HubWorkspaceAnamnesis: React.FC<Props> = ({
               ? ' Dor em gatos costuma aparecer como retraimento ou agressão ao toque — registre o que mudou hoje.'
               : ' Dor costuma aparecer como mudança de comportamento — registre o que mudou hoje.'}
         </p>
-        {!readOnly && behaviorTags.length > 0 ? (
+        {!readOnly && fichaChips.length > 0 ? (
           <button type="button" className="hub-cws-ficha__action" onClick={bringFichaBehavior}>
             Trazer comportamento da ficha para hoje
           </button>

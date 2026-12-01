@@ -837,7 +837,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px;
+  padding: 16px 18px;
 }
 
 .vet-cockpit-panel--empty {
@@ -851,42 +851,46 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .vet-cockpit-panel__pet-name {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: 1.28rem;
   letter-spacing: -0.02em;
+  line-height: 1.25;
 }
 
 .vet-cockpit-panel__subtitle-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
   margin-top: 4px;
 }
 
 .vet-cockpit-panel__pet-line {
   margin: 0;
-  color: var(--hub-muted, #64748b);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--hc-text-muted, #8e6e67);
+  min-width: 0;
 }
 
 .vet-cockpit-panel__prontuario-link {
   display: inline-block;
-  font-size: 0.8125rem;
+  font-size: 0.78rem;
   white-space: nowrap;
 }
 
 .vet-cockpit-panel__facts {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 16px;
-  margin-top: 14px;
-  padding: 12px 14px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px 14px;
+  margin-top: 10px;
+  padding: 10px 12px;
   border-radius: 10px;
   background: var(--hc-bg-subtle, #faf7f5);
   border: 1px solid var(--hc-border, #e8ddd8);
@@ -894,8 +898,9 @@
 
 .vet-cockpit-panel__facts strong {
   display: block;
-  font-size: 0.95rem;
+  font-size: 0.88rem;
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .vet-cockpit-panel__phone {
@@ -906,6 +911,11 @@
   text-decoration: none;
 }
 
+.vet-cockpit-panel__phone--inline {
+  margin-top: 0;
+  font-size: inherit;
+}
+
 .vet-cockpit-panel__phone:hover {
   color: var(--hc-brand, #c86a4d);
   text-decoration: underline;
@@ -914,7 +924,7 @@
 .vet-cockpit-panel__fact-meta {
   display: block;
   margin-top: 2px;
-  font-size: 0.8125rem;
+  font-size: 0.78rem;
   color: var(--hc-text-muted, #8e6e67);
 }
 
@@ -929,7 +939,7 @@
 
 .vet-cockpit-panel__k {
   display: block;
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--hub-muted, #64748b);
@@ -940,17 +950,29 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 10px;
+  margin-top: 8px;
 }
 
 .vet-cockpit-alert-chip {
-  padding: 4px 8px;
+  padding: 3px 7px;
   border-radius: 6px;
   background: rgba(220, 38, 38, 0.1);
   color: #b91c1c;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 700;
   letter-spacing: 0.02em;
+}
+
+.vet-cockpit-panel__banner {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(200, 106, 77, 0.28);
+  background: rgba(200, 106, 77, 0.08);
+  color: #8a4a3a;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 .vet-cockpit-panel__snapshot {
@@ -1056,19 +1078,22 @@ button.vet-cockpit-snapshot-card:hover {
 
 .vet-cockpit-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
   flex-shrink: 0;
-  padding: 12px 20px 0;
+  padding: 10px 16px 0;
   border-top: 1px solid rgba(15, 23, 42, 0.08);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
 }
 
 .vet-cockpit-panel__footer {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
-  padding: 12px 20px 16px;
+  padding: 10px 16px 14px;
   background: var(--hc-card, #fff);
 }
 
@@ -1081,22 +1106,51 @@ button.vet-cockpit-snapshot-card:hover {
   grid-column: 1 / -1;
 }
 
+.vet-cockpit-panel__footer--destination {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vet-cockpit-panel__footer--destination > :last-child {
+  grid-column: auto;
+}
+
+.vet-cockpit-panel__footer-note {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.vet-cockpit-panel__footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vet-cockpit-panel__footer-actions .vet-cockpit-action-btn {
+  flex: 1 1 140px;
+}
+
 .vet-cockpit-action-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  min-height: 40px;
-  padding: 8px 12px;
-  border-radius: 10px;
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: 9px;
   border: 1px solid rgba(15, 23, 42, 0.12);
   background: #fff;
-  font-size: 0.8125rem;
+  font-size: 0.78rem;
   font-weight: 600;
   line-height: 1.25;
   cursor: pointer;
   text-decoration: none;
+  white-space: nowrap;
   color: inherit;
   text-wrap: balance;
 }
@@ -1299,11 +1353,11 @@ button.vet-cockpit-snapshot-card:hover {
   }
 
   .vet-cockpit-panel__scroll {
-    padding: 14px;
+    padding: 12px;
   }
 
   .vet-cockpit-panel__pet-name {
-    font-size: 1.2rem;
+    font-size: 1.15rem;
   }
 
   .vet-cockpit-panel__subtitle-row {
@@ -1313,19 +1367,18 @@ button.vet-cockpit-snapshot-card:hover {
   }
 
   .vet-cockpit-panel__pet-line {
-    font-size: 0.8125rem;
+    font-size: 0.78rem;
   }
 
   .vet-cockpit-panel__facts {
     grid-template-columns: 1fr;
     gap: 8px;
-    margin-top: 10px;
-    padding: 10px 12px;
+    margin-top: 8px;
+    padding: 8px 10px;
   }
 
   .vet-cockpit-panel__facts strong {
-    font-size: 0.875rem;
-    overflow-wrap: anywhere;
+    font-size: 0.84rem;
   }
 
   .vet-cockpit-panel__snapshot {
@@ -1356,42 +1409,23 @@ button.vet-cockpit-snapshot-card:hover {
     gap: 10px;
   }
 
-  /* Ações clínicas em grade regular (em atendimento) */
   .vet-cockpit-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    padding: 10px 14px 0;
+    padding: 10px 12px 0;
   }
 
   .vet-cockpit-actions .vet-cockpit-action-btn {
-    width: 100%;
-    min-height: 44px;
-    padding: 10px 8px;
-    font-size: 0.75rem;
-    gap: 5px;
+    min-height: 36px;
+    padding: 7px 10px;
+    font-size: 0.74rem;
   }
 
-  .vet-cockpit-actions .vet-cockpit-action-btn svg {
-    flex-shrink: 0;
-  }
-
-  /* Fluxo operacional (exames / retorno) ocupa a linha inteira */
-  .vet-cockpit-actions .vet-cockpit-action-btn--phase {
-    grid-column: 1 / -1;
-  }
-
-  /* CTAs principais lado a lado */
   .vet-cockpit-panel__footer {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    padding: 10px 14px 14px;
+    padding: 10px 12px 12px;
   }
 
-  .vet-cockpit-panel__footer .vet-cockpit-action-btn {
-    min-height: 46px;
-    padding: 10px 8px;
-    font-size: 0.75rem;
+  .vet-cockpit-panel__footer-actions .vet-cockpit-action-btn {
+    flex: 1 1 calc(50% - 8px);
+    min-height: 40px;
   }
 
   .vet-cockpit-panel__footer:has(> :only-child) {

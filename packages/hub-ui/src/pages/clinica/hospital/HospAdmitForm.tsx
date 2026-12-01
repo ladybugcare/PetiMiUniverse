@@ -14,6 +14,7 @@ import {
   type ClinicalServicePick,
 } from '../../../components/clinical/HubClinicalServicePicker';
 import { HubClinicalTermsQuickList } from '../../../components/clinical/HubClinicalTermsQuickList';
+import { termFlowQuickListProps } from '../../../api/hubClinicalTermFlows';
 import { HubCwsChoiceChips } from '../HubCwsChoiceChips';
 import { isCatSpecies, isDogSpecies } from '../anamnesisOptions';
 import { HOSP_ADMIT_REASON_OPTIONS, buildHospAdmitReason } from './hospDisplay';
@@ -402,9 +403,10 @@ const HospAdmitForm: React.FC<Props> = ({
         {clinicId ? (
           <HubClinicalTermsQuickList
             clinicId={clinicId}
-            categories={['internacao']}
-            title="Termo de internação"
-            hint="Abra ou baixe o PDF para imprimir ou mostrar ao tutor. O assinado pode ir depois em Anexos do atendimento."
+            {...termFlowQuickListProps('internacao')}
+            petId={draft.petId || null}
+            staffId={draft.staffId || null}
+            title="Termos de internação"
           />
         ) : null}
       </div>

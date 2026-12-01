@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import { Printer } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import {
@@ -6,6 +7,7 @@ import {
   type HubCupomWidthMm,
 } from '../../api/hubClinicSettingsApi';
 import { useAlert } from '../../components/AlertProvider';
+import { HUB_SETTINGS_BASE } from './hubSystemSettingsConfig';
 import '../clientes/clientes.css';
 import './hub-payment-methods.css';
 import './hub-print-settings.css';
@@ -24,7 +26,7 @@ const WIDTH_OPTIONS: Array<{ value: HubCupomWidthMm; label: string; hint: string
 ];
 
 const HubPrintSettingsPage: React.FC = () => {
-  const { hasPermission } = usePermissions();
+  const { hasPermission, loading: permLoading } = usePermissions();
   const clinicId = getStoredClinicId();
   const { showSuccess, showError } = useAlert();
 
@@ -82,12 +84,12 @@ const HubPrintSettingsPage: React.FC = () => {
 
   const hasChanges = widthMm !== savedWidthMm;
 
+  if (permLoading) {
+    return <p className="hub-clientes__muted">Carregando permissões…</p>;
+  }
+
   if (!canRead) {
-    return (
-      <div className="hub-pm__state">
-        <p className="hub-clientes__muted">Sem permissão para visualizar configurações do sistema.</p>
-      </div>
-    );
+    return <Navigate to={HUB_SETTINGS_BASE} replace />;
   }
 
   if (loading) {

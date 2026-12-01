@@ -30,6 +30,7 @@ import {
   type ClinicalServicePick,
 } from '../../components/clinical/HubClinicalServicePicker';
 import { HubClinicalTermsQuickList } from '../../components/clinical/HubClinicalTermsQuickList';
+import { termFlowQuickListProps } from '../../api/hubClinicalTermFlows';
 import { useMyStaffMember } from '../../hooks/useMyStaffMember';
 import { formatHospDateTime } from './hospital/hospDisplay';
 import { HubWorkspaceExamOrders } from './HubWorkspaceExamOrders';
@@ -522,6 +523,23 @@ const HubClinicSurgeryPage: React.FC = () => {
         </div>
       </header>
 
+      {clinicId && phase === 'done' && surgery.status === 'completed' ? (
+        <section className="hub-hosp-detail__block">
+          <h2 className="hub-hosp-detail__block-title">Termos de alta</h2>
+          <HubClinicalTermsQuickList
+            clinicId={clinicId}
+            {...termFlowQuickListProps('alta')}
+            petId={surgery.pet_id}
+            staffId={draft?.staffId || surgery.hub_staff_member_id}
+            encounterId={encounter?.id ?? surgery.hub_encounter_id ?? null}
+            lockEncounter
+            caseId={surgery.hub_case_id}
+            surgeryId={surgery.id}
+            title="Termos de alta"
+          />
+        </section>
+      ) : null}
+
       {visibleTabs.map((section) => (
         <section key={section.id} className="hub-hosp-detail__block">
           <h2 className="hub-hosp-detail__block-title">{SECTION_TITLE[section.id]}</h2>
@@ -534,9 +552,14 @@ const HubClinicSurgeryPage: React.FC = () => {
           {section.id === 'pre_op' && clinicId ? (
             <HubClinicalTermsQuickList
               clinicId={clinicId}
-              categories={['castracao', 'anestesia']}
-              title="Termos de castração e anestesia"
-              hint="Abra ou baixe o PDF para imprimir ou mostrar ao tutor. O assinado vai em Anexos do atendimento."
+              {...termFlowQuickListProps('cirurgia')}
+              petId={surgery.pet_id}
+              staffId={draft?.staffId || surgery.hub_staff_member_id}
+              encounterId={encounter?.id ?? surgery.hub_encounter_id ?? null}
+              lockEncounter
+              caseId={surgery.hub_case_id}
+              surgeryId={surgery.id}
+              title="Termos da cirurgia"
             />
           ) : null}
           {section.id === 'pre_op' ? (
@@ -824,6 +847,7 @@ const HubClinicSurgeryPage: React.FC = () => {
         deathRefId={surgery.id}
         hubCaseId={surgery.hub_case_id}
         hubEncounterId={surgery.hub_encounter_id}
+        hubSurgeryId={surgery.id}
         onClinicalSubmit={async (payload) => {
           if (!clinicId) return;
           if (surgery.clinic_id && surgery.clinic_id !== clinicId) {

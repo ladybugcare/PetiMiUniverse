@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Plus, X } from 'lucide-react';
 import { apiRequest, getStoredClinicId, usePermissions } from '@petimi/web-core';
+import { HUB_SETTINGS_BASE } from '../configuracoes/hubSystemSettingsConfig';
 import { HubLoading } from '../../components/HubLoading';
 import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
 import type { HubComboboxOption } from '../../components/HubSearchableCombobox';
@@ -254,7 +255,7 @@ const HubBoardingSettingsPage: React.FC = () => {
   };
 
   if (permLoading) return <HubLoading variant="block" />;
-  if (!canManage) return <Navigate to="/hub/configuracoes-sistema" replace />;
+  if (!canManage) return <Navigate to={HUB_SETTINGS_BASE} replace />;
   if (!clinicId) {
     return <p className="hub-clientes__muted hub-clinic-page__pad">Selecione uma clínica para configurar Hotel & Creche.</p>;
   }

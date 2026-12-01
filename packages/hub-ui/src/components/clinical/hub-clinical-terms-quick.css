@@ -20,11 +20,58 @@
   margin-bottom: 10px;
 }
 
+.hub-ct-quick__head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .hub-ct-quick__title {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
   color: #2d1e1c;
+}
+
+.hub-ct-quick__filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hub-ct-quick__filter-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--hcq-muted);
+  white-space: nowrap;
+}
+
+.hub-ct-quick__filter-combo {
+  width: min(220px, 55vw);
+  min-width: 140px;
+}
+
+.hub-ct-quick__filter-combo .hub-combobox__trigger {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-color: var(--hcq-border);
+  color: #2d1e1c;
+}
+
+.hub-ct-quick__filter-combo .hub-combobox__trigger:hover:not(:disabled) {
+  border-color: var(--hcq-brand);
+}
+
+.hub-ct-quick__filter-combo .hub-combobox__trigger:focus-visible,
+.hub-ct-quick__filter-combo .hub-combobox__trigger[aria-expanded='true'] {
+  outline: none;
+  border-color: var(--hcq-brand);
+  box-shadow: 0 0 0 2px rgba(200, 106, 77, 0.16);
 }
 
 .hub-ct-quick__hint {
@@ -147,4 +194,14 @@
 .hub-ct-quick__icon-btn:focus-visible {
   outline: 2px solid var(--hcq-brand);
   outline-offset: 2px;
+}
+
+.hub-ct-quick__icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hub-ct-quick__icon-btn:disabled:hover {
+  background: transparent;
+  color: #6b5350;
 }
