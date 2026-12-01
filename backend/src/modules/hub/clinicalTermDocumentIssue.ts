@@ -550,7 +550,9 @@ export async function listClinicalTermDocuments(opts: {
 
   return {
     ok: true,
-    documents: (data ?? []).map((row) => mapTermDocumentRow(row as Record<string, unknown>)),
+    documents: ((data ?? []) as unknown as Record<string, unknown>[]).map((row) =>
+      mapTermDocumentRow(row),
+    ),
   };
 }
 
