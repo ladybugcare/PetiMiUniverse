@@ -12,7 +12,11 @@ import {
   normalizeClinicalTermBody,
   type ClinicalTermSnapshot,
 } from './clinicalTermValidation';
-import type { ClinicalTermPetExtras } from './clinicalTermTemplateVars';
+import {
+  formatDiagnosisLabel,
+  type ClinicalTermContext,
+  type ClinicalTermPetExtras,
+} from './clinicalTermTemplateVars';
 import { recordTimelineEvent } from './hubClinicalTimelineController';
 
 const TERM_DOC_TABLE = 'hub_clinical_term_documents';
@@ -75,16 +79,136 @@ async function loadStaffParty(
   };
 }
 
+function weightFromPhysicalExam(physicalExam: unknown): string | number | null {
+  if (!physicalExam || typeof physicalExam !== 'object' || Array.isArray(physicalExam)) return null;
+  const raw = (physicalExam as Record<string, unknown>).weight_kg;
+  if (raw == null) return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  const s = String(raw).trim();
+  return s || null;
+}
+
+async function resolveHospitalizationWeightKg(
+  hospitalizationId: string,
+): Promise<string | number | null> {
+  const { data: events } = await supabaseAdmin
+    .from('hub_hospitalization_events')
+    .select('payload, recorded_at')
+    .eq('hospitalization_id', hospitalizationId)
+    .eq('kind', 'vital')
+    .order('recorded_at', { ascending: false })
+    .limit(50);
+  for (const ev of events ?? []) {
+    const payload = ev.payload as Record<string, unknown> | null;
+    if (!payload) continue;
+    const w = payload.weight_kg;
+    if (w == null) continue;
+    if (typeof w === 'number' && Number.isFinite(w)) return w;
+    const s = String(w).trim();
+    if (s) return s;
+  }
+  return null;
+}
+
+async function loadClinicalTermContext(opts: {
+  clinicId: string;
+  petId: string;
+  hubEncounterId?: string | null;
+  hubSurgeryId?: string | null;
+  hubHospitalizationId?: string | null;
+  petDeceasedAt?: string | null;
+  deathType?: string | null;
+  deathCause?: string | null;
+}): Promise<ClinicalTermContext> {
+  const ctx: ClinicalTermContext = {
+    pet_deceased_at: opts.petDeceasedAt ?? null,
+    death_type: opts.deathType ?? null,
+    death_cause: opts.deathCause ?? null,
+  };
+
+  let encounterId = opts.hubEncounterId ?? null;
+  let surgeryDischargeAt: string | null = null;
+
+  if (opts.hubSurgeryId) {
+    const { data: surgery } = await supabaseAdmin
+      .from('hub_surgeries')
+      .select(
+        'id, pet_id, clinic_id, title, anesthetic_risk, started_at, scheduled_at, discharge_at, hub_encounter_id',
+      )
+      .eq('id', opts.hubSurgeryId)
+      .eq('clinic_id', opts.clinicId)
+      .maybeSingle();
+    if (surgery && String(surgery.pet_id) === opts.petId) {
+      ctx.procedimento = (surgery.title as string | null) ?? null;
+      ctx.anesthetic_risk = (surgery.anesthetic_risk as string | null) ?? null;
+      const started = (surgery.started_at as string | null) ?? null;
+      const scheduled = (surgery.scheduled_at as string | null) ?? null;
+      ctx.surgery_at = started || scheduled;
+      surgeryDischargeAt = (surgery.discharge_at as string | null) ?? null;
+      if (!encounterId) {
+        encounterId = (surgery.hub_encounter_id as string | null) ?? null;
+      }
+    }
+  }
+
+  if (opts.hubHospitalizationId) {
+    const { data: hosp } = await supabaseAdmin
+      .from('hub_hospitalizations')
+      .select('id, pet_id, clinic_id, reason, admitted_at, discharged_at, hub_encounter_id')
+      .eq('id', opts.hubHospitalizationId)
+      .eq('clinic_id', opts.clinicId)
+      .maybeSingle();
+    if (hosp && String(hosp.pet_id) === opts.petId) {
+      ctx.motivo_internacao = (hosp.reason as string | null) ?? null;
+      ctx.admitted_at = (hosp.admitted_at as string | null) ?? null;
+      ctx.discharged_at = (hosp.discharged_at as string | null) ?? null;
+      if (!encounterId) {
+        encounterId = (hosp.hub_encounter_id as string | null) ?? null;
+      }
+    }
+  }
+
+  if (!ctx.discharged_at && surgeryDischargeAt) {
+    ctx.discharged_at = surgeryDischargeAt;
+  }
+
+  let encounterWeight: string | number | null = null;
+  if (encounterId) {
+    const { data: enc } = await supabaseAdmin
+      .from('hub_encounters')
+      .select('id, pet_id, clinic_id, chief_complaint, diagnosis, physical_exam')
+      .eq('id', encounterId)
+      .eq('clinic_id', opts.clinicId)
+      .maybeSingle();
+    if (enc && String(enc.pet_id) === opts.petId) {
+      ctx.queixa = ((enc.chief_complaint as string | null) ?? '').trim() || null;
+      ctx.diagnostico = formatDiagnosisLabel(enc.diagnosis) || null;
+      encounterWeight = weightFromPhysicalExam(enc.physical_exam);
+    }
+  }
+
+  if (encounterWeight != null) {
+    ctx.weight_kg = encounterWeight;
+  } else if (opts.hubHospitalizationId) {
+    ctx.weight_kg = await resolveHospitalizationWeightKg(opts.hubHospitalizationId);
+  }
+
+  return ctx;
+}
+
 export async function loadPetIssueParties(opts: {
   clinicId: string;
   petId: string;
   issuedBy: string;
   hubEncounterId?: string | null;
+  hubSurgeryId?: string | null;
+  hubHospitalizationId?: string | null;
 }): Promise<
   | {
       ok: true;
       parties: ClinicalPartySnapshot & { pet_id: string; hub_case_id: string | null };
       petExtras: ClinicalTermPetExtras;
+      termContext: ClinicalTermContext;
     }
   | { ok: false; status: number; error: string }
 > {
@@ -107,6 +231,8 @@ export async function loadPetIssueParties(opts: {
     .select(
       `
       id, name, species, breed, birth_date, sex, coat_color, clinic_id,
+      external_microchip, neutered, size_tier,
+      deceased_at, death_type, death_cause, death_invalidated_at,
       clinic:clinics(id, name, phone, email, address, city, state)
     `,
     )
@@ -164,6 +290,22 @@ export async function loadPetIssueParties(opts: {
     hubCaseId = (enc?.hub_case_id as string | null) ?? null;
   }
 
+  const petDeceasedAt =
+    petRow.death_invalidated_at == null
+      ? ((petRow.deceased_at as string | null) ?? null)
+      : null;
+
+  const termContext = await loadClinicalTermContext({
+    clinicId: opts.clinicId,
+    petId: opts.petId,
+    hubEncounterId: opts.hubEncounterId ?? null,
+    hubSurgeryId: opts.hubSurgeryId ?? null,
+    hubHospitalizationId: opts.hubHospitalizationId ?? null,
+    petDeceasedAt,
+    deathType: petDeceasedAt ? ((petRow.death_type as string | null) ?? null) : null,
+    deathCause: petDeceasedAt ? ((petRow.death_cause as string | null) ?? null) : null,
+  });
+
   return {
     ok: true,
     parties: {
@@ -203,7 +345,13 @@ export async function loadPetIssueParties(opts: {
     petExtras: {
       sex: ((petRow as { sex?: string | null }).sex as string | null) ?? null,
       coat_color: ((petRow as { coat_color?: string | null }).coat_color as string | null) ?? null,
+      external_microchip:
+        ((petRow as { external_microchip?: string | null }).external_microchip as string | null) ??
+        null,
+      neutered: ((petRow as { neutered?: boolean | null }).neutered as boolean | null) ?? null,
+      size_tier: ((petRow as { size_tier?: string | null }).size_tier as string | null) ?? null,
     },
+    termContext,
   };
 }
 
@@ -268,6 +416,8 @@ export async function previewClinicalTermDocument(opts: {
   issuedBy: string;
   hubEncounterId?: string | null;
   deceasedAt?: string | null;
+  hubSurgeryId?: string | null;
+  hubHospitalizationId?: string | null;
 }): Promise<
   | { ok: true; snapshot: ClinicalTermSnapshot }
   | { ok: false; status: number; error: string }
@@ -280,6 +430,8 @@ export async function previewClinicalTermDocument(opts: {
     petId: opts.petId,
     issuedBy: opts.issuedBy,
     hubEncounterId: opts.hubEncounterId ?? null,
+    hubSurgeryId: opts.hubSurgeryId ?? null,
+    hubHospitalizationId: opts.hubHospitalizationId ?? null,
   });
   if (!partiesLoaded.ok) return partiesLoaded;
 
@@ -295,6 +447,7 @@ export async function previewClinicalTermDocument(opts: {
     deceasedAt: opts.deceasedAt ?? null,
     parties: partiesLoaded.parties,
     petExtras: partiesLoaded.petExtras,
+    termContext: partiesLoaded.termContext,
   });
 
   return { ok: true, snapshot };
@@ -333,6 +486,8 @@ export async function issueClinicalTermDocument(opts: {
     petId: opts.petId,
     issuedBy: opts.issuedBy,
     hubEncounterId: opts.hubEncounterId ?? null,
+    hubSurgeryId: opts.hubSurgeryId ?? null,
+    hubHospitalizationId: opts.hubHospitalizationId ?? null,
   });
   if (!partiesLoaded.ok) return partiesLoaded;
 
@@ -360,6 +515,7 @@ export async function issueClinicalTermDocument(opts: {
     deceasedAt: opts.deceasedAt ?? null,
     parties: partiesLoaded.parties,
     petExtras: partiesLoaded.petExtras,
+    termContext: partiesLoaded.termContext,
   });
   const contentHash = computeClinicalTermContentHash(snapshot);
   const notes = (opts.notes || '').trim().slice(0, 2000) || null;

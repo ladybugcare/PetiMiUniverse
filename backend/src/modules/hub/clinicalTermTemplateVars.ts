@@ -13,6 +13,10 @@ export const CLINICAL_TERM_VAR_KEYS = [
   'sexo',
   'idade',
   'pelagem',
+  'microchip',
+  'castrado',
+  'porte',
+  'peso',
   'tutor',
   'cpf',
   'rg',
@@ -21,10 +25,22 @@ export const CLINICAL_TERM_VAR_KEYS = [
   'clinica',
   'cidade',
   'estado',
+  'telefone_clinica',
+  'endereco_clinica',
   'data',
   'hora',
+  'queixa',
+  'diagnostico',
+  'procedimento',
+  'risco_asa',
+  'data_cirurgia',
+  'motivo_internacao',
+  'data_internacao',
+  'data_alta',
   'data_obito',
   'hora_obito',
+  'tipo_obito',
+  'causa_obito',
   'vet',
   'crmv',
 ] as const;
@@ -36,6 +52,46 @@ export type ClinicalTermVarMap = Partial<Record<ClinicalTermVarKey, string | nul
 export type ClinicalTermPetExtras = {
   sex?: string | null;
   coat_color?: string | null;
+  external_microchip?: string | null;
+  neutered?: boolean | null;
+  size_tier?: string | null;
+};
+
+/** Contexto clínico opcional (atendimento / cirurgia / internação / óbito). */
+export type ClinicalTermContext = {
+  /** Peso já resolvido (número ou string); formatado em `{peso}`. */
+  weight_kg?: string | number | null;
+  queixa?: string | null;
+  diagnostico?: string | null;
+  procedimento?: string | null;
+  anesthetic_risk?: string | null;
+  /** ISO — data da cirurgia (`started_at` ou `scheduled_at`). */
+  surgery_at?: string | null;
+  motivo_internacao?: string | null;
+  /** ISO */
+  admitted_at?: string | null;
+  /** ISO — alta da internação ou discharge_at da cirurgia. */
+  discharged_at?: string | null;
+  death_type?: string | null;
+  death_cause?: string | null;
+  /** Fallback de óbito do pet quando o issue não manda `deceased_at`. */
+  pet_deceased_at?: string | null;
+};
+
+const SIZE_TIER_LABELS: Record<string, string> = {
+  mini: 'Mini',
+  pequeno: 'Pequeno',
+  medio: 'Médio',
+  grande: 'Grande',
+  gigante: 'Gigante',
+};
+
+const DEATH_TYPE_LABELS: Record<string, string> = {
+  euthanasia: 'Eutanásia',
+  natural: 'Natural',
+  accidental: 'Acidental',
+  other: 'Outro',
+  unknown: 'Desconhecido',
 };
 
 function formatSexLabel(sex: string | null | undefined): string {
@@ -70,19 +126,74 @@ function formatTimePtBr(iso: string | null | undefined): string {
   return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 }
 
-/** Monta o mapa de variáveis a partir do snapshot de partes + datas. */
+function formatNeuteredLabel(neutered: boolean | null | undefined): string {
+  if (neutered === true) return 'Sim';
+  if (neutered === false) return 'Não';
+  return '';
+}
+
+function formatSizeTierLabel(sizeTier: string | null | undefined): string {
+  const key = (sizeTier || '').trim().toLowerCase();
+  if (!key) return '';
+  return SIZE_TIER_LABELS[key] || sizeTier!.trim();
+}
+
+export function formatWeightKgLabel(raw: string | number | null | undefined): string {
+  if (raw == null) return '';
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return '';
+    return `${raw.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} kg`;
+  }
+  const s = String(raw).trim();
+  if (!s) return '';
+  const n = Number.parseFloat(s.replace(',', '.'));
+  if (Number.isFinite(n)) {
+    return `${n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} kg`;
+  }
+  return /kg$/i.test(s) ? s : `${s} kg`;
+}
+
+function formatAsaRisk(risk: string | null | undefined): string {
+  const r = (risk || '').trim();
+  if (!r) return '';
+  return r.toUpperCase().startsWith('ASA') ? r : `ASA ${r}`;
+}
+
+function formatDeathTypeLabel(type: string | null | undefined): string {
+  const key = (type || '').trim().toLowerCase();
+  if (!key) return '';
+  return DEATH_TYPE_LABELS[key] || type!.trim();
+}
+
+/** Extrai texto legível de `hub_encounters.diagnosis` (objeto ou string). */
+export function formatDiagnosisLabel(diagnosis: unknown): string {
+  if (diagnosis == null) return '';
+  if (typeof diagnosis === 'string') return diagnosis.trim();
+  if (typeof diagnosis !== 'object' || Array.isArray(diagnosis)) return '';
+  const obj = diagnosis as Record<string, unknown>;
+  const conclusion = typeof obj.conclusion === 'string' ? obj.conclusion.trim() : '';
+  if (conclusion) return conclusion;
+  const suspicions = typeof obj.suspicions === 'string' ? obj.suspicions.trim() : '';
+  if (suspicions) return suspicions;
+  const cid = typeof obj.cid_code === 'string' ? obj.cid_code.trim() : '';
+  return cid;
+}
+
+/** Monta o mapa de variáveis a partir do snapshot de partes + datas + contexto. */
 export function buildClinicalTermVarMap(opts: {
   parties: ClinicalPartySnapshot;
   issuedAt: string;
   /** Data/hora do óbito (fluxo de registro). Opcional. */
   deceasedAt?: string | null;
   petExtras?: ClinicalTermPetExtras | null;
+  termContext?: ClinicalTermContext | null;
 }): ClinicalTermVarMap {
-  const { parties, issuedAt, deceasedAt, petExtras } = opts;
+  const { parties, issuedAt, deceasedAt, petExtras, termContext } = opts;
 
   const idade = formatAgeFromBirthDate(parties.pet.birth_date);
   const endereco = formatGuardianAddress(parties.guardian);
   const cpf = formatTaxIdDisplay(parties.guardian.tax_id);
+  const deceasedResolved = deceasedAt || termContext?.pet_deceased_at || null;
 
   return {
     pet: parties.pet.name || '',
@@ -91,6 +202,10 @@ export function buildClinicalTermVarMap(opts: {
     sexo: formatSexLabel(petExtras?.sex),
     idade: idade === 'Não informado' ? '' : idade,
     pelagem: (petExtras?.coat_color || '').trim(),
+    microchip: (petExtras?.external_microchip || '').trim(),
+    castrado: formatNeuteredLabel(petExtras?.neutered),
+    porte: formatSizeTierLabel(petExtras?.size_tier),
+    peso: formatWeightKgLabel(termContext?.weight_kg),
     tutor: parties.guardian.full_name || '',
     cpf: cpf === 'Não informado' ? '' : cpf,
     rg: (parties.guardian.id_doc_number || '').trim(),
@@ -99,10 +214,22 @@ export function buildClinicalTermVarMap(opts: {
     clinica: parties.clinic.name || '',
     cidade: (parties.clinic.city || '').trim(),
     estado: (parties.clinic.state || '').trim(),
+    telefone_clinica: (parties.clinic.phone || '').trim(),
+    endereco_clinica: (parties.clinic.address || '').trim(),
     data: formatDatePtBr(issuedAt),
     hora: formatTimePtBr(issuedAt),
-    data_obito: formatDatePtBr(deceasedAt),
-    hora_obito: formatTimePtBr(deceasedAt),
+    queixa: (termContext?.queixa || '').trim(),
+    diagnostico: (termContext?.diagnostico || '').trim(),
+    procedimento: (termContext?.procedimento || '').trim(),
+    risco_asa: formatAsaRisk(termContext?.anesthetic_risk),
+    data_cirurgia: formatDatePtBr(termContext?.surgery_at),
+    motivo_internacao: (termContext?.motivo_internacao || '').trim(),
+    data_internacao: formatDatePtBr(termContext?.admitted_at),
+    data_alta: formatDatePtBr(termContext?.discharged_at),
+    data_obito: formatDatePtBr(deceasedResolved),
+    hora_obito: formatTimePtBr(deceasedResolved),
+    tipo_obito: formatDeathTypeLabel(termContext?.death_type),
+    causa_obito: (termContext?.death_cause || '').trim(),
     vet: parties.veterinarian.full_name || '',
     crmv: formatCrmv(parties.veterinarian.crmv, parties.veterinarian.crmv_uf),
   };

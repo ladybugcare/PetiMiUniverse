@@ -9,7 +9,12 @@ import {
   computeClinicalTermContentHash,
   normalizeClinicalTermBody,
 } from '../clinicalTermValidation';
-import { renderClinicalTermBody } from '../clinicalTermTemplateVars';
+import {
+  buildClinicalTermVarMap,
+  formatDiagnosisLabel,
+  formatWeightKgLabel,
+  renderClinicalTermBody,
+} from '../clinicalTermTemplateVars';
 import { streamValidatableClinicalTermPdf } from '../hubClinicalTermPdf';
 import type { ClinicalPartySnapshot } from '../clinicalDocumentValidation';
 
@@ -103,20 +108,95 @@ describe('termos clínicos — snapshot e PDF', () => {
     expect(out).toBe('Linha A\n\n\nLinha B');
   });
 
+  it('formatWeightKgLabel e formatDiagnosisLabel', () => {
+    expect(formatWeightKgLabel(12.4)).toMatch(/12[,.]4 kg/);
+    expect(formatWeightKgLabel('12,4')).toMatch(/12[,.]4 kg/);
+    expect(formatWeightKgLabel(null)).toBe('');
+    expect(formatDiagnosisLabel({ conclusion: 'Gastroenterite', suspicions: 'GI' })).toBe(
+      'Gastroenterite',
+    );
+    expect(formatDiagnosisLabel({ suspicions: 'Suspeita GI' })).toBe('Suspeita GI');
+    expect(formatDiagnosisLabel(null)).toBe('');
+  });
+
+  it('buildClinicalTermVarMap preenche microchip, peso, cirurgia, internação e óbito', () => {
+    const vars = buildClinicalTermVarMap({
+      parties,
+      issuedAt: '2026-12-01T12:00:00.000Z',
+      petExtras: {
+        sex: 'M',
+        coat_color: 'Branca',
+        external_microchip: '985112004567890',
+        neutered: true,
+        size_tier: 'medio',
+      },
+      termContext: {
+        weight_kg: 12.4,
+        queixa: 'Vômito',
+        diagnostico: 'Gastroenterite',
+        procedimento: 'OH',
+        anesthetic_risk: 'II',
+        surgery_at: '2026-11-28T10:00:00.000-03:00',
+        motivo_internacao: 'Pós-op',
+        admitted_at: '2026-11-28T18:00:00.000-03:00',
+        discharged_at: '2026-11-30T10:00:00.000-03:00',
+        death_type: 'euthanasia',
+        death_cause: 'Insuficiência renal',
+        pet_deceased_at: '2026-11-30T15:45:00.000-03:00',
+      },
+    });
+
+    expect(vars.microchip).toBe('985112004567890');
+    expect(vars.castrado).toBe('Sim');
+    expect(vars.porte).toBe('Médio');
+    expect(vars.peso).toMatch(/12[,.]4 kg/);
+    expect(vars.telefone_clinica).toBe('(11) 99999-0000');
+    expect(vars.endereco_clinica).toBe('Estrada Comodoro 126');
+    expect(vars.queixa).toBe('Vômito');
+    expect(vars.diagnostico).toBe('Gastroenterite');
+    expect(vars.procedimento).toBe('OH');
+    expect(vars.risco_asa).toBe('ASA II');
+    expect(vars.data_cirurgia).toBe('28/11/2026');
+    expect(vars.motivo_internacao).toBe('Pós-op');
+    expect(vars.data_internacao).toBe('28/11/2026');
+    expect(vars.data_alta).toBe('30/11/2026');
+    expect(vars.tipo_obito).toBe('Eutanásia');
+    expect(vars.causa_obito).toBe('Insuficiência renal');
+    expect(vars.data_obito).toBe('30/11/2026');
+  });
+
+  it('placeholders de contexto vazio somem do texto', () => {
+    const out = renderClinicalTermBody(
+      'Pet {pet} peso {peso} procedimento {procedimento} microchip {microchip}.',
+      { pet: 'Mel' },
+    );
+    expect(out).toBe('Pet Mel peso procedimento microchip .');
+  });
+
   it('buildClinicalTermSnapshot resolve variáveis e guarda o template', () => {
     const snapshot = buildClinicalTermSnapshot({
       templateId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       title: 'Atestado de óbito',
       category: 'eutanasia',
       bodyTemplate:
-        'Atesto que o animal {pet}, espécie {especie}, responsável {tutor}, veio a óbito em {data_obito} às {hora_obito}. Emitido em {data}.',
+        'Atesto que o animal {pet}, espécie {especie}, responsável {tutor}, veio a óbito em {data_obito} às {hora_obito} ({tipo_obito}). Microchip {microchip}. Emitido em {data}.',
       documentVersion: 1,
       hubEncounterId: null,
       petId: parties.pet.id,
       issuedAt: '2026-12-01T12:00:00.000Z',
       deceasedAt: '2026-11-30T15:45:00.000-03:00',
       parties,
-      petExtras: { sex: 'M', coat_color: 'Branca' },
+      petExtras: {
+        sex: 'M',
+        coat_color: 'Branca',
+        external_microchip: '985112004567890',
+        neutered: false,
+        size_tier: 'pequeno',
+      },
+      termContext: {
+        death_type: 'euthanasia',
+        death_cause: 'IR',
+      },
     });
 
     expect(snapshot.issued_place).toBe('Itapecerica da Serra/SP');
@@ -126,8 +206,11 @@ describe('termos clínicos — snapshot e PDF', () => {
     expect(snapshot.body_text).toContain('Reginaldo Lima de Oliveira');
     expect(snapshot.body_text).toContain('30/11/2026');
     expect(snapshot.body_text).toMatch(/15:45|18:45/);
+    expect(snapshot.body_text).toContain('Eutanásia');
+    expect(snapshot.body_text).toContain('985112004567890');
     expect(snapshot.body_text).not.toContain('{pet}');
     expect(snapshot.body_text).not.toContain('{data_obito}');
+    expect(snapshot.body_text).not.toContain('{tipo_obito}');
     expect(snapshot.veterinarian.crmv).toBe('51821');
 
     const h1 = computeClinicalTermContentHash(snapshot);

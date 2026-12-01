@@ -266,6 +266,12 @@ export const previewHubClinicalTermDocumentPdf = async (req: Request, res: Respo
     const hub_encounter_id = req.query.hub_encounter_id
       ? uuidStr.safeParse(req.query.hub_encounter_id)
       : null;
+    const hub_surgery_id = req.query.hub_surgery_id
+      ? uuidStr.safeParse(req.query.hub_surgery_id)
+      : null;
+    const hub_hospitalization_id = req.query.hub_hospitalization_id
+      ? uuidStr.safeParse(req.query.hub_hospitalization_id)
+      : null;
     const deceasedRaw =
       typeof req.query.deceased_at === 'string' ? req.query.deceased_at.trim() : '';
     const deceased_at =
@@ -279,6 +285,12 @@ export const previewHubClinicalTermDocumentPdf = async (req: Request, res: Respo
     if (req.query.hub_encounter_id && !hub_encounter_id?.success) {
       return res.status(400).json({ error: 'hub_encounter_id inválido' });
     }
+    if (req.query.hub_surgery_id && !hub_surgery_id?.success) {
+      return res.status(400).json({ error: 'hub_surgery_id inválido' });
+    }
+    if (req.query.hub_hospitalization_id && !hub_hospitalization_id?.success) {
+      return res.status(400).json({ error: 'hub_hospitalization_id inválido' });
+    }
 
     const result = await previewClinicalTermDocument({
       clinicId: clinic_id.data,
@@ -287,6 +299,10 @@ export const previewHubClinicalTermDocumentPdf = async (req: Request, res: Respo
       issuedBy: issued_by.data,
       hubEncounterId: hub_encounter_id?.success ? hub_encounter_id.data : null,
       deceasedAt: deceased_at,
+      hubSurgeryId: hub_surgery_id?.success ? hub_surgery_id.data : null,
+      hubHospitalizationId: hub_hospitalization_id?.success
+        ? hub_hospitalization_id.data
+        : null,
     });
     if (!result.ok) {
       return res.status(result.status).json({ error: result.error });

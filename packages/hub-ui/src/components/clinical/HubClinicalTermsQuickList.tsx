@@ -304,6 +304,8 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
           issuedBy: resolvedStaffId,
           hubEncounterId: encounterId,
           deceasedAt,
+          hubSurgeryId: surgeryId,
+          hubHospitalizationId: hospitalizationId,
         }),
         `preview-${row.title.slice(0, 24)}.pdf`,
         pdfPreviewWindow,

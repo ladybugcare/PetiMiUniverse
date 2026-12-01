@@ -5,6 +5,7 @@ import {
 import {
   buildClinicalTermVarMap,
   renderClinicalTermBody,
+  type ClinicalTermContext,
   type ClinicalTermPetExtras,
 } from './clinicalTermTemplateVars';
 
@@ -40,6 +41,7 @@ export function buildClinicalTermSnapshot(input: {
   deceasedAt?: string | null;
   parties: ClinicalPartySnapshot;
   petExtras?: ClinicalTermPetExtras | null;
+  termContext?: ClinicalTermContext | null;
 }): ClinicalTermSnapshot {
   const city = input.parties.clinic.city?.trim() || null;
   const state = input.parties.clinic.state?.trim() || null;
@@ -51,6 +53,7 @@ export function buildClinicalTermSnapshot(input: {
     issuedAt: input.issuedAt,
     deceasedAt: input.deceasedAt ?? null,
     petExtras: input.petExtras,
+    termContext: input.termContext,
   });
   const body_text = renderClinicalTermBody(input.bodyTemplate, vars);
 

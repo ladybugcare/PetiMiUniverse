@@ -196,6 +196,8 @@ export function clinicalTermTemplatePreviewPdfPath(
     issuedBy: string;
     hubEncounterId?: string | null;
     deceasedAt?: string | null;
+    hubSurgeryId?: string | null;
+    hubHospitalizationId?: string | null;
   },
 ): string {
   const q = new URLSearchParams({
@@ -205,6 +207,8 @@ export function clinicalTermTemplatePreviewPdfPath(
   });
   if (opts.hubEncounterId) q.set('hub_encounter_id', opts.hubEncounterId);
   if (opts.deceasedAt) q.set('deceased_at', opts.deceasedAt);
+  if (opts.hubSurgeryId) q.set('hub_surgery_id', opts.hubSurgeryId);
+  if (opts.hubHospitalizationId) q.set('hub_hospitalization_id', opts.hubHospitalizationId);
   return `${base}/${encodeURIComponent(templateId)}/preview-pdf?${q}`;
 }
 
