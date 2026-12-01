@@ -63,8 +63,8 @@ export const HubMissingStampConfirmModal: React.FC<HubMissingStampConfirmModalPr
         {who} ainda não tem {what} cadastrado(s). O documento será emitido só com nome e CRMV.
       </p>
       <p className="hub-clientes__muted" style={{ margin: '12px 0 0', fontSize: 13, lineHeight: 1.4 }}>
-        Cadastre a foto da assinatura e do carimbo em Meu perfil (ou na Equipe) para aparecerem
-        automaticamente nas próximas emissões.
+        Cadastre a assinatura (na tela ou por imagem) e o carimbo em Meu perfil (ou na Equipe) para
+        aparecerem automaticamente nas próximas emissões.
       </p>
     </HubModal>
   );

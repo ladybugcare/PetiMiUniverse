@@ -54,7 +54,8 @@ export const HubMyVetStampCard: React.FC<HubMyVetStampCardProps> = ({ clinicId }
       ) : (
         <div className="hub-vet-stamp-fields">
           <p className="hub-vet-stamp-fields__intro">
-            Foto nítida em fundo claro ou PNG transparente. Máx. 5 MB (PNG, JPG ou WEBP).
+            Assine na tela ou envie uma imagem (PNG transparente / fundo claro). Carimbo: foto nítida.
+            Máx. 5 MB (PNG, JPG ou WEBP).
           </p>
           <div className="hub-vet-stamp-fields__grid">
             <HubVetStampImageField

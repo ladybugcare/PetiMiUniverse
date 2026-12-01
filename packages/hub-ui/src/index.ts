@@ -80,6 +80,7 @@ export { hubStaffApi } from './api/hubStaffApi';
 export { hubInvitationsApi } from './api/hubInvitationsApi';
 export type { HubStaffMember, HubProfessionalKind, HubStaffAccessRole } from './api/hubStaffApi';
 export { HubVetStampImageField } from './components/clinical/HubVetStampImageField';
+export { HubSignaturePadModal } from './components/clinical/HubSignaturePadModal';
 export {
   HubMissingStampConfirmModal,
   resolveMissingStampFlags,

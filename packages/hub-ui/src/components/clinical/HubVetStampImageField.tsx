@@ -1,5 +1,6 @@
 import React, { useId, useRef, useState } from 'react';
-import { Camera, Check, ImagePlus, Trash2 } from 'lucide-react';
+import { Camera, Check, ImagePlus, PenLine, Trash2 } from 'lucide-react';
+import { HubSignaturePadModal } from './HubSignaturePadModal';
 import './hub-vet-stamp.css';
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -31,17 +32,30 @@ export const HubVetStampImageField: React.FC<HubVetStampImageFieldProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const [localPreview, setLocalPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [padOpen, setPadOpen] = useState(false);
 
   const preview = localPreview || imageUrl?.trim() || '';
   const hasImage = Boolean(preview);
-  const Icon = variant === 'stamp' ? ImagePlus : Camera;
+  const isSignature = variant === 'signature';
+  const Icon = isSignature ? PenLine : ImagePlus;
 
-  const pick = () => {
+  const openPad = () => {
+    if (disabled || uploading) return;
+    setError(null);
+    setPadOpen(true);
+  };
+
+  const pickFile = () => {
     if (disabled || uploading) return;
     inputRef.current?.click();
   };
 
-  const onFile = async (file: File | null) => {
+  const onPrimary = () => {
+    if (isSignature) openPad();
+    else pickFile();
+  };
+
+  const applyFile = async (file: File | null) => {
     setError(null);
     if (!file) return;
     if (file.size > MAX_BYTES) {
@@ -59,6 +73,7 @@ export const HubVetStampImageField: React.FC<HubVetStampImageFieldProps> = ({
     } catch (e) {
       setLocalPreview(null);
       setError((e as Error)?.message || 'Falha no upload');
+      throw e;
     }
   };
 
@@ -77,9 +92,15 @@ export const HubVetStampImageField: React.FC<HubVetStampImageFieldProps> = ({
       <button
         type="button"
         className="hub-vet-stamp-field__preview"
-        onClick={pick}
+        onClick={onPrimary}
         disabled={disabled || uploading}
-        aria-label={hasImage ? `Alterar ${label.toLowerCase()}` : `Enviar ${label.toLowerCase()}`}
+        aria-label={
+          hasImage
+            ? `Alterar ${label.toLowerCase()}`
+            : isSignature
+              ? `Assinar ${label.toLowerCase()} na tela`
+              : `Enviar ${label.toLowerCase()}`
+        }
       >
         {hasImage ? (
           <img src={preview} alt="" />
@@ -88,7 +109,9 @@ export const HubVetStampImageField: React.FC<HubVetStampImageFieldProps> = ({
             <span className="hub-vet-stamp-field__empty-icon" aria-hidden>
               <Icon size={18} strokeWidth={2} />
             </span>
-            <span className="hub-vet-stamp-field__placeholder">Tirar foto ou escolher arquivo</span>
+            <span className="hub-vet-stamp-field__placeholder">
+              {isSignature ? 'Assinar na tela' : 'Tirar foto ou escolher arquivo'}
+            </span>
           </span>
         )}
         {uploading ? <span className="hub-vet-stamp-field__busy">Enviando…</span> : null}
@@ -98,12 +121,31 @@ export const HubVetStampImageField: React.FC<HubVetStampImageFieldProps> = ({
         <button
           type="button"
           className={`hub-vet-stamp-field__btn ${hasImage ? 'hub-vet-stamp-field__btn--ghost' : 'hub-vet-stamp-field__btn--primary'}`}
-          onClick={pick}
+          onClick={onPrimary}
           disabled={disabled || uploading}
         >
           <Icon size={14} strokeWidth={2.25} aria-hidden />
-          {uploading ? 'Enviando…' : hasImage ? 'Trocar' : 'Enviar'}
+          {uploading
+            ? 'Enviando…'
+            : isSignature
+              ? hasImage
+                ? 'Assinar de novo'
+                : 'Assinar'
+              : hasImage
+                ? 'Trocar'
+                : 'Enviar'}
         </button>
+        {isSignature ? (
+          <button
+            type="button"
+            className="hub-vet-stamp-field__btn hub-vet-stamp-field__btn--ghost"
+            onClick={pickFile}
+            disabled={disabled || uploading}
+          >
+            <Camera size={14} strokeWidth={2.25} aria-hidden />
+            Enviar imagem
+          </button>
+        ) : null}
         {hasImage && onClear ? (
           <button
             type="button"
@@ -129,15 +171,26 @@ export const HubVetStampImageField: React.FC<HubVetStampImageFieldProps> = ({
         id={inputId}
         type="file"
         accept={ACCEPT}
-        capture="environment"
+        capture={isSignature ? undefined : 'environment'}
         hidden
         disabled={disabled || uploading}
         onChange={(e) => {
           const f = e.target.files?.[0] ?? null;
           e.target.value = '';
-          void onFile(f);
+          void applyFile(f);
         }}
       />
+
+      {isSignature ? (
+        <HubSignaturePadModal
+          open={padOpen}
+          saving={uploading}
+          onClose={() => setPadOpen(false)}
+          onSave={async (file) => {
+            await applyFile(file);
+          }}
+        />
+      ) : null}
     </div>
   );
 };

@@ -899,7 +899,7 @@ const HubStaffDrawer: React.FC<HubStaffDrawerProps> = ({
                       <div className="hub-vet-stamp-fields">
                         <p className="hub-vet-stamp-fields__intro">
                           Assinatura e carimbo entram automaticamente em receitas, exames e encaminhamentos.
-                          Prefira PNG com fundo transparente ou foto nítida em fundo claro.
+                          Assine na tela ou envie PNG transparente / foto nítida em fundo claro.
                         </p>
                         <div className="hub-vet-stamp-fields__grid">
                           <HubVetStampImageField
