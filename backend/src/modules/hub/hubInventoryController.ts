@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { supabaseAdmin } from '../../config/supabase';
 import { notifyLowStockIfCrossed, notifyExpiryAlertIfNeeded } from './hubInventoryStockAlerts';
-import { parseOptionalEan } from './inventoryEan';
+import { parseOptionalBarcode } from './inventoryEan';
 import {
   addDaysYmd,
   daysUntilYmd,
@@ -694,7 +694,7 @@ export const createHubInventoryItem = async (req: Request, res: Response) => {
     const d = body.data;
     let ean: string | null = null;
     try {
-      ean = parseOptionalEan(d.ean ?? null);
+      ean = parseOptionalBarcode(d.ean ?? null);
     } catch (err: unknown) {
       return res.status(400).json({ error: (err as Error).message });
     }
@@ -739,7 +739,9 @@ export const createHubInventoryItem = async (req: Request, res: Response) => {
 
     const { data: item, error: insErr } = await supabaseAdmin.from('hub_inventory_items').insert([row]).select(ITEM_SELECT).single();
     if (insErr) {
-      if (insErr.code === '23505') return res.status(409).json({ error: 'EAN ou SKU da loja já existe nesta clínica' });
+      if (insErr.code === '23505') {
+        return res.status(409).json({ error: 'Código de barras ou SKU da loja já existe nesta clínica' });
+      }
       console.error('[hub_inventory] create item', insErr);
       return res.status(500).json({ error: 'Erro ao criar item' });
     }
@@ -843,7 +845,7 @@ export const patchHubInventoryItem = async (req: Request, res: Response) => {
     if (d.item_kind !== undefined) patch.item_kind = d.item_kind;
     if (d.ean !== undefined) {
       try {
-        patch.ean = parseOptionalEan(d.ean);
+        patch.ean = parseOptionalBarcode(d.ean);
       } catch (err: unknown) {
         return res.status(400).json({ error: (err as Error).message });
       }
@@ -912,7 +914,9 @@ export const patchHubInventoryItem = async (req: Request, res: Response) => {
         .select(ITEM_SELECT)
         .single();
       if (error) {
-        if (error.code === '23505') return res.status(409).json({ error: 'EAN ou SKU da loja já existe nesta clínica' });
+        if (error.code === '23505') {
+          return res.status(409).json({ error: 'Código de barras ou SKU da loja já existe nesta clínica' });
+        }
         console.error('[hub_inventory] patch item', error);
         return res.status(500).json({ error: 'Erro ao atualizar item' });
       }

@@ -1,3 +1,17 @@
+/** Código de barras do item: EAN-8/EAN-13 ou SKU externo, na mesma coluna `ean`. */
+
+export const INVENTORY_BARCODE_MAX_LEN = 32;
+
+export const INVENTORY_BARCODE_INVALID_EAN = 'EAN com dígito verificador inválido.';
+export const INVENTORY_BARCODE_INVALID = 'Código de barras inválido.';
+export const INVENTORY_BARCODE_TOO_LONG = 'Código de barras deve ter no máximo 32 caracteres.';
+
+export type InventoryBarcodeKind = 'ean' | 'external';
+
+export type InventoryBarcodeClassification =
+  | { ok: true; kind: InventoryBarcodeKind; value: string }
+  | { ok: false; error: string };
+
 /** Normaliza EAN para só dígitos. */
 export function normalizeEanDigits(raw: string): string {
   return raw.replace(/\D/g, '');
@@ -37,15 +51,44 @@ export function isValidEanChecksum(digits: string): boolean {
   return false;
 }
 
-/** Valida e devolve só dígitos, ou null se vazio. Lança mensagem amigável se inválido. */
-export function parseOptionalEan(raw: string | null | undefined): string | null {
+/**
+ * 8 ou 13 dígitos com dígito verificador válido → EAN.
+ * 8 ou 13 dígitos com verificador inválido → erro (não vira SKU externo).
+ * Qualquer outro código aceito → SKU externo.
+ */
+export function classifyInventoryBarcode(raw: string): InventoryBarcodeClassification {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: false, error: INVENTORY_BARCODE_INVALID };
+
+  const compact = trimmed.replace(/[\s-]/g, '');
+  if (!compact) return { ok: false, error: INVENTORY_BARCODE_INVALID };
+
+  if (/^\d+$/.test(compact)) {
+    if (compact.length > INVENTORY_BARCODE_MAX_LEN) {
+      return { ok: false, error: INVENTORY_BARCODE_TOO_LONG };
+    }
+    if (compact.length === 8 || compact.length === 13) {
+      if (!isValidEanChecksum(compact)) {
+        return { ok: false, error: INVENTORY_BARCODE_INVALID_EAN };
+      }
+      return { ok: true, kind: 'ean', value: compact };
+    }
+    return { ok: true, kind: 'external', value: compact };
+  }
+
+  if (trimmed.length > INVENTORY_BARCODE_MAX_LEN) {
+    return { ok: false, error: INVENTORY_BARCODE_TOO_LONG };
+  }
+  if (!/^[A-Za-z0-9._/-]+$/.test(trimmed)) {
+    return { ok: false, error: INVENTORY_BARCODE_INVALID };
+  }
+  return { ok: true, kind: 'external', value: trimmed };
+}
+
+/** Valida e devolve o código normalizado, ou null se vazio. Lança se inválido. */
+export function parseOptionalBarcode(raw: string | null | undefined): string | null {
   if (raw == null || !String(raw).trim()) return null;
-  const d = normalizeEanDigits(String(raw));
-  if (d.length !== 8 && d.length !== 13) {
-    throw new Error('EAN deve ter 8 ou 13 dígitos');
-  }
-  if (!isValidEanChecksum(d)) {
-    throw new Error('EAN inválido (dígito de controlo)');
-  }
-  return d;
+  const classified = classifyInventoryBarcode(String(raw));
+  if (!classified.ok) throw new Error(classified.error);
+  return classified.value;
 }

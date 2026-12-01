@@ -19,6 +19,7 @@ import {
   stockUnitRequiresContent,
   stockUnitShowsContentFields,
 } from './inventoryContentUtils';
+import { inventoryBarcodeFieldHint } from '../../utils/inventoryBarcode';
 import '../clientes/clientes.css';
 import '../clientes/clientes-drawer.css';
 import '../servicos/servicos-page.css';
@@ -282,6 +283,7 @@ export const HubEstoqueItemDrawer: React.FC<HubEstoqueItemDrawerProps> = ({
   );
   const showContentFields = stockUnitShowsContentFields(form.unit_label);
   const contentRequired = stockUnitRequiresContent(form.unit_label);
+  const barcodeHint = inventoryBarcodeFieldHint(form.ean);
 
   return (
     <HubSidePanel
@@ -363,18 +365,28 @@ export const HubEstoqueItemDrawer: React.FC<HubEstoqueItemDrawerProps> = ({
             <div className="hub-estoque-drawer__row">
               <div className="hub-clientes__field">
                 <label className="hub-clientes__label" htmlFor="inv-ean">
-                  EAN / código de barras
+                  Código de barras
                 </label>
                 <input
                   id="inv-ean"
                   className="hub-clientes__input"
-                  inputMode="numeric"
                   autoComplete="off"
+                  aria-invalid={barcodeHint.tone === 'error'}
+                  aria-describedby="inv-ean-hint"
                   value={form.ean}
                   onChange={(e) => setForm((f) => ({ ...f, ean: e.target.value }))}
-                  placeholder="8 ou 13 dígitos"
+                  placeholder="Escaneie ou digite"
                 />
-                <p className="hub-estoque__hint-ean">Leitor USB: foque aqui e escaneie.</p>
+                <p
+                  id="inv-ean-hint"
+                  className={
+                    barcodeHint.tone === 'error'
+                      ? 'hub-estoque__hint-ean hub-estoque__hint-ean--error'
+                      : 'hub-estoque__hint-ean'
+                  }
+                >
+                  {barcodeHint.text}
+                </p>
               </div>
               <div className="hub-clientes__field">
                 <label className="hub-clientes__label" htmlFor="inv-sku">

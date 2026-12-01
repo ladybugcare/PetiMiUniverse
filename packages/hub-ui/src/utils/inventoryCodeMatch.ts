@@ -9,7 +9,7 @@ export function normalizeInventoryCode(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
-/** Casa EAN (≥8 dígitos) ou store_sku / EAN textual exato. */
+/** Casa código de barras (EAN ou SKU externo, ≥8 dígitos) ou store_sku / código textual exato. */
 export function matchInventoryByCode(
   items: HubInventoryItem[],
   code: string,

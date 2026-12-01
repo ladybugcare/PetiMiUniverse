@@ -25,6 +25,14 @@ describe('matchInventoryByCode', () => {
     expect(matchInventoryByCode(catalog, '7891234567890')?.id).toBe('1');
   });
 
+  it('casa por SKU externo gravado no código de barras', () => {
+    const withExternal = [
+      ...catalog,
+      item({ id: '3', name: 'Amostra', ean: '15457474586', store_sku: 'INT-01' }),
+    ];
+    expect(matchInventoryByCode(withExternal, '15457474586')?.id).toBe('3');
+  });
+
   it('casa por store_sku sem diferenciar maiúsculas', () => {
     expect(matchInventoryByCode(catalog, 'shp-99')?.id).toBe('2');
   });

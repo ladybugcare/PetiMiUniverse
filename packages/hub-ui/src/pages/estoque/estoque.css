@@ -113,6 +113,10 @@
   margin-top: 4px;
 }
 
+.hub-estoque-drawer .hub-estoque__hint-ean--error {
+  color: var(--hc-danger, #b42318);
+}
+
 .hub-estoque-drawer {
   --hc-brand: #c86a4d;
   --hc-brand-hover: #a85a40;

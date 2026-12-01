@@ -369,8 +369,8 @@ export const QuickSaleCart: React.FC<Props> = ({
               onAddProductById(id);
               setPicker(null);
             }}
-            placeholder="Buscar produto por nome, EAN ou SKU…"
-            searchPlaceholder="Nome, EAN ou SKU…"
+            placeholder="Buscar produto por nome, código ou SKU…"
+            searchPlaceholder="Nome, código ou SKU…"
             ariaLabel="Adicionar produto"
           />
         </div>

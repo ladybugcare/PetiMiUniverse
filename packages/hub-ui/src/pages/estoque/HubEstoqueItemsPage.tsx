@@ -34,6 +34,7 @@ import {
 import { stockUnitRequiresContent, stockUnitShowsContentFields } from './inventoryContentUtils';
 import { filterItemsBySalePurpose } from '../../utils/inventorySalePurpose';
 import { isLotExpired, LOT_EXPIRED_CREATE_MSG } from '../../utils/inventoryLotExpiry';
+import { classifyInventoryBarcode, inventoryBarcodeKindLabel } from '../../utils/inventoryBarcode';
 import { usesClinicalStockScope } from '../finance/hubRelatoriosConfig';
 import '../clientes/clientes.css';
 import '../clientes/clientes-drawer.css';
@@ -432,6 +433,15 @@ const HubEstoqueItemsPage: React.FC = () => {
       showError('Nome do produto é obrigatório.');
       return;
     }
+    let ean: string | null = null;
+    if (form.ean.trim()) {
+      const barcode = classifyInventoryBarcode(form.ean);
+      if (!barcode.ok) {
+        showError(barcode.error);
+        return;
+      }
+      ean = barcode.value;
+    }
     const cost = parseMoneyInput(form.cost_amount);
     const sale = parseMoneyInput(form.sale_amount);
     if (cost == null || cost < 0.01) {
@@ -521,7 +531,7 @@ const HubEstoqueItemsPage: React.FC = () => {
         await hubInventoryApi.items.create({
           clinic_id: clinicId,
           item_kind: form.item_kind,
-          ean: form.ean.trim() || null,
+          ean,
           name,
           unit_label: form.unit_label.trim() || null,
           manufacturer_id: form.manufacturer_id || null,
@@ -546,7 +556,7 @@ const HubEstoqueItemsPage: React.FC = () => {
       } else if (panelMode === 'edit' && editingId && qtyOnHand !== undefined) {
         await hubInventoryApi.items.patch(editingId, {
           clinic_id: clinicId,
-          ean: form.ean.trim() || null,
+          ean,
           name,
           unit_label: form.unit_label.trim() || null,
           manufacturer_id: form.manufacturer_id || null,
@@ -712,7 +722,7 @@ const HubEstoqueItemsPage: React.FC = () => {
                   <input
                     type="search"
                     className="hub-servicos__search-input"
-                    placeholder="Buscar por nome, EAN ou SKU…"
+                    placeholder="Buscar por nome, código ou SKU…"
                     value={search}
                     onChange={(e) => onSearchChange(e.target.value)}
                     onKeyDown={(e) => {
@@ -772,7 +782,7 @@ const HubEstoqueItemsPage: React.FC = () => {
                     <tr>
                       <th>Item</th>
                       {kindFilter === 'all' ? <th>Tipo</th> : null}
-                      <th>EAN</th>
+                      <th>Código</th>
                       <th>SKU</th>
                       <th>Qtd</th>
                       <th>Mín.</th>
@@ -818,8 +828,15 @@ const HubEstoqueItemsPage: React.FC = () => {
                               </span>
                             </td>
                           ) : null}
-                          <td className="hub-clientes__muted" style={{ fontFamily: 'monospace', fontSize: 12 }}>
-                            {t.ean || '—'}
+                          <td className="hub-clientes__muted" style={{ fontSize: 12 }}>
+                            {t.ean ? (
+                              <>
+                                <div style={{ fontFamily: 'monospace' }}>{t.ean}</div>
+                                <div className="hub-estoque__hint-ean">{inventoryBarcodeKindLabel(t.ean) ?? 'Código'}</div>
+                              </>
+                            ) : (
+                              '—'
+                            )}
                           </td>
                           <td className="hub-clientes__muted" style={{ fontFamily: 'monospace', fontSize: 12 }}>
                             {t.store_sku || '—'}
@@ -899,7 +916,7 @@ const HubEstoqueItemsPage: React.FC = () => {
                             <span className={`hub-estoque__kind hub-estoque__kind--${t.item_kind}`}>
                               {kindLabel(t.item_kind)}
                             </span>
-                            {t.ean ? ` · EAN ${t.ean}` : ''}
+                            {t.ean ? ` · ${inventoryBarcodeKindLabel(t.ean) ?? 'Código'} ${t.ean}` : ''}
                             {t.store_sku ? ` · SKU ${t.store_sku}` : ''}
                           </span>
                         </div>

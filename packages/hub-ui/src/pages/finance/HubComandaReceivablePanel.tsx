@@ -1436,7 +1436,7 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
                 value={addProductItemId}
                 onChange={onSelectAddProductItem}
                 placeholder="— Selecionar produto —"
-                searchPlaceholder="Nome, EAN ou SKU…"
+                searchPlaceholder="Nome, código ou SKU…"
                 ariaLabel="Produto"
               />
             </div>

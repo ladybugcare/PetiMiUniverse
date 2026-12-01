@@ -37,7 +37,7 @@ type Props = {
   onAddService: () => void;
   /** Linha vazia (seleção no card) — usado como fallback no painel de adicionar. */
   onAddProduct: () => void;
-  /** Leitor USB / Enter: casa EAN ou SKU e adiciona (ou incrementa) o produto. */
+  /** Leitor USB / Enter: casa código de barras ou SKU e adiciona (ou incrementa) o produto. */
   onScanProductCode?: (code: string) => Promise<ComandaProductScanResult>;
   /** Seleção manual no painel: adiciona (ou incrementa) pelo id do item. */
   onAddProductById?: (inventoryItemId: string) => ComandaProductScanResult;
@@ -86,7 +86,7 @@ export const ComandaItemsSection: React.FC<Props> = ({
   onApprovePrice,
   emptyServicesLabel = 'Nenhum serviço nesta comanda.',
   emptyProductsLabel = 'Nenhum produto de estoque nesta comanda.',
-  productSearchHint = 'Buscar por nome, EAN ou SKU…',
+  productSearchHint = 'Buscar por nome, código ou SKU…',
 }) => {
   const serviceRows = useMemo(
     () => items.map((it, idx) => ({ it, idx })).filter(({ it }) => !isProductItem(it)),
