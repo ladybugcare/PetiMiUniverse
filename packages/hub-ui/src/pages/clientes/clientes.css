@@ -255,14 +255,14 @@ a.hub-clientes__btn:focus-visible {
 }
 
 .hub-clientes__btn--primary {
-  background: var(--hc-brand);
-  border-color: var(--hc-brand);
+  background: var(--hc-brand, #c86a4d);
+  border-color: var(--hc-brand, #c86a4d);
   color: #fff;
 }
 
 .hub-clientes__btn--primary:hover {
-  background: var(--hc-brand-hover);
-  border-color: var(--hc-brand-hover);
+  background: var(--hc-brand-hover, #a85a40);
+  border-color: var(--hc-brand-hover, #a85a40);
 }
 
 .hub-clientes__btn--ghost {

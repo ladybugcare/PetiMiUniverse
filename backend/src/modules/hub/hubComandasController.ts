@@ -2342,6 +2342,57 @@ async function buildComandaItemsFromEncounter(
     subtotal += amount;
   }
 
+  // 2b. Vermifugação clínica neste encounter (cobrança pelo sale_amount do medicamento)
+  const { data: dewormRows, error: dewormErr } = await supabaseAdmin
+    .from('hub_deworming_records')
+    .select('id, product_name, hub_inventory_item_id, hub_inventory_lot_id, price')
+    .eq('hub_encounter_id', encounterId)
+    .is('deleted_at', null);
+  const dewormList = dewormErr && isMissingPostgrestRelation(dewormErr) ? [] : dewormRows ?? [];
+  const dewormItemIds = [
+    ...new Set(
+      dewormList
+        .map((v) => (v as Record<string, unknown>).hub_inventory_item_id as string | null)
+        .filter(Boolean) as string[],
+    ),
+  ];
+  const dewormPriceByItemId = new Map<string, number>();
+  if (dewormItemIds.length > 0) {
+    const { data: invItems } = await supabaseAdmin
+      .from('hub_inventory_items')
+      .select('id, sale_amount')
+      .in('id', dewormItemIds);
+    for (const row of invItems ?? []) {
+      const r = row as { id: string; sale_amount: number };
+      dewormPriceByItemId.set(r.id, Number(r.sale_amount));
+    }
+  }
+  for (const raw of dewormList) {
+    const row = raw as Record<string, unknown>;
+    const itemId = row.hub_inventory_item_id as string | null;
+    let amount = typeof row.price === 'number' ? row.price : 0;
+    if ((!amount || amount <= 0) && itemId) {
+      amount = dewormPriceByItemId.get(itemId) ?? 0;
+    }
+    allItems.push({
+      pet_id: petId,
+      item_kind: 'product',
+      hub_service_type_id: null,
+      hub_inventory_item_id: itemId,
+      hub_inventory_lot_id: (row.hub_inventory_lot_id as string | null) ?? null,
+      description: `Vermífugo: ${String(row.product_name || 'Vermifugação')}`,
+      quantity: 1,
+      unit_amount: amount,
+      discount_amount: 0,
+      line_total: amount,
+      service_date: null,
+      origin_type: 'deworming',
+      origin_id: row.id as string,
+      sort_order: allItems.length,
+    });
+    subtotal += amount;
+  }
+
   // 3. Prescription items administered in clinic (NOT home_use)
   // These are items where the patient received medication at the clinic.
   const { data: rxRows } = await supabaseAdmin
@@ -6963,7 +7014,8 @@ export const patchHubComandaItem = async (req: Request, res: Response) => {
     if (!item) return res.status(404).json({ error: 'Item não encontrado' });
 
     const originType = String(item.origin_type ?? '');
-    const lotEditableOrigin = originType === 'manual' || originType === 'vaccination';
+    const lotEditableOrigin =
+      originType === 'manual' || originType === 'vaccination' || originType === 'deworming';
 
     // Permitir edição de qualquer item não faturado (manual ou operacional).
     // 'description' só pode ser alterada em itens manuais.
@@ -6972,7 +7024,9 @@ export const patchHubComandaItem = async (req: Request, res: Response) => {
     }
     if (updates.hub_inventory_lot_id !== undefined) {
       if (!lotEditableOrigin) {
-        return res.status(409).json({ error: 'Lote só pode ser alterado em itens manuais ou de vacina' });
+        return res.status(409).json({
+          error: 'Lote só pode ser alterado em itens manuais, de vacina ou vermífugo',
+        });
       }
       if (String(item.item_kind) !== 'product' || !item.hub_inventory_item_id) {
         return res.status(400).json({ error: 'Lote só se aplica a produtos de estoque' });
@@ -7041,48 +7095,86 @@ export const patchHubComandaItem = async (req: Request, res: Response) => {
       .eq('id', itemId);
     if (upErr) return res.status(500).json({ error: upErr.message });
 
-    // Legado: vacina na comanda sem lote — ao atribuir lote, baixa estoque no registro clínico se ainda faltar.
+    // Legado: vacina/vermífugo na comanda sem lote — ao atribuir lote, baixa estoque no registro clínico se ainda faltar.
     if (
-      originType === 'vaccination' &&
+      (originType === 'vaccination' || originType === 'deworming') &&
       updates.hub_inventory_lot_id &&
       item.hub_inventory_item_id &&
       (item.origin_id as string | null)
     ) {
-      const vaccinationId = item.origin_id as string;
-      const { data: vax } = await supabaseAdmin
-        .from('hub_vaccination_records')
-        .select('id, stock_movement_id, vaccine_name')
-        .eq('id', vaccinationId)
-        .eq('clinic_id', clinic_id)
-        .maybeSingle();
-      if (vax && !(vax.stock_movement_id as string | null)) {
-        const movement = await createEncounterStockOut({
-          clinicId: clinic_id,
-          itemId: item.hub_inventory_item_id as string,
-          lotId: updates.hub_inventory_lot_id,
-          qty: 1,
-          notes: `Vacina aplicada: ${String(vax.vaccine_name ?? 'Vacina')}`,
-          referenceType: 'vaccination',
-          referenceId: vaccinationId,
-          createdBy: req.user?.id ?? null,
-        });
-        if ('error' in movement) {
-          return res.status(400).json({ error: movement.error });
+      const originId = item.origin_id as string;
+      if (originType === 'vaccination') {
+        const { data: vax } = await supabaseAdmin
+          .from('hub_vaccination_records')
+          .select('id, stock_movement_id, vaccine_name')
+          .eq('id', originId)
+          .eq('clinic_id', clinic_id)
+          .maybeSingle();
+        if (vax && !(vax.stock_movement_id as string | null)) {
+          const movement = await createEncounterStockOut({
+            clinicId: clinic_id,
+            itemId: item.hub_inventory_item_id as string,
+            lotId: updates.hub_inventory_lot_id,
+            qty: 1,
+            notes: `Vacina aplicada: ${String(vax.vaccine_name ?? 'Vacina')}`,
+            referenceType: 'vaccination',
+            referenceId: originId,
+            createdBy: req.user?.id ?? null,
+          });
+          if ('error' in movement) {
+            return res.status(400).json({ error: movement.error });
+          }
+          await supabaseAdmin
+            .from('hub_vaccination_records')
+            .update({
+              hub_inventory_lot_id: updates.hub_inventory_lot_id,
+              stock_movement_id: movement.id,
+            })
+            .eq('id', originId)
+            .eq('clinic_id', clinic_id);
+        } else if (vax) {
+          await supabaseAdmin
+            .from('hub_vaccination_records')
+            .update({ hub_inventory_lot_id: updates.hub_inventory_lot_id })
+            .eq('id', originId)
+            .eq('clinic_id', clinic_id);
         }
-        await supabaseAdmin
-          .from('hub_vaccination_records')
-          .update({
-            hub_inventory_lot_id: updates.hub_inventory_lot_id,
-            stock_movement_id: movement.id,
-          })
-          .eq('id', vaccinationId)
-          .eq('clinic_id', clinic_id);
-      } else if (vax) {
-        await supabaseAdmin
-          .from('hub_vaccination_records')
-          .update({ hub_inventory_lot_id: updates.hub_inventory_lot_id })
-          .eq('id', vaccinationId)
-          .eq('clinic_id', clinic_id);
+      } else {
+        const { data: dew } = await supabaseAdmin
+          .from('hub_deworming_records')
+          .select('id, stock_movement_id, product_name')
+          .eq('id', originId)
+          .eq('clinic_id', clinic_id)
+          .maybeSingle();
+        if (dew && !(dew.stock_movement_id as string | null)) {
+          const movement = await createEncounterStockOut({
+            clinicId: clinic_id,
+            itemId: item.hub_inventory_item_id as string,
+            lotId: updates.hub_inventory_lot_id,
+            qty: 1,
+            notes: `Vermífugo aplicado: ${String(dew.product_name ?? 'Vermífugo')}`,
+            referenceType: 'deworming',
+            referenceId: originId,
+            createdBy: req.user?.id ?? null,
+          });
+          if ('error' in movement) {
+            return res.status(400).json({ error: movement.error });
+          }
+          await supabaseAdmin
+            .from('hub_deworming_records')
+            .update({
+              hub_inventory_lot_id: updates.hub_inventory_lot_id,
+              stock_movement_id: movement.id,
+            })
+            .eq('id', originId)
+            .eq('clinic_id', clinic_id);
+        } else if (dew) {
+          await supabaseAdmin
+            .from('hub_deworming_records')
+            .update({ hub_inventory_lot_id: updates.hub_inventory_lot_id })
+            .eq('id', originId)
+            .eq('clinic_id', clinic_id);
+        }
       }
     }
 

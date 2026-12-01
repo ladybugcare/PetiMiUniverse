@@ -4,6 +4,7 @@ import { supabaseAdmin } from '../../config/supabase';
 import { isMissingPostgrestRelation } from '../../utils/supabaseSchemaErrors.js';
 import {
   attachSignedProofToTermDocument,
+  checkClinicalTermMissingVars,
   issueClinicalTermDocument,
   listClinicalTermDocuments,
   loadClinicalTermDocumentForPdf,
@@ -252,6 +253,41 @@ export const deleteHubClinicalTermTemplate = async (req: Request, res: Response)
     return res.json({ ok: true, id: data.id });
   } catch (e) {
     console.error('[clinical_term_templates] delete', e);
+    return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
+  }
+};
+
+/** POST /clinical/term-templates/:id/check-vars — variáveis usadas no modelo que ficariam vazias. */
+export const checkHubClinicalTermMissingVars = async (req: Request, res: Response) => {
+  try {
+    const idParsed = uuidStr.safeParse(req.params.id);
+    const body = issueSchema.safeParse(req.body);
+    if (!idParsed.success || !body.success) {
+      return res.status(400).json({ error: 'Dados inválidos', details: body.error?.flatten() });
+    }
+
+    const result = await checkClinicalTermMissingVars({
+      clinicId: body.data.clinic_id,
+      templateId: idParsed.data,
+      petId: body.data.pet_id,
+      issuedBy: body.data.issued_by,
+      hubEncounterId: body.data.hub_encounter_id ?? null,
+      deceasedAt: body.data.deceased_at ?? null,
+      hubSurgeryId: body.data.hub_surgery_id ?? null,
+      hubHospitalizationId: body.data.hub_hospitalization_id ?? null,
+    });
+
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    return res.json({
+      missing: result.missing,
+      used: result.used,
+      has_missing: result.missing.length > 0,
+    });
+  } catch (e) {
+    console.error('[clinical_term_documents] check_vars', e);
     return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
   }
 };

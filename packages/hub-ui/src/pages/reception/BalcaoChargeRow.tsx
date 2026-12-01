@@ -24,30 +24,31 @@ const BalcaoChargeRow: React.FC<BalcaoChargeRowProps> = ({
 
   return (
     <li className="hub-balcao-row hub-balcao-row--charge">
-      <div className="hub-balcao-row__identity">
-        <p className="hub-balcao-row__pet" title={row.pet_name}>
-          {row.pet_name}
-        </p>
-        {!compactTutor ? (
-          <p className="hub-balcao-row__tutor" title={tutor}>
-            {tutor}
+      <div className="hub-balcao-row__body">
+        <div className="hub-balcao-row__identity">
+          <p className="hub-balcao-row__pet" title={row.pet_name}>
+            {row.pet_name}
+            {amountLabel ? <span className="hub-balcao-row__amount"> · {amountLabel}</span> : null}
           </p>
-        ) : null}
-      </div>
+          {!compactTutor ? (
+            <p className="hub-balcao-row__tutor" title={tutor}>
+              {tutor}
+            </p>
+          ) : null}
+        </div>
 
-      <div className="hub-balcao-row__status">
-        {amountLabel ? <span className="hub-balcao-row__amount">{amountLabel}</span> : null}
-        <span className="hub-clientes__pill hub-clinic-queue__pill--waiting">{kindLabel}</span>
+        <div className="hub-balcao-row__signal">
+          <span className="hub-clientes__pill hub-clinic-queue__pill--waiting">{kindLabel}</span>
+          <span className="hub-balcao-row__meta" title={row.label}>
+            {row.label}
+          </span>
+        </div>
       </div>
-
-      <p className="hub-balcao-row__meta" title={row.label}>
-        {row.label}
-      </p>
 
       <div className="hub-balcao-row__actions">
         <button
           type="button"
-          className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+          className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm hub-balcao-row__cta"
           disabled={busy || !canCreateReceivable}
           onClick={() => onOpen(row)}
         >

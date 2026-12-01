@@ -244,6 +244,22 @@ export type HubVaccination = {
   notes?: string | null;
 };
 
+export type HubDeworming = {
+  id: string;
+  product_name: string;
+  batch_number?: string | null;
+  administered_at: string;
+  next_dose_at?: string | null;
+  hub_encounter_id?: string | null;
+  hub_case_id?: string | null;
+  hub_inventory_item_id?: string | null;
+  hub_inventory_lot_id?: string | null;
+  expiry_date?: string | null;
+  price?: number | null;
+  stock_movement_id?: string | null;
+  notes?: string | null;
+};
+
 export type HubClinicalAttachment = {
   id: string;
   file_name: string;
@@ -941,6 +957,67 @@ export const hubClinicalApi = {
     manufacturer?: string | null;
   }) {
     return apiRequest(`${clinicalBase}/vaccinations`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+  /** Atendimento preventivo atômico: estoque → create → vacina/vermífugo → complete (rollback no servidor). */
+  applyPreventive(payload: {
+    clinic_id: string;
+    pet_id: string;
+    unit_id: string;
+    guardian_id?: string | null;
+    hub_staff_member_id: string;
+    kind: 'vaccine' | 'deworming';
+    create_new_case?: boolean;
+    hub_case_id?: string | null;
+    new_case_title?: string | null;
+    clinical_notes?: string | null;
+    behavior_notes?: string | null;
+    weight_kg?: number | null;
+    hub_inventory_item_id: string;
+    hub_inventory_lot_id: string;
+    product_name: string;
+    batch_number?: string | null;
+    next_dose_at?: string | null;
+    notes?: string | null;
+    administered_at?: string;
+  }) {
+    return apiRequest(`${clinicalBase}/preventive/apply`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 90_000,
+    }) as Promise<{
+      encounter: HubEncounter;
+      vaccination?: HubVaccination;
+      deworming?: HubDeworming;
+      case_id: string | null;
+      kind: 'vaccine' | 'deworming';
+    }>;
+  },
+  listDewormings(clinicId: string, opts?: { petId?: string; hubCaseId?: string; encounterId?: string }) {
+    const q = new URLSearchParams({ clinic_id: clinicId });
+    if (opts?.petId) q.set('pet_id', opts.petId);
+    if (opts?.hubCaseId) q.set('hub_case_id', opts.hubCaseId);
+    if (opts?.encounterId) q.set('hub_encounter_id', opts.encounterId);
+    return apiRequest(`${clinicalBase}/dewormings?${q}`) as Promise<{ dewormings: HubDeworming[] }>;
+  },
+  createDeworming(payload: {
+    clinic_id: string;
+    pet_id: string;
+    hub_encounter_id?: string | null;
+    hub_case_id?: string | null;
+    product_name: string;
+    batch_number?: string | null;
+    administered_at: string;
+    next_dose_at?: string | null;
+    hub_staff_member_id?: string | null;
+    notes?: string | null;
+    hub_inventory_item_id: string;
+    hub_inventory_lot_id: string;
+    expiry_date?: string | null;
+  }) {
+    return apiRequest(`${clinicalBase}/dewormings`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }) as Promise<{ deworming: HubDeworming }>;
   },
   listAttachments(clinicId: string, opts?: { petId?: string; encounterId?: string }) {
     const q = new URLSearchParams({ clinic_id: clinicId });

@@ -126,6 +126,14 @@ export type HubClinicalTermTemplate = {
   updated_at: string;
 };
 
+export type HubClinicalTermSignedAttachment = {
+  id: string;
+  storage_path: string;
+  file_name?: string | null;
+  mime_type?: string | null;
+  title?: string | null;
+};
+
 export type HubClinicalTermDocument = {
   id: string;
   clinic_id: string;
@@ -138,6 +146,8 @@ export type HubClinicalTermDocument = {
   notes?: string | null;
   signed_attachment_id?: string | null;
   has_signed_proof?: boolean;
+  /** Comprovante assinado (quando listado com join). */
+  signed_attachment?: HubClinicalTermSignedAttachment | null;
   title?: string | null;
   category?: string | null;
   version_no: number;
@@ -242,6 +252,28 @@ export const hubClinicalTermTemplatesApi = {
     return apiRequest(`${base}/${encodeURIComponent(id)}?${q}`, {
       method: 'DELETE',
     }) as Promise<{ ok: boolean; id: string }>;
+  },
+
+  checkMissingVars(
+    templateId: string,
+    payload: {
+      clinic_id: string;
+      pet_id: string;
+      issued_by: string;
+      hub_encounter_id?: string | null;
+      deceased_at?: string | null;
+      hub_surgery_id?: string | null;
+      hub_hospitalization_id?: string | null;
+    },
+  ) {
+    return apiRequest(`${base}/${encodeURIComponent(templateId)}/check-vars`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }) as Promise<{
+      missing: string[];
+      used: string[];
+      has_missing: boolean;
+    }>;
   },
 
   issueDocument(

@@ -373,6 +373,53 @@
   line-height: 1.25;
 }
 
+.hub-clinic-records__pet-name-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.hub-clinic-records__pet-name-link:hover,
+.hub-clinic-records__pet-name-link:focus-visible {
+  color: var(--hc-brand, #c86a4d);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.hub-clinic-records__tutor-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--hc-brand, #c86a4d);
+  text-decoration: none;
+  line-height: 1.3;
+}
+
+.hub-clinic-records__tutor-link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.hub-clinic-records__tutor-link:hover,
+a.hub-clinic-records__tutor-link:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.hub-clinic-records__tutor-link--static {
+  color: var(--hc-brand, #c86a4d);
+}
+
+.hub-clinic-records__tutor-link--muted {
+  color: var(--hc-text-muted, #8e6e67);
+  font-weight: 500;
+}
+
 .hub-clinic-records__pet-meta {
   margin: 0;
   font-size: 0.82rem;
@@ -825,6 +872,48 @@
   margin-bottom: 12px;
 }
 
+.hub-clinic-records__file-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.hub-clinic-records__file-pick-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.hub-clinic-records__file-pick-btn {
+  cursor: pointer;
+  margin: 0;
+}
+
+.hub-clinic-records__file-pick-btn--disabled {
+  opacity: 0.55;
+  pointer-events: none;
+  cursor: not-allowed;
+}
+
+.hub-clinic-records__file-pick-name {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 160px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--hc-text-muted, #8e6e67);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .hub-clinic-records__terms-list {
   list-style: none;
   margin: 0;
@@ -882,6 +971,17 @@
   color: #3d6b4f;
   background: rgba(61, 107, 79, 0.1);
   border-color: rgba(61, 107, 79, 0.2);
+}
+
+a.hub-clinic-records__terms-status--link {
+  text-decoration: none;
+  cursor: pointer;
+}
+
+a.hub-clinic-records__terms-status--link:hover,
+a.hub-clinic-records__terms-status--link:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .hub-clinic-records__terms-actions {

@@ -41,6 +41,7 @@ export const CLINICAL_TERM_VAR_GROUPS: readonly ClinicalTermVarGroup[] = [
       { key: 'rg', label: 'RG' },
       { key: 'telefone', label: 'Telefone' },
       { key: 'endereco', label: 'Endereço' },
+      { key: 'cep', label: 'CEP' },
     ],
   },
   {
@@ -80,6 +81,16 @@ export const CLINICAL_TERM_VAR_GROUPS: readonly ClinicalTermVarGroup[] = [
     ],
   },
   {
+    id: 'preventivo',
+    label: 'Vacina / vermífugo',
+    vars: [
+      { key: 'vacina', label: 'Vacina' },
+      { key: 'vermifugo', label: 'Vermífugo' },
+      { key: 'lote', label: 'Lote' },
+      { key: 'proxima_dose', label: 'Próxima dose' },
+    ],
+  },
+  {
     id: 'internacao',
     label: 'Internação / alta',
     vars: [
@@ -112,6 +123,29 @@ export const CLINICAL_TERM_VAR_GROUPS: readonly ClinicalTermVarGroup[] = [
 export const CLINICAL_TERM_VARS: readonly ClinicalTermVarDef[] =
   CLINICAL_TERM_VAR_GROUPS.flatMap((g) => [...g.vars]);
 
+/** Grupos usados em quase todo termo (filtro «Essenciais»). */
+export const CLINICAL_TERM_CORE_GROUP_IDS = ['pet', 'tutor', 'clinica', 'emissao', 'vet'] as const;
+
+export const CLINICAL_TERM_VAR_FILTER_ALL = '__all__';
+export const CLINICAL_TERM_VAR_FILTER_CORE = '__core__';
+
+/** Sugere o filtro de variáveis a partir da categoria do modelo. */
+export function suggestedClinicalTermVarFilter(category: string): string {
+  const c = category.trim();
+  const n = c
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (c === 'consulta') return 'atendimento';
+  if (c === 'cirurgia' || c === 'castracao' || c === 'anestesia') return 'cirurgia';
+  if (c === 'internacao' || c === 'alta') return 'internacao';
+  if (c === 'obito' || c === 'eutanasia' || n.includes('obito') || n.includes('eutanasia') || n.includes('atestado')) {
+    return 'obito';
+  }
+  if (n.includes('vacin') || n.includes('vermif') || n.includes('prevent')) return 'preventivo';
+  return CLINICAL_TERM_VAR_FILTER_CORE;
+}
+
 export type ClinicalTermVarKey = (typeof CLINICAL_TERM_VARS)[number]['key'];
 
 export type ClinicalTermVarMap = Partial<Record<ClinicalTermVarKey | string, string | null | undefined>>;
@@ -133,6 +167,7 @@ export const CLINICAL_TERM_PREVIEW_VARS: Record<string, string> = {
   rg: '12.345.678-9',
   telefone: '(11) 98888-0000',
   endereco: 'Rua das Flores, 50 — Jardim, São Paulo/SP',
+  cep: '01310-100',
   clinica: 'Clínica Exemplo Vet',
   cidade: 'São Paulo',
   estado: 'SP',
@@ -145,6 +180,10 @@ export const CLINICAL_TERM_PREVIEW_VARS: Record<string, string> = {
   procedimento: 'Ovariohisterectomia',
   risco_asa: 'ASA II',
   data_cirurgia: new Date().toLocaleDateString('pt-BR'),
+  vacina: 'V10',
+  vermifugo: 'Drontal',
+  lote: 'L001',
+  proxima_dose: new Date().toLocaleDateString('pt-BR'),
   motivo_internacao: 'Pós-operatório',
   data_internacao: new Date().toLocaleDateString('pt-BR'),
   data_alta: new Date().toLocaleDateString('pt-BR'),

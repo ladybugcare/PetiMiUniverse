@@ -1336,6 +1336,28 @@ export const createHubEncounter = async (req: Request, res: Response) => {
       caseId = b.hub_case_id ?? null;
     }
 
+    const createdNewCase = Boolean(hasPet && b.create_new_case && caseId);
+    const rollbackNewCase = async () => {
+      if (!createdNewCase || !caseId) return;
+      await supabaseAdmin
+        .from('hub_clinical_cases')
+        .update({ status: 'cancelled' })
+        .eq('id', caseId)
+        .eq('clinic_id', b.clinic_id)
+        .eq('status', 'active')
+        .is('deleted_at', null);
+    };
+    const rollbackMirrorAppt = async (apptId: string | null) => {
+      if (!apptId || b.hub_appointment_id) return;
+      await supabaseAdmin
+        .from('hub_appointments')
+        .update({ status: 'cancelled' })
+        .eq('id', apptId)
+        .eq('clinic_id', b.clinic_id)
+        .in('status', ['checked_in', 'in_progress'])
+        .is('deleted_at', null);
+    };
+
     let effectiveApptId: string | null = b.hub_appointment_id ?? null;
     const careKind = b.care_location_kind ?? 'own_unit';
     let resolvedUnitId = b.unit_id ?? null;
@@ -1358,6 +1380,7 @@ export const createHubEncounter = async (req: Request, res: Response) => {
       allowNullUnit: careKind === 'partner_clinic' || isEmergency,
     });
     if (!careResolved.ok) {
+      await rollbackNewCase();
       return res.status(400).json({ error: careResolved.error });
     }
 
@@ -1368,12 +1391,14 @@ export const createHubEncounter = async (req: Request, res: Response) => {
         mirrorServiceTypeId = await findFirstOperationalClinicalServiceTypeId(b.clinic_id, 'clinica');
       }
       if (!mirrorServiceTypeId) {
+        await rollbackNewCase();
         return res.status(400).json({
           error:
             'Não há tipo de serviço ativo em Clínica, Internação ou Cirurgia. Cadastre um serviço nessas áreas para espelhar o atendimento na agenda.',
         });
       }
       if (!(await assertOperationalClinicalServiceType(b.clinic_id, mirrorServiceTypeId))) {
+        await rollbackNewCase();
         return res.status(400).json({
           error: 'O tipo de serviço deve ser da área Clínica, Internação ou Cirurgia.',
         });
@@ -1393,6 +1418,7 @@ export const createHubEncounter = async (req: Request, res: Response) => {
           hub_partner_clinic_id: careResolved.value.hub_partner_clinic_id,
         });
       } catch (slotErr: unknown) {
+        await rollbackNewCase();
         const conflict = slotErr as Error & {
           status?: number;
           payload?: ReturnType<typeof openClinicalPresenceConflictPayload>;
@@ -1430,6 +1456,8 @@ export const createHubEncounter = async (req: Request, res: Response) => {
 
     const { data, error } = await supabaseAdmin.from('hub_encounters').insert(insert).select(ENCOUNTER_SELECT).single();
     if (error) {
+      await rollbackMirrorAppt(effectiveApptId);
+      await rollbackNewCase();
       if (isOpenPresenceUniqueViolation(error) && b.pet_id) {
         const open = await findOpenClinicalPresenceForPet({
           clinicId: b.clinic_id,

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BedDouble,
@@ -11,24 +11,28 @@ import {
   Share2,
   Stethoscope,
   Syringe,
+  User,
 } from 'lucide-react';
 import { HubLoading } from '../../../components/HubLoading';
 import { HubSearchableCombobox } from '../../../components/HubSearchableCombobox';
 import { HubTabs } from '../../../components/HubTabs';
 import { ClinicRecordsTermsPanel } from './ClinicRecordsTermsPanel';
 import { HubPrescriptionHistoryList } from '../../../components/clinical/HubPrescriptionHistoryList';
-import type {
-  HubClinicalAttachment,
-  HubClinicalCase,
-  HubClinicalExam,
-  HubClinicalTimelineEvent,
-  HubEncounter,
-  HubHospitalization,
-  HubPetClinicalFlag,
-  HubPrescription,
-  HubSpecialistReferral,
-  HubSurgery,
-  HubVaccination,
+import { HubPreventiveApplyPanel } from '../HubPreventiveApplyPanel';
+import {
+  hubClinicalApi,
+  type HubClinicalAttachment,
+  type HubClinicalCase,
+  type HubClinicalExam,
+  type HubClinicalTimelineEvent,
+  type HubDeworming,
+  type HubEncounter,
+  type HubHospitalization,
+  type HubPetClinicalFlag,
+  type HubPrescription,
+  type HubSpecialistReferral,
+  type HubSurgery,
+  type HubVaccination,
 } from '../../../api/hubClinicalApi';
 import type { HubPet, HubPetProfileChange } from '../../../api/hubPetsApi';
 import { attachmentPublicUrl, formatHubClinicalExamStatus, formatPrescriptionLine } from '../clinicalDisplay';
@@ -92,6 +96,7 @@ type Props = {
   onRemoveFlag: (flag: HubPetClinicalFlag) => void;
   onSaveHealthFicha: (patch: { neutered?: boolean | null; behavior_tags?: string[] | null }) => void;
   onExamResultSaved?: () => void;
+  onPreventiveCompleted?: () => void;
 };
 
 function caseStatusLabel(status: HubClinicalCase['status']): string {
@@ -182,9 +187,28 @@ const ClinicRecordsDetail: React.FC<Props> = ({
   onRemoveFlag,
   onSaveHealthFicha,
   onExamResultSaved,
+  onPreventiveCompleted,
 }) => {
   const [resultExam, setResultExam] = useState<HubClinicalExam | null>(null);
   const [resultAttachmentOnly, setResultAttachmentOnly] = useState(false);
+  const [preventiveOpen, setPreventiveOpen] = useState(false);
+  const [dewormings, setDewormings] = useState<HubDeworming[]>([]);
+
+  useEffect(() => {
+    if (!clinicId || !pet?.id || (tab !== 'vacinas' && tab !== 'termos')) return;
+    let cancelled = false;
+    void hubClinicalApi
+      .listDewormings(clinicId, { petId: pet.id })
+      .then((r) => {
+        if (!cancelled) setDewormings(r.dewormings ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setDewormings([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clinicId, pet?.id, tab, vaccinations.length]);
 
   if (loading && !refreshing && !pet) {
     return (
@@ -220,12 +244,12 @@ const ClinicRecordsDetail: React.FC<Props> = ({
 
   const activeCasesCount = cases.filter((c) => c.status === 'active' || c.status === 'monitoring').length;
   const guardianName = pet.primary_guardian?.guardian_name;
+  const guardianId = pet.primary_guardian?.guardian_id ?? null;
   const deceased = hasValidPetDeath(pet);
   const situation = petSituationLabel(pet);
   const canStartNewOps = canWrite && isPetEligibleForNewOp(pet);
   const examsBundleCount = exams.length + referrals.length + attachments.length;
   const metaParts = [
-    guardianName ? `Tutor: ${guardianName}` : null,
     pet.breed || pet.species || null,
     sexLabel(pet.sex),
     petAgeDetailedLabel(pet.birth_date ?? null),
@@ -241,7 +265,7 @@ const ClinicRecordsDetail: React.FC<Props> = ({
     { id: 'casos', label: 'Casos', value: activeCasesCount },
     { id: 'timeline', label: 'Atend.', value: encounters.length },
     { id: 'prescricoes', label: 'Rx', value: prescriptions.length },
-    { id: 'vacinas', label: 'Vacinas', value: vaccinations.length },
+    { id: 'vacinas', label: 'Vacinas', value: vaccinations.length + dewormings.length },
     { id: 'cirurgias', label: 'Cirurgias', value: surgeries.length },
     { id: 'internacoes', label: 'Intern.', value: hospitalizations.length },
     { id: 'exames', label: 'Exames', value: examsBundleCount },
@@ -259,13 +283,41 @@ const ClinicRecordsDetail: React.FC<Props> = ({
             </div>
             <div className="hub-clinic-records__title-text">
               <h1 className="hub-clinic-records__pet-name">
-                {pet.name}
+                <Link
+                  to={`/hub/pets/${pet.id}`}
+                  className="hub-clinic-records__pet-name-link"
+                  title="Abrir perfil do pet"
+                >
+                  {pet.name}
+                </Link>
                 {deceased ? (
                   <span className="hub-clinic-records__sit-badge hub-clinic-records__sit-badge--deceased hub-clinic-records__sit-badge--inline">
                     Falecido
                   </span>
                 ) : null}
               </h1>
+              {guardianName ? (
+                guardianId ? (
+                  <Link
+                    to={`/hub/clientes/${guardianId}`}
+                    className="hub-clinic-records__tutor-link"
+                    title="Abrir perfil do tutor"
+                  >
+                    <User size={14} strokeWidth={2} aria-hidden />
+                    <span>{guardianName}</span>
+                  </Link>
+                ) : (
+                  <p className="hub-clinic-records__tutor-link hub-clinic-records__tutor-link--static">
+                    <User size={14} strokeWidth={2} aria-hidden />
+                    <span>{guardianName}</span>
+                  </p>
+                )
+              ) : (
+                <p className="hub-clinic-records__tutor-link hub-clinic-records__tutor-link--muted">
+                  <User size={14} strokeWidth={2} aria-hidden />
+                  <span>Sem tutor principal</span>
+                </p>
+              )}
               {metaParts.length > 0 ? (
                 <p className="hub-clinic-records__pet-meta">{metaParts.join(' · ')}</p>
               ) : null}
@@ -437,8 +489,20 @@ const ClinicRecordsDetail: React.FC<Props> = ({
 
         {tab === 'vacinas' ? (
           <div className="hub-clinic-records__section">
-            {vaccinations.length === 0 ? (
-              <p className="hub-clinic-records__tab-empty">Nenhuma vacina registrada.</p>
+            {canStartNewOps ? (
+              <div style={{ marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                  onClick={() => setPreventiveOpen(true)}
+                >
+                  <Syringe size={14} aria-hidden />
+                  Vacinar / vermifugar
+                </button>
+              </div>
+            ) : null}
+            {vaccinations.length === 0 && dewormings.length === 0 ? (
+              <p className="hub-clinic-records__tab-empty">Nenhuma vacina ou vermifugação registrada.</p>
             ) : (
               <div className="hub-rx-history-list">
                 {(['clinic', 'external'] as const).map((group) => {
@@ -486,6 +550,45 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                     </RecordGroup>
                   );
                 })}
+                {dewormings.length > 0 ? (
+                  <RecordGroup title="Vermifugações na clínica" hint="Aplicadas no atendimento preventivo ou consulta">
+                    <ul className="hub-rx-cards">
+                      {[...dewormings]
+                        .sort(
+                          (a, b) =>
+                            new Date(b.administered_at || 0).getTime() -
+                            new Date(a.administered_at || 0).getTime(),
+                        )
+                        .map((d) => (
+                          <li key={d.id} className="hub-rx-card hub-rx-card--clinic">
+                            <div className="hub-rx-card__head">
+                              <span className="hub-rx-kind hub-rx-kind--clinic">
+                                <Syringe size={12} aria-hidden />
+                                Vermífugo
+                              </span>
+                              <span className="hub-clientes__muted hub-rx-card__date">
+                                {formatRecordDate(d.administered_at)}
+                              </span>
+                            </div>
+                            <strong className="hub-rx-med__name">{d.product_name}</strong>
+                            <RecordFacts
+                              facts={[
+                                { label: 'Aplicada', value: formatRecordDate(d.administered_at) },
+                                d.next_dose_at
+                                  ? { label: 'Próxima dose', value: formatRecordDate(d.next_dose_at) }
+                                  : null,
+                                d.batch_number ? { label: 'Lote', value: d.batch_number } : null,
+                                d.expiry_date
+                                  ? { label: 'Validade', value: formatRecordDate(d.expiry_date) }
+                                  : null,
+                              ].filter((f): f is { label: string; value: string } => Boolean(f))}
+                            />
+                            {d.notes ? <p className="hub-rx-card__notes">{d.notes}</p> : null}
+                          </li>
+                        ))}
+                    </ul>
+                  </RecordGroup>
+                ) : null}
               </div>
             )}
           </div>
@@ -811,6 +914,20 @@ const ClinicRecordsDetail: React.FC<Props> = ({
               petId={pet.id}
               canWrite={canWrite}
               deceasedAt={deceased ? pet.deceased_at ?? null : null}
+              eligibility={{
+                hasPreventive: vaccinations.length > 0 || dewormings.length > 0,
+                hasSurgery: surgeries.length > 0,
+                hasHospitalization: hospitalizations.length > 0,
+                hasAlta: hospitalizations.some(
+                  (h) =>
+                    Boolean(h.discharged_at) ||
+                    h.status === 'discharged' ||
+                    h.status === 'death' ||
+                    h.status === 'transferred',
+                ),
+                hasConsulta: encounters.length > 0,
+                isDeceased: deceased,
+              }}
             />
           ) : (
             <div className="hub-clinic-records__section">
@@ -957,6 +1074,14 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                 <Scissors size={16} aria-hidden />
                 Cirurgia
               </Link>
+              <button
+                type="button"
+                className="hub-clientes__btn hub-clientes__btn--ghost"
+                onClick={() => setPreventiveOpen(true)}
+              >
+                <Syringe size={16} aria-hidden />
+                Vacinar
+              </button>
             </>
           ) : (
             <p className="hub-clinic-records__footer-note">
@@ -966,6 +1091,24 @@ const ClinicRecordsDetail: React.FC<Props> = ({
             </p>
           )}
         </div>
+      ) : null}
+
+      {canWrite && clinicId && pet ? (
+        <HubPreventiveApplyPanel
+          open={preventiveOpen}
+          onClose={() => setPreventiveOpen(false)}
+          clinicId={clinicId}
+          petId={pet.id}
+          petName={pet.name}
+          guardianId={pet.primary_guardian?.guardian_id}
+          onCompleted={() => {
+            // Dewormings são locais; vacinas vêm do pai via onPreventiveCompleted → loadPetClinical.
+            void hubClinicalApi.listDewormings(clinicId, { petId: pet.id }).then((r) => {
+              setDewormings(r.dewormings ?? []);
+            });
+            onPreventiveCompleted?.();
+          }}
+        />
       ) : null}
 
       {canWrite && clinicId && pet ? (

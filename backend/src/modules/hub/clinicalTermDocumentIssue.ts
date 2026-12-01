@@ -13,9 +13,13 @@ import {
   type ClinicalTermSnapshot,
 } from './clinicalTermValidation';
 import {
+  buildClinicalTermVarMap,
+  extractClinicalTermPlaceholders,
   formatDiagnosisLabel,
+  listMissingClinicalTermVars,
   type ClinicalTermContext,
   type ClinicalTermPetExtras,
+  type ClinicalTermVarKey,
 } from './clinicalTermTemplateVars';
 import { recordTimelineEvent } from './hubClinicalTimelineController';
 
@@ -184,6 +188,61 @@ async function loadClinicalTermContext(opts: {
       ctx.queixa = ((enc.chief_complaint as string | null) ?? '').trim() || null;
       ctx.diagnostico = formatDiagnosisLabel(enc.diagnosis) || null;
       encounterWeight = weightFromPhysicalExam(enc.physical_exam);
+    }
+
+    const [{ data: vaxRows }, { data: dewRows, error: dewErr }] = await Promise.all([
+      supabaseAdmin
+        .from('hub_vaccination_records')
+        .select('vaccine_name, batch_number, next_dose_at, administered_at')
+        .eq('hub_encounter_id', encounterId)
+        .eq('clinic_id', opts.clinicId)
+        .eq('source', 'in_clinic')
+        .is('deleted_at', null)
+        .order('administered_at', { ascending: false })
+        .limit(5),
+      supabaseAdmin
+        .from('hub_deworming_records')
+        .select('product_name, batch_number, next_dose_at, administered_at')
+        .eq('hub_encounter_id', encounterId)
+        .eq('clinic_id', opts.clinicId)
+        .is('deleted_at', null)
+        .order('administered_at', { ascending: false })
+        .limit(5),
+    ]);
+
+    const vaccinations = vaxRows ?? [];
+    const dewormings = dewErr ? [] : dewRows ?? [];
+
+    if (vaccinations.length > 0) {
+      const names = vaccinations
+        .map((v) => String((v as { vaccine_name?: string }).vaccine_name || '').trim())
+        .filter(Boolean);
+      ctx.vacina = names.length > 0 ? [...new Set(names)].join(', ') : null;
+    }
+    if (dewormings.length > 0) {
+      const names = dewormings
+        .map((v) => String((v as { product_name?: string }).product_name || '').trim())
+        .filter(Boolean);
+      ctx.vermifugo = names.length > 0 ? [...new Set(names)].join(', ') : null;
+    }
+
+    // `{lote}` / `{proxima_dose}`: vacina tem preferência; senão vermífugo.
+    const primary =
+      vaccinations[0] != null
+        ? {
+            batch: (vaccinations[0] as { batch_number?: string | null }).batch_number,
+            next: (vaccinations[0] as { next_dose_at?: string | null }).next_dose_at,
+          }
+        : dewormings[0] != null
+          ? {
+              batch: (dewormings[0] as { batch_number?: string | null }).batch_number,
+              next: (dewormings[0] as { next_dose_at?: string | null }).next_dose_at,
+            }
+          : null;
+    if (primary) {
+      ctx.lote = (primary.batch || '').trim() || null;
+      const next = primary.next != null ? String(primary.next).trim().slice(0, 10) : '';
+      ctx.proxima_dose = next || null;
     }
   }
 
@@ -404,6 +463,48 @@ async function loadActiveTermTemplate(
       bodyText,
     },
   };
+}
+
+/**
+ * Lista variáveis usadas no modelo que ficariam vazias na emissão (aviso soft).
+ */
+export async function checkClinicalTermMissingVars(opts: {
+  clinicId: string;
+  templateId: string;
+  petId: string;
+  issuedBy: string;
+  hubEncounterId?: string | null;
+  deceasedAt?: string | null;
+  hubSurgeryId?: string | null;
+  hubHospitalizationId?: string | null;
+}): Promise<
+  | { ok: true; missing: ClinicalTermVarKey[]; used: ClinicalTermVarKey[] }
+  | { ok: false; status: number; error: string }
+> {
+  const loaded = await loadActiveTermTemplate(opts.clinicId, opts.templateId);
+  if (!loaded.ok) return loaded;
+
+  const partiesLoaded = await loadPetIssueParties({
+    clinicId: opts.clinicId,
+    petId: opts.petId,
+    issuedBy: opts.issuedBy,
+    hubEncounterId: opts.hubEncounterId ?? null,
+    hubSurgeryId: opts.hubSurgeryId ?? null,
+    hubHospitalizationId: opts.hubHospitalizationId ?? null,
+  });
+  if (!partiesLoaded.ok) return partiesLoaded;
+
+  const vars = buildClinicalTermVarMap({
+    parties: partiesLoaded.parties,
+    issuedAt: new Date().toISOString(),
+    deceasedAt: opts.deceasedAt ?? null,
+    petExtras: partiesLoaded.petExtras,
+    termContext: partiesLoaded.termContext,
+  });
+  const used = extractClinicalTermPlaceholders(loaded.template.bodyText);
+  const missing = listMissingClinicalTermVars(loaded.template.bodyText, vars);
+
+  return { ok: true, missing, used };
 }
 
 /**
@@ -704,12 +805,48 @@ export async function listClinicalTermDocuments(opts: {
     return { ok: false, status: 500, error: error.message };
   }
 
-  return {
-    ok: true,
-    documents: ((data ?? []) as unknown as Record<string, unknown>[]).map((row) =>
-      mapTermDocumentRow(row),
+  const documents = ((data ?? []) as unknown as Record<string, unknown>[]).map((row) =>
+    mapTermDocumentRow(row),
+  );
+
+  const proofIds = Array.from(
+    new Set(
+      documents
+        .map((d) => (typeof d.signed_attachment_id === 'string' ? d.signed_attachment_id : null))
+        .filter((id): id is string => Boolean(id)),
     ),
-  };
+  );
+
+  if (proofIds.length > 0) {
+    const { data: atts } = await supabaseAdmin
+      .from('hub_clinical_attachments')
+      .select('id, storage_path, file_name, mime_type, title')
+      .eq('clinic_id', opts.clinicId)
+      .in('id', proofIds)
+      .is('deleted_at', null);
+
+    const byId = new Map(
+      ((atts ?? []) as Array<Record<string, unknown>>).map((a) => [String(a.id), a]),
+    );
+
+    for (const doc of documents) {
+      const aid = typeof doc.signed_attachment_id === 'string' ? doc.signed_attachment_id : null;
+      const att = aid ? byId.get(aid) : null;
+      if (!att) {
+        doc.signed_attachment = null;
+        continue;
+      }
+      doc.signed_attachment = {
+        id: String(att.id),
+        storage_path: String(att.storage_path ?? ''),
+        file_name: typeof att.file_name === 'string' ? att.file_name : null,
+        mime_type: typeof att.mime_type === 'string' ? att.mime_type : null,
+        title: typeof att.title === 'string' ? att.title : null,
+      };
+    }
+  }
+
+  return { ok: true, documents };
 }
 
 /** Marca o comprovante assinado no documento de termo. */

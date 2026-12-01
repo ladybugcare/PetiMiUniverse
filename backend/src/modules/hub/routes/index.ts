@@ -268,6 +268,7 @@ import {
   patchHubClinicalTermTemplate,
   deleteHubClinicalTermTemplate,
   previewHubClinicalTermDocumentPdf,
+  checkHubClinicalTermMissingVars,
   issueHubClinicalTermDocument,
   listHubClinicalTermDocuments,
   listHubClinicalTermDocumentsByPet,
@@ -316,6 +317,7 @@ import {
   revokeSpecialistReferralDocument,
   getHubSpecialistReferralPdf,
 } from '../hubSpecialistReferralsController';
+import * as hubPreventiveApply from '../hubPreventiveApplyController';
 import {
   listHubPetClinicalFlags,
   upsertHubPetClinicalFlag,
@@ -330,6 +332,8 @@ import {
   getHubPrescriptionPdf,
   listHubVaccinations,
   createHubVaccination,
+  listHubDewormings,
+  createHubDeworming,
   listHubMedicationAdministrations,
   createHubMedicationAdministration,
   listHubClinicalAttachments,
@@ -1653,6 +1657,24 @@ router.post(
   requirePermission('hub.clinic.write'), requireClinicWrite,
   createHubVaccination
 );
+router.post(
+  '/clinical/preventive/apply',
+  authenticateUser,
+  requirePermission('hub.clinic.write'), requireClinicWrite,
+  hubPreventiveApply.applyHubPreventive
+);
+router.get(
+  '/clinical/dewormings',
+  authenticateUser,
+  requirePermission('hub.clinic.read'), requireClinicModule,
+  listHubDewormings
+);
+router.post(
+  '/clinical/dewormings',
+  authenticateUser,
+  requirePermission('hub.clinic.write'), requireClinicWrite,
+  createHubDeworming
+);
 router.get(
   '/clinical/medication-administrations',
   authenticateUser,
@@ -1713,6 +1735,12 @@ router.get(
   authenticateUser,
   requirePermission('hub.clinic.read'), requireClinicModule,
   previewHubClinicalTermDocumentPdf
+);
+router.post(
+  '/clinical/term-templates/:id/check-vars',
+  authenticateUser,
+  requirePermission('hub.clinic.read'), requireClinicModule,
+  checkHubClinicalTermMissingVars
 );
 router.post(
   '/clinical/term-templates/:id/documents',

@@ -193,7 +193,7 @@ export function formatAgeFromBirthDate(birthDate: string | null | undefined, now
   return `${years} ano${years > 1 ? 's' : ''}, ${months} ${months === 1 ? 'mês' : 'meses'}`;
 }
 
-function formatPostalCodeBr(raw: string | null | undefined): string | null {
+export function formatPostalCodeBr(raw: string | null | undefined): string | null {
   const digits = String(raw ?? '').replace(/\D/g, '');
   if (digits.length === 8) return `${digits.slice(0, 5)}-${digits.slice(5)}`;
   const trimmed = String(raw ?? '').trim();

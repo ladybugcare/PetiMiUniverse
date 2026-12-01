@@ -34,7 +34,7 @@ export async function assertClinicInventoryItem(clinicId: string, itemId: string
   const { data, error } = await supabaseAdmin
     .from('hub_inventory_items')
     .select(
-      'id, clinic_id, name, sale_amount, cost_amount, deleted_at, active, unit_label, content_qty, content_unit, allow_fractional',
+      'id, clinic_id, name, item_kind, sale_amount, cost_amount, deleted_at, active, unit_label, content_qty, content_unit, allow_fractional',
     )
     .eq('id', itemId)
     .maybeSingle();
@@ -43,6 +43,7 @@ export async function assertClinicInventoryItem(clinicId: string, itemId: string
     id: string;
     clinic_id: string;
     name: string;
+    item_kind: string | null;
     sale_amount: number;
     cost_amount: number;
     deleted_at: string | null;

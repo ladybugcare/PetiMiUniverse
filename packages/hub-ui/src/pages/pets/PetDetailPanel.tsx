@@ -43,6 +43,7 @@ import {
   type HubVaccination,
 } from '../../api/hubClinicalApi';
 import StartEncounterModal from '../clinica/StartEncounterModal';
+import { HubPreventiveApplyPanel } from '../clinica/HubPreventiveApplyPanel';
 import { HubTabs } from '../../components/HubTabs';
 import { profileInitials } from '../../components/HubProfileAvatar';
 import { HubLoading } from '../../components/HubLoading';
@@ -282,6 +283,8 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
     selectedReceivableId: string;
   } | null>(null);
   const [openingComanda, setOpeningComanda] = useState(false);
+  const [preventivePanelOpen, setPreventivePanelOpen] = useState(false);
+  const [clinicalHistoryTick, setClinicalHistoryTick] = useState(0);
   const [showBatchCharge, setShowBatchCharge] = useState(false);
   const [showSellPackage, setShowSellPackage] = useState(false);
   const [checkoutScheduleContext, setCheckoutScheduleContext] = useState<PackageSaleScheduleContext | null>(null);
@@ -357,7 +360,7 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [clinicId, pet.id]);
+  }, [clinicId, pet.id, clinicalHistoryTick]);
 
   useEffect(() => {
     if (tab !== 'resumo' || !clinicId || !canAppointmentsRead) {
@@ -757,16 +760,30 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
           <span className="hub-pets-detail__quick-label">Receita</span>
         </button>
       )}
-      <Link
-        to={`/hub/clinica/prontuarios?petId=${encodeURIComponent(pet.id)}&tab=vacinas`}
-        className="hub-pets-detail__quick-item hub-pets-detail__quick-link"
-        title="Vacinas no prontuário"
-      >
-        <span className="hub-clientes__icon-btn" aria-hidden>
-          <Syringe size={18} strokeWidth={1.75} />
-        </span>
-        <span className="hub-pets-detail__quick-label">Vacinas</span>
-      </Link>
+      {canClinicWrite ? (
+        <button
+          type="button"
+          className="hub-pets-detail__quick-item"
+          title="Vacinar ou vermifugar"
+          onClick={() => setPreventivePanelOpen(true)}
+        >
+          <span className="hub-clientes__icon-btn" aria-hidden>
+            <Syringe size={18} strokeWidth={1.75} />
+          </span>
+          <span className="hub-pets-detail__quick-label">Vacinar</span>
+        </button>
+      ) : (
+        <Link
+          to={`/hub/clinica/prontuarios?petId=${encodeURIComponent(pet.id)}&tab=vacinas`}
+          className="hub-pets-detail__quick-item hub-pets-detail__quick-link"
+          title="Vacinas no prontuário"
+        >
+          <span className="hub-clientes__icon-btn" aria-hidden>
+            <Syringe size={18} strokeWidth={1.75} />
+          </span>
+          <span className="hub-pets-detail__quick-label">Vacinas</span>
+        </Link>
+      )}
       {canCreateReceivable ? (
         <button
           type="button"
@@ -1429,13 +1446,24 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
           <ClipboardList size={14} aria-hidden />
           Abrir prontuário
         </Link>
-        <Link
-          to={`${prontuarioBase}&tab=vacinas`}
-          className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
-        >
-          <Syringe size={14} aria-hidden />
-          Vacinas
-        </Link>
+        {canClinicWrite ? (
+          <button
+            type="button"
+            className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
+            onClick={() => setPreventivePanelOpen(true)}
+          >
+            <Syringe size={14} aria-hidden />
+            Vacinar
+          </button>
+        ) : (
+          <Link
+            to={`${prontuarioBase}&tab=vacinas`}
+            className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
+          >
+            <Syringe size={14} aria-hidden />
+            Vacinas
+          </Link>
+        )}
       </div>
     );
 
@@ -2237,6 +2265,17 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
         {receivablePanel}
         {batchChargePanel}
         {sellPackagePanel}
+        {clinicId ? (
+          <HubPreventiveApplyPanel
+            open={preventivePanelOpen}
+            onClose={() => setPreventivePanelOpen(false)}
+            clinicId={clinicId}
+            petId={pet.id}
+            petName={pet.name}
+            guardianId={pet.primary_guardian?.guardian_id}
+            onCompleted={() => setClinicalHistoryTick((n) => n + 1)}
+          />
+        ) : null}
       </>
     );
   }
@@ -2268,6 +2307,18 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
           onClose={() => setStartEncounterOpen(false)}
           onStart={handleStartEncounter}
           starting={startingEncounter}
+        />
+      ) : null}
+
+      {clinicId ? (
+        <HubPreventiveApplyPanel
+          open={preventivePanelOpen}
+          onClose={() => setPreventivePanelOpen(false)}
+          clinicId={clinicId}
+          petId={pet.id}
+          petName={pet.name}
+          guardianId={pet.primary_guardian?.guardian_id}
+          onCompleted={() => setClinicalHistoryTick((n) => n + 1)}
         />
       ) : null}
 

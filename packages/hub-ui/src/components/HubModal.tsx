@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import './HubModal.css';
 
-export type HubModalSize = 'lg' | 'xl';
+export type HubModalSize = 'md' | 'lg' | 'xl';
 
 export type HubModalProps = {
   open: boolean;
@@ -17,6 +17,10 @@ export type HubModalProps = {
   aside?: React.ReactNode;
   children?: React.ReactNode;
 };
+
+/** Empilhamento de modais no portal — Escape só no topo; scroll com ref-count. */
+let hubModalStack = 0;
+let hubModalScrollLocks = 0;
 
 export const HubModal: React.FC<HubModalProps> = ({
   open,
@@ -32,22 +36,29 @@ export const HubModal: React.FC<HubModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    hubModalStack += 1;
+    const myId = hubModalStack;
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      if (myId !== hubModalStack) return;
+      e.preventDefault();
+      onClose();
     };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      hubModalStack = Math.max(0, hubModalStack - 1);
+    };
   }, [open, onClose]);
 
-  // lock body scroll while open
   useEffect(() => {
-    if (open) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
+    if (!open) return;
+    hubModalScrollLocks += 1;
+    document.body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = '';
+      hubModalScrollLocks = Math.max(0, hubModalScrollLocks - 1);
+      if (hubModalScrollLocks === 0) document.body.style.overflow = '';
     };
   }, [open]);
 

@@ -29,6 +29,7 @@ import {
   HubMissingStampConfirmModal,
   resolveMissingStampFlags,
 } from './HubMissingStampConfirmModal';
+import { HubMissingTermVarsConfirmModal } from './HubMissingTermVarsConfirmModal';
 import './hub-clinical-terms-quick.css';
 
 const CONFIG_TERMS_PATH = '/hub/configuracoes-sistema/termos-clinicos';
@@ -52,9 +53,16 @@ export type HubClinicalTermsQuickListProps = {
   categoryMatch?: (category: string) => boolean;
   /**
    * Só modelos sem fluxo próprio (`outro` / custom).
-   * Usado no «Emitir avulso» do prontuário.
+   * Usado no fluxo «avulso» legado.
    */
   standaloneOnly?: boolean;
+  /** Rótulo do filtro preferido (default: Neste fluxo). */
+  preferredFilterLabel?: string;
+  /**
+   * No filtro preferido/elegíveis, oculta estes modelos (já emitidos).
+   * Continuam visíveis em «Todas» / por categoria.
+   */
+  excludeIssuedTemplateIds?: string[];
   title?: string;
   hint?: string;
   /** Quando false, oculta o bloco se não houver permissão de leitura. Default: true. */
@@ -93,6 +101,8 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
   categories,
   categoryMatch,
   standaloneOnly = false,
+  preferredFilterLabel,
+  excludeIssuedTemplateIds,
   title = 'Termos clínicos',
   hint,
   hideWithoutPermission = true,
@@ -124,10 +134,15 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
   const [issueOpen, setIssueOpen] = useState(false);
   const [stampConfirmOpen, setStampConfirmOpen] = useState(false);
   const [stampMissing, setStampMissing] = useState({ missingSignature: true, missingStamp: true });
+  const [varsConfirmOpen, setVarsConfirmOpen] = useState(false);
+  const [missingVarKeys, setMissingVarKeys] = useState<string[]>([]);
+  const [checkingVars, setCheckingVars] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>(
     hasPreferred ? FILTER_PREFERRED : FILTER_ALL,
   );
   const pendingIssuePayloadRef = useRef<HubClinicalTermIssuePayload | null>(null);
+  /** Invalida checkMissingVars / emissão em voo quando o usuário cancela. */
+  const issueSessionRef = useRef(0);
 
   const resolvedStaffId = staffId || myStaffMember?.id || null;
   const resolvedStaff =
@@ -136,8 +151,9 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
 
   const preferredKey = useMemo(() => {
     const cats = categories?.length ? [...categories].sort().join(',') : '';
-    return `${cats}|${categoryMatch ? 'match' : ''}|${standaloneOnly ? 'solo' : ''}`;
-  }, [categories, categoryMatch, standaloneOnly]);
+    const issued = (excludeIssuedTemplateIds ?? []).slice().sort().join(',');
+    return `${cats}|${categoryMatch ? 'match' : ''}|${standaloneOnly ? 'solo' : ''}|${preferredFilterLabel || ''}|${issued}`;
+  }, [categories, categoryMatch, standaloneOnly, preferredFilterLabel, excludeIssuedTemplateIds]);
 
   useEffect(() => {
     setCategoryFilter(hasPreferred ? FILTER_PREFERRED : FILTER_ALL);
@@ -178,7 +194,13 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
     return active.filter((r) => isStandaloneTermCategory(r.category));
   }, [rows, standaloneOnly]);
 
+  const issuedIdSet = useMemo(
+    () => new Set((excludeIssuedTemplateIds ?? []).filter(Boolean)),
+    [excludeIssuedTemplateIds],
+  );
+
   const preferredLabel = useMemo(() => {
+    if (preferredFilterLabel?.trim()) return preferredFilterLabel.trim();
     if (categories?.length === 1 && !categoryMatch) {
       return hubTermCategoryLabel(categories[0]!);
     }
@@ -186,7 +208,7 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
       return categories.map((c) => hubTermCategoryLabel(c)).join(', ');
     }
     return 'Neste fluxo';
-  }, [categories, categoryMatch]);
+  }, [preferredFilterLabel, categories, categoryMatch]);
 
   const filterOptions = useMemo((): HubComboboxOption[] => {
     const seen = new Set<string>();
@@ -194,7 +216,9 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
     if (hasPreferred) {
       opts.push({
         value: FILTER_PREFERRED,
-        label: `Neste fluxo (${preferredLabel})`,
+        label: preferredFilterLabel?.trim()
+          ? preferredLabel
+          : `Neste fluxo (${preferredLabel})`,
       });
       seen.add(FILTER_PREFERRED);
     }
@@ -215,16 +239,20 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
     }
     extras.sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
     return [...opts, ...extras];
-  }, [activeRows, hasPreferred, preferredLabel, standaloneOnly]);
+  }, [activeRows, hasPreferred, preferredLabel, preferredFilterLabel, standaloneOnly]);
 
   const filtered = useMemo(() => {
     if (categoryFilter === FILTER_ALL) return activeRows;
     if (categoryFilter === FILTER_PREFERRED) {
       if (!hasPreferred) return activeRows;
-      return activeRows.filter((r) => matchesPreferred(r.category, categories, categoryMatch));
+      return activeRows.filter((r) => {
+        if (!matchesPreferred(r.category, categories, categoryMatch)) return false;
+        if (issuedIdSet.size > 0 && issuedIdSet.has(r.id)) return false;
+        return true;
+      });
     }
     return activeRows.filter((r) => r.category === categoryFilter);
-  }, [activeRows, categoryFilter, hasPreferred, categories, categoryMatch]);
+  }, [activeRows, categoryFilter, hasPreferred, categories, categoryMatch, issuedIdSet]);
 
   const runIssue = async (row: HubClinicalTermTemplate, payload: HubClinicalTermIssuePayload) => {
     if (!petId) {
@@ -321,7 +349,20 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
     }
   };
 
+  const abortIssueFlow = useCallback(() => {
+    issueSessionRef.current += 1;
+    pendingIssuePayloadRef.current = null;
+    setIssuingId(null);
+    setCheckingVars(false);
+    setVarsConfirmOpen(false);
+    setMissingVarKeys([]);
+    setStampConfirmOpen(false);
+    setIssueOpen(false);
+    setIssueTemplate(null);
+  }, []);
+
   const openIssueModal = (row: HubClinicalTermTemplate) => {
+    if (issuingId) return;
     if (!petId) {
       showError('Selecione o pet para emitir o termo.');
       return;
@@ -338,11 +379,14 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
       showError('Sem permissão para emitir termos.');
       return;
     }
+    // Garante sessão limpa se ficou resto de confirmação/cancelamento anterior.
+    abortIssueFlow();
     setIssueTemplate(row);
     setIssueOpen(true);
   };
 
-  const confirmIssueFromModal = (payload: HubClinicalTermIssuePayload) => {
+  const continueIssueAfterGuards = (payload: HubClinicalTermIssuePayload, session: number) => {
+    if (session !== issueSessionRef.current) return;
     if (!issueTemplate) return;
     const flags = resolveMissingStampFlags(resolvedStaff);
     if (flags.missingAny) {
@@ -352,6 +396,40 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
       return;
     }
     void runIssue(issueTemplate, payload);
+  };
+
+  const confirmIssueFromModal = (payload: HubClinicalTermIssuePayload) => {
+    if (!issueTemplate || !petId || !resolvedStaffId) return;
+    const session = ++issueSessionRef.current;
+    pendingIssuePayloadRef.current = payload;
+    setCheckingVars(true);
+    void hubClinicalTermTemplatesApi
+      .checkMissingVars(issueTemplate.id, {
+        clinic_id: clinicId,
+        pet_id: petId,
+        issued_by: resolvedStaffId,
+        hub_encounter_id: payload.hub_encounter_id,
+        deceased_at: deceasedAt || null,
+        hub_surgery_id: payload.hub_surgery_id,
+        hub_hospitalization_id: payload.hub_hospitalization_id,
+      })
+      .then((res) => {
+        if (session !== issueSessionRef.current) return;
+        if (res.has_missing && res.missing.length > 0) {
+          setMissingVarKeys(res.missing);
+          setVarsConfirmOpen(true);
+          return;
+        }
+        continueIssueAfterGuards(payload, session);
+      })
+      .catch((e: unknown) => {
+        if (session !== issueSessionRef.current) return;
+        showError((e as Error)?.message || 'Erro ao validar variáveis do termo');
+        pendingIssuePayloadRef.current = null;
+      })
+      .finally(() => {
+        if (session === issueSessionRef.current) setCheckingVars(false);
+      });
   };
 
   if (!canRead) {
@@ -478,7 +556,7 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
       )}
 
       <HubClinicalTermIssueModal
-        open={issueOpen}
+        open={issueOpen && !varsConfirmOpen && !stampConfirmOpen}
         template={issueTemplate}
         clinicId={clinicId}
         petId={petId || ''}
@@ -486,13 +564,25 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
         lockedCaseId={caseId}
         lockedSurgeryId={surgeryId}
         lockedHospitalizationId={hospitalizationId}
-        submitting={Boolean(issuingId)}
+        submitting={Boolean(issuingId) || checkingVars}
         onClose={() => {
           if (issuingId) return;
-          setIssueOpen(false);
-          setIssueTemplate(null);
+          abortIssueFlow();
         }}
         onConfirm={confirmIssueFromModal}
+      />
+
+      <HubMissingTermVarsConfirmModal
+        open={varsConfirmOpen}
+        missingKeys={missingVarKeys}
+        onCancel={abortIssueFlow}
+        onConfirm={() => {
+          const session = issueSessionRef.current;
+          setVarsConfirmOpen(false);
+          setMissingVarKeys([]);
+          const payload = pendingIssuePayloadRef.current;
+          if (payload) continueIssueAfterGuards(payload, session);
+        }}
       />
 
       <HubMissingStampConfirmModal
@@ -500,10 +590,7 @@ export const HubClinicalTermsQuickList: React.FC<HubClinicalTermsQuickListProps>
         missingSignature={stampMissing.missingSignature}
         missingStamp={stampMissing.missingStamp}
         veterinarianName={resolvedStaff?.full_name}
-        onCancel={() => {
-          setStampConfirmOpen(false);
-          pendingIssuePayloadRef.current = null;
-        }}
+        onCancel={abortIssueFlow}
         onConfirm={() => {
           setStampConfirmOpen(false);
           const payload = pendingIssuePayloadRef.current;

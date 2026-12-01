@@ -24,10 +24,14 @@ import {
 import { useKeepContentLoad } from '../../hooks/useKeepContentLoad';
 import { HubSidePanel } from '../../components/HubSidePanel';
 import {
+  CLINICAL_TERM_CORE_GROUP_IDS,
   CLINICAL_TERM_PREVIEW_VARS,
+  CLINICAL_TERM_VAR_FILTER_ALL,
+  CLINICAL_TERM_VAR_FILTER_CORE,
   CLINICAL_TERM_VAR_GROUPS,
   insertAtCursor,
   renderClinicalTermBody,
+  suggestedClinicalTermVarFilter,
 } from '../../utils/hubClinicalTermTemplates';
 import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
@@ -343,7 +347,42 @@ const HubClinicalTermsPage: React.FC = () => {
   const [editing, setEditing] = useState<HubClinicalTermTemplate | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
+  const [varGroupFilter, setVarGroupFilter] = useState<string>(CLINICAL_TERM_VAR_FILTER_CORE);
+  const [varSearch, setVarSearch] = useState('');
   const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const varFilterOptions = useMemo(
+    () => [
+      { id: CLINICAL_TERM_VAR_FILTER_CORE, label: 'Essenciais' },
+      ...CLINICAL_TERM_VAR_GROUPS.map((g) => ({ id: g.id, label: g.label })),
+      { id: CLINICAL_TERM_VAR_FILTER_ALL, label: 'Todas' },
+    ],
+    [],
+  );
+
+  const filteredVarGroups = useMemo(() => {
+    const q = varSearch.trim().toLowerCase();
+    const core = new Set<string>(CLINICAL_TERM_CORE_GROUP_IDS);
+
+    return CLINICAL_TERM_VAR_GROUPS.map((group) => {
+      if (!q) {
+        if (varGroupFilter === CLINICAL_TERM_VAR_FILTER_ALL) return group;
+        if (varGroupFilter === CLINICAL_TERM_VAR_FILTER_CORE) {
+          if (!core.has(group.id)) return { ...group, vars: [] as typeof group.vars };
+          return group;
+        }
+        if (group.id !== varGroupFilter) return { ...group, vars: [] as typeof group.vars };
+        return group;
+      }
+      const vars = group.vars.filter(
+        (v) =>
+          v.key.toLowerCase().includes(q) ||
+          v.label.toLowerCase().includes(q) ||
+          group.label.toLowerCase().includes(q),
+      );
+      return { ...group, vars };
+    }).filter((g) => g.vars.length > 0);
+  }, [varGroupFilter, varSearch]);
 
   const insertVar = (varName: string) => {
     if (!canWrite) return;
@@ -422,12 +461,16 @@ const HubClinicalTermsPage: React.FC = () => {
   const openCreate = () => {
     setEditing(null);
     setForm(emptyForm());
+    setVarSearch('');
+    setVarGroupFilter(suggestedClinicalTermVarFilter(emptyForm().category));
     setPanelOpen(true);
   };
 
   const openEdit = (row: HubClinicalTermTemplate) => {
     setEditing(row);
     setForm(formFromRow(row));
+    setVarSearch('');
+    setVarGroupFilter(suggestedClinicalTermVarFilter(row.category));
     setPanelOpen(true);
   };
 
@@ -705,12 +748,11 @@ const HubClinicalTermsPage: React.FC = () => {
               className="hub-combobox--clientes"
               options={formCategoryOptions}
               value={form.category}
-              onChange={(v) =>
-                setForm((f) => ({
-                  ...f,
-                  category: resolveHubTermCategoryValue(v || 'outro'),
-                }))
-              }
+              onChange={(v) => {
+                const next = resolveHubTermCategoryValue(v || 'outro');
+                setForm((f) => ({ ...f, category: next }));
+                if (!varSearch.trim()) setVarGroupFilter(suggestedClinicalTermVarFilter(next));
+              }}
               allowCreate={canWrite}
               createEntityLabel="categoria"
               createEntityGender="f"
@@ -740,26 +782,66 @@ const HubClinicalTermsPage: React.FC = () => {
             <label className="hub-clientes__label" htmlFor="ct-body">
               Texto do termo *
             </label>
-            <div className="hub-ct__vars" style={{ marginBottom: 8 }}>
-              {CLINICAL_TERM_VAR_GROUPS.map((group) => (
-                <div key={group.id} className="hub-ct__vars-group">
-                  <span className="hub-ct__vars-group-label">{group.label}</span>
-                  <div className="hub-mt__vars hub-ct__vars-chips">
-                    {group.vars.map((v) => (
+            <div className="hub-ct__vars" aria-label="Variáveis para inserir no texto">
+              <div className="hub-ct__vars-toolbar">
+                <label className="hub-ct__sr-only" htmlFor="ct-var-search">
+                  Buscar variável
+                </label>
+                <input
+                  id="ct-var-search"
+                  type="search"
+                  className="hub-clientes__input hub-ct__vars-search"
+                  value={varSearch}
+                  onChange={(e) => setVarSearch(e.target.value)}
+                  placeholder="Buscar variável (ex.: pet, vacina, óbito)…"
+                  autoComplete="off"
+                />
+                <div className="hub-ct__vars-filters" role="tablist" aria-label="Filtrar por grupo">
+                  {varFilterOptions.map((opt) => {
+                    const active = !varSearch.trim() && varGroupFilter === opt.id;
+                    return (
                       <button
-                        key={v.key}
+                        key={opt.id}
                         type="button"
-                        className="hub-mt__chip"
-                        title={`${group.label}: ${v.label}`}
-                        disabled={!canWrite}
-                        onClick={() => insertVar(v.key)}
+                        role="tab"
+                        aria-selected={active}
+                        className={`hub-ct__vars-filter${active ? ' hub-ct__vars-filter--active' : ''}`}
+                        onClick={() => {
+                          setVarSearch('');
+                          setVarGroupFilter(opt.id);
+                        }}
                       >
-                        {`{${v.key}}`}
+                        {opt.label}
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
-              ))}
+              </div>
+
+              {filteredVarGroups.length === 0 ? (
+                <p className="hub-ct__vars-empty">Nenhuma variável com esse filtro.</p>
+              ) : (
+                filteredVarGroups.map((group) => (
+                  <div key={group.id} className="hub-ct__vars-group">
+                    <span className="hub-ct__vars-group-label">{group.label}</span>
+                    <div className="hub-mt__vars hub-ct__vars-chips">
+                      {group.vars.map((v) => (
+                        <button
+                          key={v.key}
+                          type="button"
+                          className="hub-mt__chip hub-ct__var-chip"
+                          title={`Inserir {${v.key}} — ${group.label}: ${v.label}`}
+                          disabled={!canWrite}
+                          onClick={() => insertVar(v.key)}
+                        >
+                          <span className="hub-ct__var-chip-label">{v.label}</span>
+                          <span className="hub-ct__var-chip-key">{`{${v.key}}`}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
             <textarea
               id="ct-body"
@@ -775,7 +857,7 @@ const HubClinicalTermsPage: React.FC = () => {
               }
             />
             <p className="hub-ct__hint">
-              Clique nas variáveis para inserir. {'{data}'}/{'{hora}'} = emissão do PDF;{' '}
+              Use os filtros ou a busca e clique para inserir. {'{data}'}/{'{hora}'} = emissão do PDF;{' '}
               {'{data_obito}'}/{'{hora_obito}'} = data/hora do óbito (quando informadas no registro).
               Cabeçalho e carimbo também entram no PDF. Máximo 20.000 caracteres.
             </p>

@@ -177,7 +177,7 @@
   opacity: 0.85;
 }
 
-/* Rows densas */
+/* Rows densas — corpo à esquerda, CTAs alinhados à direita */
 .hub-balcao-rows {
   list-style: none;
   margin: 0;
@@ -189,7 +189,7 @@
 
 .hub-balcao-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 1.4fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px 12px;
   align-items: center;
   min-width: 0;
@@ -217,7 +217,6 @@
 
 .hub-balcao-row--charge {
   cursor: default;
-  grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 1fr) auto;
 }
 
 .hub-balcao-row--late {
@@ -232,6 +231,13 @@
 .hub-balcao-row--blocking {
   border-color: #fca5a5;
   background: #fffafa;
+}
+
+.hub-balcao-row__body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .hub-balcao-row__identity {
@@ -260,16 +266,20 @@
   text-overflow: ellipsis;
 }
 
-.hub-balcao-row__status {
+.hub-balcao-row__signal {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hub-balcao-row__signal .hub-balcao-row__meta {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .hub-balcao-row__amount {
-  font-size: 0.9375rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--hc-text, #4a3b3a);
@@ -279,6 +289,7 @@
 .hub-balcao-row__block-badge {
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
@@ -299,14 +310,33 @@
 
 .hub-balcao-row__actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
+  flex: 0 0 auto;
 }
 
 .hub-balcao-row__actions:empty {
   display: none;
+}
+
+.hub-balcao-row__cta {
+  min-width: 5.75rem;
+  justify-content: center;
+}
+
+.hub-balcao-row__icon-btn {
+  width: 2rem;
+  min-width: 2rem;
+  padding-inline: 0;
+  justify-content: center;
+}
+
+@media (max-width: 1100px) {
+  .hub-balcao-board:not(.hub-balcao-board--focused) {
+    grid-template-columns: 1fr;
+  }
 }
 
 .hub-balcao-tutor-group {

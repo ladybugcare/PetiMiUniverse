@@ -65,7 +65,7 @@ export function primaryAction(item: ReceptionBoardItem): { action: ReceptionReso
   if (item.kind === 'no_consultorio' || item.kind === 'saida_prevista') return null;
   if (item.kind === 'chegada') return { action: 'chegou', label: 'Chegou' };
   if (item.kind === 'retirada_balcao') return { action: 'entreguei', label: 'Entreguei' };
-  if (item.kind === 'embarque') return { action: 'embarquei', label: 'Entreguei ao motorista' };
+  if (item.kind === 'embarque') return { action: 'embarquei', label: 'Embarquei' };
   if (item.kind === 'autorizar_extra' && item.context?.hub_service_type_id) {
     return { action: 'autorizar', label: 'Autorizar' };
   }

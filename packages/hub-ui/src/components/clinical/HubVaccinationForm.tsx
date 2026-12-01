@@ -28,6 +28,9 @@ type Props = {
   onSubmit: () => void;
   disabled?: boolean;
   submitting?: boolean;
+  /** Quando false, oculta o botão (ex.: painel preventivo usa footer próprio). */
+  showSubmitButton?: boolean;
+  submitLabel?: string;
 };
 
 function formatMoneyBrl(n: number): string {
@@ -41,6 +44,8 @@ export function HubVaccinationForm({
   onSubmit,
   disabled,
   submitting,
+  showSubmitButton = true,
+  submitLabel = 'Registrar vacina',
 }: Props) {
   const [vaccineItems, setVaccineItems] = useState<HubInventoryItem[]>([]);
   const [lots, setLots] = useState<HubInventoryLotRow[]>([]);
@@ -205,14 +210,16 @@ export function HubVaccinationForm({
         <p className="hub-cws-exam-form__hint">Validade do lote selecionado: {selectedLot.expiry_date.slice(0, 10)}</p>
       ) : null}
 
-      <button
-        type="button"
-        className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
-        disabled={!canSubmit}
-        onClick={onSubmit}
-      >
-        {submitting ? 'Registrando…' : 'Registrar vacina'}
-      </button>
+      {showSubmitButton ? (
+        <button
+          type="button"
+          className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+          disabled={!canSubmit}
+          onClick={onSubmit}
+        >
+          {submitting ? 'Registrando…' : submitLabel}
+        </button>
+      ) : null}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
 describe('comandaProductOriginAlreadyStockedOut', () => {
   it('pula vacina e medication_product (já baixados no atendimento)', () => {
     expect(comandaProductOriginAlreadyStockedOut('vaccination')).toBe(true);
+    expect(comandaProductOriginAlreadyStockedOut('deworming')).toBe(true);
     expect(comandaProductOriginAlreadyStockedOut('medication_product')).toBe(true);
   });
 

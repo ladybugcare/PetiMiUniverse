@@ -6,7 +6,13 @@ import {
   resolveHubTermCategoryValue,
   HUB_TERM_CATEGORIES,
 } from './hubClinicalTermTemplatesApi';
-import { TERM_FLOW_PRESETS, termFlowQuickListProps } from './hubClinicalTermFlows';
+import {
+  TERM_FLOW_PRESETS,
+  isPreventiveTermCategory,
+  matchesPetTermEligibility,
+  prontuarioTermQuickListProps,
+  termFlowQuickListProps,
+} from './hubClinicalTermFlows';
 
 describe('HUB_TERM_CATEGORIES (ação / momento)', () => {
   it('inclui consulta, cirurgia, alta e óbito', () => {
@@ -54,6 +60,35 @@ describe('owned vs standalone', () => {
   });
 });
 
+describe('preventivo / elegibilidade', () => {
+  it('detecta categorias de vacina/vermífugo', () => {
+    expect(isPreventiveTermCategory('Vacinação')).toBe(true);
+    expect(isPreventiveTermCategory('vermifugo')).toBe(true);
+    expect(isPreventiveTermCategory('preventivo')).toBe(true);
+    expect(isPreventiveTermCategory('outro')).toBe(false);
+    expect(isPreventiveTermCategory('consulta')).toBe(false);
+  });
+
+  it('prontuário: avulsos sempre; owned só com contexto', () => {
+    expect(matchesPetTermEligibility('outro', {})).toBe(true);
+    expect(matchesPetTermEligibility('Vacinação', { hasPreventive: true })).toBe(true);
+    expect(matchesPetTermEligibility('Vacinação', {})).toBe(true); // livre = avulso
+    expect(matchesPetTermEligibility('cirurgia', {})).toBe(false);
+    expect(matchesPetTermEligibility('cirurgia', { hasSurgery: true })).toBe(true);
+    expect(matchesPetTermEligibility('alta', { hasAlta: true })).toBe(true);
+    expect(matchesPetTermEligibility('obito', { isDeceased: true })).toBe(true);
+  });
+
+  it('prontuarioTermQuickListProps monta match + issued', () => {
+    const p = prontuarioTermQuickListProps({ hasPreventive: true }, ['tpl-1']);
+    expect(p.standaloneOnly).toBeUndefined();
+    expect(p.preferredFilterLabel).toBe('Elegíveis');
+    expect(p.excludeIssuedTemplateIds).toEqual(['tpl-1']);
+    expect(p.categoryMatch?.('Vacinação')).toBe(true);
+    expect(p.categoryMatch?.('cirurgia')).toBe(false);
+  });
+});
+
 describe('TERM_FLOW_PRESETS', () => {
   it('cirurgia sugere cirurgia + castração + anestesia', () => {
     const p = termFlowQuickListProps('cirurgia');
@@ -72,6 +107,15 @@ describe('TERM_FLOW_PRESETS', () => {
     const p = termFlowQuickListProps('avulso');
     expect(p.standaloneOnly).toBe(true);
     expect(TERM_FLOW_PRESETS.avulso.owned).toBe(false);
+  });
+
+  it('atendimento inclui consulta e preventivo', () => {
+    const p = termFlowQuickListProps('atendimento');
+    expect(p.categories).toEqual(['consulta']);
+    expect(p.categoryMatch?.('consulta')).toBe(true);
+    expect(p.categoryMatch?.('Vacinação')).toBe(true);
+    expect(p.categoryMatch?.('cirurgia')).toBe(false);
+    expect(p.preferredFilterLabel).toBe('Elegíveis na consulta');
   });
 
   it('consulta e alta têm slug único', () => {

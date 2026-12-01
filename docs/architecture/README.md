@@ -20,6 +20,7 @@ Este diretório documenta a estratégia oficial para evoluir o monorepo **PetiMi
 | [HUB_QUOTES_AND_PROSPECTS.md](./HUB_QUOTES_AND_PROSPECTS.md) | Orçamentos e contatos (prospects) sem «falso cliente»; API `/api/hub/prospects` e `/api/hub/quotes` + UI Hub em `/hub/orcamentos` |
 | [HUB_FINANCIAL_MODEL.md](./HUB_FINANCIAL_MODEL.md) | Modelo financeiro Hub: recebíveis, fluxo «Gerar cobrança», sem cobrança, orçamentos, caixa; `payment_link` = baixa manual; Payment Intent (cobrança ao tutor) fora do escopo atual; comissões |
 | [HUB_FINANCIAL_IMPLEMENTATION_PLAN.md](./HUB_FINANCIAL_IMPLEMENTATION_PLAN.md) | Plano por fases (Fase 1–4) e checklist de entrega do módulo Financeiro e Caixa |
+| [HUB_MANAGERIAL_FINANCE_SKETCH.md](./HUB_MANAGERIAL_FINANCE_SKETCH.md) | **Esboço:** gestão financeira gerencial (previsão orçamentária, DRE, conciliação bancária) fora do Caixa/Financeiro operacional |
 | [HUB_NOTES_AND_HANDOFF_BACKLOG.md](./HUB_NOTES_AND_HANDOFF_BACKLOG.md) | **Backlog pós-MVP:** notas internas, herança orçamento/agenda → comanda, congelamento de histórico |
 | [HUB_GROOMING_OPERATIONAL_PLAN.md](./HUB_GROOMING_OPERATIONAL_PLAN.md) | Plano em fases da tela operacional Banho & Tosa (Fases 0–3 concluídas) |
 | [HUB_BOARDING_OPERATIONAL_PLAN.md](./HUB_BOARDING_OPERATIONAL_PLAN.md) | **MVP:** plano em fases da tela operacional Hotel & Creche |

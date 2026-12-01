@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { HubModal } from '../HubModal';
+import { HubCancelButton } from '../HubCancelButton';
 
 export type HubMissingStampConfirmModalProps = {
   open: boolean;
@@ -37,12 +38,10 @@ export const HubMissingStampConfirmModal: React.FC<HubMissingStampConfirmModalPr
       open={open}
       onClose={onCancel}
       title="Assinatura ou carimbo ausente"
-      size="lg"
+      size="md"
       footer={
-        <>
-          <button type="button" className="hub-clientes__btn" onClick={onCancel}>
-            Cancelar
-          </button>
+        <div className="hub-modal__footer-actions">
+          <HubCancelButton onClick={onCancel} />
           <button
             type="button"
             className="hub-clientes__btn"
@@ -56,13 +55,16 @@ export const HubMissingStampConfirmModal: React.FC<HubMissingStampConfirmModalPr
           <button type="button" className="hub-clientes__btn hub-clientes__btn--primary" onClick={onConfirm}>
             Emitir mesmo assim
           </button>
-        </>
+        </div>
       }
     >
-      <p style={{ margin: 0, lineHeight: 1.45 }}>
-        {who} ainda não tem {what} cadastrado(s). O documento será emitido só com nome e CRMV.
-      </p>
-      <p className="hub-clientes__muted" style={{ margin: '12px 0 0', fontSize: 13, lineHeight: 1.4 }}>
+      <div className="hub-modal__notice" role="status">
+        <p className="hub-modal__notice-title">Documento incompleto</p>
+        <p>
+          {who} ainda não tem {what} cadastrado(s). O PDF será emitido só com nome e CRMV.
+        </p>
+      </div>
+      <p className="hub-modal__hint">
         Cadastre a assinatura (na tela ou por imagem) e o carimbo em Meu perfil (ou na Equipe) para
         aparecerem automaticamente nas próximas emissões.
       </p>

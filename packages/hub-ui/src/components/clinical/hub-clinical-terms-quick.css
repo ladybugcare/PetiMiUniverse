@@ -184,6 +184,12 @@
   background: transparent;
   color: #6b5350;
   cursor: pointer;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
+a.hub-ct-quick__icon-btn {
+  color: #6b5350;
 }
 
 .hub-ct-quick__icon-btn:hover {

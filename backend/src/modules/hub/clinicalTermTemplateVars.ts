@@ -1,6 +1,7 @@
 import {
   formatAgeFromBirthDate,
   formatGuardianAddress,
+  formatPostalCodeBr,
   formatTaxIdDisplay,
 } from './prescriptionValidation';
 import type { ClinicalPartySnapshot } from './clinicalDocumentValidation';
@@ -22,6 +23,7 @@ export const CLINICAL_TERM_VAR_KEYS = [
   'rg',
   'telefone',
   'endereco',
+  'cep',
   'clinica',
   'cidade',
   'estado',
@@ -34,6 +36,10 @@ export const CLINICAL_TERM_VAR_KEYS = [
   'procedimento',
   'risco_asa',
   'data_cirurgia',
+  'vacina',
+  'vermifugo',
+  'lote',
+  'proxima_dose',
   'motivo_internacao',
   'data_internacao',
   'data_alta',
@@ -67,6 +73,17 @@ export type ClinicalTermContext = {
   anesthetic_risk?: string | null;
   /** ISO — data da cirurgia (`started_at` ou `scheduled_at`). */
   surgery_at?: string | null;
+  /** Nome da vacina aplicada no atendimento (in_clinic). */
+  vacina?: string | null;
+  /** Nome do vermífugo aplicado no atendimento. */
+  vermifugo?: string | null;
+  /**
+   * Lote do preventivo: vacina se houver; senão vermífugo.
+   * Preferência pela vacina quando ambos existem no mesmo atendimento.
+   */
+  lote?: string | null;
+  /** Próxima dose (YYYY-MM-DD ou ISO) — mesma preferência do lote. */
+  proxima_dose?: string | null;
   motivo_internacao?: string | null;
   /** ISO */
   admitted_at?: string | null;
@@ -114,6 +131,10 @@ function formatCrmv(
 
 function formatDatePtBr(iso: string | null | undefined): string {
   if (!iso) return '';
+  const raw = String(iso).trim();
+  // Data civil YYYY-MM-DD (vacina/vermífugo) — sem parse UTC para não mudar o dia.
+  const civil = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (civil) return `${civil[3]}/${civil[2]}/${civil[1]}`;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString('pt-BR');
@@ -211,6 +232,7 @@ export function buildClinicalTermVarMap(opts: {
     rg: (parties.guardian.id_doc_number || '').trim(),
     telefone: (parties.guardian.phone || '').trim(),
     endereco: endereco === 'Não informado' ? '' : endereco,
+    cep: formatPostalCodeBr(parties.guardian.postal_code) || '',
     clinica: parties.clinic.name || '',
     cidade: (parties.clinic.city || '').trim(),
     estado: (parties.clinic.state || '').trim(),
@@ -223,6 +245,10 @@ export function buildClinicalTermVarMap(opts: {
     procedimento: (termContext?.procedimento || '').trim(),
     risco_asa: formatAsaRisk(termContext?.anesthetic_risk),
     data_cirurgia: formatDatePtBr(termContext?.surgery_at),
+    vacina: (termContext?.vacina || '').trim(),
+    vermifugo: (termContext?.vermifugo || '').trim(),
+    lote: (termContext?.lote || '').trim(),
+    proxima_dose: formatDatePtBr(termContext?.proxima_dose),
     motivo_internacao: (termContext?.motivo_internacao || '').trim(),
     data_internacao: formatDatePtBr(termContext?.admitted_at),
     data_alta: formatDatePtBr(termContext?.discharged_at),
@@ -233,6 +259,40 @@ export function buildClinicalTermVarMap(opts: {
     vet: parties.veterinarian.full_name || '',
     crmv: formatCrmv(parties.veterinarian.crmv, parties.veterinarian.crmv_uf),
   };
+}
+
+const PLACEHOLDER_ALIASES: Record<string, ClinicalTermVarKey> = {
+  pet_nome: 'pet',
+  tutor_nome: 'tutor',
+  veterinario: 'vet',
+};
+
+const CLINICAL_TERM_VAR_KEY_SET = new Set<string>(CLINICAL_TERM_VAR_KEYS);
+
+/** Placeholders canônicos usados no modelo (aliases resolvidos; ignora chaves desconhecidas). */
+export function extractClinicalTermPlaceholders(template: string): ClinicalTermVarKey[] {
+  const found = new Set<ClinicalTermVarKey>();
+  const re = /\{([a-z0-9_]+)\}/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(template)) != null) {
+    const raw = (match[1] || '').toLowerCase();
+    const canonical = (PLACEHOLDER_ALIASES[raw] ?? raw) as string;
+    if (CLINICAL_TERM_VAR_KEY_SET.has(canonical)) {
+      found.add(canonical as ClinicalTermVarKey);
+    }
+  }
+  return CLINICAL_TERM_VAR_KEYS.filter((k) => found.has(k));
+}
+
+/** Chaves usadas no modelo cujo valor está vazio após o mapa. */
+export function listMissingClinicalTermVars(
+  template: string,
+  vars: ClinicalTermVarMap,
+): ClinicalTermVarKey[] {
+  return extractClinicalTermPlaceholders(template).filter((key) => {
+    const value = (vars[key] ?? '').toString().trim();
+    return !value;
+  });
 }
 
 /**

@@ -56,6 +56,7 @@ import { HubWorkspaceExamOrders } from './HubWorkspaceExamOrders';
 import { HubWorkspaceSpecialistReferrals } from './HubWorkspaceSpecialistReferrals';
 import { HubCwsStatusPills } from './HubCwsStatusPills';
 import { HubWorkspaceVaccinations } from '../../components/clinical/HubWorkspaceVaccinations';
+import { HubWorkspaceDewormings } from '../../components/clinical/HubWorkspaceDewormings';
 import { HubClinicalTermsQuickList } from '../../components/clinical/HubClinicalTermsQuickList';
 import { termFlowQuickListProps } from '../../api/hubClinicalTermFlows';
 import { HubWorkspaceVaccineCard } from './HubWorkspaceVaccineCard';
@@ -104,7 +105,7 @@ function canonicalEncounterPrescription(enc: HubEncounter, prescriptions: HubPre
   return sameEncounter[0] ?? null;
 }
 
-const APLICADO_TAB_IDS = ['sec-medicacao', 'sec-vacinas'] as const;
+const APLICADO_TAB_IDS = ['sec-medicacao', 'sec-vacinas', 'sec-vermifugacao'] as const;
 const SOLICITACOES_TAB_IDS = ['sec-prescricoes', 'sec-exames', 'sec-encaminhamentos'] as const;
 
 function navIdForSection(id: string): string {
@@ -892,6 +893,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
               tabs={[
                 { id: 'sec-medicacao', label: 'Medicação' },
                 { id: 'sec-vacinas', label: 'Vacina' },
+                { id: 'sec-vermifugacao', label: 'Vermifugação' },
               ]}
               activeTab={aplicadoTab}
               onTabChange={(id) => {
@@ -924,6 +926,21 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                   clinicId={clinicId!}
                   readOnly={readOnly}
                   formOnly
+                  onClinicalRefresh={() => {
+                    setAplicadoRegistryKey((k) => k + 1);
+                    void load();
+                  }}
+                />
+              </HubCwsTabPanel>
+              <HubCwsTabPanel
+                id="sec-vermifugacao"
+                active={aplicadoTab === 'sec-vermifugacao'}
+                labelledBy="tab-sec-vermifugacao"
+              >
+                <HubWorkspaceDewormings
+                  encounter={encounter}
+                  clinicId={clinicId!}
+                  readOnly={readOnly}
                   onClinicalRefresh={() => {
                     setAplicadoRegistryKey((k) => k + 1);
                     void load();
@@ -1456,13 +1473,13 @@ function HubWorkspaceAttachments({
     <>
       <HubClinicalTermsQuickList
         clinicId={clinicId}
-        {...termFlowQuickListProps('consulta')}
+        {...termFlowQuickListProps('atendimento')}
         petId={encounter.pet_id}
         staffId={encounter.hub_staff_member_id}
         encounterId={encounter.id}
         lockEncounter
         caseId={encounter.hub_case_id}
-        title="Termos da consulta"
+        title="Termos do atendimento"
       />
       {!readOnly && (
         <div className="hub-clientes__form-stack" style={{ marginBottom: 16, marginTop: 16, maxWidth: 480 }}>

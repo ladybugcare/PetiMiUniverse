@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   hubClinicalApi,
+  type HubDeworming,
   type HubEncounter,
   type HubMedicationAdministration,
   type HubVaccination,
@@ -30,6 +31,7 @@ export function HubWorkspaceAplicadoRegistry({
 }) {
   const [meds, setMeds] = useState<HubMedicationAdministration[]>([]);
   const [vax, setVax] = useState<HubVaccination[]>([]);
+  const [dewormings, setDewormings] = useState<HubDeworming[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,16 +41,22 @@ export function HubWorkspaceAplicadoRegistry({
         encounterId: encounter.id,
       }),
       hubClinicalApi.listVaccinations(clinicId, encounter.pet_id ?? undefined),
+      hubClinicalApi.listDewormings(clinicId, {
+        petId: encounter.pet_id ?? undefined,
+        encounterId: encounter.id,
+      }),
     ])
-      .then(([medRes, vaxRes]) => {
+      .then(([medRes, vaxRes, dewRes]) => {
         if (cancelled) return;
         setMeds(medRes.administrations ?? []);
         setVax(vaxRes.vaccinations ?? []);
+        setDewormings(dewRes.dewormings ?? []);
       })
       .catch(() => {
         if (cancelled) return;
         setMeds([]);
         setVax([]);
+        setDewormings([]);
       });
     return () => {
       cancelled = true;
@@ -97,8 +105,25 @@ export function HubWorkspaceAplicadoRegistry({
       });
     }
 
+    for (const d of dewormings) {
+      const meta = [
+        d.batch_number ? `lote ${d.batch_number}` : null,
+        formatMoneyBrl(d.price) || null,
+        d.next_dose_at ? `próxima ${d.next_dose_at.slice(0, 10)}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      out.push({
+        id: `dew-${d.id}`,
+        category: 'Vermifugação',
+        title: d.product_name,
+        meta: meta || undefined,
+        when: d.administered_at ? d.administered_at.slice(0, 10) : undefined,
+      });
+    }
+
     return out;
-  }, [meds, vax, encounter.id, encounter.hub_case_id]);
+  }, [meds, vax, dewormings, encounter.id]);
 
   return (
     <HubCwsGroupedRegistry

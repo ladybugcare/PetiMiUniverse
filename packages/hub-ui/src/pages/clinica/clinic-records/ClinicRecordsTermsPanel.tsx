@@ -1,10 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { FileUp, Paperclip, Printer } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Eye, FileUp, Paperclip, Printer } from 'lucide-react';
 import { HubModal } from '../../../components/HubModal';
 import { HubSidePanel } from '../../../components/HubSidePanel';
 import { HubCancelButton } from '../../../components/HubCancelButton';
 import { HubClinicalTermsQuickList } from '../../../components/clinical/HubClinicalTermsQuickList';
-import { termFlowQuickListProps } from '../../../api/hubClinicalTermFlows';
+import {
+  prontuarioTermQuickListProps,
+  type PetTermEligibilityContext,
+} from '../../../api/hubClinicalTermFlows';
 import { useAlert } from '../../../components/AlertProvider';
 import {
   clinicalTermDocumentPdfPath,
@@ -17,12 +20,14 @@ import {
   openBlankPdfPreviewTab,
   openHubClinicalDocumentPdf,
 } from '../../../api/hubClinicalApi';
+import { attachmentPublicUrl } from '../clinicalDisplay';
 
 type Props = {
   clinicId: string;
   petId: string;
   canWrite: boolean;
   deceasedAt?: string | null;
+  eligibility?: PetTermEligibilityContext;
 };
 
 function formatIssuedAt(iso: string): string {
@@ -42,6 +47,7 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
   petId,
   canWrite,
   deceasedAt = null,
+  eligibility = {},
 }) => {
   const { showError, showSuccess } = useAlert();
   const [docs, setDocs] = useState<HubClinicalTermDocument[]>([]);
@@ -56,8 +62,40 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
     setLoading(true);
     setError(null);
     try {
-      const res = await hubClinicalTermTemplatesApi.listDocumentsByPet(clinicId, petId);
-      setDocs(res.documents ?? []);
+      const [docsRes, attRes] = await Promise.all([
+        hubClinicalTermTemplatesApi.listDocumentsByPet(clinicId, petId),
+        hubClinicalApi.listAttachments(clinicId, { petId }).catch(() => ({ attachments: [] })),
+      ]);
+      const attachments = attRes.attachments ?? [];
+      const attById = new Map(attachments.map((a) => [a.id, a]));
+      const attByDocId = new Map(
+        attachments
+          .filter((a) => a.clinical_term_document_id)
+          .map((a) => [a.clinical_term_document_id as string, a]),
+      );
+
+      const enriched = (docsRes.documents ?? []).map((doc) => {
+        if (doc.signed_attachment?.storage_path) return doc;
+        const fromId = doc.signed_attachment_id
+          ? attById.get(doc.signed_attachment_id)
+          : undefined;
+        const fromLink = attByDocId.get(doc.id);
+        const att = fromId || fromLink;
+        if (!att?.storage_path) return doc;
+        return {
+          ...doc,
+          has_signed_proof: true,
+          signed_attachment_id: doc.signed_attachment_id || att.id,
+          signed_attachment: {
+            id: att.id,
+            storage_path: att.storage_path,
+            file_name: att.file_name,
+            mime_type: att.mime_type,
+            title: att.title,
+          },
+        };
+      });
+      setDocs(enriched);
     } catch (e: unknown) {
       setDocs([]);
       setError((e as Error)?.message || 'Erro ao carregar termos emitidos');
@@ -69,6 +107,31 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const issuedTemplateIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          docs
+            .filter((d) => !d.revoked_at && d.document_status !== 'revoked')
+            .map((d) => d.template_id)
+            .filter(Boolean),
+        ),
+      ),
+    [docs],
+  );
+
+  const emitProps = useMemo(
+    () =>
+      prontuarioTermQuickListProps(
+        {
+          ...eligibility,
+          isDeceased: eligibility.isDeceased || Boolean(deceasedAt),
+        },
+        issuedTemplateIds,
+      ),
+    [eligibility, deceasedAt, issuedTemplateIds],
+  );
 
   const openHubPdf = async (doc: HubClinicalTermDocument) => {
     const win = openBlankPdfPreviewTab();
@@ -126,8 +189,8 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
             Termos emitidos
           </h3>
           <p className="hub-clientes__muted" style={{ margin: '4px 0 0', fontSize: 12 }}>
-            Histórico e comprovante assinado. Castração, internação e óbito emitem-se nos fluxos
-            clínicos correspondentes. Aqui sobem só avulsos (Outro / categorias livres).
+            Avulsos e termos elegíveis ao histórico (vacina, alta, cirurgia, óbito…). Modelos já
+            emitidos ficam em «Todas» para reemitir se precisar.
           </p>
         </div>
         {canWrite ? (
@@ -137,7 +200,7 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
             onClick={() => setEmitOpen(true)}
           >
             <Printer size={16} aria-hidden />
-            Emitir avulso
+            Emitir termo
           </button>
         ) : null}
       </div>
@@ -156,6 +219,8 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
         <ul className="hub-clinic-records__terms-list">
           {docs.map((doc) => {
             const hasProof = Boolean(doc.has_signed_proof || doc.signed_attachment_id);
+            const proofPath = doc.signed_attachment?.storage_path?.trim() || '';
+            const proofUrl = proofPath ? attachmentPublicUrl(proofPath) : null;
             return (
               <li key={doc.id} className="hub-clinic-records__terms-item">
                 <div className="hub-clinic-records__terms-item-main">
@@ -169,15 +234,27 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
                     {doc.hub_encounter_id ? ' · vinculado a atendimento' : ''}
                     {doc.notes ? ` · Obs.: ${doc.notes}` : ''}
                   </span>
-                  <span
-                    className={
-                      hasProof
-                        ? 'hub-clinic-records__terms-status hub-clinic-records__terms-status--ok'
-                        : 'hub-clinic-records__terms-status'
-                    }
-                  >
-                    {hasProof ? 'Com comprovante' : 'Emitido'}
-                  </span>
+                  {hasProof && proofUrl ? (
+                    <a
+                      href={proofUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="hub-clinic-records__terms-status hub-clinic-records__terms-status--ok hub-clinic-records__terms-status--link"
+                      title="Abrir comprovante assinado"
+                    >
+                      Com comprovante · ver
+                    </a>
+                  ) : (
+                    <span
+                      className={
+                        hasProof
+                          ? 'hub-clinic-records__terms-status hub-clinic-records__terms-status--ok'
+                          : 'hub-clinic-records__terms-status'
+                      }
+                    >
+                      {hasProof ? 'Com comprovante' : 'Emitido'}
+                    </span>
+                  )}
                 </div>
                 <div className="hub-clinic-records__terms-actions">
                   <button
@@ -189,6 +266,18 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
                   >
                     <Printer size={16} />
                   </button>
+                  {proofUrl ? (
+                    <a
+                      href={proofUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="hub-ct-quick__icon-btn"
+                      title="Ver comprovante assinado"
+                      aria-label="Ver comprovante assinado"
+                    >
+                      <Eye size={16} />
+                    </a>
+                  ) : null}
                   {canWrite ? (
                     <button
                       type="button"
@@ -213,8 +302,8 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
       <HubSidePanel
         open={emitOpen}
         onClose={() => setEmitOpen(false)}
-        title="Emitir termo avulso"
-        subtitle="Modelos sem fluxo próprio (Outro e categorias livres)"
+        title="Emitir termo"
+        subtitle="Avulsos e elegíveis ao histórico deste pet"
         size="wide"
         footer={
           <div style={{ display: 'flex', justifyContent: 'flex-end', width: '100%' }}>
@@ -224,11 +313,11 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
       >
         <HubClinicalTermsQuickList
           clinicId={clinicId}
-          {...termFlowQuickListProps('avulso')}
+          {...emitProps}
           petId={petId}
           deceasedAt={deceasedAt}
           lockEncounter={false}
-          title="Modelos avulsos"
+          title="Modelos disponíveis"
           hideWithoutPermission={false}
           onIssued={() => {
             setEmitOpen(false);
@@ -248,7 +337,7 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
         subtitle={proofDoc?.title || 'Termo'}
         size="md"
         footer={
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, width: '100%' }}>
+          <div className="hub-modal__footer-actions">
             <HubCancelButton
               onClick={() => {
                 setProofDoc(null);
@@ -272,16 +361,39 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
           Envie o PDF ou a foto do termo assinado pelo responsável. Fica ligado a esta emissão.
         </p>
         <div className="hub-clientes__field">
-          <label className="hub-clientes__label" htmlFor="term-proof-file">
+          <span className="hub-clientes__label" id="term-proof-file-label">
             Arquivo
-          </label>
-          <input
-            id="term-proof-file"
-            type="file"
-            accept="application/pdf,image/jpeg,image/png,image/webp"
-            onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
-            disabled={proofSaving}
-          />
+          </span>
+          <div className="hub-clinic-records__file-pick">
+            <input
+              id="term-proof-file"
+              type="file"
+              accept="application/pdf,image/jpeg,image/png,image/webp"
+              className="hub-clinic-records__file-pick-input"
+              disabled={proofSaving}
+              aria-labelledby="term-proof-file-label"
+              onChange={(e) => {
+                setProofFile(e.target.files?.[0] ?? null);
+                e.target.value = '';
+              }}
+            />
+            <label
+              htmlFor="term-proof-file"
+              className={`hub-clientes__btn hub-clientes__btn--outline hub-clinic-records__file-pick-btn${
+                proofSaving ? ' hub-clinic-records__file-pick-btn--disabled' : ''
+              }`}
+              aria-disabled={proofSaving || undefined}
+            >
+              <FileUp size={16} aria-hidden />
+              {proofFile ? 'Trocar arquivo' : 'Escolher arquivo'}
+            </label>
+            <p className="hub-clinic-records__file-pick-name" aria-live="polite">
+              {proofFile ? proofFile.name : 'Nenhum arquivo selecionado'}
+            </p>
+          </div>
+          <p className="hub-clientes__muted" style={{ margin: '8px 0 0', fontSize: 12 }}>
+            PDF, JPG, PNG ou WEBP.
+          </p>
         </div>
         {proofDoc?.signed_attachment_id ? (
           <p className="hub-clientes__muted" style={{ fontSize: 12 }}>

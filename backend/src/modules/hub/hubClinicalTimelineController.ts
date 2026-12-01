@@ -17,6 +17,7 @@ const timelineEventTypeSchema = z.enum([
   'specialist_referral_issued',
   'prescription_issued',
   'vaccination_applied',
+  'deworming_applied',
   'hospitalization_started',
   'hospitalization_discharged',
   'hospitalization_death',

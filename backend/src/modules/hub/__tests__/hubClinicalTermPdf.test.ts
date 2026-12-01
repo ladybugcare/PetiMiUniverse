@@ -11,8 +11,10 @@ import {
 } from '../clinicalTermValidation';
 import {
   buildClinicalTermVarMap,
+  extractClinicalTermPlaceholders,
   formatDiagnosisLabel,
   formatWeightKgLabel,
+  listMissingClinicalTermVars,
   renderClinicalTermBody,
 } from '../clinicalTermTemplateVars';
 import { streamValidatableClinicalTermPdf } from '../hubClinicalTermPdf';
@@ -119,7 +121,7 @@ describe('termos clínicos — snapshot e PDF', () => {
     expect(formatDiagnosisLabel(null)).toBe('');
   });
 
-  it('buildClinicalTermVarMap preenche microchip, peso, cirurgia, internação e óbito', () => {
+  it('buildClinicalTermVarMap preenche microchip, peso, cirurgia, preventivo, internação e óbito', () => {
     const vars = buildClinicalTermVarMap({
       parties,
       issuedAt: '2026-12-01T12:00:00.000Z',
@@ -137,6 +139,10 @@ describe('termos clínicos — snapshot e PDF', () => {
         procedimento: 'OH',
         anesthetic_risk: 'II',
         surgery_at: '2026-11-28T10:00:00.000-03:00',
+        vacina: 'V10',
+        vermifugo: 'Drontal',
+        lote: 'L001',
+        proxima_dose: '2027-03-15',
         motivo_internacao: 'Pós-op',
         admitted_at: '2026-11-28T18:00:00.000-03:00',
         discharged_at: '2026-11-30T10:00:00.000-03:00',
@@ -152,11 +158,24 @@ describe('termos clínicos — snapshot e PDF', () => {
     expect(vars.peso).toMatch(/12[,.]4 kg/);
     expect(vars.telefone_clinica).toBe('(11) 99999-0000');
     expect(vars.endereco_clinica).toBe('Estrada Comodoro 126');
+    expect(
+      buildClinicalTermVarMap({
+        parties: {
+          ...parties,
+          guardian: { ...parties.guardian, postal_code: '06850450' },
+        },
+        issuedAt: '2026-12-01T12:00:00.000Z',
+      }).cep,
+    ).toBe('06850-450');
     expect(vars.queixa).toBe('Vômito');
     expect(vars.diagnostico).toBe('Gastroenterite');
     expect(vars.procedimento).toBe('OH');
     expect(vars.risco_asa).toBe('ASA II');
     expect(vars.data_cirurgia).toBe('28/11/2026');
+    expect(vars.vacina).toBe('V10');
+    expect(vars.vermifugo).toBe('Drontal');
+    expect(vars.lote).toBe('L001');
+    expect(vars.proxima_dose).toBe('15/03/2027');
     expect(vars.motivo_internacao).toBe('Pós-op');
     expect(vars.data_internacao).toBe('28/11/2026');
     expect(vars.data_alta).toBe('30/11/2026');
@@ -171,6 +190,25 @@ describe('termos clínicos — snapshot e PDF', () => {
       { pet: 'Mel' },
     );
     expect(out).toBe('Pet Mel peso procedimento microchip .');
+  });
+
+  it('listMissingClinicalTermVars só aponta chaves usadas e vazias', () => {
+    const body =
+      'Pet {pet_nome} peso {peso}, microchip {microchip}, procedimento {procedimento}.';
+    expect(extractClinicalTermPlaceholders(body)).toEqual([
+      'pet',
+      'microchip',
+      'peso',
+      'procedimento',
+    ]);
+    expect(
+      listMissingClinicalTermVars(body, {
+        pet: 'Mel',
+        peso: '12 kg',
+        microchip: '',
+        procedimento: undefined,
+      }),
+    ).toEqual(['microchip', 'procedimento']);
   });
 
   it('buildClinicalTermSnapshot resolve variáveis e guarda o template', () => {

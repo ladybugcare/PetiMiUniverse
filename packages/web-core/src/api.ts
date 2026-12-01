@@ -241,7 +241,36 @@ async function executeApiRequest(
         }
       }
 
-      const message = errorData?.error || errorData?.message || errorText || `Erro ${response.status}`;
+      const rawMessage = errorData?.error ?? errorData?.message ?? errorText ?? `Erro ${response.status}`;
+      const message =
+        typeof rawMessage === 'string'
+          ? rawMessage
+          : rawMessage && typeof rawMessage === 'object'
+            ? (() => {
+                const flat = rawMessage as {
+                  formErrors?: unknown;
+                  fieldErrors?: Record<string, unknown>;
+                };
+                const form = Array.isArray(flat.formErrors)
+                  ? flat.formErrors.filter((x): x is string => typeof x === 'string' && Boolean(x.trim()))
+                  : [];
+                if (form.length) return form.join(' ');
+                if (flat.fieldErrors && typeof flat.fieldErrors === 'object') {
+                  const parts: string[] = [];
+                  for (const [key, val] of Object.entries(flat.fieldErrors)) {
+                    if (Array.isArray(val) && val.length) {
+                      parts.push(`${key}: ${val.filter((x) => typeof x === 'string').join(', ')}`);
+                    }
+                  }
+                  if (parts.length) return parts.join('; ');
+                }
+                try {
+                  return JSON.stringify(rawMessage);
+                } catch {
+                  return `Erro ${response.status}`;
+                }
+              })()
+            : String(rawMessage);
       const err = new Error(message) as Error & {
         status?: number;
         body?: unknown;

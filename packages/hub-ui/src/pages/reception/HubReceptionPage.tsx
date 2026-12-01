@@ -421,7 +421,7 @@ const HubReceptionPage: React.FC = () => {
   const renderChargeGroups = () =>
     chargeGroups.map((group) => (
       <div key={group.key} className="hub-balcao-tutor-group">
-        {group.items.length > 1 || chargeGroups.length > 1 ? (
+        {group.items.length > 1 ? (
           <div className="hub-balcao-tutor-group__head">
             <span className="hub-balcao-tutor-group__name">{group.guardian_name}</span>
             {group.total > 0 ? (
@@ -436,7 +436,7 @@ const HubReceptionPage: React.FC = () => {
               row={row}
               busy={chargeBusyKey === row.key}
               canCreateReceivable={canCreateReceivable}
-              compactTutor={group.items.length > 1 || chargeGroups.length > 1}
+              compactTutor={group.items.length > 1}
               onOpen={(r) => void openCharge(r, true)}
             />
           ))}

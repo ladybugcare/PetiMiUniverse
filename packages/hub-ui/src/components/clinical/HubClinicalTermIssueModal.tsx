@@ -2,7 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { HubModal } from '../HubModal';
 import { HubCancelButton } from '../HubCancelButton';
 import { HubSearchableCombobox, type HubComboboxOption } from '../HubSearchableCombobox';
-import { hubEncountersApi, type HubEncounter } from '../../api/hubClinicalApi';
+import {
+  hubEncountersApi,
+  type HubEncounter,
+  type HubEncounterStatus,
+  type HubEncounterType,
+} from '../../api/hubClinicalApi';
 import type { HubClinicalTermTemplate } from '../../api/hubClinicalTermTemplatesApi';
 import { hubTermCategoryLabel } from '../../api/hubClinicalTermTemplatesApi';
 
@@ -29,19 +34,47 @@ type Props = {
   onConfirm: (payload: HubClinicalTermIssuePayload) => void;
 };
 
-function encounterOptionLabel(enc: HubEncounter): string {
-  const raw = enc.started_at || enc.completed_at || null;
-  const when = raw
-    ? new Date(raw).toLocaleString('pt-BR', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    : '—';
-  const status = enc.status || '';
-  return `${when}${status ? ` · ${status}` : ''}`;
+const ENCOUNTER_TYPE_LABEL: Record<HubEncounterType, string> = {
+  consultation: 'Consulta',
+  return: 'Retorno',
+  emergency: 'Emergência',
+  procedure: 'Procedimento',
+};
+
+const ENCOUNTER_STATUS_LABEL: Record<HubEncounterStatus, string> = {
+  waiting: 'Aguardando',
+  in_progress: 'Em andamento',
+  completed: 'Concluído',
+  cancelled: 'Cancelado',
+};
+
+function formatEncounterWhen(value?: string | null): string | null {
+  if (!value) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/** Nome legível do atendimento — nunca o UUID. */
+function encounterDisplayName(enc: HubEncounter): string {
+  const name =
+    enc.service_type?.name?.trim() ||
+    enc.chief_complaint?.trim() ||
+    enc.case?.title?.trim() ||
+    ENCOUNTER_TYPE_LABEL[enc.encounter_type] ||
+    'Atendimento';
+  const when = formatEncounterWhen(enc.started_at || enc.completed_at);
+  const status = enc.status ? ENCOUNTER_STATUS_LABEL[enc.status] || enc.status : '';
+  const parts = [name];
+  if (when) parts.push(when);
+  if (status) parts.push(status);
+  return parts.join(' · ');
 }
 
 export const HubClinicalTermIssueModal: React.FC<Props> = ({
@@ -60,6 +93,7 @@ export const HubClinicalTermIssueModal: React.FC<Props> = ({
   const [notes, setNotes] = useState('');
   const [encounterId, setEncounterId] = useState('');
   const [encounters, setEncounters] = useState<HubEncounter[]>([]);
+  const [lockedEncounter, setLockedEncounter] = useState<HubEncounter | null>(null);
   const [loadingEnc, setLoadingEnc] = useState(false);
 
   const lockEncounter = Boolean(lockedEncounterId);
@@ -99,15 +133,44 @@ export const HubClinicalTermIssueModal: React.FC<Props> = ({
     };
   }, [open, clinicId, petId, lockEncounter]);
 
+  useEffect(() => {
+    if (!open || !lockEncounter || !lockedEncounterId || !clinicId) {
+      setLockedEncounter(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingEnc(true);
+    void hubEncountersApi
+      .get(lockedEncounterId, clinicId)
+      .then((r) => {
+        if (!cancelled) setLockedEncounter(r.encounter ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setLockedEncounter(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingEnc(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, lockEncounter, lockedEncounterId, clinicId]);
+
   const encounterOptions = useMemo((): HubComboboxOption[] => {
     return encounters.map((e) => ({
       value: e.id,
-      label: encounterOptionLabel(e),
+      label: encounterDisplayName(e),
     }));
   }, [encounters]);
 
   const selectedEncounter = encounters.find((e) => e.id === encounterId) ?? null;
-  const resolvedCaseId = lockedCaseId || selectedEncounter?.hub_case_id || null;
+  const resolvedCaseId =
+    lockedCaseId || lockedEncounter?.hub_case_id || selectedEncounter?.hub_case_id || null;
+  const lockedEncounterLabel = lockedEncounter
+    ? encounterDisplayName(lockedEncounter)
+    : loadingEnc
+      ? 'Carregando atendimento…'
+      : 'Atendimento deste fluxo';
 
   if (!template) return null;
 
@@ -119,7 +182,7 @@ export const HubClinicalTermIssueModal: React.FC<Props> = ({
       subtitle={template.title}
       size="md"
       footer={
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, width: '100%' }}>
+        <div className="hub-modal__footer-actions">
           <HubCancelButton onClick={onClose} disabled={submitting} />
           <button
             type="button"
@@ -169,8 +232,7 @@ export const HubClinicalTermIssueModal: React.FC<Props> = ({
         </label>
         {lockEncounter ? (
           <p className="hub-clientes__muted" style={{ margin: 0 }}>
-            Vinculado ao atendimento deste fluxo
-            {lockedEncounterId ? ` (${lockedEncounterId.slice(0, 8)}…)` : ''}.
+            Vinculado a <strong style={{ color: 'var(--hc-text, #4a3b3a)', fontWeight: 600 }}>{lockedEncounterLabel}</strong>.
           </p>
         ) : (
           <HubSearchableCombobox

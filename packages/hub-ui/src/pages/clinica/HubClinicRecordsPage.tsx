@@ -457,6 +457,7 @@ const HubClinicRecordsPage: React.FC = () => {
         onRemoveFlag={(flag) => void removeFlag(flag)}
         onSaveHealthFicha={(patch) => void saveHealthFicha(patch)}
         onExamResultSaved={() => void loadPetClinical()}
+        onPreventiveCompleted={() => void loadPetClinical()}
       />
       {clinicId ? (
         <StartEncounterModal

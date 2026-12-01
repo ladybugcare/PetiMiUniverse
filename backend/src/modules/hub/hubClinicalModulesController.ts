@@ -979,6 +979,171 @@ export const createHubVaccination = async (req: Request, res: Response) => {
   return res.status(201).json({ vaccination: data });
 };
 
+// ── Vermifugação clínica (estoque medication + cobrança sale_amount) ───────────
+
+export const listHubDewormings = async (req: Request, res: Response) => {
+  const clinic_id = uuidStr.safeParse(req.query.clinic_id);
+  if (!clinic_id.success) return res.status(400).json({ error: 'clinic_id obrigatório' });
+  let q = supabaseAdmin
+    .from('hub_deworming_records')
+    .select('*')
+    .eq('clinic_id', clinic_id.data)
+    .is('deleted_at', null)
+    .order('administered_at', { ascending: false });
+  const pet_id = req.query.pet_id ? uuidStr.safeParse(req.query.pet_id) : null;
+  if (pet_id?.success) q = q.eq('pet_id', pet_id.data);
+  const hub_case_id = req.query.hub_case_id ? uuidStr.safeParse(req.query.hub_case_id) : null;
+  if (hub_case_id?.success) q = q.eq('hub_case_id', hub_case_id.data);
+  const hub_encounter_id = req.query.hub_encounter_id
+    ? uuidStr.safeParse(req.query.hub_encounter_id)
+    : null;
+  if (hub_encounter_id?.success) q = q.eq('hub_encounter_id', hub_encounter_id.data);
+  const { data, error } = await q;
+  if (error) {
+    if (isMissingPostgrestRelation(error)) {
+      return res.json({ dewormings: [] });
+    }
+    return res.status(500).json({ error: error.message });
+  }
+  return res.json({ dewormings: data ?? [] });
+};
+
+export const createHubDeworming = async (req: Request, res: Response) => {
+  const parsed = z
+    .object({
+      clinic_id: uuidStr,
+      pet_id: uuidStr,
+      hub_encounter_id: uuidStr.optional().nullable(),
+      hub_case_id: uuidStr.optional().nullable(),
+      product_name: z.string().trim().min(1).max(200),
+      batch_number: z.string().trim().max(120).optional().nullable(),
+      administered_at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      next_dose_at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+      hub_staff_member_id: uuidStr.optional().nullable(),
+      notes: z.string().trim().max(2000).optional().nullable(),
+      hub_inventory_item_id: uuidStr,
+      hub_inventory_lot_id: uuidStr,
+      expiry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  const b = parsed.data;
+
+  if (!(await assertPetInClinic(b.clinic_id, b.pet_id))) {
+    return res.status(400).json({ error: 'Pet inválido' });
+  }
+  if (!(await assertEncounterInClinic(b.clinic_id, b.hub_encounter_id, b.pet_id))) {
+    return res.status(400).json({ error: 'Referência inválida' });
+  }
+  if (!(await assertCaseInClinic(b.clinic_id, b.hub_case_id, b.pet_id))) {
+    return res.status(400).json({ error: 'Caso clínico inválido' });
+  }
+  if (!(await assertStaffInClinic(b.clinic_id, b.hub_staff_member_id))) {
+    return res.status(400).json({ error: 'Referência inválida' });
+  }
+
+  const inventoryItem = await assertClinicInventoryItem(b.clinic_id, b.hub_inventory_item_id);
+  if (!inventoryItem || !inventoryItem.active) {
+    return res.status(400).json({ error: 'Item de estoque inválido ou inativo.' });
+  }
+  if (String(inventoryItem.item_kind ?? '') !== 'medication') {
+    return res.status(400).json({ error: 'Vermífugo deve ser um item de estoque do tipo medicamento.' });
+  }
+
+  const inventoryLot = await assertClinicInventoryLot(b.clinic_id, b.hub_inventory_lot_id);
+  if (!inventoryLot || inventoryLot.item_id !== b.hub_inventory_item_id) {
+    return res.status(400).json({ error: 'Lote inválido para o vermífugo selecionado.' });
+  }
+  const stockErr = await validateLotStockForOut(
+    b.clinic_id,
+    b.hub_inventory_item_id,
+    b.hub_inventory_lot_id,
+    1,
+  );
+  if (stockErr) return res.status(400).json({ error: stockErr });
+
+  const batchNumber =
+    b.batch_number?.trim() ||
+    (inventoryLot.lot_code?.trim() ? inventoryLot.lot_code.trim() : null);
+  const expiryDate = b.expiry_date ?? inventoryLot.expiry_date ?? null;
+  const priceSnapshot = Number(inventoryItem.sale_amount);
+
+  const { data: inserted, error: insertErr } = await supabaseAdmin
+    .from('hub_deworming_records')
+    .insert({
+      clinic_id: b.clinic_id,
+      pet_id: b.pet_id,
+      hub_encounter_id: b.hub_encounter_id ?? null,
+      hub_case_id: b.hub_case_id ?? null,
+      product_name: b.product_name,
+      batch_number: batchNumber,
+      administered_at: b.administered_at,
+      next_dose_at: b.next_dose_at ?? null,
+      hub_staff_member_id: b.hub_staff_member_id ?? null,
+      notes: b.notes ?? null,
+      hub_inventory_item_id: b.hub_inventory_item_id,
+      hub_inventory_lot_id: b.hub_inventory_lot_id,
+      expiry_date: expiryDate,
+      price: priceSnapshot,
+      stock_movement_id: null,
+    })
+    .select('*')
+    .single();
+  if (insertErr || !inserted) {
+    if (isMissingPostgrestRelation(insertErr)) {
+      return res.status(503).json({ error: 'Tabela de vermifugação ainda não migrada neste ambiente.' });
+    }
+    return res.status(500).json({ error: insertErr?.message || 'Erro ao registrar vermifugação.' });
+  }
+
+  const dewormingId = (inserted as { id: string }).id;
+  let data: Record<string, unknown> = inserted as Record<string, unknown>;
+
+  const movement = await createEncounterStockOut({
+    clinicId: b.clinic_id,
+    itemId: b.hub_inventory_item_id,
+    lotId: b.hub_inventory_lot_id,
+    qty: 1,
+    notes: `Vermífugo aplicado: ${b.product_name}`,
+    referenceType: 'deworming',
+    referenceId: dewormingId,
+    createdBy: (req as { user?: { id?: string } }).user?.id ?? null,
+  });
+  if ('error' in movement) {
+    await supabaseAdmin.from('hub_deworming_records').delete().eq('id', dewormingId);
+    return res.status(400).json({ error: movement.error });
+  }
+  const { data: updated, error: patchErr } = await supabaseAdmin
+    .from('hub_deworming_records')
+    .update({ stock_movement_id: movement.id })
+    .eq('id', dewormingId)
+    .select('*')
+    .single();
+  if (patchErr || !updated) {
+    return res.status(500).json({ error: patchErr?.message || 'Erro ao vincular baixa de estoque.' });
+  }
+  data = updated as Record<string, unknown>;
+
+  void recordTimelineEvent({
+    clinic_id: b.clinic_id,
+    pet_id: b.pet_id,
+    hub_case_id: b.hub_case_id ?? null,
+    hub_encounter_id: b.hub_encounter_id ?? null,
+    event_type: 'deworming_applied',
+    ref_type: 'deworming',
+    ref_id: (data as { id: string }).id,
+    title: `Vermífugo aplicado: ${b.product_name}`,
+    body: b.next_dose_at ? `Próxima dose: ${b.next_dose_at}` : null,
+    created_by: b.hub_staff_member_id ?? null,
+  });
+
+  if (b.hub_encounter_id) {
+    void syncOpenComandasAfterEncounterChargeableChange(b.clinic_id, b.hub_encounter_id);
+  }
+
+  return res.status(201).json({ deworming: data });
+};
+
 // ── Medicação aplicada na consulta ────────────────────────────────────────────
 
 export const listHubMedicationAdministrations = async (req: Request, res: Response) => {

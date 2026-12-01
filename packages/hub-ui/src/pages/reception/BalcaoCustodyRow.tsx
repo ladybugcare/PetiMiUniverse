@@ -57,6 +57,9 @@ const BalcaoCustodyRow: React.FC<BalcaoCustodyRowProps> = ({
   const tutor = item.guardian?.full_name || 'Sem tutor';
   const metaParts = custodyMetaParts(item);
   const blocking = isAttentionBlocking(item);
+  const openManage = item.status === 'open' && canManage;
+  const showChargeCta = openManage && showChargeBadge;
+  const metaText = metaParts.join(' · ');
 
   const runPrimary = () => {
     if (!action) return;
@@ -94,39 +97,42 @@ const BalcaoCustodyRow: React.FC<BalcaoCustodyRowProps> = ({
       tabIndex={0}
       aria-label={`${item.pet.name} — ${kindLabel(item)}`}
     >
-      <div className="hub-balcao-row__identity">
-        <p className="hub-balcao-row__pet" title={item.pet.name}>
-          {item.pet.name}
-        </p>
-        <p className="hub-balcao-row__tutor" title={tutor}>
-          {tutor}
-        </p>
+      <div className="hub-balcao-row__body">
+        <div className="hub-balcao-row__identity">
+          <p className="hub-balcao-row__pet" title={item.pet.name}>
+            {item.pet.name}
+          </p>
+          <p className="hub-balcao-row__tutor" title={tutor}>
+            {tutor}
+          </p>
+        </div>
+
+        <div className="hub-balcao-row__signal">
+          <span className={pillClass(item)}>{kindLabel(item)}</span>
+          {late ? <span className="hub-grooming-queue__late-tag">Em atraso</span> : null}
+          {/* Badge só quando não há CTA Cobrar (evita duplicar sinal) */}
+          {showChargeBadge && !showChargeCta ? (
+            <span className="hub-balcao-row__charge-badge">Cobrar</span>
+          ) : null}
+          <span className="hub-balcao-row__meta" title={metaText || undefined}>
+            {metaText || '—'}
+          </span>
+        </div>
+
+        {item.kind === 'lt_falha' && item.context?.failure_reason ? (
+          <p className="hub-reception__failure-reason">{item.context.failure_reason}</p>
+        ) : null}
       </div>
-
-      <div className="hub-balcao-row__status">
-        <span className={pillClass(item)}>{kindLabel(item)}</span>
-        {late ? <span className="hub-grooming-queue__late-tag">Em atraso</span> : null}
-        {showChargeBadge ? <span className="hub-balcao-row__charge-badge">Cobrar</span> : null}
-        {blocking ? <span className="hub-balcao-row__block-badge">Bloqueia</span> : null}
-      </div>
-
-      <p className="hub-balcao-row__meta" title={metaParts.join(' · ')}>
-        {metaParts.join(' · ') || '—'}
-      </p>
-
-      {item.kind === 'lt_falha' && item.context?.failure_reason ? (
-        <p className="hub-reception__failure-reason">{item.context.failure_reason}</p>
-      ) : null}
 
       <div
         className="hub-balcao-row__actions"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
       >
-        {item.status === 'open' && canManage && item.kind === 'encaminhar' ? (
+        {openManage && item.kind === 'encaminhar' ? (
           <button
             type="button"
-            className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+            className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm hub-balcao-row__cta"
             onClick={() => {
               scheduleDestinationPath(item, day);
               onScheduleDestination(item);
@@ -135,11 +141,11 @@ const BalcaoCustodyRow: React.FC<BalcaoCustodyRowProps> = ({
             Agendar destino
           </button>
         ) : null}
-        {item.status === 'open' && canManage && item.kind === 'lt_falha' ? (
+        {openManage && item.kind === 'lt_falha' ? (
           <>
             <button
               type="button"
-              className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+              className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm hub-balcao-row__cta"
               onClick={() => onSelect(item)}
             >
               Resolver
@@ -154,17 +160,17 @@ const BalcaoCustodyRow: React.FC<BalcaoCustodyRowProps> = ({
             </button>
           </>
         ) : null}
-        {item.status === 'open' && canManage && action ? (
+        {openManage && action ? (
           <button
             type="button"
-            className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+            className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm hub-balcao-row__cta"
             disabled={busy}
             onClick={runPrimary}
           >
             {busy ? 'Salvando…' : action.label}
           </button>
         ) : null}
-        {item.status === 'open' && canManage && item.kind === 'autorizar_extra' ? (
+        {openManage && item.kind === 'autorizar_extra' ? (
           <button
             type="button"
             className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
@@ -174,7 +180,7 @@ const BalcaoCustodyRow: React.FC<BalcaoCustodyRowProps> = ({
             Dispensar
           </button>
         ) : null}
-        {item.status === 'open' && canManage && showChargeBadge ? (
+        {showChargeCta ? (
           <button
             type="button"
             className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
@@ -183,14 +189,16 @@ const BalcaoCustodyRow: React.FC<BalcaoCustodyRowProps> = ({
             Cobrar
           </button>
         ) : null}
-        {item.status === 'open' && canManage && wa ? (
+        {openManage && wa ? (
           <a
-            className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+            className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm hub-balcao-row__icon-btn"
             href={wa}
             target="_blank"
             rel="noreferrer"
+            title="Avisar no WhatsApp"
+            aria-label="Avisar no WhatsApp"
           >
-            <MessageCircle size={14} aria-hidden /> Avisar
+            <MessageCircle size={14} aria-hidden />
           </a>
         ) : null}
       </div>
