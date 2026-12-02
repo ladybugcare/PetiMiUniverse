@@ -7,6 +7,7 @@ import {
   FlaskConical,
   Home,
   Paperclip,
+  Pill,
   Scissors,
   Share2,
   Stethoscope,
@@ -92,6 +93,10 @@ type Props = {
   startingEncounter: boolean;
   savingFicha: boolean;
   onStartEncounter: () => void;
+  /** Abre/cria atendimento e cai em Solicitações → Exames. */
+  onRequestExamOrder: () => void;
+  /** Abre/cria atendimento e cai em Solicitações → Encaminhamentos. */
+  onRequestReferral: () => void;
   onAddFlag: () => void;
   onRemoveFlag: (flag: HubPetClinicalFlag) => void;
   onSaveHealthFicha: (patch: { neutered?: boolean | null; behavior_tags?: string[] | null }) => void;
@@ -183,6 +188,8 @@ const ClinicRecordsDetail: React.FC<Props> = ({
   startingEncounter,
   savingFicha,
   onStartEncounter,
+  onRequestExamOrder,
+  onRequestReferral,
   onAddFlag,
   onRemoveFlag,
   onSaveHealthFicha,
@@ -469,6 +476,17 @@ const ClinicRecordsDetail: React.FC<Props> = ({
 
         {tab === 'prescricoes' ? (
           <div className="hub-clinic-records__section">
+            {canStartNewOps && pet ? (
+              <div className="hub-clinic-records__section-actions">
+                <Link
+                  to={`/hub/clinica/receitas/nova?petId=${encodeURIComponent(pet.id)}`}
+                  className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                >
+                  <Pill size={14} aria-hidden />
+                  Receita rápida
+                </Link>
+              </div>
+            ) : null}
             {prescriptions.length === 0 ? (
               <p className="hub-clinic-records__tab-empty">Nenhuma prescrição ou receita registrada.</p>
             ) : clinicId ? (
@@ -490,7 +508,7 @@ const ClinicRecordsDetail: React.FC<Props> = ({
         {tab === 'vacinas' ? (
           <div className="hub-clinic-records__section">
             {canStartNewOps ? (
-              <div style={{ marginBottom: 12 }}>
+              <div className="hub-clinic-records__section-actions">
                 <button
                   type="button"
                   className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
@@ -697,8 +715,35 @@ const ClinicRecordsDetail: React.FC<Props> = ({
 
         {tab === 'exames' ? (
           <div className="hub-clinic-records__section">
+            {canStartNewOps ? (
+              <div className="hub-clinic-records__section-actions">
+                <button
+                  type="button"
+                  className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                  disabled={startingEncounter}
+                  onClick={onRequestExamOrder}
+                >
+                  <FlaskConical size={14} aria-hidden />
+                  Pedir exame
+                </button>
+                <button
+                  type="button"
+                  className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
+                  disabled={startingEncounter}
+                  onClick={onRequestReferral}
+                >
+                  <Share2 size={14} aria-hidden />
+                  Encaminhar
+                </button>
+              </div>
+            ) : null}
             {exams.length === 0 && referrals.length === 0 && attachments.length === 0 ? (
-              <p className="hub-clinic-records__tab-empty">Nenhum exame, encaminhamento ou anexo.</p>
+              <p className="hub-clinic-records__tab-empty">
+                Nenhum exame, encaminhamento ou anexo.
+                {canStartNewOps
+                  ? ' Use Pedir exame ou Encaminhar para vincular a um atendimento e emitir o pedido.'
+                  : null}
+              </p>
             ) : (
               <div className="hub-rx-history-list">
                 {exams.length > 0 ? (
@@ -1059,6 +1104,31 @@ const ClinicRecordsDetail: React.FC<Props> = ({
               >
                 <Stethoscope size={16} aria-hidden />
                 {startingEncounter ? 'Abrindo…' : 'Iniciar atendimento'}
+              </button>
+              <Link
+                to={`/hub/clinica/receitas/nova?petId=${encodeURIComponent(pet.id)}`}
+                className="hub-clientes__btn hub-clientes__btn--ghost"
+              >
+                <Pill size={16} aria-hidden />
+                Receita
+              </Link>
+              <button
+                type="button"
+                className="hub-clientes__btn hub-clientes__btn--ghost"
+                disabled={startingEncounter}
+                onClick={onRequestExamOrder}
+              >
+                <FlaskConical size={16} aria-hidden />
+                Exames
+              </button>
+              <button
+                type="button"
+                className="hub-clientes__btn hub-clientes__btn--ghost"
+                disabled={startingEncounter}
+                onClick={onRequestReferral}
+              >
+                <Share2 size={16} aria-hidden />
+                Encaminhar
               </button>
               <Link
                 to={`/hub/clinica?admit=1&pet_id=${encodeURIComponent(pet.id)}`}

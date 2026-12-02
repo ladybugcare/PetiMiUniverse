@@ -1,9 +1,16 @@
 import type {
   HubClinicalExamStatus,
+  HubEncounter,
   HubEncounterStatus,
   HubEncounterType,
   HubSpecialistReferralStatus,
 } from '../../../api/hubClinicalApi';
+
+/** Tipo de pedido dedicado a partir do prontuário (sempre com atendimento). */
+export type ClinicRecordsSolicitacaoKind = 'exam' | 'referral';
+
+/** @deprecated Preferir ClinicRecordsSolicitacaoKind + páginas dedicadas. */
+export type ClinicRecordsSolicitacaoSection = 'sec-exames' | 'sec-encaminhamentos';
 
 export type ClinicRecordsTabId =
   | 'casos'
@@ -89,4 +96,53 @@ export function referralStatusLabel(status: HubSpecialistReferralStatus | string
 
 export function referralPriorityLabel(priority?: string | null): string {
   return priority === 'urgent' ? 'Urgente' : 'Rotina';
+}
+
+const OPEN_ENCOUNTER_STATUS_RANK: Record<string, number> = {
+  in_progress: 0,
+  waiting: 1,
+};
+
+function compareOpenEncounters(a: HubEncounter, b: HubEncounter): number {
+  const byStatus =
+    (OPEN_ENCOUNTER_STATUS_RANK[a.status] ?? 99) - (OPEN_ENCOUNTER_STATUS_RANK[b.status] ?? 99);
+  if (byStatus !== 0) return byStatus;
+  const ta = new Date(a.started_at || 0).getTime();
+  const tb = new Date(b.started_at || 0).getTime();
+  return tb - ta;
+}
+
+/** Atendimentos ainda editáveis (`in_progress` / `waiting`), ordenados. */
+export function listOpenEncounters(encounters: HubEncounter[]): HubEncounter[] {
+  return encounters
+    .filter((e) => e.status === 'in_progress' || e.status === 'waiting')
+    .sort(compareOpenEncounters);
+}
+
+/**
+ * Atendimento ainda editável do pet (em andamento ou aguardando),
+ * priorizando `in_progress` e o mais recente.
+ */
+export function findOpenEncounter(encounters: HubEncounter[]): HubEncounter | null {
+  return listOpenEncounters(encounters)[0] ?? null;
+}
+
+export function solicitacaoExamOrderPath(petId: string, encounterId: string): string {
+  const q = new URLSearchParams({ petId, encounterId });
+  return `/hub/clinica/exames/nova?${q}`;
+}
+
+export function solicitacaoReferralPath(petId: string, encounterId: string): string {
+  const q = new URLSearchParams({ petId, encounterId });
+  return `/hub/clinica/encaminhamentos/nova?${q}`;
+}
+
+export function solicitacaoDedicatedPath(
+  kind: ClinicRecordsSolicitacaoKind,
+  petId: string,
+  encounterId: string,
+): string {
+  return kind === 'exam'
+    ? solicitacaoExamOrderPath(petId, encounterId)
+    : solicitacaoReferralPath(petId, encounterId);
 }

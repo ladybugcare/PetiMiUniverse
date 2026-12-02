@@ -60,6 +60,7 @@ const emptyDraft = () => ({
   collection_instructions: '',
 });
 
+/** Formulário + emissão de pedidos de exame — usado no workspace e na página dedicada. */
 export function HubWorkspaceExamOrders({
   encounter,
   clinicId,

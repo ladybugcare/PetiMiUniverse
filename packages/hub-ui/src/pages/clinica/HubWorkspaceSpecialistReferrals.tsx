@@ -67,6 +67,7 @@ const emptyDraft = () => ({
   priority: 'routine' as 'routine' | 'urgent',
 });
 
+/** Formulário + emissão de encaminhamentos — usado no workspace e na página dedicada. */
 export function HubWorkspaceSpecialistReferrals({
   encounter,
   clinicId,

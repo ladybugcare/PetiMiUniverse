@@ -26,7 +26,13 @@ import {
 import { hubPetsApi, type HubPet, type HubPetProfileChange } from '../../api/hubPetsApi';
 import ClinicRecordsDetail from './clinic-records/ClinicRecordsDetail';
 import ClinicRecordsPetList from './clinic-records/ClinicRecordsPetList';
-import type { ClinicRecordsTabId } from './clinic-records/clinicRecordsUtils';
+import {
+  listOpenEncounters,
+  solicitacaoDedicatedPath,
+  type ClinicRecordsSolicitacaoKind,
+  type ClinicRecordsTabId,
+} from './clinic-records/clinicRecordsUtils';
+import { SolicitacaoEncounterPickerPanel } from './clinic-records/SolicitacaoEncounterPickerPanel';
 import { defaultClinicalFlagLabel } from '../pets/petClinicalFlags';
 import { hasValidPetDeath, isPetEligibleForNewOp, type PetSituationFilter } from '../pets/petDeath';
 import StartEncounterModal from './StartEncounterModal';
@@ -124,6 +130,9 @@ const HubClinicRecordsPage: React.FC = () => {
   const [newFlagLabel, setNewFlagLabel] = useState('');
   const [startingEncounter, setStartingEncounter] = useState(false);
   const [startEncounterOpen, setStartEncounterOpen] = useState(false);
+  const [solicitacaoPickerKind, setSolicitacaoPickerKind] = useState<ClinicRecordsSolicitacaoKind | null>(
+    null,
+  );
   const [savingFicha, setSavingFicha] = useState(false);
 
   const syncUrl = useCallback(
@@ -354,36 +363,46 @@ const HubClinicRecordsPage: React.FC = () => {
     };
   }, [startEncounterOpen, selectedPet]);
 
-  const openStartEncounterModal = () => {
-    if (!clinicId || !selectedId || !canWrite) return;
+  const assertCanStartEncounter = (): boolean => {
+    if (!clinicId || !selectedId || !canWrite) return false;
     if (selectedPet && !isPetEligibleForNewOp(selectedPet)) {
       showError(
         hasValidPetDeath(selectedPet)
           ? 'Pet falecido — não é possível iniciar atendimento, cirurgia ou internação.'
           : 'Pet arquivado — não é possível iniciar atendimento, cirurgia ou internação.',
       );
-      return;
+      return false;
     }
     if (!getSelectedUnitId()) {
       showError('Selecione uma unidade no cabeçalho para abrir o atendimento.');
-      return;
+      return false;
     }
+    return true;
+  };
+
+  const openStartEncounterModal = () => {
+    if (!assertCanStartEncounter()) return;
     setStartEncounterOpen(true);
+  };
+
+  /** Exame/encaminhamento: picker de atendimento → página dedicada. */
+  const openSolicitacaoFromRecord = (kind: ClinicRecordsSolicitacaoKind) => {
+    if (!assertCanStartEncounter()) return;
+    setSolicitacaoPickerKind(kind);
+  };
+
+  const resolveSolicitacaoEncounter = (encounterId: string) => {
+    if (!selectedId || !solicitacaoPickerKind) return;
+    const kind = solicitacaoPickerKind;
+    setSolicitacaoPickerKind(null);
+    navigate(solicitacaoDedicatedPath(kind, selectedId, encounterId), { state: { from: 'records' } });
   };
 
   const startEncounterFromRecord = async (
     _item: DayBoardItem,
     opts: { hub_case_id?: string | null; create_new_case?: boolean; new_case_title?: string | null },
   ) => {
-    if (!clinicId || !selectedId || !canWrite) return;
-    if (selectedPet && !isPetEligibleForNewOp(selectedPet)) {
-      showError(
-        hasValidPetDeath(selectedPet)
-          ? 'Pet falecido — não é possível iniciar atendimento, cirurgia ou internação.'
-          : 'Pet arquivado — não é possível iniciar atendimento, cirurgia ou internação.',
-      );
-      return;
-    }
+    if (!assertCanStartEncounter() || !clinicId || !selectedId) return;
     const unitId = getSelectedUnitId();
     if (!unitId) {
       showError('Selecione uma unidade no cabeçalho para abrir o atendimento.');
@@ -400,7 +419,7 @@ const HubClinicRecordsPage: React.FC = () => {
         new_case_title: opts.new_case_title ?? null,
       });
       setStartEncounterOpen(false);
-      navigate(`/hub/clinica/atendimentos/${encounter.id}`, { state: { from: 'cockpit' } });
+      navigate(`/hub/clinica/atendimentos/${encounter.id}`, { state: { from: 'records' } });
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Erro ao iniciar atendimento');
       throw e;
@@ -408,6 +427,8 @@ const HubClinicRecordsPage: React.FC = () => {
       setStartingEncounter(false);
     }
   };
+
+  const openEncountersForPet = useMemo(() => listOpenEncounters(encounters), [encounters]);
 
   if (!canRead) {
     return <p className="hub-clientes__muted hub-clinic-page__pad">Sem permissão para prontuários.</p>;
@@ -453,6 +474,8 @@ const HubClinicRecordsPage: React.FC = () => {
         startingEncounter={startingEncounter}
         savingFicha={savingFicha}
         onStartEncounter={openStartEncounterModal}
+        onRequestExamOrder={() => openSolicitacaoFromRecord('exam')}
+        onRequestReferral={() => openSolicitacaoFromRecord('referral')}
         onAddFlag={() => void addFlag()}
         onRemoveFlag={(flag) => void removeFlag(flag)}
         onSaveHealthFicha={(patch) => void saveHealthFicha(patch)}
@@ -467,6 +490,17 @@ const HubClinicRecordsPage: React.FC = () => {
           onClose={() => setStartEncounterOpen(false)}
           onStart={startEncounterFromRecord}
           starting={startingEncounter}
+        />
+      ) : null}
+      {clinicId && selectedPet && solicitacaoPickerKind ? (
+        <SolicitacaoEncounterPickerPanel
+          open
+          clinicId={clinicId}
+          pet={selectedPet}
+          kind={solicitacaoPickerKind}
+          openEncounters={openEncountersForPet}
+          onClose={() => setSolicitacaoPickerKind(null)}
+          onResolved={resolveSolicitacaoEncounter}
         />
       ) : null}
     </div>

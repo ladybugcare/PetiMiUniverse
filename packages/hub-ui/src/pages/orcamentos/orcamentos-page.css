@@ -2804,8 +2804,16 @@ a.hub-doc-party__phone-link:hover {
   .hub-quote-detail__grid {
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     gap: 12px;
     min-width: 0;
+    width: 100%;
+  }
+
+  .hub-quote-detail__main,
+  .hub-quote-detail__aside {
+    width: 100%;
+    max-width: 100%;
   }
 
   .hub-quote-detail__aside {

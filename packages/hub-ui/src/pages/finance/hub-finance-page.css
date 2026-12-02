@@ -6586,12 +6586,15 @@ h3.hub-caixa-page__card-title {
   }
 
   /*
-   * Com barra fixa: Cobrar/Salvar sobem para o rodapé;
+   * Com barra fixa: Cobrar/Salvar/Enviar sobem para o rodapé;
    * PDF/Cupom ficam no menu “Mais” (já listados lá).
+   * O botão do aside some no mobile para não duplicar o do sticky.
    */
   .hub-quote-detail--comanda-has-sticky .hub-comanda-hero__checkout,
   .hub-quote-detail--comanda-has-sticky .hub-comanda-hero__save,
-  .hub-quote-detail--comanda-has-sticky .hub-comanda-hero__secondary {
+  .hub-quote-detail--comanda-has-sticky .hub-comanda-hero__send,
+  .hub-quote-detail--comanda-has-sticky .hub-comanda-hero__secondary,
+  .hub-quote-detail--comanda-has-sticky .hub-comanda-aside-send {
     display: none;
   }
 
@@ -6638,10 +6641,22 @@ h3.hub-caixa-page__card-title {
     min-width: 0;
     min-height: 44px;
     justify-content: center;
+    padding-left: 10px;
+    padding-right: 10px;
   }
 
   .hub-comanda-sticky-actions .hub-quote-detail__btn--primary {
-    flex: 1.4;
+    flex: 1.25;
+  }
+
+  .hub-comanda-sticky-actions__send {
+    flex: 1.05;
+  }
+
+  .hub-comanda-sticky-actions__send-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .hub-comanda-items {
