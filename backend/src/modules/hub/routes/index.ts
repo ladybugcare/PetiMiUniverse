@@ -454,6 +454,8 @@ import {
   postHubFinanceCashMovement,
   postHubFinanceReceivableProductLine,
   deleteHubFinanceReceivableProductLine,
+  postHubFinanceReceivableServiceLine,
+  deleteHubFinanceReceivableServiceLine,
   postHubFinancePaymentReverse,
   postHubFinanceReceivableHistoricalCash,
   postHubFinanceReceivableCancel,
@@ -2164,6 +2166,18 @@ router.delete(
   authenticateUser,
   requirePermission('hub.inventory.write'), requireCoreCatalogWrite,
   deleteHubFinanceReceivableProductLine
+);
+router.post(
+  '/finance/receivables/:id/service-lines',
+  authenticateUser,
+  requirePermission('hub.receivables.manage'), requireCoreOpsWrite,
+  postHubFinanceReceivableServiceLine
+);
+router.delete(
+  '/finance/receivables/:id/service-lines/:lineId',
+  authenticateUser,
+  requirePermission('hub.receivables.manage'), requireCoreOpsWrite,
+  deleteHubFinanceReceivableServiceLine
 );
 router.post(
   '/finance/receivables/:id/cancel',

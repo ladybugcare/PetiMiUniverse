@@ -232,6 +232,14 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
   const [addProductLotId, setAddProductLotId] = useState('');
   const [addProductQty, setAddProductQty] = useState('1');
   const [addProductUnitAmount, setAddProductUnitAmount] = useState('');
+  const [showAddService, setShowAddService] = useState(false);
+  const [addServiceLoading, setAddServiceLoading] = useState(false);
+  const [addServiceTypeId, setAddServiceTypeId] = useState('');
+  const [addServicePetId, setAddServicePetId] = useState('');
+  const [addServiceQty, setAddServiceQty] = useState('1');
+  const [addServiceUnitAmount, setAddServiceUnitAmount] = useState('');
+  const [addServiceReason, setAddServiceReason] = useState('');
+  const [comandaPets, setComandaPets] = useState<Array<{ id: string; name: string }>>([]);
 
   const activeReceivableId = selectedReceivableId || receivableIds[0] || '';
   const { loading, refreshing, begin, succeed, finish } = useKeepContentLoad(activeReceivableId || null, false);
@@ -263,6 +271,9 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
     setShowAddProduct(false);
     setAddProductItemId('');
     setAddProductLotId('');
+    setShowAddService(false);
+    setAddServiceTypeId('');
+    setAddServiceReason('');
   }, [activeReceivableId]);
 
   useEffect(() => {
@@ -324,14 +335,20 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
         const comandaDetail = await hubComandaApi.getComandaDetail(comandaId, clinicId);
         if (cancelled) return;
         const names = new Set<string>();
+        const petsById = new Map<string, { id: string; name: string }>();
         for (const pet of comandaDetail.pets ?? []) {
           if (pet.name?.trim()) names.add(pet.name.trim());
+          if (pet.id && pet.name?.trim()) petsById.set(pet.id, { id: pet.id, name: pet.name.trim() });
         }
+        setComandaPets([...petsById.values()]);
         const embeddedPet = (comandaDetail.comanda as Record<string, unknown>).pet as { name?: string } | null;
         if (embeddedPet?.name?.trim()) names.add(embeddedPet.name.trim());
         setComandaPetNames([...names]);
       } catch {
-        if (!cancelled) setComandaPetNames([]);
+        if (!cancelled) {
+          setComandaPetNames([]);
+          setComandaPets([]);
+        }
       }
     })();
     return () => {
@@ -381,6 +398,12 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
   const canRemoveProductLine = Boolean(
     detail &&
       hasPermission('hub.inventory.write') &&
+      !['cancelled', 'refunded'].includes(detail.status),
+  );
+  /** Gestão de cobrança (CADMIN): incluir/remover serviço avulso, inclusive em recebível pago. */
+  const canManageServiceLines = Boolean(
+    detail &&
+      hasPermission('hub.receivables.manage') &&
       !['cancelled', 'refunded'].includes(detail.status),
   );
   const canHistoricalCash = Boolean(
@@ -993,6 +1016,105 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
     }
   };
 
+  const openAddServiceForm = () => {
+    setShowAddProduct(false);
+    setShowAddService(true);
+    setAddServiceTypeId('');
+    setAddServiceQty('1');
+    setAddServiceUnitAmount('');
+    setAddServiceReason('');
+    setAddServicePetId(comandaPets.length === 1 ? comandaPets[0].id : '');
+  };
+
+  const onSelectAddServiceType = (typeId: string) => {
+    setAddServiceTypeId(typeId);
+    const type = lineServiceTypes.find((t) => t.id === typeId);
+    setAddServiceUnitAmount(type ? String(type.sale_amount ?? 0) : '');
+  };
+
+  const onAddServiceLine = async () => {
+    if (!clinicId || !detail) return;
+    const qty = parseAmount(addServiceQty);
+    const unit = parseAmount(addServiceUnitAmount);
+    if (!addServiceTypeId) {
+      showError('Selecione o serviço.');
+      return;
+    }
+    if (!(qty > 0)) {
+      showError('Informe a quantidade.');
+      return;
+    }
+    if (!(unit > 0)) {
+      showError('Informe o valor unitário.');
+      return;
+    }
+    if (addServiceReason.trim().length < 3) {
+      showError('Informe o motivo (mín. 3 caracteres).');
+      return;
+    }
+    setAddServiceLoading(true);
+    try {
+      await hubFinancialApi.addReceivableServiceLine(detail.id, {
+        clinic_id: clinicId,
+        hub_service_type_id: addServiceTypeId,
+        pet_id: addServicePetId || null,
+        quantity: qty,
+        unit_sale_amount: unit,
+        reason: addServiceReason.trim(),
+      });
+      showSuccess(
+        detail.status === 'paid'
+          ? 'Serviço incluído. A cobrança voltou a ter saldo a receber.'
+          : 'Serviço incluído na cobrança.',
+      );
+      setShowAddService(false);
+      await loadDetail();
+      onRefreshComanda?.();
+    } catch (e) {
+      showError((e as Error)?.message || 'Erro ao incluir serviço');
+    } finally {
+      setAddServiceLoading(false);
+    }
+  };
+
+  const onRemoveServiceLine = (lineId: string) => {
+    if (!clinicId || !detail) return;
+    showConfirm('Remover este serviço da cobrança? A remoção fica registrada na linha do tempo.', async () => {
+      try {
+        await hubFinancialApi.removeReceivableServiceLine(detail.id, lineId, {
+          clinic_id: clinicId,
+          reason: 'Remoção manual de serviço pela gestão de cobrança',
+        });
+        showSuccess('Serviço removido da cobrança.');
+        await loadDetail();
+        onRefreshComanda?.();
+      } catch (e) {
+        showError((e as Error)?.message || 'Erro ao remover serviço');
+      }
+    });
+  };
+
+  const addServiceTypeOptions = useMemo(
+    () => [
+      { value: '', label: '— Selecionar serviço —' },
+      ...lineServiceTypes
+        .filter((t) => t.active && !t.deleted_at)
+        .map((t) => ({
+          value: t.id,
+          label: `${t.name} · ${formatBrl(Number(t.sale_amount ?? 0))}`,
+        })),
+    ],
+    [lineServiceTypes],
+  );
+
+  const addServicePetOptions = useMemo(
+    () => [
+      { value: '', label: '— Sem pet específico —' },
+      ...comandaPets.map((p) => ({ value: p.id, label: p.name })),
+    ],
+    [comandaPets],
+  );
+
   const addProductOptions = useMemo(
     () => [
       { value: '', label: '— Selecionar produto —' },
@@ -1290,6 +1412,19 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
                     </button>
                   </div>
                 ) : null}
+                {line.line_kind === 'manual' && line.hub_service_type_id && canManageServiceLines ? (
+                  <div className="hub-clientes__td-actions-inner hub-checkout-drawer__row-actions">
+                    <button
+                      type="button"
+                      className="hub-dayboard__action-btn hub-dayboard__action-btn--danger"
+                      title="Remover serviço"
+                      aria-label="Remover serviço"
+                      onClick={() => onRemoveServiceLine(line.id)}
+                    >
+                      <Trash2 size={15} strokeWidth={2} />
+                    </button>
+                  </div>
+                ) : null}
               </td>
             </tr>
           ))}
@@ -1410,17 +1545,119 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
       <CheckoutDrawerSection
         title={`Linhas do recebível (${detail.lines?.length ?? 0})`}
         action={
-          canAddProductLine && !showAddProduct ? (
-            <button
-              type="button"
-              className="hub-quote-detail__text-btn"
-              onClick={() => void openAddProductForm()}
-            >
-              <Plus size={14} strokeWidth={2.25} aria-hidden /> Incluir produto
-            </button>
+          (canAddProductLine && !showAddProduct) || (canManageServiceLines && !showAddService) ? (
+            <span style={{ display: 'inline-flex', gap: 12, flexWrap: 'wrap' }}>
+              {canManageServiceLines && !showAddService ? (
+                <button type="button" className="hub-quote-detail__text-btn" onClick={openAddServiceForm}>
+                  <Plus size={14} strokeWidth={2.25} aria-hidden /> Incluir serviço
+                </button>
+              ) : null}
+              {canAddProductLine && !showAddProduct ? (
+                <button
+                  type="button"
+                  className="hub-quote-detail__text-btn"
+                  onClick={() => {
+                    setShowAddService(false);
+                    void openAddProductForm();
+                  }}
+                >
+                  <Plus size={14} strokeWidth={2.25} aria-hidden /> Incluir produto
+                </button>
+              ) : null}
+            </span>
           ) : null
         }
       >
+        {showAddService ? (
+          <div className="hub-sell-package__line-card" style={{ marginBottom: 12 }}>
+            <p className="hub-clientes__muted hub-sell-package__hint" style={{ marginTop: 0 }}>
+              {detail.status === 'paid'
+                ? 'Esta cobrança já está paga: o serviço entra como saldo a receber e fica registrado na linha do tempo da comanda.'
+                : 'Adiciona o serviço à cobrança e registra o motivo na linha do tempo da comanda.'}
+            </p>
+            <div className="hub-clientes__field">
+              <label className="hub-clientes__label" htmlFor="recv-add-service">
+                Serviço
+              </label>
+              <HubSearchableCombobox
+                id="recv-add-service"
+                options={addServiceTypeOptions}
+                value={addServiceTypeId}
+                onChange={onSelectAddServiceType}
+                placeholder="— Selecionar serviço —"
+                searchPlaceholder="Buscar serviço…"
+                ariaLabel="Serviço"
+              />
+            </div>
+            {comandaPets.length > 1 ? (
+              <div className="hub-clientes__field">
+                <label className="hub-clientes__label" htmlFor="recv-add-service-pet">
+                  Pet
+                </label>
+                <HubSearchableCombobox
+                  id="recv-add-service-pet"
+                  options={addServicePetOptions}
+                  value={addServicePetId}
+                  onChange={setAddServicePetId}
+                  placeholder="— Sem pet específico —"
+                  searchPlaceholder="Buscar pet…"
+                  ariaLabel="Pet"
+                />
+              </div>
+            ) : null}
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <label className="hub-clientes__label" style={{ flex: '1 1 100px' }}>
+                Qtd
+                <input
+                  className="hub-clientes__input"
+                  value={addServiceQty}
+                  onChange={(e) => setAddServiceQty(e.target.value)}
+                  inputMode="decimal"
+                />
+              </label>
+              <label className="hub-clientes__label" style={{ flex: '1 1 140px' }}>
+                Valor unit.
+                <input
+                  className="hub-clientes__input"
+                  value={addServiceUnitAmount}
+                  onChange={(e) => setAddServiceUnitAmount(e.target.value)}
+                  inputMode="decimal"
+                />
+              </label>
+            </div>
+            <div className="hub-clientes__field">
+              <label className="hub-clientes__label" htmlFor="recv-add-service-reason">
+                Motivo (obrigatório)
+              </label>
+              <textarea
+                id="recv-add-service-reason"
+                className="hub-clientes__input"
+                rows={2}
+                value={addServiceReason}
+                onChange={(e) => setAddServiceReason(e.target.value)}
+                placeholder="Ex.: hidratação realizada e não lançada na comanda"
+              />
+            </div>
+            <div className="hub-sell-package__footer" style={{ padding: 0, marginTop: 10 }}>
+              <button
+                type="button"
+                className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+                onClick={() => setShowAddService(false)}
+                disabled={addServiceLoading}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                onClick={() => void onAddServiceLine()}
+                disabled={addServiceLoading}
+              >
+                {addServiceLoading ? 'Salvando…' : 'Incluir serviço'}
+              </button>
+            </div>
+          </div>
+        ) : null}
         {showAddProduct ? (
           <div className="hub-sell-package__line-card" style={{ marginBottom: 12 }}>
             <p className="hub-clientes__muted hub-sell-package__hint" style={{ marginTop: 0 }}>

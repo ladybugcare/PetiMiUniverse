@@ -60,6 +60,11 @@ export function matchesFinanceiroDayBoardScope(billing: DayBoardBilling): boolea
   return false;
 }
 
+/** Gestão de cobrança (CADMIN): somente itens com recebível quitado e com recebível ativo para gerir. */
+export function matchesPaidDayBoardScope(billing: DayBoardBilling): boolean {
+  return billing.receivable_status === 'paid' && Boolean(billing.active_receivable_id);
+}
+
 /** Contas a receber: ignora títulos/estimativas com valor efetivo zerado. */
 export function hasFinanceiroChargeableAmount(opts: {
   estimated_amount: number;

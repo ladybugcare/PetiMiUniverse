@@ -1056,6 +1056,8 @@ export const hubFinancialApi = {
       from?: string | null;
       to?: string | null;
       open?: boolean;
+      /** Gestão de cobrança (CADMIN): só recebíveis já pagos; exige período. */
+      include_paid?: boolean;
     },
   ): Promise<HubFinanceDayBoardItem[]> {
     const q = new URLSearchParams({ clinic_id: clinicId });
@@ -1069,6 +1071,7 @@ export const hubFinancialApi = {
       q.set('date', date);
     }
     if (opts?.billing_scope) q.set('billing_scope', opts.billing_scope);
+    if (opts?.include_paid) q.set('include_paid', '1');
     const res = (await apiRequest(`${base}/day-board?${q.toString()}`)) as {
       items?: HubFinanceDayBoardItem[];
     };
@@ -1172,6 +1175,36 @@ export const hubFinancialApi = {
     return apiRequest(`${base}/receivables/${encodeURIComponent(receivableId)}/product-lines/${encodeURIComponent(lineId)}?${q}`, {
       method: 'DELETE',
     }) as Promise<{ receivable: HubFinanceReceivable }>;
+  },
+
+  /** Gestão de cobrança (CADMIN): inclui serviço avulso, inclusive em recebível já pago. */
+  async addReceivableServiceLine(
+    receivableId: string,
+    body: {
+      clinic_id: string;
+      hub_service_type_id: string;
+      pet_id?: string | null;
+      quantity: number;
+      unit_sale_amount: number;
+      description?: string | null;
+      reason: string;
+    },
+  ): Promise<{ receivable: HubFinanceReceivable }> {
+    return apiRequest(`${base}/receivables/${encodeURIComponent(receivableId)}/service-lines`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }) as Promise<{ receivable: HubFinanceReceivable }>;
+  },
+
+  async removeReceivableServiceLine(
+    receivableId: string,
+    lineId: string,
+    body: { clinic_id: string; reason: string },
+  ): Promise<{ receivable: HubFinanceReceivable }> {
+    return apiRequest(
+      `${base}/receivables/${encodeURIComponent(receivableId)}/service-lines/${encodeURIComponent(lineId)}`,
+      { method: 'DELETE', body: JSON.stringify(body) },
+    ) as Promise<{ receivable: HubFinanceReceivable }>;
   },
 
   async cancelReceivable(

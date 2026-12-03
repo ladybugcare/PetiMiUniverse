@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Coins } from 'lucide-react';
+import { usePermissions } from '@petimi/web-core';
 import {
   hubFinancialApi,
   type HubFinanceDayBoardItem,
@@ -78,7 +79,7 @@ function shiftCursorDate(cursorIso: string, view: Exclude<HubViewMode, 'all'>, d
   return formatYmd(next);
 }
 
-type StatusFilter = 'all' | 'pendente' | 'parcial' | 'enviado_caixa';
+type StatusFilter = 'all' | 'pendente' | 'parcial' | 'enviado_caixa' | 'pago';
 type OriginFilter =
   | 'all'
   | 'appointment'
@@ -95,6 +96,9 @@ const STATUS_FILTERS: { id: StatusFilter; label: string }[] = [
   { id: 'enviado_caixa', label: 'Enviado pelo caixa' },
   { id: 'all', label: 'Todas as cobranças' },
 ];
+
+/** Gestão de cobrança (CADMIN): cobranças já recebidas, sempre por período. */
+const PAID_STATUS_FILTER: { id: StatusFilter; label: string } = { id: 'pago', label: 'Pagas' };
 
 const ORIGIN_FILTERS: { id: OriginFilter; label: string }[] = [
   { id: 'all', label: 'Todas as origens' },
@@ -139,6 +143,8 @@ export function FinanceDayBoardSection({
 }: FinanceDayBoardSectionProps) {
   const navigate = useNavigate();
   const { showError, showSuccess } = useAlert();
+  const { hasPermission } = usePermissions();
+  const canManageReceivables = hasPermission('hub.receivables.manage');
   const [dayBoardItems, setDayBoardItems] = useState<HubFinanceDayBoardItem[]>([]);
   const [dayBoardDate, setDayBoardDate] = useState(() => todayYmd());
   const [view, setView] = useState<HubViewMode>('all');
@@ -159,6 +165,7 @@ export function FinanceDayBoardSection({
   onLoadedRef.current = onLoaded;
 
   const itemKey = (item: HubFinanceDayBoardItem) => `${item.origin_type}:${item.origin_id}`;
+  const includePaid = canManageReceivables && statusFilter === 'pago';
 
   const loadDayBoard = useCallback(
     async (dateOverride?: string, viewOverride?: HubViewMode) => {
@@ -166,18 +173,20 @@ export function FinanceDayBoardSection({
       const activeView = viewOverride ?? view;
       setDayBoardBusy(true);
       try {
-        if (activeView === 'all') {
+        if (activeView === 'all' && !includePaid) {
           const items = await hubFinancialApi.getDayBoard(clinicId, unitId, null, {
             billing_scope: 'financeiro',
             open: true,
           });
           setDayBoardItems(mergeDayBoardItems([items]));
         } else {
-          const range = rangeForView(date, activeView);
+          // Pagas só existem por período (não há "em aberto"): visão "Tudo" cai para o mês.
+          const range = rangeForView(date, activeView === 'all' ? 'month' : activeView);
           const items = await hubFinancialApi.getDayBoard(clinicId, unitId, date, {
             billing_scope: 'financeiro',
             from: range?.from,
             to: range?.to,
+            include_paid: includePaid || undefined,
           });
           setDayBoardItems(mergeDayBoardItems([items]));
         }
@@ -188,7 +197,7 @@ export function FinanceDayBoardSection({
         setDayBoardBusy(false);
       }
     },
-    [clinicId, unitId, dayBoardDate, view],
+    [clinicId, unitId, dayBoardDate, view, includePaid],
   );
 
   useEffect(() => {
@@ -213,6 +222,7 @@ export function FinanceDayBoardSection({
 
     if (statusFilter !== 'all') {
       result = result.filter((it) => {
+        if (statusFilter === 'pago') return it.billing.receivable_status === 'paid';
         if (statusFilter === 'enviado_caixa') return !!it.billing.finance_handoff_at;
         if (statusFilter === 'pendente') return it.billing.receivable_status === 'pending';
         if (statusFilter === 'parcial') return it.billing.receivable_status === 'partially_paid';
@@ -272,6 +282,14 @@ export function FinanceDayBoardSection({
     setCheckoutComandaId(comandaId);
   };
 
+  /** CADMIN: abre a cobrança (inclusive paga) para incluir serviço/produto, estornar ou corrigir. */
+  const onManageReceivable = (item: HubFinanceDayBoardItem) => {
+    const comandaId = item.billing.comanda_id;
+    const rid = item.billing.active_receivable_id;
+    if (!comandaId || !rid) return;
+    setReceivableDrawer({ comandaId, receivableIds: [rid], selectedReceivableId: rid });
+  };
+
   const onShareComanda = (item: HubFinanceDayBoardItem) => {
     if (item.billing.comanda_id) {
       navigate(`/hub/financeiro/comanda/${item.billing.comanda_id}/pronto-para-envio`);
@@ -323,13 +341,19 @@ export function FinanceDayBoardSection({
     void loadDayBoard(iso, nextView);
   };
 
+  const handleStatusFilterChange = (next: StatusFilter) => {
+    if (next === 'pago' && view === 'all') setView('month');
+    setStatusFilter(next);
+  };
+
   const handleViewChange = (next: HubViewMode) => {
     setView(next);
     void loadDayBoard(dayBoardDate, next);
   };
 
-  const emptyMessage =
-    view === 'all'
+  const emptyMessage = includePaid
+    ? 'Nenhuma cobrança paga neste período nesta unidade.'
+    : view === 'all'
       ? 'Nenhuma conta a receber em aberto nesta unidade.'
       : view === 'day'
         ? 'Nenhuma conta a receber relevante para esta data nesta unidade.'
@@ -429,17 +453,20 @@ export function FinanceDayBoardSection({
         searchValue={dayBoardSearch}
         onSearchChange={setDayBoardSearch}
         searchPlaceholder="Buscar pet, tutor ou serviço…"
-        allowAllView
+        allowAllView={!includePaid}
       />
 
       <div className="hub-dayboard__filters-row">
         <div className="hub-dayboard__status-filters" role="group" aria-label="Filtrar por situação da cobrança">
-          {STATUS_FILTERS.map((f) => (
+          {(canManageReceivables
+            ? [...STATUS_FILTERS.slice(0, -1), PAID_STATUS_FILTER, STATUS_FILTERS[STATUS_FILTERS.length - 1]]
+            : STATUS_FILTERS
+          ).map((f) => (
             <button
               key={f.id}
               type="button"
               className={`hub-dayboard__toggle-btn${statusFilter === f.id ? ' hub-dayboard__toggle-btn--active' : ''}`}
-              onClick={() => setStatusFilter(f.id)}
+              onClick={() => handleStatusFilterChange(f.id)}
             >
               {f.label}
             </button>
@@ -499,6 +526,7 @@ export function FinanceDayBoardSection({
           onWaive={onWaiveFromBoard}
           onMarkExecution={onMarkExecutionFromBoard}
           onCancelReceivable={onCancelReceivableFromBoard}
+          onManageReceivable={canManageReceivables ? onManageReceivable : undefined}
           onRowClick={onViewComanda}
           busy={dayBoardBusy}
           selectionEnabled={canCreateReceivable}

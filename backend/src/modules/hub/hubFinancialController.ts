@@ -3,6 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { supabaseAdmin } from '../../config/supabase';
 import { resolveStaffIdForUser } from './hubStaffResolve';
+import { recordComandaEvent } from './comandaEvents';
+import { checkPermission } from '../../middleware/authMiddleware';
+import {
+  buildServiceLineEventBody,
+  isRemovableManualServiceLine,
+  receivableServiceLineRemoveSchema,
+  receivableServiceLineSchema,
+  receivableStatusAcceptsServiceLine,
+} from './hubReceivableServiceLine';
 import {
   createSaleStockOut,
   restoreProductStockForReceivableLines,
@@ -105,6 +114,7 @@ import {
   isDayBoardOperationallyComplete,
   isDayBoardPaidAndComplete,
   matchesFinanceiroDayBoardScope,
+  matchesPaidDayBoardScope,
   pickActiveReceivableId,
 } from './hubFinancialDayBoard';
 import { collectOpenFinanceiroOriginKeys } from './hubFinanceDayBoardOpen';
@@ -1876,6 +1886,238 @@ export const deleteHubFinanceReceivableProductLine = async (req: Request, res: R
     return res.json({ receivable: updated });
   } catch (e: unknown) {
     console.error('deleteHubFinanceReceivableProductLine', e);
+    return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
+  }
+};
+
+/** Aplica delta (+/-) nos totais do recebível e recalcula status (pago → parcial quando entra linha). */
+async function applyReceivableLineDelta(receivableId: string, delta: number) {
+  const { data: rec } = await supabaseAdmin
+    .from('hub_receivables')
+    .select('original_amount, final_amount, returned_amount')
+    .eq('id', receivableId)
+    .single();
+  const original = round2(Math.max(0, Number(rec?.original_amount ?? 0) + delta));
+  const final = round2(Math.max(0, Number(rec?.final_amount ?? 0) + delta));
+  const patch: Record<string, unknown> = { original_amount: original, final_amount: final };
+  if (Number(rec?.returned_amount ?? 0) <= 0.009) {
+    const paid = await sumPostedPaymentsForReceivable(receivableId);
+    if (paid <= 0.009) patch.net_amount_at_sale = final;
+  }
+  const { data: updated, error } = await supabaseAdmin
+    .from('hub_receivables')
+    .update(patch)
+    .eq('id', receivableId)
+    .select('*, lines:hub_receivable_lines(*)')
+    .single();
+  if (error) throw new Error(error.message);
+  const status = await recalculateReceivableStatus(receivableId);
+  return { updated, status };
+}
+
+/**
+ * Gestão de cobrança (CADMIN): inclui serviço avulso em recebível existente — inclusive já pago.
+ * Pago vira parcialmente pago com saldo devedor; o agendamento volta a `done` via recalc.
+ */
+export const postHubFinanceReceivableServiceLine = async (req: Request, res: Response) => {
+  try {
+    const idParsed = uuidStr.safeParse(req.params.id);
+    const parsed = receivableServiceLineSchema.safeParse(req.body);
+    if (!idParsed.success || !parsed.success) {
+      return res.status(400).json({ error: 'Dados inválidos', details: parsed.success ? undefined : parsed.error.flatten() });
+    }
+    const receivableId = idParsed.data;
+    const { clinic_id, hub_service_type_id, pet_id, quantity, unit_sale_amount, description, reason } = parsed.data;
+    const userId = req.user?.id ?? null;
+
+    const { data: rec, error: recErr } = await supabaseAdmin
+      .from('hub_receivables')
+      .select('id, clinic_id, status, comanda_id')
+      .eq('id', receivableId)
+      .maybeSingle();
+    if (recErr || !rec || rec.clinic_id !== clinic_id) return res.status(404).json({ error: 'Recebível não encontrado' });
+    if (!receivableStatusAcceptsServiceLine(String(rec.status))) {
+      return res.status(409).json({ error: 'Recebível não aceita novos serviços neste estado' });
+    }
+
+    const { data: st } = await supabaseAdmin
+      .from('hub_service_types')
+      .select('id, name')
+      .eq('id', hub_service_type_id)
+      .eq('clinic_id', clinic_id)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (!st) return res.status(404).json({ error: 'Tipo de serviço não encontrado' });
+
+    if (pet_id) {
+      const { data: pet } = await supabaseAdmin
+        .from('hub_pets')
+        .select('id')
+        .eq('id', pet_id)
+        .eq('clinic_id', clinic_id)
+        .maybeSingle();
+      if (!pet) return res.status(404).json({ error: 'Pet não encontrado' });
+    }
+
+    const unitSale = round2(unit_sale_amount);
+    const lineTotal = round2(unitSale * quantity);
+    if (lineTotal <= 0) return res.status(400).json({ error: 'O valor do serviço deve ser maior que zero' });
+    const lineDescription = description?.trim() || String(st.name || 'Serviço');
+
+    const commission = await accrueCommissionSnapshots({
+      clinicId: clinic_id,
+      lines: [
+        {
+          key: 'service-line',
+          line_total: lineTotal,
+          quantity,
+          hub_service_type_id,
+          hub_inventory_item_id: null,
+          item_kind: 'service',
+          origin_type: 'manual_line',
+          origin_id: null,
+          sold_by_staff_id: null,
+        },
+      ],
+      originalAmount: lineTotal,
+      netAmountAtSale: lineTotal,
+      actingUserId: userId,
+      allowActingUserAsSaleAuthor: false,
+    });
+
+    const { data: maxRows } = await supabaseAdmin
+      .from('hub_receivable_lines')
+      .select('sort_order')
+      .eq('receivable_id', receivableId)
+      .order('sort_order', { ascending: false })
+      .limit(1);
+    const nextSort = Number(maxRows?.[0]?.sort_order ?? 0) + 1;
+
+    const { data: line, error: lineErr } = await supabaseAdmin
+      .from('hub_receivable_lines')
+      .insert({
+        clinic_id,
+        receivable_id: receivableId,
+        comanda_id: (rec.comanda_id as string | null) ?? null,
+        pet_id: pet_id ?? null,
+        line_kind: 'manual',
+        source_line_id: null,
+        hub_service_type_id,
+        description: lineDescription,
+        quantity,
+        unit_sale_amount: unitSale,
+        line_total: lineTotal,
+        sort_order: nextSort,
+        ...snapshotToInsertFields(commission.get('service-line')),
+      })
+      .select('*')
+      .single();
+    if (lineErr || !line) return res.status(500).json({ error: lineErr?.message || 'Erro ao adicionar serviço' });
+
+    let result;
+    try {
+      result = await applyReceivableLineDelta(receivableId, lineTotal);
+    } catch (e) {
+      await supabaseAdmin.from('hub_receivable_lines').delete().eq('id', line.id);
+      throw e;
+    }
+
+    if (rec.comanda_id) {
+      await recordComandaEvent({
+        clinic_id,
+        comanda_id: rec.comanda_id as string,
+        event_type: 'item_added',
+        title: 'Serviço incluído na cobrança',
+        body: buildServiceLineEventBody({ description: lineDescription, quantity, lineTotal, reason }),
+        metadata: {
+          source: 'receivable_service_line',
+          receivable_id: receivableId,
+          line_id: line.id,
+          hub_service_type_id,
+          pet_id: pet_id ?? null,
+          quantity,
+          unit_amount: unitSale,
+          line_total: lineTotal,
+          reason,
+          receivable_status_after: result.status,
+        },
+        actor_user_id: userId,
+        edit_context: 'financeiro',
+      });
+    }
+
+    return res.status(201).json({ receivable: result.updated, line });
+  } catch (e: unknown) {
+    console.error('postHubFinanceReceivableServiceLine', e);
+    return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
+  }
+};
+
+/** Remove serviço avulso incluído pela gestão de cobrança (CADMIN), com motivo para auditoria. */
+export const deleteHubFinanceReceivableServiceLine = async (req: Request, res: Response) => {
+  try {
+    const receivableId = uuidStr.safeParse(req.params.id);
+    const lineId = uuidStr.safeParse(req.params.lineId);
+    const parsed = receivableServiceLineRemoveSchema.safeParse(req.body);
+    if (!receivableId.success || !lineId.success || !parsed.success) {
+      return res.status(400).json({ error: 'Dados inválidos', details: parsed.success ? undefined : parsed.error.flatten() });
+    }
+    const { clinic_id, reason } = parsed.data;
+
+    const { data: rec } = await supabaseAdmin
+      .from('hub_receivables')
+      .select('id, clinic_id, status, comanda_id')
+      .eq('id', receivableId.data)
+      .maybeSingle();
+    if (!rec || rec.clinic_id !== clinic_id) return res.status(404).json({ error: 'Recebível não encontrado' });
+    if (!receivableStatusAcceptsServiceLine(String(rec.status))) {
+      return res.status(409).json({ error: 'Recebível não aceita alterações neste estado' });
+    }
+
+    const { data: line } = await supabaseAdmin
+      .from('hub_receivable_lines')
+      .select('*')
+      .eq('id', lineId.data)
+      .eq('receivable_id', receivableId.data)
+      .eq('clinic_id', clinic_id)
+      .maybeSingle();
+    if (!line) return res.status(404).json({ error: 'Linha não encontrada' });
+    if (!isRemovableManualServiceLine(line)) {
+      return res.status(409).json({ error: 'Apenas serviços incluídos manualmente podem ser removidos aqui' });
+    }
+
+    const delta = Number(line.line_total ?? 0);
+    await supabaseAdmin.from('hub_receivable_lines').delete().eq('id', lineId.data);
+    const result = await applyReceivableLineDelta(receivableId.data, -delta);
+
+    if (rec.comanda_id) {
+      await recordComandaEvent({
+        clinic_id,
+        comanda_id: rec.comanda_id as string,
+        event_type: 'item_removed',
+        title: 'Serviço removido da cobrança',
+        body: buildServiceLineEventBody({
+          description: String(line.description ?? 'Serviço'),
+          quantity: Number(line.quantity ?? 1),
+          lineTotal: delta,
+          reason,
+        }),
+        metadata: {
+          source: 'receivable_service_line',
+          receivable_id: receivableId.data,
+          line_id: lineId.data,
+          line_total: delta,
+          reason,
+          receivable_status_after: result.status,
+        },
+        actor_user_id: req.user?.id ?? null,
+        edit_context: 'financeiro',
+      });
+    }
+
+    return res.json({ receivable: result.updated });
+  } catch (e: unknown) {
+    console.error('deleteHubFinanceReceivableServiceLine', e);
     return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
   }
 };
@@ -4636,6 +4878,8 @@ const dayBoardQuerySchema = z
     /** Lista tudo em aberto / enviado ao financeiro, sem filtro de data do atendimento. */
     open: z.enum(['1', 'true', 'yes']).optional(),
     billing_scope: z.enum(['financeiro']).optional(),
+    /** Gestão de cobrança (CADMIN): lista só recebíveis já pagos no período. */
+    include_paid: z.enum(['1', 'true', 'yes']).optional(),
   })
   .strict();
 
@@ -4646,6 +4890,15 @@ export const getHubFinanceDayBoard = async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'clinic_id obrigatório (UUID)' });
     }
     const { clinic_id, unit_id, billing_scope } = parsed.data;
+    const includePaid = Boolean(parsed.data.include_paid);
+    if (includePaid) {
+      if (parsed.data.open) {
+        return res.status(400).json({ error: 'include_paid exige período (não combina com open)' });
+      }
+      const allowed =
+        !!req.user?.id && (await checkPermission(req.user.id, clinic_id, 'hub.receivables.manage'));
+      if (!allowed) return res.status(403).json({ error: 'Permissão negada' });
+    }
     const openMode = Boolean(parsed.data.open);
     const fromYmd = parsed.data.from ?? parsed.data.date ?? ymdTodayUtc();
     const toYmd = parsed.data.to ?? parsed.data.date ?? fromYmd;
@@ -5674,7 +5927,9 @@ export const getHubFinanceDayBoard = async (req: Request, res: Response) => {
     }
 
     let filteredItems = items;
-    if (billing_scope === 'financeiro') {
+    if (includePaid) {
+      filteredItems = items.filter((item) => matchesPaidDayBoardScope(item.billing));
+    } else if (billing_scope === 'financeiro') {
       filteredItems = items.filter((item) => {
         const { billing } = item;
         if (isDayBoardPaidAndComplete(item.origin_type, item.operational_status, billing.receivable_status)) {

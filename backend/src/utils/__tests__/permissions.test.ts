@@ -44,6 +44,14 @@ describe('permissions', () => {
       expect(hasEffectivePermission('CSTAFF', 'hub.staff.roles.assign', ['equipe'])).toBe(false);
     });
 
+    it('só CADMIN tem hub.receivables.manage (gestão de cobrança paga)', () => {
+      expect(hasPermission('CADMIN', 'hub.receivables.manage')).toBe(true);
+      expect(hasPermission('CMANAGER', 'hub.receivables.manage')).toBe(false);
+      expect(hasPermission('CFINANCE', 'hub.receivables.manage')).toBe(false);
+      expect(hasPermission('CASSISTANT', 'hub.receivables.manage')).toBe(false);
+      expect(hasEffectivePermission('CSTAFF', 'hub.receivables.manage', ['caixa', 'financeiro'])).toBe(false);
+    });
+
     it('role inválido retorna false', () => {
       expect(hasPermission('INVALID' as Role, 'hub.pets.read')).toBe(false);
     });

@@ -6112,6 +6112,33 @@ h3.hub-caixa-page__card-title {
   line-height: 1.35;
 }
 
+/* Opção com título + descrição (ex.: Anular a venda / Corrigir cobrança). */
+.hub-checkout-drawer__choice--stacked {
+  align-items: flex-start;
+}
+
+.hub-checkout-drawer__choice--stacked .hub-checkout-drawer__choice-radio {
+  margin-top: 2px;
+}
+
+.hub-checkout-drawer__choice--stacked .hub-checkout-drawer__choice-label strong {
+  display: block;
+  font-weight: 600;
+}
+
+.hub-checkout-drawer__choice-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--hub-text-muted, #7a716a);
+}
+
+.hub-checkout-drawer__choice--disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .hub-checkout-drawer__charge-summary {
   display: flex;
   flex-direction: column;
