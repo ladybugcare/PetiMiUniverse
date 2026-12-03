@@ -8,6 +8,10 @@ import HubClinicCasePage from './HubClinicCasePage';
 import HubClinicHospitalizationPage from './HubClinicHospitalizationPage';
 import HubClinicSurgeryPage from './HubClinicSurgeryPage';
 import HubStandalonePrescriptionPage from './HubStandalonePrescriptionPage';
+import {
+  HubStandaloneExamOrderPage,
+  HubStandaloneReferralPage,
+} from './HubStandaloneSolicitacaoPage';
 
 /** Rotas legadas → prontuário com aba */
 function LegacyProntuarioRedirect({ tab }: { tab: string }) {
@@ -37,6 +41,8 @@ const HubClinicRoutes: React.FC = () => {
         <Route path="prontuarios" element={<HubClinicRecordsPage />} />
         <Route path="casos/:caseId" element={<HubClinicCasePage />} />
         <Route path="receitas/nova" element={<HubStandalonePrescriptionPage />} />
+        <Route path="exames/nova" element={<HubStandaloneExamOrderPage />} />
+        <Route path="encaminhamentos/nova" element={<HubStandaloneReferralPage />} />
         <Route path="evolucoes" element={<LegacyProntuarioRedirect tab="timeline" />} />
         <Route path="prescricoes" element={<LegacyProntuarioRedirect tab="prescricoes" />} />
         <Route path="vacinas" element={<LegacyProntuarioRedirect tab="vacinas" />} />

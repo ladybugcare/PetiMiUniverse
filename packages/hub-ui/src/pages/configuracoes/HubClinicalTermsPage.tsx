@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Navigate } from 'react-router-dom';
-import { FileText, MoreVertical, Plus } from 'lucide-react';
+import { FileText, Library, MoreVertical, Plus } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { HUB_SETTINGS_BASE } from './hubSystemSettingsConfig';
 import {
@@ -33,6 +33,7 @@ import {
   renderClinicalTermBody,
   suggestedClinicalTermVarFilter,
 } from '../../utils/hubClinicalTermTemplates';
+import HubClinicalTermLibraryPanel from './HubClinicalTermLibraryPanel';
 import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
 import './hub-clinical-terms.css';
@@ -344,6 +345,7 @@ const HubClinicalTermsPage: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<HubTermCategory | ''>('');
   const [schemaHint, setSchemaHint] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [editing, setEditing] = useState<HubClinicalTermTemplate | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
@@ -596,10 +598,20 @@ const HubClinicalTermsPage: React.FC = () => {
           </HubCheckbox>
         </div>
         {canWrite ? (
-          <button type="button" className="hub-clientes__btn hub-clientes__btn--primary" onClick={openCreate}>
-            <Plus size={16} strokeWidth={2} />
-            Novo termo
-          </button>
+          <div className="hub-ct__toolbar-actions" style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="hub-clientes__btn hub-clientes__btn--ghost"
+              onClick={() => setLibraryOpen(true)}
+            >
+              <Library size={16} strokeWidth={2} />
+              Modelos padrão
+            </button>
+            <button type="button" className="hub-clientes__btn hub-clientes__btn--primary" onClick={openCreate}>
+              <Plus size={16} strokeWidth={2} />
+              Novo termo
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -610,6 +622,16 @@ const HubClinicalTermsPage: React.FC = () => {
         <div className="hub-ct__empty">
           <FileText size={28} strokeWidth={1.5} />
           <p>Nenhum termo clínico cadastrado.</p>
+          {canWrite ? (
+            <button
+              type="button"
+              className="hub-clientes__btn hub-clientes__btn--primary"
+              onClick={() => setLibraryOpen(true)}
+            >
+              <Library size={16} strokeWidth={2} />
+              Começar com modelos padrão
+            </button>
+          ) : null}
         </div>
       ) : filteredRows.length === 0 ? (
         <div className="hub-ct__empty">
@@ -707,6 +729,16 @@ const HubClinicalTermsPage: React.FC = () => {
           </table>
         </div>
       )}
+
+      {clinicId ? (
+        <HubClinicalTermLibraryPanel
+          open={libraryOpen}
+          onClose={() => setLibraryOpen(false)}
+          clinicId={clinicId}
+          existingTitles={rows.map((r) => r.title)}
+          onImported={() => load()}
+        />
+      ) : null}
 
       <HubSidePanel
         open={panelOpen}

@@ -272,7 +272,7 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
             {mode === 'caixa' && canEdit && onSendToFinancial ? (
               <button
                 type="button"
-                className="hub-quote-detail__btn hub-quote-detail__btn--outline"
+                className="hub-quote-detail__btn hub-quote-detail__btn--outline hub-comanda-hero__send"
                 disabled={saving}
                 onClick={onSendToFinancial}
               >
@@ -574,7 +574,7 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
             </section>
 
             {mode === 'caixa' && canEdit && onSendToFinancial ? (
-              <section className="hub-quote-detail__card">
+              <section className="hub-quote-detail__card hub-comanda-aside-send">
                 <button
                   type="button"
                   className="hub-quote-detail__btn hub-quote-detail__btn--outline hub-quote-detail__btn--block"
@@ -604,12 +604,14 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
             {mode === 'caixa' && canEdit && onSendToFinancial ? (
               <button
                 type="button"
-                className="hub-quote-detail__btn hub-quote-detail__btn--outline"
+                className="hub-quote-detail__btn hub-quote-detail__btn--outline hub-comanda-sticky-actions__send"
                 disabled={saving}
                 onClick={onSendToFinancial}
+                title="Enviar ao financeiro"
+                aria-label="Enviar ao financeiro"
               >
                 <Send size={18} strokeWidth={2} aria-hidden />
-                Enviar ao financeiro
+                <span className="hub-comanda-sticky-actions__send-label">Financeiro</span>
               </button>
             ) : null}
             {onCheckout ? (

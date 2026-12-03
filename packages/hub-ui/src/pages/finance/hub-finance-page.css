@@ -6112,6 +6112,33 @@ h3.hub-caixa-page__card-title {
   line-height: 1.35;
 }
 
+/* Opção com título + descrição (ex.: Anular a venda / Corrigir cobrança). */
+.hub-checkout-drawer__choice--stacked {
+  align-items: flex-start;
+}
+
+.hub-checkout-drawer__choice--stacked .hub-checkout-drawer__choice-radio {
+  margin-top: 2px;
+}
+
+.hub-checkout-drawer__choice--stacked .hub-checkout-drawer__choice-label strong {
+  display: block;
+  font-weight: 600;
+}
+
+.hub-checkout-drawer__choice-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--hub-text-muted, #7a716a);
+}
+
+.hub-checkout-drawer__choice--disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .hub-checkout-drawer__charge-summary {
   display: flex;
   flex-direction: column;
@@ -6586,12 +6613,15 @@ h3.hub-caixa-page__card-title {
   }
 
   /*
-   * Com barra fixa: Cobrar/Salvar sobem para o rodapé;
+   * Com barra fixa: Cobrar/Salvar/Enviar sobem para o rodapé;
    * PDF/Cupom ficam no menu “Mais” (já listados lá).
+   * O botão do aside some no mobile para não duplicar o do sticky.
    */
   .hub-quote-detail--comanda-has-sticky .hub-comanda-hero__checkout,
   .hub-quote-detail--comanda-has-sticky .hub-comanda-hero__save,
-  .hub-quote-detail--comanda-has-sticky .hub-comanda-hero__secondary {
+  .hub-quote-detail--comanda-has-sticky .hub-comanda-hero__send,
+  .hub-quote-detail--comanda-has-sticky .hub-comanda-hero__secondary,
+  .hub-quote-detail--comanda-has-sticky .hub-comanda-aside-send {
     display: none;
   }
 
@@ -6638,10 +6668,22 @@ h3.hub-caixa-page__card-title {
     min-width: 0;
     min-height: 44px;
     justify-content: center;
+    padding-left: 10px;
+    padding-right: 10px;
   }
 
   .hub-comanda-sticky-actions .hub-quote-detail__btn--primary {
-    flex: 1.4;
+    flex: 1.25;
+  }
+
+  .hub-comanda-sticky-actions__send {
+    flex: 1.05;
+  }
+
+  .hub-comanda-sticky-actions__send-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .hub-comanda-items {

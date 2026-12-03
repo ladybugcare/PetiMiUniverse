@@ -4,6 +4,7 @@ import {
   isDayBoardOperationallyComplete,
   isDayBoardPaidAndComplete,
   matchesFinanceiroDayBoardScope,
+  matchesPaidDayBoardScope,
   pickActiveReceivableId,
 } from '../hubFinancialDayBoard';
 
@@ -89,6 +90,28 @@ describe('hubFinancialDayBoard', () => {
           due_date: null,
         }),
       ).toBe(false);
+    });
+  });
+
+  describe('matchesPaidDayBoardScope', () => {
+    const billing = (receivable_status: 'paid' | 'pending' | 'refunded' | null, active_receivable_id: string | null) => ({
+      comanda_id: 'c1',
+      comanda_status: 'fechada',
+      has_receivable: Boolean(active_receivable_id),
+      receivable_status,
+      finance_handoff_at: null,
+      active_receivable_id,
+      due_date: null,
+    });
+
+    it('inclui recebível pago com recebível ativo (gestão de cobrança)', () => {
+      expect(matchesPaidDayBoardScope(billing('paid', 'r1'))).toBe(true);
+    });
+
+    it('exclui pendente, estornado e pago sem recebível ativo', () => {
+      expect(matchesPaidDayBoardScope(billing('pending', 'r1'))).toBe(false);
+      expect(matchesPaidDayBoardScope(billing('refunded', 'r1'))).toBe(false);
+      expect(matchesPaidDayBoardScope(billing('paid', null))).toBe(false);
     });
   });
 

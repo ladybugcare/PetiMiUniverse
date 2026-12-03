@@ -9,6 +9,7 @@ import {
   Pencil,
   Receipt,
   SendHorizonal,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type { HubFinanceDayBoardItem } from '../../api/hubFinancialApi';
 import { HubCheckbox } from '../../components/HubCheckbox';
@@ -132,6 +133,8 @@ export type FinanceDayBoardTableProps = {
   /** Abre fluxo de marcar execução (Banho & Tosa) para destravar cobrança/handoff. */
   onMarkExecution?: (item: HubFinanceDayBoardItem) => void;
   onCancelReceivable?: (item: HubFinanceDayBoardItem) => void;
+  /** Gestão de cobrança (CADMIN): abre a cobrança paga/aberta para correção. */
+  onManageReceivable?: (item: HubFinanceDayBoardItem) => void;
   onShareComanda: (item: HubFinanceDayBoardItem) => void;
   onRowClick?: (item: HubFinanceDayBoardItem) => void;
   busy: boolean;
@@ -238,6 +241,7 @@ export function FinanceDayBoardTable({
   onWaive,
   onMarkExecution,
   onCancelReceivable,
+  onManageReceivable,
   onShareComanda,
   onRowClick,
   busy,
@@ -482,6 +486,23 @@ export function FinanceDayBoardTable({
                         onClick={() => onCheckout(item)}
                       >
                         <Coins size={15} strokeWidth={2} />
+                      </button>
+                    )}
+                    {onManageReceivable &&
+                      hasComanda &&
+                      hasReceivable &&
+                      item.billing.active_receivable_id &&
+                      (item.billing.receivable_status === 'paid' ||
+                        item.billing.receivable_status === 'partially_paid') && (
+                      <button
+                        type="button"
+                        className="hub-dayboard__action-btn"
+                        title="Gerir cobrança"
+                        aria-label="Gerir cobrança"
+                        disabled={busy}
+                        onClick={() => onManageReceivable(item)}
+                      >
+                        <SlidersHorizontal size={15} strokeWidth={2} />
                       </button>
                     )}
                     {hasComanda && item.billing.comanda_id && !isViewOnly && (

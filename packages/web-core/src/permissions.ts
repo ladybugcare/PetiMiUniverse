@@ -64,6 +64,8 @@ export const PERMISSIONS: Record<ClinicStaffRole, string[]> = {
     'hub.cash.receive',
     'hub.payments.reverse',
     'hub.financial.adjust',
+    /** Gestão de cobranças já recebidas (filtro Pagas + incluir serviço) — somente CADMIN. */
+    'hub.receivables.manage',
     'reception.ops.read',
     'reception.ops.manage',
   ],

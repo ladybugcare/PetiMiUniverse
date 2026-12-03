@@ -1,0 +1,93 @@
+.hub-ctl {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hub-ctl__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.hub-ctl__toolbar .hub-clientes__input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.hub-ctl__group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--hub-text-muted, #6b6b6b);
+}
+
+.hub-ctl__count {
+  font-weight: 500;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.06);
+  font-size: 0.75rem;
+}
+
+.hub-ctl__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hub-ctl__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+
+.hub-ctl__item:hover {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.hub-ctl__item--focused {
+  border-color: var(--hub-primary, #c8553d);
+  background: rgba(200, 85, 61, 0.06);
+}
+
+.hub-ctl__item--imported {
+  opacity: 0.6;
+}
+
+.hub-ctl__item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.hub-ctl__item-title {
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.hub-ctl__item-desc {
+  font-size: 0.8125rem;
+  color: var(--hub-text-muted, #6b6b6b);
+}

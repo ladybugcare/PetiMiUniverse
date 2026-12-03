@@ -990,6 +990,20 @@ a.hub-clinic-records__terms-status--link:focus-visible {
   flex-shrink: 0;
 }
 
+.hub-clinic-records__section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.hub-clinic-records__section-actions .hub-clientes__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
 .hub-clinic-records__footer {
   display: flex;
   flex-wrap: wrap;
