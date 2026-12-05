@@ -1,7 +1,7 @@
 # Relatório Técnico — Etapa 0 (Auditoria Sinete + Consolidação PoC 1 + Prontidão das PoCs SP-First)
 
 - **Data:** 01/12/2026
-- **Última atualização:** 03/12/2026 (consolidação técnica completa da PoC 1 live em Produção Restrita, correção de contrato `GET /dps/{id}`, suíte de idempotência distribuída, auditoria documental/segurança e matriz do Gate 0)
+- **Última atualização:** 05/12/2026 (marco Hub UI: primeira NFS-e governamental pela UI do PetMi Hub — §5.1.1-B; Gate 0 permanece FECHADO)
 - **Estratégia:** SP-first com infraestrutura fiscal própria (NFS-e Nacional direta via SEFIN/ADN + NFC-e 65 e NF-e 55 diretas via SEFAZ-SP), custo de provedores externos **`R$ 0/mês` e `R$ 0/documento`**.
 - **Status Geral do Gate 0:** **EM ABERTO (FECHADO PARA AVANÇO À ETAPA 1) — PoC 1 governamental em Produção Restrita `PASS`; simulações e testes de idempotência/adapter `PASS`; PoCs 2 e 3 `--live` `BLOCKED`; validação contábil `PENDENTE`.**
 
@@ -13,7 +13,7 @@
 | **Proteção contra produção (`guards.ts`)** | **PASS** (Node 20.19 / 22.17 / 24.3) | Ativa por construção no `--live` | N/A |
 | **Schema NFS-e Produção Restrita `24/11/2026` (`1.01-20261124`)** | **PASS** (`test:schema:20261124`) | **PASS** (validado em Produção Restrita) | N/A |
 | **Adapter NFS-e `GET /dps/{id42}` e Idempotência (7 cenários)** | **PASS** (`test:nfse:adapter` + `test:nfse:idempotency`) | `GET /dps/{id42}` e `e101101`/`e105102` validados `--live` | N/A |
-| **PoC 1 — NFS-e Nacional (SEFIN + ADN)** | **PASS** | **PASS** (Produção Restrita `tpAmb=2`, 03/12/2026, e-CNPJ A1 Ladybug Labs) — ver §5.1.1 | **PENDENTE** |
+| **PoC 1 — NFS-e Nacional (SEFIN + ADN)** | **PASS** | **PASS** harness (03/12) + **PASS Hub UI** (05/12) — §5.1.1 / §5.1.1-B | **PENDENTE** |
 | **PoC 2 — NFC-e modelo 65 (SEFAZ-SP)** | **PASS** | **BLOCKED** (aguardando Parceiro Fundador SP: A1 + IE SP + CSC Homologação) | **PENDENTE** |
 | **PoC 3 — NF-e modelo 55 + Devolução `finNFe=4` (SEFAZ-SP)** | **PASS** | **BLOCKED** (aguardando Parceiro Fundador SP: A1 + IE SP + chave NFC-e PoC 2 live) | **PENDENTE** |
 
@@ -171,6 +171,24 @@ Execução realizada com o assistente interativo `npm run poc:1:ladybug` e o e-C
 - Prova integralmente a **infraestrutura técnica governamental** da NFS-e Nacional (mTLS, XSD `20261124`, XMLDSig, `POST /nfse`, `GET /nfse/{chave}`, `GET /dps/{id42}`, DANFSe v2, substituição `e105102` e cancelamento `e101101`) em Produção Restrita, sem provedores externos.
 - **Não prova** a parametrização tributária do negócio PetMi. O teste usou `cTribNac=080201` informado no assistente interativo; a definição final de `cTribNac`, `cTribMun`, NBS 2.0, alíquotas e regras IBS/CBS para serviços veterinários e pet permanece **PENDENTE de validação contábil**.
 - O **Gate 0 permanece fechado (EM ABERTO)**; PoCs 2 e 3 continuam **BLOCKED** até execução `--live` com Parceiro Fundador de São Paulo.
+
+---
+
+#### 5.1.1-B Resultados comprovados — primeira NFS-e pela UI do PetMi Hub (05/12/2026)
+
+> **Marco `DEV-FISCAL-001`:** emissão governamental via UI Documentos do Hub (não é o harness `experiments/fiscal-poc/`). A1 **efêmero** via env (`HUB_FISCAL_HOMOLOG_PFX_*`), **sem** INSERT no vault. Gate 0 **FECHADO**. Fatia 5 **BLOQUEADA**. `tpAmb=1` **bloqueado**.
+
+| Etapa | Resultado | Evidência (sanitizada) |
+|---|---|---|
+| Autorização UI (`POST .../homologation/nfse/issue`) | **PASS** | `documentId` `6f0b0d28-9b7c-…`; série/`nDPS` `1/199607`; chave mascarada `…00426127358127010` |
+| Persistência identidade-antes-HTTP | **PASS** | Outbox `succeeded`, fencing `1`; obrigação/documento gravados antes do HTTP SEFIN |
+| Reinício real da API | **PASS** | Processo reiniciado; documento recuperável no Preprod sem nova identidade |
+| Recuperação UNKNOWN (UI `recover`) | **PASS** | `recovered: true`, `newIdentityCreated: false` |
+| Downloads XML + DANFSe | **PASS** | XML ~9,4 KB; DANFSe PDF ~12 KB |
+| Cancelamento UI (`e101101`) | **PASS** | Documento `cancelled` / `cancel_authorized` |
+| Vault / produção | **PASS (restrições)** | Blobs reais = **0**; Gate 0 fechado; Fatia 5 bloqueada |
+
+**Limites:** não fecha Gate 0; não valida parametrização tributária PetMi; substituição UI e suíte de concorrência Hub↔SEFIN seguem em consolidação pós-marco.
 
 ---
 

@@ -1,12 +1,13 @@
-# ADRs da Fundação Fiscal do PetMi Hub (`ADR-F01` a `ADR-F05`)
+# ADRs da Fundação Fiscal do PetMi Hub (`ADR-F01` a `ADR-F06`)
 
 > **STATUS: DOCUMENTO DE ARQUITETURA DA FUNDAÇÃO (`DEV-FISCAL-001` — atualizado 05/12/2026).**
 > - **Fatia 1:** concluída (`ADR-F01`).
-> - **Fatia 2:** autorizada — `packages/fiscal-engine` (`ADR-F05` motor).
-> - **Fatia 3:** rascunhos de migrations **`195–198`** em `pending_approval_fiscal/` — **não aplicar** até GO de `ADR-F02`. (Numeração `190_+` do texto original está **obsoleta**: `190–193` clínicos; `194` = G-03 financeiro.)
-> - **Fatia 4 isolada:** cofre sintético + contratos de outbox autorizados; upload de certificados reais bloqueado (`ADR-F03`).
+> - **Fatia 2:** motor + marco UI NFS-e live `PASS` (`ADR-F05`).
+> - **Fatia 3:** migrations **`195–200`** aplicadas em development/preprod (GO `ADR-F02`). **Não** em produção. (Numeração `190_+` obsoleta: `190–193` clínicos; `194` = G-03.)
+> - **Fatia 4 isolada:** cofre sintético + outbox; upload de certificados reais bloqueado até GO `ADR-F03` + escolha KMS.
 > - **Fatia 5 / integração operacional:** não autorizada nesta retomada.
-> - **G-03:** frente financeira independente implementada (`194`); em validação complementar. Snapshots fiscais devem consumir `header_discount_applied` e recebíveis complementares.
+> - **G-03:** frente financeira independente (`194`); validação complementar; isolamento obrigatório.
+> - **Comercialização:** `ADR-F06` — Fiscal como add-on; sem cobrança nesta fase.
 > - **Gate 0 permanece FECHADO.** Este documento não libera `tpAmb=1`.
 
 ---
@@ -35,6 +36,8 @@
 ---
 
 ## ADR-F02 — Modelo de Domínio, Identidade Fiscal, Elegibilidade Multi-CNPJ e Dados Revisados (Aguardando Aprovação para Migrations `195–198`)
+
+> **STATUS DE REVISÃO (05/12/2026):** rascunhos SQL revisados em `pending_approval_fiscal/` (FKs compostas, EXCLUDE gist em vínculos/configs/perfis, RLS fail-closed, snapshots G-03, outbox com fencing, imutabilidade de filhos do snapshot). Pacote formal: [`HUB_FISCAL_FATIA3_REVIEW_PACKAGE.md`](HUB_FISCAL_FATIA3_REVIEW_PACKAGE.md). **Não aplicar** até GO explícito.
 
 ### 2.1 Máquina de Estados Multidimensional (Não Unificada)
 
@@ -116,7 +119,7 @@ Antes de aprovar e aplicar as migrations locais/staging, o schema proposto incor
 
 ## ADR-F03 — Infraestrutura de Custódia de Certificados (Desacoplada do Domínio Fiscal — Aprovação Obrigatória Antes de Armazenar Certificados Reais)
 
-> **RESTRIÇÃO:** Nenhum certificado real (mesmo de homologação) será armazenado no banco antes da aprovação formal e revisão de segurança deste ADR. Na Fatia 1 não existe endpoint de upload de certificado.
+> **STATUS (05/12/2026):** abstração **provider-agnostic** mantida. **Provedor preferencial (produto):** **Google Cloud KMS**, com **KEK por emitente e ambiente** (`kek_key_id` versionado por `(tenant/clinic, fiscal_emitter_id|owner, purpose, environment)`). Schema `198` + cofre **somente sintético** no engine. **RESTRIÇÃO:** nenhum certificado real persistido antes do GO deste ADR. Homologação: PFX **efêmero** via path/env. **Não contratar nem configurar** GCP KMS nesta fase — preferência documentada apenas. GO de custódia real + provisionamento KMS = pré-requisito antes de Parceiros Fundadores.
 
 ### 3.1 Desacoplamento para Reutilização Futura (Assinatura Veterinária)
 
@@ -125,31 +128,38 @@ A infraestrutura de custódia nasce como um componente transversal de segurança
 - `purpose`: `'fiscal_emission_homolog' | 'fiscal_emission_prod' | 'vet_document_signature'`
 - **Isolamento estrito:** um certificado com `purpose = 'vet_document_signature'` (e-CPF A1 do médico veterinário) **nunca** pode ser recuperado pelo serviço fiscal, e um certificado `fiscal_emission_*` (e-CNPJ A1 do estabelecimento) **nunca** pode assinar documentos clínicos pessoais. Identidade, autorização, RBAC e finalidade são completamente segregados.
 
-### 3.2 Modelo Criptográfico (Envelope Encryption)
+### 3.2 Modelo Criptográfico (Envelope Encryption) — contrato estável
+
+Independente do provedor de KEK:
 
 - **Cifra de dados (DEK):** `AES-256-GCM` com DEK aleatória de 256 bits gerada por operação/segredo.
-- **Nonce exclusivo por operação:** IV aleatório criptográfico de 96 bits (`12 bytes` via `crypto.randomBytes(12)`) exclusivo para cada operação de cifragem (`pfx`, `pfx_password`, `csc_token` recebem nonces e registros distintos). Proibido reutilizar `(DEK, nonce)`.
-- **Tag de autenticação e versionamento:** persistência obrigatória de `nonce_b64`, `auth_tag_b64`, `ciphertext_b64`, `crypto_version` (ex.: `'v1_aes_256_gcm_envelope'`) e `kek_key_id`.
-- **AAD (Additional Authenticated Data) canônico obrigatório:** vincula criptograficamente `tenant_id` (`clinic_id`), `owner_kind`, `owner_id`, `purpose`, `environment` e `secret_type` (`pfx | pfx_password | csc_token`). Qualquer tentativa de mover um ciphertext entre tenants, ambientes (`homologation` ↔ `production`), titulares ou finalidades falha na verificação da tag GCM.
-- **Separação efetiva do acesso à KEK:**
-  - A KEK **nunca** reside no banco de dados Supabase nem é acessível pelas rotas HTTP de leitura/UI.
-  - Em produção/staging, a KEK é gerenciada por KMS externo ou serviço isolado de custódia com credencial dedicada e acesso mínimo restrito exclusivamente ao componente assinador/worker.
-  - Rotação de KEK: suportada por `kek_key_id` versionado com re-envelope das DEKs em background (sem exigir reupload do `.pfx` pelo cliente) e procedimento documentado de recuperação segura (escrow/KMS multi-região).
+- **Nonce exclusivo por operação:** IV aleatório de 96 bits (`12 bytes`); proibido reutilizar `(DEK, nonce)`.
+- **Persistência:** `nonce_b64`, `auth_tag_b64`, `ciphertext_b64`, `crypto_version` (`v1_aes_256_gcm_envelope`), `kek_key_id`.
+- **AAD canônico:** `tenant_id`, `owner_kind`, `owner_id`, `purpose`, `environment`, `secret_type` (`pfx | pfx_password | csc_token`).
+- **Interface `KekProvider` (provider-agnostic):** `wrapDek(dek, kekKeyId?) → wrapped`, `unwrapDek(wrapped, kekKeyId) → dek`, `rotate(fromKeyId, toKeyId)` para re-envelope em background sem reupload do `.pfx`. Implementações futuras: `GcpKmsKekProvider` (preferencial), `AwsKmsKekProvider`, `RailwaySecretKekProvider`.
+- **Granularidade de KEK (preferencial GCP):** uma KEK lógica por **emitente × ambiente** (`homologation` | `production`), com `kek_key_id` estável no envelope; rotação cria novo `kek_key_id` e re-envelope das DEKs sem reupload do `.pfx`. AAD continua vinculando `tenant_id` + `owner_id` + `purpose` + `environment`.
+- A KEK **nunca** reside no Postgres Supabase nem é exposta a rotas HTTP/UI; apenas o worker assinador consome `KekProvider`.
 
-### 3.3 Ciclo de Vida, Ownership, Logs e Backups
+### 3.3 Matriz comparativa de KEK/KMS
 
-- **Estados e transições explícitas dos certificados:**
-  - `pending_validation` → `active` | `rejected`
-  - `active` → `expiring` | `superseded` | `revoked` | `expired` | `logically_deleted`
-  - `expiring` → `superseded` | `revoked` | `expired` | `logically_deleted`
-  - `superseded` / `revoked` / `expired` → `logically_deleted`
-- **Validação de ownership e titularidade:** ao validar um `.pfx` (em memória efêmera, sem gravar em disco), extrair o certificado X.509 e validar cadeia ICP-Brasil, validade temporal e correspondência exata do CNPJ/CPF do titular (`subject_document`) com o `owner_id` (emitente ou profissional).
-- **Proibição de download de chaves privadas:** nenhuma API ou UI expõe `.pfx`, chave privada, senha ou CSC; somente metadados públicos (`subject_cn`, `masked_document`, `serial_number`, `issuer_cn`, `thumbprint_sha256`, `valid_from`, `valid_until`, `status`).
-- **Proteção contra vazamento em logs, traces, dumps e backups:**
-  - Sanitizador obrigatório em logs, auditoria e eventos Sentry rejeitando/mascarando campos sensíveis.
-  - Material cifrado isolado em tabela restrita `security_certificate_secret_blobs` (nunca exposta em views administrativas ou dumps de diagnóstico).
-  - **Exclusão lógica e retenção em backups:** ao remover um certificado (`logically_deleted`), o sistema zera imediatamente o `secret_blob` (wipe de ciphertext/DEK no banco primário) mantendo apenas metadados públicos de auditoria; para cópias antigas em backups/PITR, a política de rotação/destruição controlada da KEK (crypto-shredding) e janela máxima de retenção de backup garante que backups expirados não possam ser decifrados.
-- **Validação em desenvolvimento/CI:** testes automatizados exclusivamente com **certificados sintéticos autoassinados** gerados em tempo de teste.
+| Critério | **A — AWS KMS** | **B — GCP Cloud KMS (preferencial)** | **C — KEK em secret do Railway** |
+|---|---|---|---|
+| **Custo** | Por chave + requisições API; previsível em escala piloto | Similar (por chave + ops); alinhado à preferência de produto | Sem custo de KMS; custo operacional de rotação/auditoria manual |
+| **Isolamento** | IAM por key + policy; CMK dedicada ao worker | IAM/roles; CMEK; **KEK por emitente×ambiente** via key ring/labels | Isolamento por processo/env; sem auditoria criptográfica nativa de wrap |
+| **Rotação** | Nativa (`kek_key_id` + re-envelope) | Nativa (versões de chave) + re-envelope por emitente | Manual: novo secret + job de re-envelope; maior risco operacional |
+| **Recuperação / escrow** | Multi-região / replica keys; backup de política IAM | Multi-região / key versions; IAM audit | Escrow operacional do secret (procedimento humano); SPOF se único secret |
+| **Backups / PITR** | Crypto-shredding efetivo ao destruir CMK | Idem | Wipe de blobs + destruição do secret; backups antigos do PG ainda decifraveis enquanto o secret existir |
+| **Impacto ADR-F01** | Exceção explícita a “zero novos fornecedores” só para KMS | Exceção explícita só para KMS (preferencial) | Compatível com ADR-F01 (sem novo fornecedor); menor maturidade de custódia |
+
+**Decisão de produto (05/12/2026):** **GCP Cloud KMS é o provedor preferencial**, com KEK por emitente e ambiente, mantendo a abstração `KekProvider`. **Não contratar nem provisionar** nesta fase. Implementação atual = cofre **sintético** + `InMemoryKekProvider`. GO de segurança + provisionamento GCP = gate antes de Parceiros Fundadores. Testes governamentais continuam com **A1 efêmero local**.
+
+### 3.4 Ciclo de Vida, Ownership, Logs e Backups
+
+- **Estados:** `pending_validation` → `active` | `rejected`; `active` → `expiring` | `superseded` | `revoked` | `expired` | `logically_deleted`; etc. (inalterados).
+- **Ownership:** validação X.509 / ICP-Brasil em memória efêmera; CNPJ/CPF do titular = `owner_id`.
+- **Sem download** de `.pfx`, chave privada, senha ou CSC — só metadados públicos.
+- **Wipe** imediato do `secret_blob` em `logically_deleted`; crypto-shredding via rotação/destruição da KEK para backups/PITR.
+- **CI/dev:** exclusivamente certificados **sintéticos** autoassinados.
 
 ---
 
@@ -164,10 +174,47 @@ A infraestrutura de custódia nasce como um componente transversal de segurança
 ## ADR-F05 — Motor Fiscal (`packages/fiscal-engine`) e Outbox Transacional em PostgreSQL
 
 - **Outbox durável em PostgreSQL (`fiscal_outbox_jobs`):** `SELECT ... FOR UPDATE SKIP LOCKED`, `lease_expires_at`, `fencing_token` monotônico e `idempotency_key`, sem introduzir Redis/BullMQ ou microserviços. Runner acionável via endpoint interno autenticado com `CRON_SECRET` (mesmo padrão existente no backend do Hub).
+- **Protocolo identidade-antes-HTTP:** na mesma transação — (1) reservar `serie`/`document_number` (e `dps_id` quando NFS-e), (2) inserir `fiscal_documents` em estado preparado/`is_live`, (3) inserir `fiscal_outbox_jobs` — **só então** permitir transporte. Reinício do worker recupera `pending`/`leased` expirado; `unknown_outcome` enfileira `recover_unknown` sem nova numeração. Contratos/testes: `InMemoryDurableOutboxStore` em `@petimi/fiscal-engine/outbox` (adapter SQL após aplicação de `197`).
 - **Fatia 2 (`packages/fiscal-engine`):** evoluirá com segurança os componentes validados da PoC 1 (sem alterar `experiments/fiscal-poc/`):
   - NFS-e Nacional: schema `1.01-20261124`, normalizador `TSDec2V2`, adapter `GET /dps/{id42}`, assinatura/validação XSD pré-envio, recuperação de `UNKNOWN`, consulta, substituição `e105102`, cancelamento `e101101` e correção do leitor DANFSe (`finNFSe`/`indDest`, `cStat 101`, sem truncamento).
   - NFC-e 65 (SP): contratos, builder, validação, contingência `tpEmis=9`, eventos `110111`/`110112`, inutilização, DANFC-e 80mm e testes simulados (`--sim`), mantendo marcação explícita de **não homologada em governo** até conclusão da PoC 2 `--live`.
   - NF-e 55: apenas contratos base e validador de documento externo em 3 níveis (emissão comercial bloqueada na V1; PoC 3 preservada isolada para Gate 0).
+
+---
+
+## ADR-F06 — Comercialização do Fiscal como Add-on (Entitlements Independentes — Sem Cobrança Nesta Fase)
+
+> **STATUS (05/12/2026):** decisão preliminar de produto. Contratos tipados em `@petimi/fiscal-contracts` (`commercial.ts`). **Não** implementa preços, limites definitivos, checkout ou enforcement de franquia. Gate 0 FECHADO.
+
+### 6.1 Decisão de produto
+
+O módulo Fiscal do PetMi Hub será comercializado como **add-on**, podendo estar **incluso** em planos superiores. A arquitetura deve suportar futuramente:
+
+1. Contratação **independente** do add-on.
+2. Inclusão do Fiscal **por plano**.
+3. Franquia mensal de documentos (`monthlyDocumentAllowance`: número ou `null` = não enforçado).
+4. Controle de consumo por **clínica** e por **emitente**.
+5. Múltiplos emitentes com **entitlement individual**.
+6. Comercialização futura do **motor** (`fiscal-engine` / `fiscal-contracts`) como produto independente (fronteira de pacote já desacoplada do Hub).
+
+### 6.2 Quatro controles independentes (AND fail-closed)
+
+Nenhum controle sozinho libera emissão em produção:
+
+| # | Controle | Papel |
+|---|---|---|
+| 1 | **Feature flag** (`HUB_FISCAL_ENABLED` + allowlist) | Liga módulo em ambientes autorizados |
+| 2 | **Entitlement comercial** (`FiscalCommercialGrant`) | Add-on contratado, incluso no plano, ou `internal_dev` |
+| 3 | **RBAC** `hub.fiscal.*` | Quem pode ler/configurar/emitir/cancelar |
+| 4 | **Autorização governamental** | Gate 0 / Gate GP / `tpAmb` / `fiscal_production_authorizations` |
+
+**Regra absoluta:** a contratação do add-on **jamais** libera automaticamente `tpAmb=1`.
+
+### 6.3 Enforcement nesta fase
+
+- `commercial.enforcement = 'disabled'`; grants de desenvolvimento usam `source: 'internal_dev'` e passam sem quota.
+- Status API expõe `commercial: { model: 'addon_ready', enforcement: 'disabled' }` sem preços.
+- UI: copy mínima (“add-on / incluso no plano — cobrança futura”); sem checkout.
 
 ---
 

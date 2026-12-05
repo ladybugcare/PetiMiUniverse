@@ -165,6 +165,39 @@ CREATE TRIGGER trg_fiscal_allocation_snapshots_immutable
   BEFORE UPDATE OR DELETE ON public.fiscal_allocation_snapshots
   FOR EACH ROW EXECUTE FUNCTION public.trg_fiscal_snapshot_immutable();
 
+-- Linhas e alocações de pagamento: imutáveis quando o snapshot pai está congelado
+CREATE OR REPLACE FUNCTION public.trg_fiscal_snapshot_child_immutable()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_frozen timestamptz;
+  v_snapshot_id uuid;
+BEGIN
+  v_snapshot_id := COALESCE(NEW.snapshot_id, OLD.snapshot_id);
+  SELECT frozen_at INTO v_frozen
+  FROM public.fiscal_allocation_snapshots
+  WHERE id = v_snapshot_id;
+  IF v_frozen IS NOT NULL THEN
+    RAISE EXCEPTION 'fiscal snapshot child imutável após frozen_at do pai (ADR-F02)';
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_fiscal_allocation_snapshot_lines_immutable ON public.fiscal_allocation_snapshot_lines;
+CREATE TRIGGER trg_fiscal_allocation_snapshot_lines_immutable
+  BEFORE INSERT OR UPDATE OR DELETE ON public.fiscal_allocation_snapshot_lines
+  FOR EACH ROW EXECUTE FUNCTION public.trg_fiscal_snapshot_child_immutable();
+
+DROP TRIGGER IF EXISTS trg_fiscal_payment_allocations_immutable ON public.fiscal_payment_allocations;
+CREATE TRIGGER trg_fiscal_payment_allocations_immutable
+  BEFORE INSERT OR UPDATE OR DELETE ON public.fiscal_payment_allocations
+  FOR EACH ROW EXECUTE FUNCTION public.trg_fiscal_snapshot_child_immutable();
+
 -- Documentos
 CREATE TABLE IF NOT EXISTS public.fiscal_documents (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -282,6 +315,15 @@ CREATE INDEX IF NOT EXISTS idx_fiscal_outbox_pending
   ON public.fiscal_outbox_jobs (status, lease_expires_at)
   WHERE status IN ('pending', 'leased');
 
+COMMENT ON TABLE public.fiscal_outbox_jobs IS
+  'Outbox durável (ADR-F05). Protocolo: reservar identidade fiscal (serie/número) + inserir documento prepared + enfileirar job NA MESMA TX antes de qualquer HTTP governamental. Recovery: SELECT ... FOR UPDATE SKIP LOCKED em pending/leased expirado; unknown_outcome → recover_unknown.';
+
+COMMENT ON COLUMN public.fiscal_outbox_jobs.fencing_token IS
+  'Token monotônico por job. Conclusão com token stale é rejeitada (anti split-brain após reinício).';
+
+COMMENT ON COLUMN public.fiscal_documents.document_number IS
+  'Identidade fiscal reservada ANTES da transmissão. Em unknown_outcome é proibido incrementar nDPS/nNF.';
+
 CREATE TABLE IF NOT EXISTS public.fiscal_pending_actions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   clinic_id uuid NOT NULL,
@@ -294,6 +336,7 @@ CREATE TABLE IF NOT EXISTS public.fiscal_pending_actions (
   resolved_at timestamptz
 );
 
+-- RLS fail-closed (sem policies → nega anon/authenticated; service_role bypassa)
 ALTER TABLE public.fiscal_obligations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fiscal_obligation_coverages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fiscal_allocation_snapshots ENABLE ROW LEVEL SECURITY;

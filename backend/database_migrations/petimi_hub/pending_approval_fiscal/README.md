@@ -1,8 +1,9 @@
 # Migrations Fiscais — Aguardando Aprovação Formal (`ADR-F02`)
 
-> **STATUS: RASCUNHO PARA REVISÃO — NÃO APLICAR em local, staging ou produção.**
-> **DEV-FISCAL-001 / Fatia 3 (preparação)**
-> **Data de preparação:** 05/12/2026
+> **STATUS: APLICADO EM DEVELOPMENT/PREPROD (`afstcbhcbrkvbihtjbww`) — NÃO aplicar em produção.**
+> **DEV-FISCAL-001 / Fatia 3**
+> **Data de preparação:** 05/12/2026 · **GO ADR-F02:** 05/12/2026
+> Cópias oficiais também em `../195`–`../198` + `../199` + `../200` (RPCs outbox).
 
 ## Numeração confirmada no repositório
 
@@ -40,7 +41,16 @@ O snapshot fiscal deve consumir `header_discount_applied` e `net_amount_at_sale`
 
 ## Critérios de aprovação antes de aplicar
 
-1. Revisão formal de `ADR-F02` (FKs compostas, anti-sobreposição, imutabilidade, retenção).
-2. Confirmação de que **194** está estável em staging (frente G-03).
+1. Revisão formal de `ADR-F02` (FKs compostas, anti-sobreposição, imutabilidade, retenção) — ver [`HUB_FISCAL_FATIA3_REVIEW_PACKAGE.md`](../../../../docs/architecture/HUB_FISCAL_FATIA3_REVIEW_PACKAGE.md).
+2. Confirmação de que **194** está estável em staging (frente G-03 / worktree `feat/hub-g03-validation`).
 3. Autorização explícita para aplicar `195–198` **somente** em development/staging.
 4. Gate 0 permanece FECHADO; nenhuma autorização de `tpAmb=1`.
+5. Upload/persistência de A1 reais somente após GO separado de `ADR-F03` (schema `198` pode existir sem blobs reais).
+
+## Revisões SQL (05/12/2026)
+
+- FK `(clinic_id, unit_id)` em `fiscal_unit_emitters` + `units_clinic_id_id_key`.
+- `EXCLUDE` gist para configs/perfis **approved** com vigência sobreposta.
+- Triggers de imutabilidade também em linhas/alocações de pagamento do snapshot.
+- Comentários de protocolo outbox + identidade pré-transmissão.
+- RLS fail-closed documentado em todas as tabelas.

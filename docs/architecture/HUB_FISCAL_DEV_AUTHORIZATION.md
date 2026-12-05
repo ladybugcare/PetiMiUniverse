@@ -1,9 +1,10 @@
 # Autorização Formal de Desenvolvimento — Fundação do Módulo Fiscal (`DEV-FISCAL-001`)
 
-> **STATUS: FATIA 1 CONCLUÍDA · FATIAS 2–4 AUTORIZADAS EM EXECUÇÃO (05/12/2026).**
-> **GATE 0 PERMANECE FECHADO.**
-> **EMISSÃO EM PRODUÇÃO (`tpAmb=1`) INCONDICIONALMENTE BLOQUEADA.**
-> **Próximo marco funcional:** emitir NFS-e de homologação pela UI do PetMi Hub (após aprovação do modelo `195_+` e cofre sintético).
+> **STATUS: FATIA 1 CONCLUÍDA · FATIAS 2–4 EM EXECUÇÃO · MARCO UI NFS-e GOVERNAMENTAL `PASS` (05/12/2026).**
+> **GATE 0 PERMANECE FECHADO.** Fatia 5 **BLOQUEADA.** `tpAmb=1` **bloqueado.**
+> **Marco aprovado:** primeira NFS-e Nacional (Produção Restrita) emitida pela UI do PetMi Hub — A1 efêmero local, sem vault real.
+> **Próximo marco funcional:** substituição `e105102` + validação DANFSe + recuperação consolidada; NFC-e `--sim` na UI; ADR-F03 (matriz KMS) sem custódia real.
+> **Comercialização (preliminar):** Fiscal como add-on do Hub — contratos/entitlements preparados; sem cobrança/preços; add-on **nunca** libera produção sozinho.
 
 ---
 
@@ -30,13 +31,24 @@ Esta autorização fundamenta-se na aprovação de `DP-FISCAL-001`, no travament
 | Fatia | Status | Notas |
 |---|---|---|
 | **1 — Fundação** | **Concluída** | Contratos, feature flag, RBAC, shell UI, testes de isolamento |
-| **2 — Motor `packages/fiscal-engine`** | **Concluída (sim)** | NFS-e + NFC-e; `issueNfseHomologationSim` + UI Documentos; PoC intacta |
-| **3 — Migrations estruturais** | **Rascunho `195–198` para aprovação** | Pasta `pending_approval_fiscal/` — **não aplicar** até GO de `ADR-F02` |
-| **4 — Cofre sintético + outbox** | **Componentes isolados prontos** | Vault AES-GCM + outbox fencing no engine; sem upload real |
+| **2 — Motor `packages/fiscal-engine`** | **Concluída (sim) + live UI NFS-e** | NFS-e sim + live UI; NFC-e draft/`--sim`; PoC harness intacta |
+| **3 — Migrations estruturais** | **Aplicadas em development/preprod** | `195–198` + `199` (known) + `200` (RPCs outbox). **Não** em produção |
+| **4 — Cofre / outbox** | **Outbox PG + vault sintético** | Custódia A1 real bloqueada até GO ADR-F03/KMS; live = PFX efêmero via env |
 | **5 — Integração operacional** | **Não autorizada nesta retomada** | Sem gatilhos Caixa/Comanda; sem alteração Financeiro/Estoque |
-| **G-03 Financeiro** | **Implementado em frente independente — validação complementar** | Migration `194_hub_financial_integrity_g03.sql`; Fiscal consome `header_discount_applied` / complementares |
+| **G-03 Financeiro** | **Implementado em frente independente — validação complementar** | Migration `194`; Fiscal consome `header_discount_applied` / complementares (frente isolada) |
+| **Marco UI NFS-e live** | **PASS (05/12/2026)** | Autorização, persistência, reinício, UNKNOWN, downloads, cancel — ver PoC report §5.1.2 |
+
+### Handoff (≤15 linhas) — pós-marco UI
+
+- **Objetivo:** avançar substitute/DANFSe/recovery + telas + NFC-e sim + ADR-F03 matriz + contratos add-on.
+- **Travado:** Gate 0 FECHADO · Fatia 5 BLOQUEADA · sem A1 no vault · G-03 isolado · sem cobrança.
+- **SHA/branch:** `feat/hub-fiscal-homolog` (este repo).
+- **Evidência UI:** documentId `6f0b0d28-…` (sanitizado no PoC report); série/`nDPS` `1/199607`; vault blobs = 0.
+- **Não fazer:** `railway up`, `tpAmb=1`, Fatia 5, upload PFX, misturar worktree G-03.
 
 **Numeração de migrations:** `190–193` clínicos/estoque; **`194` = G-03**; fiscais começam em **`195`** (ADR antigo citava `190_+` — obsoleto).
+
+**Worktrees:** Fiscal em `feat/hub-fiscal-homolog` (este repo); G-03 em `feat/hub-g03-validation` → `../PetiMiUniverse-g03`. Pacote de revisão Fatia 3: [`HUB_FISCAL_FATIA3_REVIEW_PACKAGE.md`](HUB_FISCAL_FATIA3_REVIEW_PACKAGE.md).
 
 ## 3. Preservação Integral do Gate 0 e de `DP-FISCAL-001` / `DA-01`
 
@@ -60,7 +72,11 @@ Esta autorização fundamenta-se na aprovação de `DP-FISCAL-001`, no travament
 - **Proibido** implementar gatilhos automáticos de emissão no Caixa nesta etapa.
 - **Proibido** contratar provedores externos ou alterar os harnesses validados em `experiments/fiscal-poc/`.
 - Na **Fatia 1**, o backend expunha **exclusivamente endpoints de fundação e leitura**.
-- A partir da **Fatia 2**, há **uma exceção estreita**: `POST /api/hub/fiscal/homologation/nfse/issue-sim` (emissão NFS-e apenas via `@sinete/sefaz-sim` + certificados sintéticos, resultado efêmero, sem persistência `fiscal_*`, sem Fatia 5 e sem `tpAmb=1`).
+- A partir da **Fatia 2+**, exceções estreitas de homologação (`tpAmb=2` apenas):
+  - `POST .../homologation/nfse/issue-sim` — `@sinete/sefaz-sim` + certs sintéticos (efêmero, sem `fiscal_*`).
+  - `POST .../homologation/nfse/issue` + consult/recover/cancel/substitute — A1 **efêmero via env** (`HUB_FISCAL_HOMOLOG_PFX_*`, fora do Git); identidade/outbox antes do HTTP; **sem** vault / sem upload na UI.
+  - Cadastros (`emitters`, `unit-links`, configs) e leitura de documentos/artefatos persistidos em development.
+  - Contratos comerciais de add-on/entitlement (**sem** enforcement de franquia/cobrança nesta fase).
 
 ## 5. Aprovações Exigidas Antes das Próximas Etapas Irreversíveis
 
