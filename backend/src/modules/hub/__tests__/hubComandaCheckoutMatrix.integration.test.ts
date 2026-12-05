@@ -491,21 +491,27 @@ describe('Matriz Caixa — open → checkout por origem', () => {
       });
     });
 
-    it('open + receive_now liquida exame do encounter', async () => {
+    it('open encounter não cobra pedido de exame PDF (regra clínica vigente)', async () => {
+      // Regra (ecba733b / hubComandasController): pedido de exame PDF não entra na comanda.
       const open = await openComanda({
         clinic_id: TEST_CLINIC_ID,
         origin_type: 'encounter',
         origin_id: ENCOUNTER_ID,
       });
       expect(open.status).toBe(201);
-      const comandaId = open.body.comanda.id as string;
-
-      const pay = await checkoutReceiveNow(comandaId, 95);
-      expect(pay.status).toBe(201);
-      expect(pay.body.receivable_ids?.length).toBe(1);
-
+      const items = (open.body.detail?.items ?? open.body.items ?? []) as Array<{
+        origin_type?: string | null;
+        description?: string;
+        line_total?: number;
+      }>;
+      const examLines = items.filter(
+        (it) =>
+          String(it.origin_type ?? '') === 'clinical_exam' ||
+          /hemograma|exame/i.test(String(it.description ?? '')),
+      );
+      expect(examLines).toHaveLength(0);
       const payments = getMockSupabaseClient()._state.tables.hub_payments ?? [];
-      expect(payments[0]).toMatchObject({ amount: 95, cash_session_id: CASH_SESSION_ID });
+      expect(payments.some((p: { amount?: number }) => Number(p.amount) === 95)).toBe(false);
     });
   });
 

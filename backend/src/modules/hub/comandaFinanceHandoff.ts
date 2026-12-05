@@ -22,6 +22,41 @@ export type ReceivableHeaderDiscountSource = {
   header_discount_applied?: number | null;
 };
 
+/** D1: (final + returned) deve bater com net_amount_at_sale quando este existe. */
+export function isReceivableNetSnapshotTrusted(
+  r: Pick<ReceivableHeaderDiscountSource, 'net_amount_at_sale' | 'final_amount' | 'returned_amount'>,
+): boolean {
+  if (r.net_amount_at_sale == null) return true;
+  const net = Number(r.net_amount_at_sale);
+  const reconstructed = roundMoney2(Number(r.final_amount ?? 0) + Number(r.returned_amount ?? 0));
+  return Math.abs(reconstructed - net) < 0.01;
+}
+
+export type HistoricalIntegrityFlag = {
+  code: 'D1_NET_SNAPSHOT_INCONSISTENT' | 'D7_AMBIGUOUS_HEADER_DISCOUNT';
+  receivable_id?: string;
+  comanda_id?: string;
+  detail: string;
+};
+
+/** Lista flags D1 em recebíveis (somente sinalização — sem auto-fix). */
+export function collectReceivableNetSnapshotFlags(
+  receivables: readonly ReceivableHeaderDiscountSource[],
+): HistoricalIntegrityFlag[] {
+  const out: HistoricalIntegrityFlag[] = [];
+  for (const r of receivables) {
+    if (!isReceivableNetSnapshotTrusted(r)) {
+      out.push({
+        code: 'D1_NET_SNAPSHOT_INCONSISTENT',
+        receivable_id: r.id,
+        detail:
+          'net_amount_at_sale diverge de final_amount+returned_amount; snapshot não deve alimentar cálculos derivados silenciosamente.',
+      });
+    }
+  }
+  return out;
+}
+
 /**
  * Calcula exatamente quanto do desconto de CABEÇALHO da comanda já foi consumido
  * nos recebíveis ativos (exclui recebíveis cancelados sem devolução, recebíveis
@@ -50,11 +85,14 @@ export function computeConsumedHeaderDiscountForReceivables(
     // Fallback para recebíveis legados pré-migration 194: deriva de (original - net_at_sale)
     // descontando eventuais ajustes financeiros manuais (discount/credit/manual_adjustment).
     // Importante: header_discount_applied=0 após o backfill NÃO significa "desconto não usado".
+    // D1: se net_amount_at_sale estiver inconsistente com final+returned, NÃO usar o snapshot
+    // quebrado — deriva a partir de final+returned (estado atual observável).
     const orig = Number(r.original_amount ?? 0);
-    const netAtSale =
-      r.net_amount_at_sale != null
+    const netAtSale = isReceivableNetSnapshotTrusted(r)
+      ? r.net_amount_at_sale != null
         ? Number(r.net_amount_at_sale)
-        : roundMoney2(Number(r.final_amount ?? 0) + Number(r.returned_amount ?? 0));
+        : roundMoney2(Number(r.final_amount ?? 0) + Number(r.returned_amount ?? 0))
+      : roundMoney2(Number(r.final_amount ?? 0) + Number(r.returned_amount ?? 0));
     const manualAdj = r.id ? Number(manualNonReturnAdjByReceivableId?.get(r.id) ?? 0) : 0;
     const derived = roundMoney2(Math.max(0, orig - netAtSale - manualAdj));
     consumed = roundMoney2(consumed + derived);
@@ -95,8 +133,23 @@ export function floorConsumedHeaderDiscountForLegacyBackfill(opts: {
   const invoiced = roundMoney2(Math.max(0, Number(opts.invoicedLinesTotal ?? 0)));
   if (invoiced <= 0.009) return consumed;
 
-  // Ambíguo (hdr=0 em todos + derivado 0): não interpretar como "nada consumido".
+  // Ambíguo (hdr=0 em todos + derivado 0) — D7 risco: não interpretar como "nada consumido".
+  // O piso consome o header inteiro; chamadores devem expor flag D7_AMBIGUOUS_HEADER_DISCOUNT.
   return header;
+}
+
+/** True quando o piso anti–fantasma engoliu o header por ambiguidade de backfill (D7). */
+export function isAmbiguousLegacyHeaderDiscount(opts: {
+  consumedFromReceivables: number;
+  headerDiscount: number;
+  receivables: readonly ReceivableHeaderDiscountSource[];
+  invoicedLinesTotal: number;
+}): boolean {
+  const header = roundMoney2(Math.max(0, Number(opts.headerDiscount ?? 0)));
+  const raw = roundMoney2(Math.max(0, Number(opts.consumedFromReceivables ?? 0)));
+  if (header <= 0.001 || raw + 0.001 >= header) return false;
+  const floored = floorConsumedHeaderDiscountForLegacyBackfill(opts);
+  return floored + 0.001 >= header && raw + 0.001 < header;
 }
 
 /**

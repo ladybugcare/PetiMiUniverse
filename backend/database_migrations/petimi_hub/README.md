@@ -385,8 +385,10 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 
 194. **`194_hub_financial_integrity_g03.sql`** — P0 Integridade Financeira (G-03, independente do Fiscal): FKs multi-tenant (`parent_receivable_id`, `payment_id` em `hub_customer_credit_movements`), `header_discount_applied`, tabela `hub_financial_idempotency_requests` (SHA-256 + payload mismatch), `ON DELETE RESTRICT` + trigger anti-hard-delete em `hub_receivable_lines` (via GUC transacional local, sem `pg_trigger_depth`), RPCs atômicas (`hub_add_receivable_line_atomic`, `hub_create_complementary_receivable_atomic`, `hub_remove_receivable_line_atomic`, `hub_cancel_receivable_atomic`, `hub_update_series_invoice_discount_atomic`, `hub_resolve_comanda_cancellation_atomic`, `hub_reverse_preventive_record_atomic`), correção de crédito 2x + `hub_net_paid_effective` em `hub_post_payment`/`hub_reverse_payment`/`hub_return_receivable_product_lines`, bloqueio de restock `sellable` em consumo clínico e restrição `service_role` em todas as RPCs financeiras. Diagnóstico somente leitura em `diagnostics/g03_financial_integrity_audit_readonly.sql`. Executar depois de 186, 190 e 193.
 
+199. **`199_hub_g03_p0_update_guards_and_cutover.sql`** — follow-up P0 G-03: `hub_ops_flags` + `hub_assert_financial_writes_enabled` (trava de cutover sem redeploy), triggers anti-UPDATE destrutivo em `hub_receivable_lines` / snapshot de cabeçalho (`original_amount` / `net_amount_at_sale` / `header_discount_applied`), com bypass GUC local. **Não** aplica Fiscal. Executar depois de 194. Numeração **199** evita colisão com 195–198 reservados em `pending_approval_fiscal/`.
+
 ### Fiscal — rascunhos aguardando aprovação (`pending_approval_fiscal/`)
 
-> **NÃO APLICAR** até GO formal de `ADR-F02` / `ADR-F03`. Numeração reservada **após 194** para não colidir com G-03.
+> **NÃO APLICAR** até GO formal de `ADR-F02` / `ADR-F03`. Numeração reservada **195–198** para não colidir com G-03 (194/199).
 
 195–198 (pasta `pending_approval_fiscal/`): emitentes + vínculo temporal unidade→emitente; perfis fiscais + links tipados; obrigações/documentos/outbox/snapshots (com `header_discount_applied_cents`); cofre de certificados desacoplado. Ver `pending_approval_fiscal/README.md` e `docs/architecture/ADR_HUB_FISCAL_FUNDACAO.md`.

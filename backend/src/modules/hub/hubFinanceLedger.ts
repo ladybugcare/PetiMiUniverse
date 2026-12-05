@@ -1573,6 +1573,20 @@ export async function insertPostedPaymentWithIdempotency(opts: {
   | { ok: true; payment: Record<string, unknown>; replayed: boolean }
   | { ok: false; error: string; status?: number; existing?: Record<string, unknown> }
 > {
+  try {
+    const { assertFinancialWritesEnabled } = await import('./hubFinancialWritePause.js');
+    await assertFinancialWritesEnabled();
+  } catch (e) {
+    const err = e as Error & { status?: number; code?: string };
+    if (err.code === 'FINANCIAL_WRITES_PAUSED' || err.message === 'FINANCIAL_WRITES_PAUSED') {
+      return {
+        ok: false,
+        error: 'Escritas financeiras pausadas para manutenção/cutover. Tente novamente em instantes.',
+        status: 503,
+      };
+    }
+    throw e;
+  }
   const idempotencyKey = opts.idempotencyKey ?? null;
   const tenderedAmount =
     opts.paymentMethod === 'cash' && opts.tenderedAmount != null

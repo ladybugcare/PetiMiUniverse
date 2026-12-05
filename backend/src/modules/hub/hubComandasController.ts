@@ -29,16 +29,21 @@ import {
 } from './comandaEvents';
 import {
   canHandoffExistingReceivables,
+  collectReceivableNetSnapshotFlags,
   computeBalanceDueFromParts,
   computeConsumedHeaderDiscountForReceivables,
   floorConsumedHeaderDiscountForLegacyBackfill,
   formatHandoffResultForNotes,
+  isAmbiguousLegacyHeaderDiscount,
   isSkippableLeavePendingHandoffCode,
   isSkippableLeavePendingHandoffError,
   openLinesHeaderDiscount,
+  type HistoricalIntegrityFlag,
   type LeavePendingHandoffCode,
   type ReceivableHeaderDiscountSource,
 } from './comandaFinanceHandoff';
+import { recoverCheckoutAfterPartialFailure } from './hubCheckoutRollback.js';
+import { assertFinancialWritesEnabled } from './hubFinancialWritePause.js';
 export {
   isSkippableLeavePendingHandoffError,
   isSkippableLeavePendingHandoffCode,
@@ -79,7 +84,6 @@ import {
 import {
   CustomerCreditError,
   restoreCustomerCreditIfNeeded,
-  restoreHubCustomerCredit,
 } from './hubCustomerCredit';
 import {
   FinanceLedgerError,
@@ -3578,20 +3582,26 @@ async function getHubComandaDetailPayload(comandaId: string, clinicId: string) {
   let billsItemByRecId = new Map<string, boolean>();
   /** Listáveis na ficha: paid/pending/refunded + cancelled-com-devolução. */
   let listableRecById = new Map<string, boolean>();
+  let integrityReceivables: ReceivableHeaderDiscountSource[] = [];
   if (recIds.length) {
     const { data: recs, error: covErr } = await supabaseAdmin
       .from('hub_receivables')
-      .select('id, status, returned_amount, cancel_rebill')
+      .select(
+        'id, status, returned_amount, cancel_rebill, original_amount, final_amount, net_amount_at_sale, header_discount_applied, parent_receivable_id',
+      )
       .in('id', recIds);
     const coverageRows =
-      covErr && String(covErr.message || '').includes('cancel_rebill')
+      covErr &&
+      (String(covErr.message || '').includes('cancel_rebill') ||
+        String(covErr.message || '').includes('header_discount_applied'))
         ? (
             await supabaseAdmin
               .from('hub_receivables')
-              .select('id, status, returned_amount')
+              .select('id, status, returned_amount, original_amount, final_amount, net_amount_at_sale')
               .in('id', recIds)
           ).data
         : recs;
+    integrityReceivables = (coverageRows ?? []) as ReceivableHeaderDiscountSource[];
     for (const r of coverageRows ?? []) {
       const id = r.id as string;
       billsItemByRecId.set(id, receivableBillsComandaItem(r));
@@ -3782,6 +3792,36 @@ async function getHubComandaDetailPayload(comandaId: string, clinicId: string) {
     (String(comandaRow.origin_type) === 'encounter' ? (comandaRow.origin_id as string | null) : null);
   const pending_price_approvals = await listPendingClinicalPriceApprovals(clinicId, encounterIdForPending);
 
+  const historical_integrity_flags: HistoricalIntegrityFlag[] = [
+    ...collectReceivableNetSnapshotFlags(integrityReceivables),
+  ];
+  {
+    const headerDiscount = Number(comandaRow.discount_amount ?? 0);
+    const openLinesGross = round2(
+      (items ?? [])
+        .filter((it) => openItemIds.includes(it.id as string))
+        .reduce((s, it) => s + Number(it.line_total ?? 0), 0),
+    );
+    const allLinesGross = round2((items ?? []).reduce((s, it) => s + Number(it.line_total ?? 0), 0));
+    const invoicedLinesTotal = round2(Math.max(0, allLinesGross - openLinesGross));
+    const derived = computeConsumedHeaderDiscountForReceivables(integrityReceivables);
+    if (
+      isAmbiguousLegacyHeaderDiscount({
+        consumedFromReceivables: derived,
+        headerDiscount,
+        receivables: integrityReceivables,
+        invoicedLinesTotal,
+      })
+    ) {
+      historical_integrity_flags.push({
+        code: 'D7_AMBIGUOUS_HEADER_DISCOUNT',
+        comanda_id: comandaId,
+        detail:
+          'header_discount_applied ausente/zero com derivado ambíguo; piso anti–fantasma consumiu o desconto de cabeçalho — revisar antes de reabrir adicionais.',
+      });
+    }
+  }
+
   return {
     comanda: { ...comanda, guardian, pet },
     items: enrichedItems,
@@ -3811,6 +3851,8 @@ async function getHubComandaDetailPayload(comandaId: string, clinicId: string) {
     /** Um lançamento por pagamento (não agregar métodos na timeline). */
     payments: timelinePayments,
     pending_price_approvals,
+    /** Sinalização D1/D7 — sem auto-correção de histórico. */
+    historical_integrity_flags,
   };
 }
 
@@ -4472,9 +4514,9 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
     }
 
     const receivableIds: string[] = [];
+    const postedPaymentIds: string[] = [];
     const nonEmptyGroupIndices: number[] = [];
     const stockMovementIds: string[] = [];
-    const creditConsumptions: { guardianId: string; amount: number; receivableId: string }[] = [];
     let unitId = (comanda.unit_id as string | null) ?? null;
     if (!unitId) unitId = await resolveClinicDefaultUnitId(clinic_id);
     const guardianId = (comanda.guardian_id as string | null) ?? null;
@@ -4498,32 +4540,26 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
     let discountRemaining = checkoutDiscountPool;
 
     const rollbackReceivables = async () => {
-      for (const mid of stockMovementIds) {
-        await supabaseAdmin.from('hub_stock_movements').delete().eq('id', mid);
+      // Pós-194: recuperação segura (estorno + cancel atômico). Sem hard-delete /
+      // restoreHubCustomerCredit manual (evita FK/trigger e crédito 2x/órfão).
+      const recovery = await recoverCheckoutAfterPartialFailure({
+        clinicId: clinic_id,
+        userId,
+        receivableIds: [...receivableIds],
+        postedPaymentIds: [...postedPaymentIds],
+        reason: 'Rollback de checkout — falha intermediária',
+      });
+      if (recovery.errors.length) {
+        console.error('rollbackReceivables recovery errors', recovery.errors);
       }
+      receivableIds.length = 0;
+      postedPaymentIds.length = 0;
       stockMovementIds.length = 0;
-      for (const credit of creditConsumptions.splice(0)) {
-        try {
-          await restoreHubCustomerCredit({
-            clinicId: clinic_id,
-            guardianId: credit.guardianId,
-            amount: credit.amount,
-            reason: 'Rollback de checkout — crédito devolvido',
-            comandaId,
-            receivableId: credit.receivableId,
-            createdByUserId: userId,
-          });
-        } catch (restoreErr) {
-          console.error('rollbackReceivables restore credit', restoreErr);
-        }
-      }
-      for (const rid of receivableIds) {
-        await supabaseAdmin.from('hub_payments').delete().eq('receivable_id', rid);
-        await supabaseAdmin.from('hub_receivable_lines').delete().eq('receivable_id', rid);
-        await supabaseAdmin.from('hub_receivables').delete().eq('id', rid);
-      }
       if (String(comanda.origin_type) === 'quote' && comanda.origin_id) {
-        await supabaseAdmin.from('hub_quotes').update({ billing_state: 'awaiting_billing' }).eq('id', comanda.origin_id as string);
+        await supabaseAdmin
+          .from('hub_quotes')
+          .update({ billing_state: 'awaiting_billing' })
+          .eq('id', comanda.origin_id as string);
       }
     };
 
@@ -4609,6 +4645,18 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
     }
 
     if (checkoutBillGroups.length > 0) {
+      try {
+        await assertFinancialWritesEnabled();
+      } catch (e) {
+        const err = e as Error & { status?: number; code?: string };
+        return res.status(err.status ?? 503).json({
+          error:
+            err.message === 'FINANCIAL_WRITES_PAUSED'
+              ? 'Escritas financeiras pausadas para manutenção/cutover. Tente novamente em instantes.'
+              : err.message,
+          code: err.code ?? 'FINANCIAL_WRITES_PAUSED',
+        });
+      }
       const billed = await billComandaCheckoutAtomic({
         clinicId: clinic_id,
         comandaId,
@@ -4839,12 +4887,11 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
             ...(inserted.existing ? { existing_payment: inserted.existing } : {}),
           });
         }
-        if (pay.payment_method === 'customer_credit' && guardianId && !inserted.replayed) {
-          creditConsumptions.push({
-            guardianId,
-            amount: round2(pay.amount),
-            receivableId: rid,
-          });
+        // Crédito do tutor já é debitado na RPC hub_post_payment (com payment_id).
+        // Não registrar restore manual — o rollback usa reversePaymentSoft.
+        const payId = inserted.payment?.id ? String(inserted.payment.id) : '';
+        if (payId && !inserted.replayed) {
+          postedPaymentIds.push(payId);
         }
 
         const { recalculateReceivableFromPosted } = await import('./hubFinanceLedger.js');

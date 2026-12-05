@@ -2,7 +2,10 @@ import {
   canHandoffExistingReceivables,
   computeBalanceDueFromParts,
   computeConsumedHeaderDiscountForReceivables,
+  collectReceivableNetSnapshotFlags,
   floorConsumedHeaderDiscountForLegacyBackfill,
+  isAmbiguousLegacyHeaderDiscount,
+  isReceivableNetSnapshotTrusted,
   formatHandoffResultForNotes,
   isSkippableLeavePendingHandoffCode,
   isSkippableLeavePendingHandoffError,
@@ -265,5 +268,46 @@ describe('computeConsumedHeaderDiscountForReceivables / openLinesHeaderDiscount 
         invoicedLinesTotal: 100,
       }),
     ).toBe(10);
+  });
+
+  it('D1: snapshot net inconsistente não é confiável e não alimenta derivado silencioso', () => {
+    const broken = {
+      id: 'rec-d1',
+      status: 'paid',
+      original_amount: 140,
+      final_amount: 140,
+      net_amount_at_sale: 80,
+      returned_amount: 0,
+      header_discount_applied: 0,
+    };
+    expect(isReceivableNetSnapshotTrusted(broken)).toBe(false);
+    expect(collectReceivableNetSnapshotFlags([broken])).toEqual([
+      expect.objectContaining({ code: 'D1_NET_SNAPSHOT_INCONSISTENT', receivable_id: 'rec-d1' }),
+    ]);
+    // Usa final+returned (140), não o net quebrado (80) → derivado 0, não 60 fantasma.
+    expect(computeConsumedHeaderDiscountForReceivables([broken])).toBe(0);
+  });
+
+  it('D7 ambíguo: isAmbiguousLegacyHeaderDiscount true quando piso engole o header', () => {
+    const legacyRecs = [
+      {
+        id: 'rec-amb',
+        status: 'paid',
+        original_amount: 105,
+        final_amount: 105,
+        net_amount_at_sale: 105,
+        header_discount_applied: 0,
+        returned_amount: 0,
+      },
+    ];
+    const derived = computeConsumedHeaderDiscountForReceivables(legacyRecs);
+    expect(
+      isAmbiguousLegacyHeaderDiscount({
+        consumedFromReceivables: derived,
+        headerDiscount: 10,
+        receivables: legacyRecs,
+        invoicedLinesTotal: 105,
+      }),
+    ).toBe(true);
   });
 });

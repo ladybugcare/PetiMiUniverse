@@ -7,6 +7,11 @@ import {
 import { authLimiter, hubApiLimiter } from '../../../middleware/rateLimiter.js';
 import { requireHubEntitlement } from '../hubEntitlements.js';
 import { postHubSignup, postHubOnboardingClinic } from '../hubSignupController.js';
+import { requireFinancialWritesEnabled } from '../hubFinancialWritePause.js';
+import {
+  getHubFinancialWritesStatus,
+  patchHubFinancialWritesStatus,
+} from '../hubFinancialCutoverController.js';
 
 const requireClinicModule = requireHubEntitlement({ module: 'clinic' });
 const requireGroomingModule = requireHubEntitlement({ module: 'grooming' });
@@ -2067,7 +2072,9 @@ router.post(
 router.post(
   '/comandas/:id/checkout',
   authenticateUser,
-  requirePermission('hub.receivables.create'), requireCoreOpsWrite,
+  requirePermission('hub.receivables.create'),
+  requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
   postHubComandaCheckout
 );
 router.post(
@@ -2085,7 +2092,9 @@ router.post(
 router.post(
   '/comandas/checkout-bulk',
   authenticateUser,
-  requirePermission('hub.receivables.create'), requireCoreOpsWrite,
+  requirePermission('hub.receivables.create'),
+  requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
   postHubComandaCheckoutBulk
 );
 router.post(
@@ -2164,10 +2173,22 @@ router.get(
   requirePermission('hub.financial.read'),
   getHubFinanceReceivableDetail
 );
+router.get(
+  '/ops/financial-writes',
+  authenticateUser,
+  getHubFinancialWritesStatus
+);
+router.patch(
+  '/ops/financial-writes',
+  authenticateUser,
+  patchHubFinancialWritesStatus
+);
 router.post(
   '/finance/receivables',
   authenticateUser,
-  requirePermission('hub.receivables.create'), requireCoreOpsWrite,
+  requirePermission('hub.receivables.create'),
+  requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
   postHubFinanceReceivable
 );
 router.post(
@@ -2175,6 +2196,7 @@ router.post(
   authenticateUser,
   requirePermission(['hub.financial.write', 'hub.receivables.create', 'hub.receivables.complement', 'hub.receivables.manage']),
   requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
   postHubFinanceReceivableProductLine
 );
 router.delete(
@@ -2182,6 +2204,7 @@ router.delete(
   authenticateUser,
   requirePermission(['hub.financial.write', 'hub.receivables.manage']),
   requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
   deleteHubFinanceReceivableProductLine
 );
 router.post(
@@ -2189,6 +2212,7 @@ router.post(
   authenticateUser,
   requirePermission(['hub.financial.write', 'hub.receivables.create', 'hub.receivables.complement', 'hub.receivables.manage']),
   requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
   postHubFinanceReceivableServiceLine
 );
 router.delete(
@@ -2196,18 +2220,23 @@ router.delete(
   authenticateUser,
   requirePermission(['hub.financial.write', 'hub.receivables.manage']),
   requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
   deleteHubFinanceReceivableServiceLine
 );
 router.post(
   '/finance/receivables/:id/cancel',
   authenticateUser,
-  requirePermission('hub.financial.write'), requireCoreOpsWrite,
+  requirePermission('hub.financial.write'),
+  requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
   postHubFinanceReceivableCancel
 );
 router.post(
   '/finance/receivables/:id/product-returns',
   authenticateUser,
-  requirePermission('hub.financial.write'), requireCoreOpsWrite,
+  requirePermission('hub.financial.write'),
+  requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
   postHubFinanceReceivableProductReturn
 );
 router.post(
@@ -2231,13 +2260,17 @@ router.patch(
 router.post(
   '/finance/receivables/:id/payments',
   authenticateUser,
-  requirePermission('hub.cash.receive'), requireCoreOpsWrite,
+  requirePermission('hub.cash.receive'),
+  requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
   postHubFinanceReceivablePayment
 );
 router.post(
   '/finance/receivables/:id/payments/historical-cash',
   authenticateUser,
-  requirePermission('hub.financial.adjust'), requireCoreOpsWrite,
+  requirePermission('hub.financial.adjust'),
+  requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
   postHubFinanceReceivableHistoricalCash
 );
 router.post(
@@ -2292,6 +2325,7 @@ router.post(
   '/finance/payments/:id/reverse',
   authenticateUser,
   requirePermission('hub.payments.reverse'),
+  requireFinancialWritesEnabled,
   postHubFinancePaymentReverse
 );
 router.get(

@@ -610,6 +610,7 @@ export function ComandaCheckoutDrawer({
             tendered_amount: line.tendered,
           });
         }
+        paymentIdempotencyKeysRef.current = {};
         notifyDataChanged();
         setSuccessState({
           kind: 'receive_now',
@@ -663,6 +664,9 @@ export function ComandaCheckoutDrawer({
         payments: payments.length ? payments : undefined,
         payment_timing: paymentTiming,
       });
+      // Sucesso: limpa keys para que uma nova operação legítima (mesmo payload)
+      // gere UUIDs novas. Em erro (catch), as keys permanecem para retry.
+      paymentIdempotencyKeysRef.current = {};
       notifyDataChanged();
       setSuccessState({
         kind: 'receive_now',

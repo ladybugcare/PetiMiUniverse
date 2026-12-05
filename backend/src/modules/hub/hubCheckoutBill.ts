@@ -246,6 +246,21 @@ export async function billComandaCheckoutAtomic(opts: {
   if (!opts.groups.length) {
     return { ok: false, error: 'Nenhum grupo de faturamento informado', status: 400 };
   }
+  try {
+    const { assertFinancialWritesEnabled } = await import('./hubFinancialWritePause.js');
+    await assertFinancialWritesEnabled();
+  } catch (e) {
+    const err = e as Error & { status?: number; code?: string };
+    if (err.code === 'FINANCIAL_WRITES_PAUSED' || err.message === 'FINANCIAL_WRITES_PAUSED') {
+      return {
+        ok: false,
+        error: 'Escritas financeiras pausadas para manutenção/cutover. Tente novamente em instantes.',
+        status: 503,
+        code: 'FINANCIAL_WRITES_PAUSED',
+      };
+    }
+    throw e;
+  }
 
   const createdByUserId = opts.createdByUserId ?? null;
   const rpcPayload = {
