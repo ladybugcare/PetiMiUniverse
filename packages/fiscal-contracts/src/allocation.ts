@@ -299,6 +299,12 @@ export type ReceivableFiscalAllocationInput = {
    */
   headerDiscountAppliedCents?: Cents;
   /**
+   * G-03: `true` (padrão) = o valor em `headerDiscountAppliedCents` é canônico,
+   * inclusive quando zero explícito. `false` = histórico pré-G-03 / desconhecido —
+   * **não** interpretar zero como “sem desconto de cabeçalho”.
+   */
+  headerDiscountAppliedKnown?: boolean;
+  /**
    * Quando true, este recebível é complementar (G-03 / `hub_create_complementary_receivable_atomic`).
    * O rateio fiscal trata-o como obrigação própria; a cobertura anti-duplicidade usa os novos line ids.
    */
@@ -318,6 +324,8 @@ export type ReceivableFiscalAllocationResult = {
   totalHeaderDiscountCents: Cents;
   /** Igual a `headerDiscountAppliedCents` quando informado (G-03). */
   headerDiscountAppliedCents: Cents;
+  /** Espelho de `headerDiscountAppliedKnown` (G-03 histórico). */
+  headerDiscountAppliedKnown: boolean;
   totalNetCents: Cents;
   totalPaidAllocatedCents: Cents;
   totalUnpaidBalanceCents: Cents;
@@ -399,14 +407,19 @@ export function computeReceivableFiscalAllocation(
   }
 
   // 2. Desconto de cabeçalho (nível 2) sem dupla aplicação
+  const headerDiscountAppliedKnown = input.headerDiscountAppliedKnown !== false;
   const totalHeaderDiscountCents = sumLineTotals - input.netReceivableCents;
-  if (input.headerDiscountAppliedCents !== undefined) {
+  if (headerDiscountAppliedKnown && input.headerDiscountAppliedCents !== undefined) {
     assertNonNegativeCents(input.headerDiscountAppliedCents, 'headerDiscountAppliedCents');
     if (input.headerDiscountAppliedCents !== totalHeaderDiscountCents) {
       throw new Error(
         `headerDiscountAppliedCents (${input.headerDiscountAppliedCents}) diverge do derivado das linhas (${totalHeaderDiscountCents}) — usar a coluna canônica G-03 sem recalcular a partir da comanda`,
       );
     }
+  }
+  if (!headerDiscountAppliedKnown && input.headerDiscountAppliedCents === 0) {
+    // Zero com known=false NÃO é “sem desconto” — apenas sinaliza lacuna histórica.
+    // O rateio segue o derivado das linhas; consumidores devem tratar known=false na UI/auditoria.
   }
 
   // Rateio determinístico do desconto de cabeçalho com teto por linha
@@ -609,6 +622,7 @@ export function computeReceivableFiscalAllocation(
     totalItemDiscountCents,
     totalHeaderDiscountCents,
     headerDiscountAppliedCents: input.headerDiscountAppliedCents ?? totalHeaderDiscountCents,
+    headerDiscountAppliedKnown,
     totalNetCents: input.netReceivableCents,
     totalPaidAllocatedCents,
     totalUnpaidBalanceCents,
