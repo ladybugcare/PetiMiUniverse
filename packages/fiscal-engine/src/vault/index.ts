@@ -10,3 +10,9 @@ export {
   type CertificateEnvelopeBlob,
   type CertificateVaultRecord,
 } from './syntheticVault.js';
+
+export {
+  createInMemoryKekProvider,
+  type KekProvider,
+  type WrappedDek,
+} from './kekProvider.js';

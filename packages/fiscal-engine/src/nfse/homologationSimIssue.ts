@@ -248,11 +248,11 @@ export async function issueNfseHomologationSim(
         regEspTrib: '0',
       },
     },
-    tomador: {
-      ...(tomadorCpf ? { CPF: tomadorCpf } : {}),
-      ...(tomadorCnpj ? { CNPJ: tomadorCnpj } : {}),
-      xNome: input.tomador.xNome,
-    },
+    tomador: (
+      tomadorCpf
+        ? { CPF: tomadorCpf, xNome: input.tomador.xNome }
+        : { CNPJ: tomadorCnpj as string, xNome: input.tomador.xNome }
+    ) as DadosDps20261124['tomador'],
     servico: {
       local: { cLocPrestacao: cMun },
       cTribNac,
@@ -298,11 +298,11 @@ export async function issueNfseHomologationSim(
     nDPS,
     cLocEmi: cMun,
     prestador: dados20261124.prestador as DadosDps['prestador'],
-    tomador: {
-      ...(tomadorCpf ? { CPF: tomadorCpf } : {}),
-      ...(tomadorCnpj ? { CNPJ: tomadorCnpj } : {}),
-      xNome: input.tomador.xNome,
-    },
+    tomador: (
+      tomadorCpf
+        ? { CPF: tomadorCpf, xNome: input.tomador.xNome }
+        : { CNPJ: tomadorCnpj as string, xNome: input.tomador.xNome }
+    ) as DadosDps['tomador'],
     servico: {
       local: { cLocPrestacao: cMun },
       cTribNac,
