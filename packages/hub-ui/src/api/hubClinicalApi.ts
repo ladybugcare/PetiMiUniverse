@@ -258,6 +258,19 @@ export type HubDeworming = {
   price?: number | null;
   stock_movement_id?: string | null;
   notes?: string | null;
+  /** in_clinic = baixa estoque e cobra; external = carteirinha (histórico apenas). */
+  source?: HubVaccinationSource | null;
+};
+
+export type HubPreventiveStockDisposition = 'entry_error' | 'applied' | 'unsellable';
+
+export type HubPreventiveReverseResult = {
+  ok: boolean;
+  replayed?: boolean;
+  already_reversed: boolean;
+  stock_disposition: HubPreventiveStockDisposition;
+  stock_restored: boolean;
+  comanda_synced: boolean;
 };
 
 export type HubClinicalAttachment = {
@@ -956,7 +969,10 @@ export const hubClinicalApi = {
     expiry_date?: string | null;
     manufacturer?: string | null;
   }) {
-    return apiRequest(`${clinicalBase}/vaccinations`, { method: 'POST', body: JSON.stringify(payload) });
+    return apiRequest(`${clinicalBase}/vaccinations`, { method: 'POST', body: JSON.stringify(payload) }) as Promise<{
+      vaccination: HubVaccination;
+      billable?: boolean;
+    }>;
   },
   /** Atendimento preventivo atômico: estoque → create → vacina/vermífugo → complete (rollback no servidor). */
   applyPreventive(payload: {
@@ -1010,14 +1026,81 @@ export const hubClinicalApi = {
     next_dose_at?: string | null;
     hub_staff_member_id?: string | null;
     notes?: string | null;
-    hub_inventory_item_id: string;
-    hub_inventory_lot_id: string;
+    /** `external` = carteirinha (sem estoque/cobrança); item e lote só são exigidos em `in_clinic`. */
+    source?: HubVaccinationSource;
+    hub_inventory_item_id?: string | null;
+    hub_inventory_lot_id?: string | null;
     expiry_date?: string | null;
   }) {
     return apiRequest(`${clinicalBase}/dewormings`, {
       method: 'POST',
       body: JSON.stringify(payload),
-    }) as Promise<{ deworming: HubDeworming }>;
+    }) as Promise<{ deworming: HubDeworming; billable?: boolean }>;
+  },
+  /**
+   * Estorna vacina aplicada; diferencia erro de lançamento (`entry_error` — repõe estoque vendável),
+   * produto aplicado (`applied` — padrão, sem retorno ao estoque vendável) e inutilizado (`unsellable`).
+   * 409 se a cobrança já foi faturada.
+   */
+  reverseVaccination(
+    clinicId: string,
+    id: string,
+    opts?: {
+      reason?: string;
+      stock_disposition?: HubPreventiveStockDisposition;
+      idempotency_key?: string;
+    } | string,
+  ) {
+    const normalized = typeof opts === 'string' ? { reason: opts } : (opts ?? {});
+    const idem =
+      normalized.idempotency_key ||
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+            const r = (Math.random() * 16) | 0;
+            return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+          }));
+    return apiRequest(`${clinicalBase}/vaccinations/${id}/reverse`, {
+      method: 'POST',
+      body: JSON.stringify({
+        clinic_id: clinicId,
+        reason: normalized.reason || undefined,
+        stock_disposition: normalized.stock_disposition ?? 'applied',
+        idempotency_key: idem,
+      }),
+    }) as Promise<HubPreventiveReverseResult>;
+  },
+  /**
+   * Estorna vermífugo aplicado; padrão `applied` NÃO devolve ao estoque vendável.
+   * 409 se a cobrança já foi faturada.
+   */
+  reverseDeworming(
+    clinicId: string,
+    id: string,
+    opts?: {
+      reason?: string;
+      stock_disposition?: HubPreventiveStockDisposition;
+      idempotency_key?: string;
+    } | string,
+  ) {
+    const normalized = typeof opts === 'string' ? { reason: opts } : (opts ?? {});
+    const idem =
+      normalized.idempotency_key ||
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+            const r = (Math.random() * 16) | 0;
+            return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+          }));
+    return apiRequest(`${clinicalBase}/dewormings/${id}/reverse`, {
+      method: 'POST',
+      body: JSON.stringify({
+        clinic_id: clinicId,
+        reason: normalized.reason || undefined,
+        stock_disposition: normalized.stock_disposition ?? 'applied',
+        idempotency_key: idem,
+      }),
+    }) as Promise<HubPreventiveReverseResult>;
   },
   listAttachments(clinicId: string, opts?: { petId?: string; encounterId?: string }) {
     const q = new URLSearchParams({ clinic_id: clinicId });

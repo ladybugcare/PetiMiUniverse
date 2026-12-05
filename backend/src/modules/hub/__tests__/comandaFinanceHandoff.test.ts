@@ -1,6 +1,8 @@
 import {
   canHandoffExistingReceivables,
   computeBalanceDueFromParts,
+  computeConsumedHeaderDiscountForReceivables,
+  floorConsumedHeaderDiscountForLegacyBackfill,
   formatHandoffResultForNotes,
   isSkippableLeavePendingHandoffCode,
   isSkippableLeavePendingHandoffError,
@@ -131,5 +133,137 @@ describe('isSkippableLeavePendingHandoffCode / formatHandoffResultForNotes', () 
         error: 'Operação ainda não concluída',
       }),
     ).toBe('abcdef12:OPERATIONAL_NOT_READY:Operação ainda não concluída');
+  });
+});
+
+describe('computeConsumedHeaderDiscountForReceivables / openLinesHeaderDiscount (G-03)', () => {
+  it('ignora descontos por item (já abatidos em original_amount), ajustes manuais posteriores, devoluções e complementares', () => {
+    const manualAdjs = new Map<string, number>([['rec-legacy', 7]]);
+    const consumed = computeConsumedHeaderDiscountForReceivables(
+      [
+        // Recebível novo com header_discount_applied explícito
+        {
+          id: 'rec-explicit',
+          status: 'paid',
+          original_amount: 100, // item de 120 com desconto por item de 20 já refletido aqui
+          final_amount: 85,
+          header_discount_applied: 10,
+          returned_amount: 5,
+        },
+        // Recebível legado pré-194: original 100, net_at_sale 88, ajuste manual posterior de 7 -> cabeçalho = 5
+        {
+          id: 'rec-legacy',
+          status: 'paid',
+          original_amount: 100,
+          final_amount: 88,
+          net_amount_at_sale: 88,
+          returned_amount: 0,
+        },
+        // Complementar: nunca consome desconto de cabeçalho
+        {
+          id: 'rec-comp',
+          status: 'pending',
+          parent_receivable_id: 'rec-explicit',
+          original_amount: 40,
+          final_amount: 40,
+          header_discount_applied: 0,
+        },
+        // Cancelado sem devolução: não consome desconto
+        {
+          id: 'rec-cancelled',
+          status: 'cancelled',
+          returned_amount: 0,
+          original_amount: 50,
+          final_amount: 40,
+          header_discount_applied: 10,
+        },
+      ],
+      manualAdjs,
+    );
+    expect(consumed).toBe(15);
+  });
+
+  it('evita desconto fantasma em adicional pós-fechamento e evita divergência de centavos', () => {
+    // Comanda original: 100 com desconto de cabeçalho 10 (total 90) já pago.
+    // Reaberta com adicional de 25 -> consumedHeaderDiscount = 10 -> restante de desconto = 0 -> saldo = 25,00.
+    expect(
+      openLinesHeaderDiscount({
+        openLinesTotal: 25,
+        allLinesTotal: 125,
+        headerDiscount: 10,
+        openItemsCount: 1,
+        allItemsCount: 2,
+        consumedHeaderDiscount: 10,
+      }),
+    ).toBe(0);
+
+    // Rateio parcial sem divergência de centavos: 3 itens de R$ 33,33 (total 99,99) com desconto 10,00.
+    // Faturados 2 itens consumindo 6,67 -> último item consome exatamente 3,33 (6,67 + 3,33 = 10,00).
+    expect(
+      openLinesHeaderDiscount({
+        openLinesTotal: 33.33,
+        allLinesTotal: 99.99,
+        headerDiscount: 10,
+        openItemsCount: 1,
+        allItemsCount: 3,
+        consumedHeaderDiscount: 6.67,
+      }),
+    ).toBe(3.33);
+  });
+
+  it('piso legacy: hdr=0 ambíguo com itens já faturados não reabre desconto para adicionais', () => {
+    const legacyRecs = [
+      {
+        id: 'rec-ambiguous',
+        status: 'pending',
+        original_amount: 105,
+        final_amount: 105,
+        net_amount_at_sale: 105,
+        header_discount_applied: 0,
+        returned_amount: 0,
+      },
+    ];
+    const derived = computeConsumedHeaderDiscountForReceivables(legacyRecs);
+    expect(derived).toBe(0);
+    const floored = floorConsumedHeaderDiscountForLegacyBackfill({
+      consumedFromReceivables: derived,
+      headerDiscount: 10,
+      receivables: legacyRecs,
+      invoicedLinesTotal: 105,
+    });
+    expect(floored).toBe(10);
+    expect(
+      openLinesHeaderDiscount({
+        openLinesTotal: 25,
+        allLinesTotal: 130,
+        headerDiscount: 10,
+        openItemsCount: 1,
+        allItemsCount: 2,
+        consumedHeaderDiscount: floored,
+      }),
+    ).toBe(0);
+  });
+
+  it('piso legacy: não altera quando há header_discount_applied explícito', () => {
+    const recs = [
+      {
+        id: 'rec-explicit',
+        status: 'paid',
+        original_amount: 100,
+        final_amount: 90,
+        header_discount_applied: 10,
+        returned_amount: 0,
+      },
+    ];
+    const derived = computeConsumedHeaderDiscountForReceivables(recs);
+    expect(derived).toBe(10);
+    expect(
+      floorConsumedHeaderDiscountForLegacyBackfill({
+        consumedFromReceivables: derived,
+        headerDiscount: 10,
+        receivables: recs,
+        invoicedLinesTotal: 100,
+      }),
+    ).toBe(10);
   });
 });

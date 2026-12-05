@@ -74,10 +74,19 @@ export const PERMISSIONS: Record<Role, string[]> = {
     'hub.cash.receive',
     'hub.payments.reverse',
     'hub.financial.adjust',
-    /** Gestão de cobranças já recebidas (filtro Pagas + incluir serviço) — somente CADMIN. */
+    /** Emitir cobrança complementar vinculada a recebível já pago/parcial (delegável). */
+    'hub.receivables.complement',
+    /** Gestão de cobranças já recebidas (filtro Pagas + ações gerenciais) — somente CADMIN. */
     'hub.receivables.manage',
     'reception.ops.read',
     'reception.ops.manage',
+    /** Módulo Fiscal (Fatia 1 DEV-FISCAL-001 — protegido adicionalmente por feature flag fail-closed). */
+    'hub.fiscal.read',
+    'hub.fiscal.config',
+    'hub.fiscal.issue',
+    'hub.fiscal.cancel',
+    'hub.fiscal.reconcile',
+    'hub.fiscal.export',
   ],
   CMANAGER: [
     'unit.edit',
@@ -131,8 +140,12 @@ export const PERMISSIONS: Record<Role, string[]> = {
     'hub.cash.receive',
     'hub.payments.reverse',
     'hub.financial.adjust',
+    'hub.receivables.complement',
     'reception.ops.read',
     'reception.ops.manage',
+    'hub.fiscal.read',
+    'hub.fiscal.reconcile',
+    'hub.fiscal.export',
   ],
   CASSISTANT: [
     'unit.view',
@@ -162,6 +175,7 @@ export const PERMISSIONS: Record<Role, string[]> = {
     'hub.cash.session',
     'hub.cash.receive',
     'hub.receivables.create',
+    'hub.receivables.complement',
     'reception.ops.read',
     'reception.ops.manage',
   ],
@@ -210,16 +224,27 @@ export const PERMISSIONS: Record<Role, string[]> = {
     'hub.cash.receive',
     'hub.payments.reverse',
     'hub.financial.adjust',
+    'hub.receivables.complement',
+    'hub.fiscal.read',
+    'hub.fiscal.reconcile',
+    'hub.fiscal.export',
   ],
   /** Base mínima — módulos vêm das áreas operacionais. */
   CSTAFF: ['unit.view'],
 };
 
-/** CADMIN tem acesso irrestrito a todas as permissões do Hub e da clínica. */
+/** Permissões sensíveis que NUNCA são concedidas pelo wildcard de CADMIN. */
+const NON_WILDCARD_PERMISSIONS = new Set<string>(['hub.fiscal.activate_prod']);
+
+/** CADMIN tem acesso irrestrito às permissões padrão do Hub e da clínica (exceto NON_WILDCARD_PERMISSIONS). */
 export const isClinicAdminRole = (role: string | null | undefined): boolean =>
   String(role || '').toUpperCase() === 'CADMIN';
 
 export const hasPermission = (role: Role, permission: string): boolean => {
+  if (NON_WILDCARD_PERMISSIONS.has(permission)) {
+    const rolePermissions = PERMISSIONS[role];
+    return rolePermissions ? rolePermissions.includes(permission) : false;
+  }
   if (isClinicAdminRole(role)) return true;
   const rolePermissions = PERMISSIONS[role];
   return rolePermissions ? rolePermissions.includes(permission) : false;
@@ -241,14 +266,20 @@ export function hasEffectivePermission(
   permission: string,
   operationalAreas?: readonly string[] | null,
 ): boolean {
-  // CADMIN tem acesso irrestrito.
+  const r = role ? (String(role).toUpperCase() as Role) : ('' as Role);
+  const fromRole = PERMISSIONS[r] ?? [];
+
+  // Permissões não-wildcard exigem atribuição explícita mesmo para CADMIN.
+  if (NON_WILDCARD_PERMISSIONS.has(permission)) {
+    return fromRole.includes(permission);
+  }
+
+  // CADMIN tem acesso irrestrito às demais permissões.
   if (role && isClinicAdminRole(String(role).toUpperCase())) return true;
 
   // Verifica pelo role + áreas operacionais juntos.
   // Não fazer early-return para role null/unknown: as áreas operacionais
   // podem conceder a permissão mesmo sem um papel base definido.
-  const r = role ? (String(role).toUpperCase() as Role) : ('' as Role);
-  const fromRole = PERMISSIONS[r] ?? [];
   const fromAreas = permissionsFromOperationalAreas(sanitizeOperationalAreas(operationalAreas ?? []));
   return fromRole.includes(permission) || fromAreas.includes(permission);
 };

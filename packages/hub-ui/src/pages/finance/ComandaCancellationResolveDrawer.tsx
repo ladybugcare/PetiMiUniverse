@@ -1,10 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Undo2 } from 'lucide-react';
 import { HubCancelButton } from '../../components/HubCancelButton';
 import { HubSidePanel } from '../../components/HubSidePanel';
 import { hubComandaApi, type CancellationResolution } from '../../api/hubComandaApi';
 import { hubFinancialApi } from '../../api/hubFinancialApi';
 import { formatComandaOriginLabel } from './comandaListPreview';
+
+function newIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
 
 function formatBrl(n: number): string {
   return Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -32,6 +42,7 @@ export function ComandaCancellationResolveDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cashSessionId, setCashSessionId] = useState<string | null>(null);
+  const idemRef = useRef<{ sig: string; key: string } | null>(null);
 
   const comandaId = comanda?.id as string | undefined;
   const paidTotal = Number(comanda?.paid_total ?? 0);
@@ -49,6 +60,7 @@ export function ComandaCancellationResolveDrawer({
       setReason('');
       setResolution('refund');
       setError(null);
+      idemRef.current = null;
       return;
     }
     if (resolution !== 'customer_credit') return;
@@ -73,6 +85,15 @@ export function ComandaCancellationResolveDrawer({
       setError('Informe o motivo (mínimo 3 caracteres).');
       return;
     }
+    const sig = JSON.stringify({
+      comandaId,
+      resolution,
+      reason: trimmed,
+      cashSessionId: resolution === 'customer_credit' ? cashSessionId : null,
+    });
+    if (!idemRef.current || idemRef.current.sig !== sig) {
+      idemRef.current = { sig, key: newIdempotencyKey() };
+    }
     setBusy(true);
     setError(null);
     try {
@@ -81,7 +102,9 @@ export function ComandaCancellationResolveDrawer({
         resolution,
         reason: trimmed,
         cash_session_id: resolution === 'customer_credit' ? cashSessionId : undefined,
+        idempotency_key: idemRef.current.key,
       });
+      idemRef.current = null;
       onResolved?.();
       onClose();
     } catch (e: unknown) {

@@ -57,7 +57,7 @@ async function resolveAppointmentIdFromReceivable(
 ): Promise<string | null> {
   const { data: rec, error } = await supabaseAdmin
     .from('hub_receivables')
-    .select('id, clinic_id, source_type, source_id, comanda_id')
+    .select('id, clinic_id, source_type, source_id, comanda_id, parent_receivable_id')
     .eq('id', receivableId)
     .eq('clinic_id', clinicId)
     .maybeSingle();
@@ -83,6 +83,13 @@ async function resolveAppointmentIdFromReceivable(
     if (originId) {
       appointmentId = await resolveAppointmentIdFromOrigin(clinicId, originType, originId);
     }
+  }
+
+  if (!appointmentId && rec.parent_receivable_id && String(rec.parent_receivable_id) !== receivableId) {
+    appointmentId = await resolveAppointmentIdFromReceivable(
+      clinicId,
+      String(rec.parent_receivable_id),
+    );
   }
 
   return appointmentId;
@@ -130,41 +137,156 @@ async function listOriginKeysForAppointment(
 async function appointmentHasPaidReceivable(clinicId: string, appointmentId: string): Promise<boolean> {
   const origins = await listOriginKeysForAppointment(clinicId, appointmentId);
 
+  let hasPaid = false;
+  let hasOpenReceivable = false;
+  let hasUnbilledComandaItems = false;
+  const knownReceivableIds = new Set<string>();
+
+  const inspectReceivables = (
+    rows: Array<{ id?: string | null; status?: string | null }> | null | undefined,
+  ) => {
+    for (const r of rows ?? []) {
+      if (r.id) knownReceivableIds.add(String(r.id));
+      const st = String(r.status ?? '');
+      if (st === 'paid') hasPaid = true;
+      else if (st === 'pending' || st === 'partially_paid') hasOpenReceivable = true;
+    }
+  };
+
   for (const o of origins) {
     const { data } = await supabaseAdmin
       .from('hub_receivables')
-      .select('id')
+      .select('id, status')
       .eq('clinic_id', clinicId)
       .eq('source_type', o.origin_type)
       .eq('source_id', o.origin_id)
-      .eq('status', 'paid')
-      .is('deleted_at', null)
-      .limit(1);
-    if ((data ?? []).length > 0) return true;
+      .in('status', ['paid', 'pending', 'partially_paid'])
+      .is('deleted_at', null);
+    inspectReceivables(data as Array<{ id?: string | null; status?: string | null }> | null);
+    if (hasOpenReceivable) return false;
   }
 
   for (const o of origins) {
     const { data: comandas } = await supabaseAdmin
       .from('hub_comandas')
-      .select('id')
+      .select('id, status')
       .eq('clinic_id', clinicId)
       .eq('origin_type', o.origin_type)
       .eq('origin_id', o.origin_id)
       .is('deleted_at', null);
     for (const c of comandas ?? []) {
+      const comandaId = c.id as string;
       const { data: recs } = await supabaseAdmin
         .from('hub_receivables')
-        .select('id')
+        .select('id, status, returned_amount, cancel_rebill')
         .eq('clinic_id', clinicId)
-        .eq('comanda_id', c.id as string)
-        .eq('status', 'paid')
-        .is('deleted_at', null)
-        .limit(1);
-      if ((recs ?? []).length > 0) return true;
+        .eq('comanda_id', comandaId)
+        .is('deleted_at', null);
+      inspectReceivables(recs as Array<{ id?: string | null; status?: string | null }> | null);
+      if (hasOpenReceivable) return false;
+
+      // Itens ainda não faturados em comanda aberta (ex.: adicional ou vacina pós-fechamento)
+      // impedem considerar o agendamento financeiramente quitado (conclusão operacional ≠ quitação financeira).
+      if (String(c.status ?? '') === 'aberta') {
+        const { data: items } = await supabaseAdmin
+          .from('hub_comanda_items')
+          .select('id, line_total')
+          .eq('comanda_id', comandaId)
+          .eq('clinic_id', clinicId);
+        const chargeableItems = (items ?? []).filter((it) => Number(it.line_total ?? 0) > 0.009);
+        if (chargeableItems.length > 0) {
+          const itemIds = chargeableItems.map((it) => String(it.id));
+          const { data: lines } = await supabaseAdmin
+            .from('hub_receivable_lines')
+            .select('comanda_item_id, receivable_id, covers_comanda_item')
+            .in('comanda_item_id', itemIds);
+          const recStatusById = new Map(
+            (recs ?? []).map((r) => [String(r.id), r as Record<string, unknown>]),
+          );
+          const billedIds = new Set<string>();
+          for (const l of lines ?? []) {
+            if (l.covers_comanda_item === false) continue;
+            const recRow = recStatusById.get(String(l.receivable_id));
+            if (
+              recRow &&
+              String(recRow.status) === 'cancelled' &&
+              Number(recRow.returned_amount ?? 0) <= 0.009 &&
+              recRow.cancel_rebill !== false
+            ) {
+              continue;
+            }
+            if (l.comanda_item_id) billedIds.add(String(l.comanda_item_id));
+          }
+          if (itemIds.some((id) => !billedIds.has(id))) {
+            hasUnbilledComandaItems = true;
+            return false;
+          }
+        }
+      }
     }
   }
 
-  return false;
+  // Recebíveis complementares (filhos via parent_receivable_id) ainda em aberto
+  if (knownReceivableIds.size > 0) {
+    const { data: children } = await supabaseAdmin
+      .from('hub_receivables')
+      .select('id, status')
+      .eq('clinic_id', clinicId)
+      .in('parent_receivable_id', [...knownReceivableIds])
+      .in('status', ['pending', 'partially_paid'])
+      .is('deleted_at', null);
+    if ((children ?? []).length > 0) {
+      hasOpenReceivable = true;
+      return false;
+    }
+  }
+
+  return hasPaid && !hasOpenReceivable && !hasUnbilledComandaItems;
+}
+
+async function resolveAppointmentIdFromComanda(
+  clinicId: string,
+  comandaId: string,
+): Promise<string | null> {
+  const { data: comanda } = await supabaseAdmin
+    .from('hub_comandas')
+    .select('origin_type, origin_id')
+    .eq('id', comandaId)
+    .eq('clinic_id', clinicId)
+    .maybeSingle();
+  const originType = String(comanda?.origin_type ?? '');
+  const originId = (comanda?.origin_id as string | null) ?? null;
+  if (!originId) return null;
+  return resolveAppointmentIdFromOrigin(clinicId, originType, originId);
+}
+
+/**
+ * Sincroniza `hub_appointments.status` a partir de uma comanda (ex.: reaberta por adicional
+ * ou vacina/vermífugo pós-fechamento, onde conclusão operacional ≠ quitação financeira).
+ */
+export async function syncHubAppointmentPaidFromComanda(opts: {
+  clinicId: string;
+  comandaId: string;
+}): Promise<void> {
+  const appointmentId = await resolveAppointmentIdFromComanda(opts.clinicId, opts.comandaId);
+  if (!appointmentId) return;
+  const fullyPaid = await appointmentHasPaidReceivable(opts.clinicId, appointmentId);
+  if (fullyPaid) {
+    await supabaseAdmin
+      .from('hub_appointments')
+      .update({ status: 'paid' })
+      .eq('id', appointmentId)
+      .eq('clinic_id', opts.clinicId)
+      .neq('status', 'cancelled')
+      .neq('status', 'paid');
+    return;
+  }
+  await supabaseAdmin
+    .from('hub_appointments')
+    .update({ status: 'done' })
+    .eq('id', appointmentId)
+    .eq('clinic_id', opts.clinicId)
+    .eq('status', 'paid');
 }
 
 /**

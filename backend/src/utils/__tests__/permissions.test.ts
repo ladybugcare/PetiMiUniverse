@@ -55,6 +55,32 @@ describe('permissions', () => {
     it('role inválido retorna false', () => {
       expect(hasPermission('INVALID' as Role, 'hub.pets.read')).toBe(false);
     });
+
+    it('namespace hub.fiscal.* respeita RBAC explícito e bloqueia wildcard de CADMIN em hub.fiscal.activate_prod', () => {
+      expect(hasPermission('CADMIN', 'hub.fiscal.read')).toBe(true);
+      expect(hasPermission('CADMIN', 'hub.fiscal.config')).toBe(true);
+      expect(hasPermission('CADMIN', 'hub.fiscal.issue')).toBe(true);
+      expect(hasPermission('CADMIN', 'hub.fiscal.cancel')).toBe(true);
+      expect(hasPermission('CADMIN', 'hub.fiscal.reconcile')).toBe(true);
+      expect(hasPermission('CADMIN', 'hub.fiscal.export')).toBe(true);
+      expect(hasPermission('CADMIN', 'hub.fiscal.activate_prod')).toBe(false);
+      expect(hasEffectivePermission('CADMIN', 'hub.fiscal.activate_prod', ['financeiro'])).toBe(false);
+
+      expect(hasPermission('CMANAGER', 'hub.fiscal.read')).toBe(true);
+      expect(hasPermission('CMANAGER', 'hub.fiscal.reconcile')).toBe(true);
+      expect(hasPermission('CMANAGER', 'hub.fiscal.export')).toBe(true);
+      expect(hasPermission('CMANAGER', 'hub.fiscal.issue')).toBe(false);
+      expect(hasPermission('CMANAGER', 'hub.fiscal.config')).toBe(false);
+
+      expect(hasPermission('CFINANCE', 'hub.fiscal.read')).toBe(true);
+      expect(hasPermission('CFINANCE', 'hub.fiscal.reconcile')).toBe(true);
+      expect(hasPermission('CFINANCE', 'hub.fiscal.export')).toBe(true);
+      expect(hasPermission('CFINANCE', 'hub.fiscal.issue')).toBe(false);
+
+      expect(hasPermission('CASSISTANT', 'hub.fiscal.read')).toBe(false);
+      expect(hasPermission('CVET_INTERNAL', 'hub.fiscal.read')).toBe(false);
+      expect(hasPermission('CGROOMER', 'hub.fiscal.read')).toBe(false);
+    });
   });
 
   describe('hasEffectivePermission', () => {
@@ -83,6 +109,21 @@ describe('permissions', () => {
     it('área clinica concede hub.commissions.read_own para CSTAFF', () => {
       expect(hasEffectivePermission('CSTAFF', 'hub.commissions.read_own', ['clinica'])).toBe(true);
       expect(hasEffectivePermission('CSTAFF', 'hub.financial.read', ['clinica'])).toBe(false);
+    });
+
+    it('hub.receivables.complement é delegável (CADMIN, CMANAGER, CASSISTANT, CFINANCE e áreas caixa/financeiro) sem exigir CADMIN', () => {
+      expect(hasPermission('CADMIN', 'hub.receivables.complement')).toBe(true);
+      expect(hasPermission('CMANAGER', 'hub.receivables.complement')).toBe(true);
+      expect(hasPermission('CASSISTANT', 'hub.receivables.complement')).toBe(true);
+      expect(hasPermission('CFINANCE', 'hub.receivables.complement')).toBe(true);
+      expect(hasPermission('CVET_INTERNAL', 'hub.receivables.complement')).toBe(false);
+      expect(hasPermission('CGROOMER', 'hub.receivables.complement')).toBe(false);
+      expect(hasEffectivePermission('CSTAFF', 'hub.receivables.complement', ['caixa'])).toBe(true);
+      expect(hasEffectivePermission('CSTAFF', 'hub.receivables.complement', ['financeiro'])).toBe(true);
+      expect(hasEffectivePermission('CSTAFF', 'hub.receivables.complement', ['clinica'])).toBe(false);
+      // hub.receivables.manage segue restrito a CADMIN
+      expect(hasPermission('CASSISTANT', 'hub.receivables.manage')).toBe(false);
+      expect(hasPermission('CFINANCE', 'hub.receivables.manage')).toBe(false);
     });
   });
 

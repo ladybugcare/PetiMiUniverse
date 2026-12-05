@@ -114,6 +114,7 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
   const [clientNotes, setClientNotes] = useState('');
   const [discountKind, setDiscountKind] = useState<DiscountKind>('');
   const [discountValueStr, setDiscountValueStr] = useState('0');
+  const addItemsIdemRef = useRef<{ sig: string; key: string } | null>(null);
   const [showCheckout, setShowCheckout] = useState(false);
   const [showReceivableDrawer, setShowReceivableDrawer] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState('');
@@ -154,14 +155,18 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
     if (!comandaId || !clinicId) return;
     begin();
     try {
-      const [detail, stRes, invRes, lotsRes] = await Promise.all([
+      const [detail, stRes, addonsRes, invRes, lotsRes] = await Promise.all([
         hubComandaApi.getComandaDetail(comandaId, clinicId),
         hubServiceTypesApi.list(clinicId),
+        // A listagem padrão exclui adicionais (is_addon); a comanda precisa deles para lançar hidratação etc.
+        hubServiceTypesApi
+          .list(clinicId, false, false, true)
+          .catch(() => ({ service_types: [] as HubServiceType[] })),
         hubInventoryApi.items.list(clinicId).catch(() => ({ items: [] as HubInventoryItem[] })),
         hubInventoryApi.lots.list(clinicId, { forSale: true }).catch(() => ({ lots: [] as HubInventoryLotRow[] })),
       ]);
       setPayload(detail);
-      setServiceTypes(stRes.service_types);
+      setServiceTypes([...stRes.service_types, ...(addonsRes.service_types ?? [])]);
       setInventoryItems(invRes.items ?? []);
       setInventoryLots(lotsRes.lots ?? []);
 
@@ -447,30 +452,51 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
     if (!clinicId || !comandaId || !canWrite) return;
 
     const newItems = items.filter((it) => it.isNew || (it.id && it.id.startsWith(NEW_ITEM_KEY_PREFIX)));
+    let addedDetail: HubComandaDetailResponse | null = null;
     if (newItems.length > 0) {
-      await hubComandaApi.addItems(comandaId, {
+      const mappedNewItems = newItems.map((it) => {
+        const isProduct = it.item_kind === 'product';
+        const serviceName = it.hub_service_type_id
+          ? serviceTypes.find((s) => s.id === it.hub_service_type_id)?.name
+          : null;
+        return {
+          description: isProduct
+            ? it.description || inventoryItems.find((p) => p.id === it.hub_inventory_item_id)?.name || 'Produto'
+            : serviceName || it.description || 'Serviço',
+          quantity: parseMoney(it.quantity) || 1,
+          unit_amount: parseMoney(it.unit_amount),
+          discount_amount: parseMoney(it.discount_amount),
+          hub_service_type_id: isProduct ? undefined : it.hub_service_type_id ?? undefined,
+          hub_inventory_item_id: isProduct ? it.hub_inventory_item_id ?? undefined : undefined,
+          hub_inventory_lot_id: isProduct ? it.hub_inventory_lot_id ?? undefined : undefined,
+          item_kind: isProduct ? ('product' as const) : ('service' as const),
+          ...(defaultPetId ? { pet_id: defaultPetId } : {}),
+        };
+      });
+      const idemSig = JSON.stringify({ comandaId, editContext, items: mappedNewItems });
+      if (!addItemsIdemRef.current || addItemsIdemRef.current.sig !== idemSig) {
+        const key =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+                const r = (Math.random() * 16) | 0;
+                return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+              });
+        addItemsIdemRef.current = { sig: idemSig, key };
+      }
+      addedDetail = await hubComandaApi.addItems(comandaId, {
         clinic_id: clinicId,
         edit_context: editContext,
-        items: newItems.map((it) => {
-          const isProduct = it.item_kind === 'product';
-          const serviceName = it.hub_service_type_id
-            ? serviceTypes.find((s) => s.id === it.hub_service_type_id)?.name
-            : null;
-          return {
-            description: isProduct
-              ? it.description || inventoryItems.find((p) => p.id === it.hub_inventory_item_id)?.name || 'Produto'
-              : serviceName || it.description || 'Serviço',
-            quantity: parseMoney(it.quantity) || 1,
-            unit_amount: parseMoney(it.unit_amount),
-            discount_amount: parseMoney(it.discount_amount),
-            hub_service_type_id: isProduct ? undefined : it.hub_service_type_id ?? undefined,
-            hub_inventory_item_id: isProduct ? it.hub_inventory_item_id ?? undefined : undefined,
-            hub_inventory_lot_id: isProduct ? it.hub_inventory_lot_id ?? undefined : undefined,
-            item_kind: isProduct ? ('product' as const) : ('service' as const),
-            ...(defaultPetId ? { pet_id: defaultPetId } : {}),
-          };
-        }),
+        idempotency_key: addItemsIdemRef.current.key,
+        items: mappedNewItems,
       });
+      addItemsIdemRef.current = null;
+    }
+
+    // Adicional em comanda quitada/fechada: só adiciona itens (não edita existentes nem desconto/notas).
+    if (canAddExtras) {
+      if (!addedDetail) throw new Error('Adicione ao menos um item para lançar o adicional.');
+      return addedDetail;
     }
 
     const existingEdited = items.filter(
@@ -492,11 +518,17 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
       });
     }
 
+    const comandaMeta = (payload?.comanda ?? {}) as Record<string, unknown>;
+    const hasBilledForDiscount =
+      (payload?.invoiced_item_ids?.length ?? 0) > 0 || (payload?.active_receivable_ids?.length ?? 0) > 0;
+    const isSeriesInv = String(comandaMeta.origin_type ?? '') === 'series_invoice';
+    const allowDiscountUpdate =
+      !hasBilledForDiscount || (isSeriesInv && Number(payload?.paid_total ?? 0) <= 0.009);
     const discountAmount = resolveDiscountAmount(discountKind, discountValueStr, summary.subtotal);
     return hubComandaApi.updateComanda(comandaId, {
       clinic_id: clinicId,
       edit_context: editContext,
-      discount_amount: discountAmount,
+      ...(allowDiscountUpdate ? { discount_amount: discountAmount } : {}),
       ...(editContext === 'caixa' ? { notes: notes.trim() || null } : {}),
       ...(editContext === 'financeiro' ? { finance_notes: financeNotes.trim() || null } : {}),
       client_notes: clientNotes.trim() || null,
@@ -687,6 +719,12 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
   const canEdit = Boolean(payload?.edit_scopes?.[editContext] ?? (isAberta && canWrite));
   const lockedReason = payload?.edit_scopes?.locked_reason ?? null;
   const financeHandoffAt = comandaRow?.finance_handoff_at as string | null | undefined;
+  /** Comanda quitada/fechada: lançar adicional (somente adicionar itens). */
+  const canAddExtras =
+    !canEdit &&
+    canWrite &&
+    Boolean(payload?.edit_scopes?.extras) &&
+    !(editContext === 'caixa' && financeHandoffAt);
   const canEditCaixaNotes = canEdit && mode === 'caixa' && !financeHandoffAt;
   const canEditFinanceNotes = canEdit && mode === 'financeiro' && Boolean(financeHandoffAt);
   const showFinanceNotesSection = Boolean(financeHandoffAt) || financeNotes.trim().length > 0;
@@ -742,6 +780,15 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
         </>
       );
     }
+    if (canAddExtras) {
+      return (
+        <>
+          Comanda quitada. Você pode <strong>lançar adicionais</strong> (ex.: hidratação) — os itens já cobrados
+          ficam bloqueados e só o valor do adicional fica a receber. Ajustes nos valores já cobrados via estorno no{' '}
+          <Link to={`/hub/financeiro/comanda/${comandaId}`}>Financeiro</Link>.
+        </>
+      );
+    }
     if (lockedReason === 'paid_and_complete') {
       return (
         <>
@@ -751,7 +798,7 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
       );
     }
     return null;
-  }, [canEdit, lockedReason, mode, comandaId]);
+  }, [canEdit, canAddExtras, lockedReason, mode, comandaId]);
 
   if (!clinicId || !unitId) {
     return (
@@ -779,7 +826,8 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
   const itemsSection = (
     <ComandaItemsSection
       items={items}
-      canEdit={canEdit}
+      canEdit={canEdit || canAddExtras}
+      lockExistingItems={canAddExtras}
       showPetColumn={pets.length > 1}
       catalogSearch={catalogSearch}
       onCatalogSearchChange={setCatalogSearch}
@@ -882,6 +930,12 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
     </>
   );
 
+  const hasBilledForDiscount =
+    (payload?.invoiced_item_ids?.length ?? 0) > 0 || (payload?.active_receivable_ids?.length ?? 0) > 0;
+  const isSeriesInvoiceComanda = String(comandaRow.origin_type ?? '') === 'series_invoice';
+  const canEditHeaderDiscount =
+    canEdit && (!hasBilledForDiscount || (isSeriesInvoiceComanda && Number(payload?.paid_total ?? 0) <= 0.009));
+
   const sidebarActions =
     canEdit ? (
       <DiscountCard
@@ -890,7 +944,7 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
         valueStr={discountValueStr}
         onKindChange={setDiscountKind}
         onValueStrChange={setDiscountValueStr}
-        disabled={saving}
+        disabled={saving || !canEditHeaderDiscount}
       />
     ) : null;
 
@@ -918,7 +972,7 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
         events={payload.events ?? []}
         payments={timelinePayments}
         canWrite={canWrite}
-        canEdit={canEdit}
+        canEdit={canEdit || canAddExtras}
         saving={saving}
         isAberta={isAberta}
         operationalComplete={payload.operational_complete !== false}
@@ -944,7 +998,7 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
         mode={mode}
         readOnlyBanner={readOnlyBanner}
         selectedGuardianId={guardian?.id ?? null}
-        onGuardianChange={allowedGuardians.length > 1 ? (id) => void handleGuardianChange(id) : undefined}
+        onGuardianChange={canEdit && allowedGuardians.length > 1 ? (id) => void handleGuardianChange(id) : undefined}
         onSave={() => void handleSave()}
         onCheckout={
           checkoutCta.kind === 'receivable_drawer'

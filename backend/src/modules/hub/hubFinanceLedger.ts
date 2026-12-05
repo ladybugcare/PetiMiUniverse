@@ -40,10 +40,12 @@ export type ReversePaymentResult = {
 
 export class FinanceLedgerError extends Error {
   status: number;
-  constructor(message: string, status = 409) {
+  code?: string;
+  constructor(message: string, status = 409, code?: string) {
     super(message);
     this.name = 'FinanceLedgerError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -388,12 +390,12 @@ export async function reversePaymentSoft(opts: {
       opts.confirmStockReturn = false;
     }
 
-    // Devolução parcial: anular/reembolsar payment integral gera saldo incoerente.
+    // Devolução parcial: anular/reembolsar payment integral gera saldo incoerente (usa pago líquido efetivo).
     if (recPre && Number(recPre.returned_amount ?? 0) > 0.009) {
-      const paidNow = await sumPostedPaymentsForReceivable(receivableIdPre);
-      const after = round2Ledger(paidNow - Number(payment.amount ?? 0));
+      const netPaidNow = await netPaidEffectiveForReceivable(receivableIdPre);
+      const after = round2Ledger(netPaidNow - Number(payment.amount ?? 0));
       const finalAmt = Number(recPre.final_amount ?? 0);
-      if (after < finalAmt - 0.009) {
+      if (after < -0.009 || after < finalAmt - 0.009) {
         throw new FinanceLedgerError(
           'Há devolução parcial de produtos neste recebível. Não é possível anular/reembolsar este pagamento por completo sem incoerência de saldo. Devolva os itens restantes pela devolução de mercadoria.',
           409,
@@ -404,8 +406,8 @@ export async function reversePaymentSoft(opts: {
     // Se o estorno tirar o recebível de `paid`, saldos ainda active com restante
     // exigem cancel comercial antes (não bloqueia por redemption — cancel ≠ reverse).
     if (recPre && String(recPre.status) === 'paid') {
-      const paidNow = await sumPostedPaymentsForReceivable(receivableIdPre);
-      const after = round2Ledger(paidNow - Number(payment.amount ?? 0));
+      const netPaidNow = await netPaidEffectiveForReceivable(receivableIdPre);
+      const after = round2Ledger(netPaidNow - Number(payment.amount ?? 0));
       const finalAmt = Number(recPre.final_amount ?? 0);
       if (after < finalAmt - 0.009) {
         const { data: activeBalances } = await supabaseAdmin
@@ -428,7 +430,7 @@ export async function reversePaymentSoft(opts: {
   const adjType = mode === 'refund' ? 'refund' : 'payment_reversal';
   let warning: string | null = null;
 
-  // Tentativa via RPC atômica (produção). Fallback TS para mocks/ambientes sem função.
+  // Tentativa via RPC atômica (produção). Fallback TS apenas em testes / RPC ausente.
   let rpcData: unknown = null;
   let rpcErr: { message?: string } | null = null;
   try {
@@ -443,8 +445,8 @@ export async function reversePaymentSoft(opts: {
     });
     rpcData = rpcRes.data;
     rpcErr = rpcRes.error;
-  } catch {
-    rpcErr = { message: 'rpc_unavailable' };
+  } catch (e: unknown) {
+    rpcErr = { message: (e as Error)?.message || 'rpc_unavailable' };
   }
 
   let adjustmentId: string;
@@ -462,7 +464,16 @@ export async function reversePaymentSoft(opts: {
     receivableStatus = body.receivable_status;
     receivableId = body.receivable_id;
     warning = body.warning ?? null;
+    // IMPORTANTE (G-03): hub_reverse_payment já trata customer_credit atomicamente na mesma TX.
+    // NUNCA chamar restoreHubCustomerCredit / restoreCustomerCreditIfNeeded novamente aqui (evita duplicação 2x).
   } else {
+    const rpcMsg = String(rpcErr?.message ?? '');
+    const business = mapRpcBusinessError(rpcMsg);
+    if (business) throw business;
+    if (!isHubPostPaymentUnavailableError(rpcMsg) && process.env.NODE_ENV !== 'test') {
+      throw new FinanceLedgerError(rpcMsg || 'Erro ao estornar pagamento', 409);
+    }
+
     // Fallback TS (testes / RPC ausente)
     if (payment.payment_method === 'cash' && payment.cash_session_id) {
       const { data: session } = await supabaseAdmin
@@ -536,57 +547,55 @@ export async function reversePaymentSoft(opts: {
     }
 
     receivableStatus = await recalculateReceivableFromPosted(receivableId);
+
+    // Crédito do tutor / reembolso em crédito SOMENTE no fallback TS (na RPC já ocorre atomicamente).
+    if (mode === 'payment_reversal' && payment.payment_method === 'customer_credit') {
+      try {
+        await restoreCustomerCreditIfNeeded({
+          clinicId,
+          paymentMethod: 'customer_credit',
+          amount: Number(payment.amount ?? 0),
+          receivableId,
+          reason: reason.trim(),
+          createdByUserId: userId,
+        });
+      } catch (e) {
+        if (e instanceof CustomerCreditError) throw new FinanceLedgerError(e.message, e.status);
+        throw e;
+      }
+    } else if (mode === 'refund' && opts.refundMethod === 'customer_credit') {
+      const { data: rec } = await supabaseAdmin
+        .from('hub_receivables')
+        .select('guardian_id, comanda_id')
+        .eq('id', receivableId)
+        .eq('clinic_id', clinicId)
+        .maybeSingle();
+      const guardianId = (rec?.guardian_id as string | null) ?? null;
+      if (!guardianId) {
+        throw new FinanceLedgerError(
+          'Recebível sem tutor — não é possível reembolsar em crédito. Escolha Pix, dinheiro ou outra forma.',
+          409,
+        );
+      }
+      try {
+        await restoreHubCustomerCredit({
+          clinicId,
+          guardianId,
+          amount: round2Ledger(Number(payment.amount ?? 0)),
+          reason: `Reembolso efetivo: ${reason.trim()}`,
+          comandaId: (rec?.comanda_id as string | null) ?? null,
+          receivableId,
+          createdByUserId: userId,
+        });
+      } catch (e) {
+        if (e instanceof CustomerCreditError) throw new FinanceLedgerError(e.message, e.status);
+        throw e;
+      }
+    }
   }
 
   if (mode === 'refund') {
     receivableStatus = await applyRefundReceivableClosure(receivableId, receivableStatus);
-  }
-
-  // Crédito do tutor / reembolso em crédito — uma vez, fora do RPC (lógica de negócio TS).
-  if (mode === 'payment_reversal' && payment.payment_method === 'customer_credit') {
-    try {
-      await restoreCustomerCreditIfNeeded({
-        clinicId,
-        paymentMethod: 'customer_credit',
-        amount: Number(payment.amount ?? 0),
-        receivableId,
-        reason: reason.trim(),
-        createdByUserId: userId,
-      });
-    } catch (e) {
-      if (e instanceof CustomerCreditError) throw new FinanceLedgerError(e.message, e.status);
-      throw e;
-    }
-  } else if (mode === 'refund' && opts.refundMethod === 'customer_credit') {
-    // guardian_id já validado antes do estorno; só aplica o crédito.
-    const { data: rec } = await supabaseAdmin
-      .from('hub_receivables')
-      .select('guardian_id, comanda_id')
-      .eq('id', receivableId)
-      .eq('clinic_id', clinicId)
-      .maybeSingle();
-    const guardianId = (rec?.guardian_id as string | null) ?? null;
-    if (!guardianId) {
-      // Não deveria ocorrer após a pré-checagem; evita crédito silencioso.
-      throw new FinanceLedgerError(
-        'Recebível sem tutor — não é possível reembolsar em crédito. Escolha Pix, dinheiro ou outra forma.',
-        409,
-      );
-    }
-    try {
-      await restoreHubCustomerCredit({
-        clinicId,
-        guardianId,
-        amount: round2Ledger(Number(payment.amount ?? 0)),
-        reason: `Reembolso efetivo: ${reason.trim()}`,
-        comandaId: (rec?.comanda_id as string | null) ?? null,
-        receivableId,
-        createdByUserId: userId,
-      });
-    } catch (e) {
-      if (e instanceof CustomerCreditError) throw new FinanceLedgerError(e.message, e.status);
-      throw e;
-    }
   }
 
   // Sync appointment já feito no recalc; garantir se veio do RPC
@@ -1002,6 +1011,18 @@ async function returnReceivableProductLinesTsFallback(opts: {
     }
     if (!line.hub_inventory_item_id || !line.hub_inventory_lot_id) {
       throw new FinanceLedgerError('Produto sem vínculo de estoque — não é possível devolver.', 409);
+    }
+    if (
+      opts.condition === 'sellable' &&
+      (await isClinicalConsumptionReceivableLine(opts.clinicId, {
+        id: String(line.id),
+        comanda_item_id: (line.comanda_item_id as string | null) ?? null,
+      }))
+    ) {
+      throw new FinanceLedgerError(
+        'Item de consumo clínico (vacina/vermífugo/medicação) não pode retornar ao estoque vendável pela devolução de mercadoria. Registre sem reentrada (unsellable) ou estorne financeiramente.',
+        409,
+      );
     }
     selected.push(line);
   }
@@ -1489,11 +1510,17 @@ function isHubPostPaymentUnavailableError(message: string): boolean {
 }
 
 function mapHubPostPaymentBusinessError(message: string): { error: string; status: number } | null {
+  if (/IDEMPOTENCY_KEY_PAYLOAD_MISMATCH|idempotency_key já usada/i.test(message)) {
+    return { error: 'idempotency_key já usada com payload diferente', status: 409 };
+  }
+  if (/Saldo de crédito insuficiente/i.test(message)) return { error: message, status: 409 };
+  if (/Recebível sem tutor|Tutor não encontrado|Tutor do recebível alterado/i.test(message)) {
+    return { error: message, status: 409 };
+  }
   if (/excede o saldo/i.test(message)) return { error: message, status: 400 };
   if (/Valor inválido/i.test(message)) return { error: message, status: 400 };
   if (/não aceita pagamentos/i.test(message)) return { error: message, status: 409 };
   if (/Recebível não encontrado/i.test(message)) return { error: message, status: 404 };
-  if (/idempotency_key já usada/i.test(message)) return { error: message, status: 409 };
   return null;
 }
 
@@ -1685,7 +1712,7 @@ export async function insertPostedPaymentWithIdempotency(opts: {
   // Somente testes / HUB_PAYMENT_TS_FALLBACK=1 — NÃO é atômico sob concorrência.
   const { data: recLock, error: recLockErr } = await supabaseAdmin
     .from('hub_receivables')
-    .select('id, clinic_id, status, final_amount')
+    .select('id, clinic_id, status, final_amount, guardian_id, comanda_id')
     .eq('id', opts.receivableId)
     .eq('clinic_id', opts.clinicId)
     .maybeSingle();
@@ -1703,6 +1730,31 @@ export async function insertPostedPaymentWithIdempotency(opts: {
       error: `Valor excede o saldo em aberto (${remaining.toFixed(2)})`,
       status: 400,
     };
+  }
+
+  let consumedCreditGuardianId: string | null = null;
+  if (opts.paymentMethod === 'customer_credit') {
+    const guardianId = (recLock.guardian_id as string | null) ?? null;
+    if (!guardianId) {
+      return { ok: false, error: 'Recebível sem tutor — não é possível pagar com crédito.', status: 409 };
+    }
+    try {
+      await consumeHubCustomerCredit({
+        clinicId: opts.clinicId,
+        guardianId,
+        amount: round2Ledger(opts.amount),
+        reason: opts.notes?.trim() || 'Pagamento com crédito do tutor',
+        comandaId: (recLock.comanda_id as string | null) ?? null,
+        receivableId: opts.receivableId,
+        createdByUserId: opts.createdByUserId,
+      });
+      consumedCreditGuardianId = guardianId;
+    } catch (e) {
+      if (e instanceof CustomerCreditError) {
+        return { ok: false, error: e.message, status: e.status };
+      }
+      throw e;
+    }
   }
 
   const row: Record<string, unknown> = {
@@ -1732,6 +1784,21 @@ export async function insertPostedPaymentWithIdempotency(opts: {
   const { data: pay, error: pErr } = await supabaseAdmin.from('hub_payments').insert(row).select('*').single();
 
   if (pErr || !pay) {
+    if (consumedCreditGuardianId) {
+      try {
+        await restoreHubCustomerCredit({
+          clinicId: opts.clinicId,
+          guardianId: consumedCreditGuardianId,
+          amount: round2Ledger(opts.amount),
+          reason: 'Rollback de falha ao registrar pagamento',
+          comandaId: (recLock.comanda_id as string | null) ?? null,
+          receivableId: opts.receivableId,
+          createdByUserId: opts.createdByUserId,
+        });
+      } catch (restoreErr) {
+        console.error('[hub_finance] rollback customer_credit failed', restoreErr);
+      }
+    }
     if (idempotencyKey && String(pErr?.message ?? '').includes('uniq_hub_payments_clinic_idempotency')) {
       const { data: again } = await supabaseAdmin
         .from('hub_payments')
@@ -1763,6 +1830,998 @@ export async function insertPostedPaymentWithIdempotency(opts: {
   }
 
   return { ok: true, payment: pay as Record<string, unknown>, replayed: false };
+}
+
+// ============================================================================
+// G-03: Helpers e wrappers de RPCs atômicas e idempotentes
+// ============================================================================
+
+const CLINICAL_CONSUMPTION_ORIGIN_TYPES = new Set([
+  'vaccination',
+  'deworming',
+  'medication_product',
+]);
+
+/** Verifica se a linha de recebível refere-se a consumo clínico (saída encounter_out). */
+export async function isClinicalConsumptionReceivableLine(
+  clinicId: string,
+  line: { id: string; comanda_item_id?: string | null },
+): Promise<boolean> {
+  if (!line.comanda_item_id) return false;
+  const { data: ci } = await supabaseAdmin
+    .from('hub_comanda_items')
+    .select('origin_type')
+    .eq('id', line.comanda_item_id)
+    .eq('clinic_id', clinicId)
+    .maybeSingle();
+  if (ci && CLINICAL_CONSUMPTION_ORIGIN_TYPES.has(String(ci.origin_type ?? ''))) {
+    return true;
+  }
+  const { data: encOut } = await supabaseAdmin
+    .from('hub_stock_movements')
+    .select('id')
+    .eq('clinic_id', clinicId)
+    .eq('movement_type', 'encounter_out')
+    .eq('reference_id', line.comanda_item_id)
+    .limit(1);
+  if (!(encOut ?? []).length) return false;
+  const { data: saleOut } = await supabaseAdmin
+    .from('hub_stock_movements')
+    .select('id')
+    .eq('clinic_id', clinicId)
+    .eq('movement_type', 'sale_out')
+    .in('reference_id', [line.comanda_item_id, line.id])
+    .limit(1);
+  return !(saleOut ?? []).length;
+}
+
+/** Verifica se o recebível está em estado "pending puro" (zero pagamentos, devoluções ou ajustes). */
+export async function isPurePendingReceivable(
+  clinicId: string,
+  receivableId: string,
+): Promise<{ pure: boolean; receivable: Record<string, unknown> | null }> {
+  const { data: rec } = await supabaseAdmin
+    .from('hub_receivables')
+    .select('*')
+    .eq('id', receivableId)
+    .eq('clinic_id', clinicId)
+    .maybeSingle();
+  if (!rec) return { pure: false, receivable: null };
+  if (String(rec.status ?? '') !== 'pending' || Number(rec.returned_amount ?? 0) > 0.009) {
+    return { pure: false, receivable: rec as Record<string, unknown> };
+  }
+  const [{ data: pays }, { data: adjs }, { data: evts }] = await Promise.all([
+    supabaseAdmin.from('hub_payments').select('id').eq('receivable_id', receivableId).limit(1),
+    supabaseAdmin
+      .from('hub_financial_adjustments')
+      .select('id')
+      .eq('receivable_id', receivableId)
+      .limit(1),
+    supabaseAdmin
+      .from('hub_product_return_events')
+      .select('id')
+      .eq('receivable_id', receivableId)
+      .limit(1),
+  ]);
+  const pure =
+    (pays ?? []).length === 0 && (adjs ?? []).length === 0 && (evts ?? []).length === 0;
+  return { pure, receivable: rec as Record<string, unknown> };
+}
+
+function allowG03TsFallback(): boolean {
+  return process.env.NODE_ENV === 'test' || process.env.HUB_G03_TS_FALLBACK === '1';
+}
+
+function mapG03RpcError(message: string): FinanceLedgerError | null {
+  if (!message) return null;
+  if (/IDEMPOTENCY_KEY_PAYLOAD_MISMATCH|idempotency_key já usada com payload diferente/i.test(message)) {
+    return new FinanceLedgerError('idempotency_key já usada com payload diferente', 409);
+  }
+  if (
+    /RECEIVABLE_NOT_PURE_PENDING|LINE_NOT_REMOVABLE|LAST_LINE_USE_CANCEL|RECEIVABLE_LINE_DELETE_FORBIDDEN|PACKAGE_BALANCE_HAS_REDEMPTIONS|CLINICAL_CONSUMPTION_NO_SELLABLE_RESTOCK|PREVENTIVE_BILLED|NO_CANCELLATION_PENDING|Estorne os pagamentos antes|cancelado|reembolsado|já estornado|insuficiente|vencido|não pertence|não aceita/i.test(
+      message,
+    )
+  ) {
+    const clean = message.replace(/^[A-Z0-9_]+:\s*/i, '').trim();
+    return new FinanceLedgerError(clean || message, 409);
+  }
+  if (/PREVENTIVE_NOT_FOUND|não encontrad[oa]/i.test(message)) {
+    const clean = message.replace(/^[A-Z0-9_]+:\s*/i, '').trim();
+    return new FinanceLedgerError(clean || message, 404);
+  }
+  if (/obrigatóri[oa]|inválid[oa]|excede o subtotal/i.test(message)) {
+    return new FinanceLedgerError(message, 400);
+  }
+  return null;
+}
+
+/** Cache em memória somente para fallback de testes (sem Postgres real). */
+const testIdemStore = new Map<string, { payloadHash: string; response: Record<string, unknown> }>();
+
+export function clearG03TestIdempotencyStore(): void {
+  testIdemStore.clear();
+}
+
+function checkTestIdem(
+  clinicId: string,
+  operation: string,
+  key: string,
+  payloadHash: string,
+): Record<string, unknown> | null {
+  const k = `${clinicId}:${operation}:${key}`;
+  const existing = testIdemStore.get(k);
+  if (!existing) return null;
+  if (existing.payloadHash !== payloadHash) {
+    throw new FinanceLedgerError('idempotency_key já usada com payload diferente', 409);
+  }
+  return { ...existing.response, replayed: true };
+}
+
+function saveTestIdem(
+  clinicId: string,
+  operation: string,
+  key: string,
+  payloadHash: string,
+  response: Record<string, unknown>,
+): void {
+  testIdemStore.set(`${clinicId}:${operation}:${key}`, { payloadHash, response });
+}
+
+export type AtomicLineMutationResult = {
+  ok: true;
+  replayed: boolean;
+  complementary: boolean;
+  parent_receivable_id: string | null;
+  receivable: Record<string, unknown>;
+  line: Record<string, unknown>;
+};
+
+export async function addReceivableLineAtomic(opts: {
+  clinicId: string;
+  receivableId: string;
+  idempotencyKey: string;
+  payloadHash: string;
+  lineKind: 'product' | 'manual';
+  description: string;
+  quantity: number;
+  unitSaleAmount: number;
+  unitCostAmount?: number | null;
+  petId?: string | null;
+  hubServiceTypeId?: string | null;
+  hubInventoryItemId?: string | null;
+  hubInventoryLotId?: string | null;
+  reason?: string | null;
+  createdByUserId?: string | null;
+  commission?: Record<string, unknown>;
+}): Promise<AtomicLineMutationResult> {
+  let rpcMsg = '';
+  try {
+    const res = await supabaseAdmin.rpc('hub_add_receivable_line_atomic', {
+      p_clinic_id: opts.clinicId,
+      p_receivable_id: opts.receivableId,
+      p_idempotency_key: opts.idempotencyKey,
+      p_payload_hash: opts.payloadHash,
+      p_line_kind: opts.lineKind,
+      p_description: opts.description,
+      p_quantity: opts.quantity,
+      p_unit_sale_amount: round2Ledger(opts.unitSaleAmount),
+      p_unit_cost_amount: opts.unitCostAmount != null ? round2Ledger(opts.unitCostAmount) : null,
+      p_pet_id: opts.petId ?? null,
+      p_hub_service_type_id: opts.hubServiceTypeId ?? null,
+      p_hub_inventory_item_id: opts.hubInventoryItemId ?? null,
+      p_hub_inventory_lot_id: opts.hubInventoryLotId ?? null,
+      p_reason: opts.reason ?? null,
+      p_created_by_user_id: opts.createdByUserId ?? null,
+      p_commission: opts.commission ?? {},
+    });
+    if (!res.error && res.data && typeof res.data === 'object' && (res.data as { ok?: boolean }).ok) {
+      return res.data as AtomicLineMutationResult;
+    }
+    rpcMsg = String(res.error?.message ?? '');
+  } catch (e: unknown) {
+    rpcMsg = (e as Error)?.message || 'rpc_unavailable';
+  }
+
+  const mapped = mapG03RpcError(rpcMsg);
+  if (mapped) throw mapped;
+  if (!isHubPostPaymentUnavailableError(rpcMsg) || !allowG03TsFallback()) {
+    throw new FinanceLedgerError(
+      rpcMsg || 'Operação indisponível (RPC hub_add_receivable_line_atomic).',
+      503,
+    );
+  }
+
+  // Fallback somente para testes sem Postgres real
+  const replayed = checkTestIdem(opts.clinicId, 'add_line', opts.idempotencyKey, opts.payloadHash);
+  if (replayed) return replayed as AtomicLineMutationResult;
+
+  const { pure, receivable: rec } = await isPurePendingReceivable(opts.clinicId, opts.receivableId);
+  if (!rec) throw new FinanceLedgerError('Recebível não encontrado', 404);
+  if (!pure) {
+    throw new FinanceLedgerError(
+      'Recebível com pagamento, devolução, ajuste ou status diferente de pending não pode ser mutado diretamente.',
+      409,
+    );
+  }
+
+  const lineTotal = round2Ledger(opts.quantity * opts.unitSaleAmount);
+  const { data: maxRows } = await supabaseAdmin
+    .from('hub_receivable_lines')
+    .select('sort_order')
+    .eq('receivable_id', opts.receivableId)
+    .order('sort_order', { ascending: false })
+    .limit(1);
+  const nextSort = Number(maxRows?.[0]?.sort_order ?? -1) + 1;
+
+  const { data: line, error: lErr } = await supabaseAdmin
+    .from('hub_receivable_lines')
+    .insert({
+      clinic_id: opts.clinicId,
+      receivable_id: opts.receivableId,
+      comanda_id: (rec.comanda_id as string | null) ?? null,
+      comanda_item_id: null,
+      pet_id: opts.petId ?? null,
+      line_kind: opts.lineKind,
+      source_line_id: null,
+      hub_service_type_id: opts.hubServiceTypeId ?? null,
+      hub_inventory_item_id: opts.hubInventoryItemId ?? null,
+      hub_inventory_lot_id: opts.hubInventoryLotId ?? null,
+      description: opts.description.trim(),
+      quantity: opts.quantity,
+      unit_sale_amount: round2Ledger(opts.unitSaleAmount),
+      unit_cost_amount: opts.unitCostAmount != null ? round2Ledger(opts.unitCostAmount) : null,
+      line_total: lineTotal,
+      sort_order: nextSort,
+      ...(opts.commission ?? {}),
+    })
+    .select('*')
+    .single();
+  if (lErr || !line) throw new FinanceLedgerError(lErr?.message || 'Erro ao adicionar linha', 500);
+
+  if (opts.lineKind === 'product' && opts.hubInventoryItemId && opts.hubInventoryLotId) {
+    const { createSaleStockOut } = await import('./hubInventoryStockUtils.js');
+    const stockRes = await createSaleStockOut({
+      clinicId: opts.clinicId,
+      itemId: opts.hubInventoryItemId,
+      lotId: opts.hubInventoryLotId,
+      qty: opts.quantity,
+      unitCost: opts.unitCostAmount ?? null,
+      notes: opts.reason?.trim() || 'Venda direta no recebível',
+      referenceType: 'hub_receivable_line',
+      referenceId: String(line.id),
+      createdBy: opts.createdByUserId ?? null,
+    });
+    if ('error' in stockRes) {
+      await supabaseAdmin.from('hub_receivable_lines').delete().eq('id', line.id);
+      throw new FinanceLedgerError(stockRes.error, 400);
+    }
+  }
+
+  const newOrig = round2Ledger(Number(rec.original_amount ?? 0) + lineTotal);
+  const newFinal = round2Ledger(Number(rec.final_amount ?? 0) + lineTotal);
+  const newNet = round2Ledger(Number(rec.net_amount_at_sale ?? rec.final_amount ?? 0) + lineTotal);
+  const { data: updated, error: uErr } = await supabaseAdmin
+    .from('hub_receivables')
+    .update({ original_amount: newOrig, final_amount: newFinal, net_amount_at_sale: newNet })
+    .eq('id', opts.receivableId)
+    .select('*')
+    .single();
+  if (uErr || !updated) throw new FinanceLedgerError(uErr?.message || 'Erro ao atualizar recebível', 500);
+
+  const out: AtomicLineMutationResult = {
+    ok: true,
+    replayed: false,
+    complementary: false,
+    parent_receivable_id: null,
+    receivable: updated as Record<string, unknown>,
+    line: line as Record<string, unknown>,
+  };
+  saveTestIdem(opts.clinicId, 'add_line', opts.idempotencyKey, opts.payloadHash, out);
+  return out;
+}
+
+export async function createComplementaryReceivableAtomic(opts: {
+  clinicId: string;
+  parentReceivableId: string;
+  idempotencyKey: string;
+  payloadHash: string;
+  lineKind: 'product' | 'manual';
+  description: string;
+  quantity: number;
+  unitSaleAmount: number;
+  unitCostAmount?: number | null;
+  petId?: string | null;
+  hubServiceTypeId?: string | null;
+  hubInventoryItemId?: string | null;
+  hubInventoryLotId?: string | null;
+  reason: string;
+  createdByUserId?: string | null;
+  commission?: Record<string, unknown>;
+}): Promise<AtomicLineMutationResult> {
+  let rpcMsg = '';
+  try {
+    const res = await supabaseAdmin.rpc('hub_create_complementary_receivable_atomic', {
+      p_clinic_id: opts.clinicId,
+      p_parent_receivable_id: opts.parentReceivableId,
+      p_idempotency_key: opts.idempotencyKey,
+      p_payload_hash: opts.payloadHash,
+      p_line_kind: opts.lineKind,
+      p_description: opts.description,
+      p_quantity: opts.quantity,
+      p_unit_sale_amount: round2Ledger(opts.unitSaleAmount),
+      p_unit_cost_amount: opts.unitCostAmount != null ? round2Ledger(opts.unitCostAmount) : null,
+      p_pet_id: opts.petId ?? null,
+      p_hub_service_type_id: opts.hubServiceTypeId ?? null,
+      p_hub_inventory_item_id: opts.hubInventoryItemId ?? null,
+      p_hub_inventory_lot_id: opts.hubInventoryLotId ?? null,
+      p_reason: opts.reason,
+      p_created_by_user_id: opts.createdByUserId ?? null,
+      p_commission: opts.commission ?? {},
+    });
+    if (!res.error && res.data && typeof res.data === 'object' && (res.data as { ok?: boolean }).ok) {
+      return res.data as AtomicLineMutationResult;
+    }
+    rpcMsg = String(res.error?.message ?? '');
+  } catch (e: unknown) {
+    rpcMsg = (e as Error)?.message || 'rpc_unavailable';
+  }
+
+  const mapped = mapG03RpcError(rpcMsg);
+  if (mapped) throw mapped;
+  if (!isHubPostPaymentUnavailableError(rpcMsg) || !allowG03TsFallback()) {
+    throw new FinanceLedgerError(
+      rpcMsg || 'Operação indisponível (RPC hub_create_complementary_receivable_atomic).',
+      503,
+    );
+  }
+
+  // Fallback somente para testes sem Postgres real
+  const replayed = checkTestIdem(
+    opts.clinicId,
+    'complementary_receivable',
+    opts.idempotencyKey,
+    opts.payloadHash,
+  );
+  if (replayed) return replayed as AtomicLineMutationResult;
+
+  const { data: parent } = await supabaseAdmin
+    .from('hub_receivables')
+    .select('*')
+    .eq('id', opts.parentReceivableId)
+    .eq('clinic_id', opts.clinicId)
+    .maybeSingle();
+  if (!parent) throw new FinanceLedgerError('Recebível original não encontrado', 404);
+  if (['cancelled', 'refunded'].includes(String(parent.status ?? ''))) {
+    throw new FinanceLedgerError('Recebível cancelado ou reembolsado não aceita cobrança complementar.', 409);
+  }
+
+  const lineTotal = round2Ledger(opts.quantity * opts.unitSaleAmount);
+  const { data: newRec, error: nrErr } = await supabaseAdmin
+    .from('hub_receivables')
+    .insert({
+      clinic_id: opts.clinicId,
+      unit_id: (parent.unit_id as string | null) ?? null,
+      guardian_id: (parent.guardian_id as string | null) ?? null,
+      source_type: 'manual',
+      source_id: randomUUID(),
+      comanda_id: (parent.comanda_id as string | null) ?? null,
+      parent_receivable_id: String(parent.id),
+      original_amount: lineTotal,
+      final_amount: lineTotal,
+      net_amount_at_sale: lineTotal,
+      header_discount_applied: 0,
+      returned_amount: 0,
+      status: 'pending',
+      due_date: (parent.due_date as string | null) ?? null,
+      notes: `Cobrança complementar: ${opts.reason.trim()}`,
+    })
+    .select('*')
+    .single();
+  if (nrErr || !newRec) throw new FinanceLedgerError(nrErr?.message || 'Erro ao criar recebível complementar', 500);
+
+  const { data: line, error: lErr } = await supabaseAdmin
+    .from('hub_receivable_lines')
+    .insert({
+      clinic_id: opts.clinicId,
+      receivable_id: String(newRec.id),
+      comanda_id: (parent.comanda_id as string | null) ?? null,
+      comanda_item_id: null,
+      pet_id: opts.petId ?? null,
+      line_kind: opts.lineKind,
+      source_line_id: null,
+      hub_service_type_id: opts.hubServiceTypeId ?? null,
+      hub_inventory_item_id: opts.hubInventoryItemId ?? null,
+      hub_inventory_lot_id: opts.hubInventoryLotId ?? null,
+      description: opts.description.trim(),
+      quantity: opts.quantity,
+      unit_sale_amount: round2Ledger(opts.unitSaleAmount),
+      unit_cost_amount: opts.unitCostAmount != null ? round2Ledger(opts.unitCostAmount) : null,
+      line_total: lineTotal,
+      sort_order: 0,
+      ...(opts.commission ?? {}),
+    })
+    .select('*')
+    .single();
+  if (lErr || !line) {
+    await supabaseAdmin.from('hub_receivables').delete().eq('id', newRec.id);
+    throw new FinanceLedgerError(lErr?.message || 'Erro ao criar linha complementar', 500);
+  }
+
+  if (opts.lineKind === 'product' && opts.hubInventoryItemId && opts.hubInventoryLotId) {
+    const { createSaleStockOut } = await import('./hubInventoryStockUtils.js');
+    const stockRes = await createSaleStockOut({
+      clinicId: opts.clinicId,
+      itemId: opts.hubInventoryItemId,
+      lotId: opts.hubInventoryLotId,
+      qty: opts.quantity,
+      unitCost: opts.unitCostAmount ?? null,
+      notes: `Cobrança complementar: ${opts.reason.trim()}`,
+      referenceType: 'hub_receivable_line',
+      referenceId: String(line.id),
+      createdBy: opts.createdByUserId ?? null,
+    });
+    if ('error' in stockRes) {
+      await supabaseAdmin.from('hub_receivable_lines').delete().eq('id', line.id);
+      await supabaseAdmin.from('hub_receivables').delete().eq('id', newRec.id);
+      throw new FinanceLedgerError(stockRes.error, 400);
+    }
+  }
+
+  const out: AtomicLineMutationResult = {
+    ok: true,
+    replayed: false,
+    complementary: true,
+    parent_receivable_id: String(parent.id),
+    receivable: newRec as Record<string, unknown>,
+    line: line as Record<string, unknown>,
+  };
+  saveTestIdem(opts.clinicId, 'complementary_receivable', opts.idempotencyKey, opts.payloadHash, out);
+  return out;
+}
+
+export type RemoveLineAtomicResult = {
+  ok: true;
+  replayed: boolean;
+  removed_line_id: string;
+  removed_line: Record<string, unknown>;
+  stock_restored: boolean;
+  receivable: Record<string, unknown>;
+};
+
+export async function removeReceivableLineAtomic(opts: {
+  clinicId: string;
+  receivableId: string;
+  lineId: string;
+  idempotencyKey: string;
+  payloadHash: string;
+  reason?: string | null;
+  userId?: string | null;
+}): Promise<RemoveLineAtomicResult> {
+  let rpcMsg = '';
+  try {
+    const res = await supabaseAdmin.rpc('hub_remove_receivable_line_atomic', {
+      p_clinic_id: opts.clinicId,
+      p_receivable_id: opts.receivableId,
+      p_line_id: opts.lineId,
+      p_idempotency_key: opts.idempotencyKey,
+      p_payload_hash: opts.payloadHash,
+      p_reason: opts.reason ?? null,
+      p_user_id: opts.userId ?? null,
+    });
+    if (!res.error && res.data && typeof res.data === 'object' && (res.data as { ok?: boolean }).ok) {
+      return res.data as RemoveLineAtomicResult;
+    }
+    rpcMsg = String(res.error?.message ?? '');
+  } catch (e: unknown) {
+    rpcMsg = (e as Error)?.message || 'rpc_unavailable';
+  }
+
+  const mapped = mapG03RpcError(rpcMsg);
+  if (mapped) throw mapped;
+  if (!isHubPostPaymentUnavailableError(rpcMsg) || !allowG03TsFallback()) {
+    throw new FinanceLedgerError(
+      rpcMsg || 'Operação indisponível (RPC hub_remove_receivable_line_atomic).',
+      503,
+    );
+  }
+
+  // Fallback somente para testes sem Postgres real
+  const replayed = checkTestIdem(opts.clinicId, 'remove_line', opts.idempotencyKey, opts.payloadHash);
+  if (replayed) return replayed as RemoveLineAtomicResult;
+
+  const { pure, receivable: rec } = await isPurePendingReceivable(opts.clinicId, opts.receivableId);
+  if (!rec) throw new FinanceLedgerError('Recebível não encontrado', 404);
+  if (!pure) {
+    throw new FinanceLedgerError(
+      'Só é possível remover linha avulsa de recebível pending sem pagamentos, devoluções ou ajustes. Use Devolução, Estorno ou Cancelamento.',
+      409,
+    );
+  }
+  const { data: allLines } = await supabaseAdmin
+    .from('hub_receivable_lines')
+    .select('*')
+    .eq('receivable_id', opts.receivableId)
+    .eq('clinic_id', opts.clinicId);
+  const line = (allLines ?? []).find((l) => String(l.id) === opts.lineId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!line) throw new FinanceLedgerError('Linha não encontrada neste recebível', 404);
+  if (line.comanda_item_id || line.source_line_id) {
+    throw new FinanceLedgerError(
+      'Linha originada de comanda ou atendimento não pode ser excluída diretamente. Cancele o recebível para reemissão.',
+      409,
+    );
+  }
+  if ((allLines ?? []).length <= 1) {
+    throw new FinanceLedgerError(
+      'Não é possível remover a única linha do recebível; use o cancelamento do recebível.',
+      409,
+    );
+  }
+
+  const { error: delErr } = await supabaseAdmin
+    .from('hub_receivable_lines')
+    .delete()
+    .eq('id', opts.lineId)
+    .eq('receivable_id', opts.receivableId);
+  if (delErr) throw new FinanceLedgerError(delErr.message, 409);
+
+  let stockRestored = false;
+  if (line.line_kind === 'product' && line.hub_inventory_item_id && line.hub_inventory_lot_id) {
+    const { data: saleOut } = await supabaseAdmin
+      .from('hub_stock_movements')
+      .select('id, unit_cost')
+      .eq('clinic_id', opts.clinicId)
+      .eq('movement_type', 'sale_out')
+      .eq('reference_type', 'hub_receivable_line')
+      .eq('reference_id', opts.lineId)
+      .limit(1);
+    const { data: priorIn } = await supabaseAdmin
+      .from('hub_stock_movements')
+      .select('id')
+      .eq('clinic_id', opts.clinicId)
+      .eq('movement_type', 'adjustment_in')
+      .eq('reference_id', opts.lineId)
+      .in('reference_type', ['hub_receivable_product_restock', 'hub_receivable_line_removed'])
+      .limit(1);
+    if ((saleOut ?? []).length > 0 && (priorIn ?? []).length === 0) {
+      const { restoreSaleStockIn } = await import('./hubInventoryStockUtils.js');
+      const restored = await restoreSaleStockIn({
+        clinicId: opts.clinicId,
+        itemId: String(line.hub_inventory_item_id),
+        lotId: String(line.hub_inventory_lot_id),
+        qty: Number(line.quantity ?? 1),
+        referenceType: 'hub_receivable_line_removed',
+        referenceId: opts.lineId,
+        notes: opts.reason?.trim() || 'Remoção de linha avulsa em recebível pendente',
+        createdBy: opts.userId ?? null,
+      });
+      if (!('error' in restored)) stockRestored = !restored.skipped;
+    }
+  }
+
+  const delta = Number(line.line_total ?? 0);
+  const newOrig = round2Ledger(Math.max(0, Number(rec.original_amount ?? 0) - delta));
+  const newFinal = round2Ledger(Math.max(0, Number(rec.final_amount ?? 0) - delta));
+  const newNet = round2Ledger(Math.max(0, Number(rec.net_amount_at_sale ?? rec.final_amount ?? 0) - delta));
+  const { data: updated, error: uErr } = await supabaseAdmin
+    .from('hub_receivables')
+    .update({ original_amount: newOrig, final_amount: newFinal, net_amount_at_sale: newNet })
+    .eq('id', opts.receivableId)
+    .select('*')
+    .single();
+  if (uErr || !updated) throw new FinanceLedgerError(uErr?.message || 'Erro ao atualizar recebível', 500);
+
+  const out: RemoveLineAtomicResult = {
+    ok: true,
+    replayed: false,
+    removed_line_id: opts.lineId,
+    removed_line: line,
+    stock_restored: stockRestored,
+    receivable: updated as Record<string, unknown>,
+  };
+  saveTestIdem(opts.clinicId, 'remove_line', opts.idempotencyKey, opts.payloadHash, out);
+  return out;
+}
+
+export type CancelReceivableAtomicResult = {
+  ok: true;
+  replayed: boolean;
+  already_cancelled: boolean;
+  receivable: Record<string, unknown>;
+  stock_restored: number;
+  stock_unsellable: number;
+  stock_skipped: number;
+  clinical_skipped: number;
+};
+
+export async function cancelReceivableAtomic(opts: {
+  clinicId: string;
+  receivableId: string;
+  idempotencyKey: string;
+  payloadHash: string;
+  reason: string;
+  intent: 'reissue_billing' | 'void_sale';
+  userId?: string | null;
+  confirmStockReturn?: boolean;
+  stockReturnCondition?: StockReturnCondition;
+  lineIds?: string[] | null;
+}): Promise<CancelReceivableAtomicResult> {
+  let rpcMsg = '';
+  try {
+    const res = await supabaseAdmin.rpc('hub_cancel_receivable_atomic', {
+      p_clinic_id: opts.clinicId,
+      p_receivable_id: opts.receivableId,
+      p_idempotency_key: opts.idempotencyKey,
+      p_payload_hash: opts.payloadHash,
+      p_reason: opts.reason.trim(),
+      p_intent: opts.intent,
+      p_user_id: opts.userId ?? null,
+      p_confirm_stock_return: Boolean(opts.confirmStockReturn),
+      p_stock_return_condition: opts.stockReturnCondition ?? 'sellable',
+      p_line_ids: opts.lineIds ?? null,
+    });
+    if (!res.error && res.data && typeof res.data === 'object' && (res.data as { ok?: boolean }).ok) {
+      return res.data as CancelReceivableAtomicResult;
+    }
+    rpcMsg = String(res.error?.message ?? '');
+  } catch (e: unknown) {
+    rpcMsg = (e as Error)?.message || 'rpc_unavailable';
+  }
+
+  const mapped = mapG03RpcError(rpcMsg);
+  if (mapped) throw mapped;
+  if (!isHubPostPaymentUnavailableError(rpcMsg) || !allowG03TsFallback()) {
+    throw new FinanceLedgerError(
+      rpcMsg || 'Operação indisponível (RPC hub_cancel_receivable_atomic).',
+      503,
+    );
+  }
+
+  // Fallback somente para testes sem Postgres real
+  const replayed = checkTestIdem(
+    opts.clinicId,
+    'cancel_receivable',
+    opts.idempotencyKey,
+    opts.payloadHash,
+  );
+  if (replayed) return replayed as CancelReceivableAtomicResult;
+
+  const { data: rec } = await supabaseAdmin
+    .from('hub_receivables')
+    .select('*, lines:hub_receivable_lines(*)')
+    .eq('id', opts.receivableId)
+    .eq('clinic_id', opts.clinicId)
+    .maybeSingle();
+  if (!rec) throw new FinanceLedgerError('Recebível não encontrado', 404);
+  if (String(rec.status) === 'cancelled') {
+    const out: CancelReceivableAtomicResult = {
+      ok: true,
+      replayed: false,
+      already_cancelled: true,
+      receivable: rec as Record<string, unknown>,
+      stock_restored: 0,
+      stock_unsellable: 0,
+      stock_skipped: 0,
+      clinical_skipped: 0,
+    };
+    saveTestIdem(opts.clinicId, 'cancel_receivable', opts.idempotencyKey, opts.payloadHash, out);
+    return out;
+  }
+  if (String(rec.status) === 'refunded') {
+    throw new FinanceLedgerError('Recebível já reembolsado não pode ser cancelado.', 409);
+  }
+  const { data: pays } = await supabaseAdmin
+    .from('hub_payments')
+    .select('id')
+    .eq('receivable_id', opts.receivableId)
+    .eq('status', 'posted');
+  if ((pays ?? []).length > 0) {
+    throw new FinanceLedgerError('Estorne os pagamentos antes de cancelar o recebível', 409);
+  }
+
+  // Validar pacote ANTES de mexer em estoque ou write_off
+  const { data: balances } = await supabaseAdmin
+    .from('hub_customer_package_balances')
+    .select('id')
+    .eq('purchased_receivable_id', opts.receivableId)
+    .eq('clinic_id', opts.clinicId);
+  if ((balances ?? []).length > 0) {
+    const balanceIds = (balances ?? []).map((b) => String(b.id));
+    const { data: reds } = await supabaseAdmin
+      .from('hub_package_redemptions')
+      .select('id')
+      .in('balance_id', balanceIds)
+      .is('reversed_at', null)
+      .limit(1);
+    if ((reds ?? []).length > 0) {
+      throw new FinanceLedgerError(
+        'Não é possível cancelar: o pacote já teve sessões consumidas. Estorne os resgates antes.',
+        409,
+      );
+    }
+  }
+
+  await supabaseAdmin.from('hub_financial_adjustments').insert({
+    clinic_id: opts.clinicId,
+    receivable_id: opts.receivableId,
+    adjustment_type: 'write_off',
+    amount: Number(rec.final_amount ?? 0),
+    reason: opts.reason.trim(),
+    created_by_user_id: opts.userId ?? null,
+  });
+
+  const { data: updated, error: uErr } = await supabaseAdmin
+    .from('hub_receivables')
+    .update({ status: 'cancelled', cancel_rebill: opts.intent === 'reissue_billing' })
+    .eq('id', opts.receivableId)
+    .select('*, lines:hub_receivable_lines(*)')
+    .single();
+  if (uErr || !updated) throw new FinanceLedgerError(uErr?.message || 'Erro ao cancelar recebível', 500);
+
+  let stockRestored = 0;
+  let stockUnsellable = 0;
+  let stockSkipped = 0;
+  let clinicalSkipped = 0;
+  if (opts.confirmStockReturn) {
+    const nestedLines = ((rec.lines ?? []) as Array<Record<string, unknown>>).filter(
+      (l) => !opts.lineIds || opts.lineIds.includes(String(l.id)),
+    );
+    const nonClinical: Array<Record<string, unknown>> = [];
+    for (const l of nestedLines) {
+      if (
+        String(l.line_kind) === 'product' &&
+        (await isClinicalConsumptionReceivableLine(opts.clinicId, {
+          id: String(l.id),
+          comanda_item_id: (l.comanda_item_id as string | null) ?? null,
+        }))
+      ) {
+        clinicalSkipped += 1;
+        continue;
+      }
+      nonClinical.push(l);
+    }
+    if (nonClinical.length > 0) {
+      const stock = await restoreProductStockForReceivableLines({
+        clinicId: opts.clinicId,
+        receivableId: opts.receivableId,
+        notes: `Devolução física confirmada no cancelamento: ${opts.reason.trim()}`,
+        createdBy: opts.userId ?? null,
+        lines: nonClinical,
+        condition: opts.stockReturnCondition ?? 'sellable',
+      });
+      stockRestored = stock.restored;
+      stockUnsellable = stock.unsellable;
+      stockSkipped = stock.skipped;
+    }
+  }
+
+  const out: CancelReceivableAtomicResult = {
+    ok: true,
+    replayed: false,
+    already_cancelled: false,
+    receivable: updated as Record<string, unknown>,
+    stock_restored: stockRestored,
+    stock_unsellable: stockUnsellable,
+    stock_skipped: stockSkipped,
+    clinical_skipped: clinicalSkipped,
+  };
+  saveTestIdem(opts.clinicId, 'cancel_receivable', opts.idempotencyKey, opts.payloadHash, out);
+  return out;
+}
+
+export async function updateSeriesInvoiceDiscountAtomic(opts: {
+  clinicId: string;
+  comandaId: string;
+  discountAmount: number;
+}): Promise<{ ok: true; updated_receivables: number } | { ok: false; error: string }> {
+  let rpcMsg = '';
+  try {
+    const res = await supabaseAdmin.rpc('hub_update_series_invoice_discount_atomic', {
+      p_clinic_id: opts.clinicId,
+      p_comanda_id: opts.comandaId,
+      p_discount_amount: round2Ledger(Math.max(0, opts.discountAmount)),
+    });
+    if (!res.error && res.data && typeof res.data === 'object' && (res.data as { ok?: boolean }).ok) {
+      const body = res.data as { updated_receivables?: number };
+      return { ok: true, updated_receivables: Number(body.updated_receivables ?? 0) };
+    }
+    rpcMsg = String(res.error?.message ?? '');
+  } catch (e: unknown) {
+    rpcMsg = (e as Error)?.message || 'rpc_unavailable';
+  }
+
+  const mapped = mapG03RpcError(rpcMsg);
+  if (mapped) return { ok: false, error: mapped.message };
+  if (!isHubPostPaymentUnavailableError(rpcMsg) || !allowG03TsFallback()) {
+    return {
+      ok: false,
+      error: rpcMsg || 'Não foi possível atualizar o desconto da fatura da série.',
+    };
+  }
+
+  // Fallback somente para testes sem Postgres real
+  const { data: recs } = await supabaseAdmin
+    .from('hub_receivables')
+    .select('*')
+    .eq('comanda_id', opts.comandaId)
+    .eq('clinic_id', opts.clinicId)
+    .is('deleted_at', null)
+    .neq('status', 'cancelled');
+  const eligible = (recs ?? []).filter((r) => !(r as Record<string, unknown>).parent_receivable_id);
+  for (const r of eligible) {
+    const { pure } = await isPurePendingReceivable(opts.clinicId, String(r.id));
+    if (!pure) {
+      return {
+        ok: false,
+        error:
+          'Não é possível alterar o desconto após pagamentos, devoluções ou ajustes na fatura da série.',
+      };
+    }
+  }
+  const { data: items } = await supabaseAdmin
+    .from('hub_comanda_items')
+    .select('line_total')
+    .eq('comanda_id', opts.comandaId)
+    .eq('clinic_id', opts.clinicId);
+  const subtotal = round2Ledger((items ?? []).reduce((s, it) => s + Number(it.line_total ?? 0), 0));
+  const discount = round2Ledger(Math.max(0, opts.discountAmount));
+  if (discount > subtotal + 0.009) {
+    return { ok: false, error: 'Desconto excede o subtotal da comanda' };
+  }
+  await supabaseAdmin
+    .from('hub_comandas')
+    .update({
+      subtotal_amount: subtotal,
+      discount_amount: discount,
+      total_amount: round2Ledger(Math.max(0, subtotal - discount)),
+    })
+    .eq('id', opts.comandaId)
+    .eq('clinic_id', opts.clinicId);
+
+  const sumOrig = round2Ledger(eligible.reduce((s, r) => s + Number(r.original_amount ?? 0), 0));
+  let rem = discount;
+  for (let i = 0; i < eligible.length; i++) {
+    const r = eligible[i] as Record<string, unknown>;
+    const orig = round2Ledger(Number(r.original_amount ?? 0));
+    const recDisc =
+      i === eligible.length - 1
+        ? round2Ledger(Math.min(orig, rem))
+        : sumOrig > 0
+          ? round2Ledger(Math.min(orig, rem, (discount * orig) / sumOrig))
+          : 0;
+    rem = round2Ledger(Math.max(0, rem - recDisc));
+    const nextFinal = round2Ledger(Math.max(0, orig - recDisc));
+    await supabaseAdmin
+      .from('hub_receivables')
+      .update({
+        final_amount: nextFinal,
+        net_amount_at_sale: nextFinal,
+        header_discount_applied: recDisc,
+      })
+      .eq('id', String(r.id));
+  }
+  return { ok: true, updated_receivables: eligible.length };
+}
+
+export async function resolveComandaCancellationAtomic(opts: {
+  clinicId: string;
+  comandaId: string;
+  idempotencyKey: string;
+  payloadHash: string;
+  resolution: 'refund' | 'customer_credit' | 'keep_billing';
+  reason: string;
+  userId?: string | null;
+  cashSessionId?: string | null;
+}): Promise<{
+  ok: true;
+  replayed: boolean;
+  comanda: Record<string, unknown>;
+  total_reversed: number;
+  restored_customer_credit: number;
+  credit_granted: number;
+}> {
+  let rpcMsg = '';
+  try {
+    const res = await supabaseAdmin.rpc('hub_resolve_comanda_cancellation_atomic', {
+      p_clinic_id: opts.clinicId,
+      p_comanda_id: opts.comandaId,
+      p_idempotency_key: opts.idempotencyKey,
+      p_payload_hash: opts.payloadHash,
+      p_resolution: opts.resolution,
+      p_reason: opts.reason.trim(),
+      p_user_id: opts.userId ?? null,
+      p_cash_session_id: opts.cashSessionId ?? null,
+    });
+    if (!res.error && res.data && typeof res.data === 'object' && (res.data as { ok?: boolean }).ok) {
+      return res.data as {
+        ok: true;
+        replayed: boolean;
+        comanda: Record<string, unknown>;
+        total_reversed: number;
+        restored_customer_credit: number;
+        credit_granted: number;
+      };
+    }
+    rpcMsg = String(res.error?.message ?? '');
+  } catch (e: unknown) {
+    rpcMsg = (e as Error)?.message || 'rpc_unavailable';
+  }
+
+  const mapped = mapG03RpcError(rpcMsg);
+  if (mapped) throw mapped;
+  if (!isHubPostPaymentUnavailableError(rpcMsg) || !allowG03TsFallback()) {
+    throw new FinanceLedgerError(
+      rpcMsg || 'Operação indisponível (RPC hub_resolve_comanda_cancellation_atomic).',
+      503,
+    );
+  }
+
+  throw new FinanceLedgerError('RPC_FALLBACK_TEST', 501);
+}
+
+export type PreventiveStockDisposition = 'entry_error' | 'applied' | 'unsellable';
+
+export async function reversePreventiveRecordAtomic(opts: {
+  clinicId: string;
+  kind: 'vaccination' | 'deworming';
+  recordId: string;
+  idempotencyKey: string;
+  payloadHash: string;
+  stockDisposition: PreventiveStockDisposition;
+  reason?: string | null;
+  actorUserId?: string | null;
+}): Promise<{
+  ok: true;
+  replayed: boolean;
+  already_reversed: boolean;
+  stock_disposition: PreventiveStockDisposition;
+  stock_restored: boolean;
+  pet_id: string | null;
+  hub_case_id: string | null;
+  hub_encounter_id: string | null;
+  item_name: string | null;
+}> {
+  let rpcMsg = '';
+  try {
+    const res = await supabaseAdmin.rpc('hub_reverse_preventive_record_atomic', {
+      p_clinic_id: opts.clinicId,
+      p_kind: opts.kind,
+      p_record_id: opts.recordId,
+      p_idempotency_key: opts.idempotencyKey,
+      p_payload_hash: opts.payloadHash,
+      p_stock_disposition: opts.stockDisposition,
+      p_reason: opts.reason ?? null,
+      p_actor_user_id: opts.actorUserId ?? null,
+    });
+    if (!res.error && res.data && typeof res.data === 'object' && (res.data as { ok?: boolean }).ok) {
+      return res.data as {
+        ok: true;
+        replayed: boolean;
+        already_reversed: boolean;
+        stock_disposition: PreventiveStockDisposition;
+        stock_restored: boolean;
+        pet_id: string | null;
+        hub_case_id: string | null;
+        hub_encounter_id: string | null;
+        item_name: string | null;
+      };
+    }
+    rpcMsg = String(res.error?.message ?? '');
+  } catch (e: unknown) {
+    rpcMsg = (e as Error)?.message || 'rpc_unavailable';
+  }
+
+  const mapped = mapG03RpcError(rpcMsg);
+  if (mapped) throw mapped;
+  if (!isHubPostPaymentUnavailableError(rpcMsg) || !allowG03TsFallback()) {
+    throw new FinanceLedgerError(
+      rpcMsg || 'Operação indisponível (RPC hub_reverse_preventive_record_atomic).',
+      503,
+    );
+  }
+
+  throw new FinanceLedgerError('RPC_FALLBACK_TEST', 501);
 }
 
 /** Reexport tipado para consumo de crédito no post operacional. */

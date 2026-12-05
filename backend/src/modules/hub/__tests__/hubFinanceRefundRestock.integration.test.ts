@@ -182,6 +182,7 @@ describe('Finance refund ↔ estoque (sem reentrada automática)', () => {
     const res = await request(app).post(`/api/hub/finance/receivables/${RECEIVABLE_ID}/cancel`).send({
       clinic_id: TEST_CLINIC_ID,
       reason: 'Venda cancelada no balcão',
+      idempotency_key: '11111111-1111-4111-8111-111111112002',
     });
     expect(res.status).toBe(200);
     expect(res.body.stock_restored ?? 0).toBe(0);
@@ -298,6 +299,7 @@ describe('Finance refund ↔ estoque (sem reentrada automática)', () => {
       reason: 'Cancelamento após devolução já registrada',
       confirm_stock_return: true,
       stock_return_condition: 'sellable',
+      idempotency_key: '11111111-1111-4111-8111-111111112005',
     });
     expect(second.status).toBe(200);
     expect(second.body.stock_restored ?? 0).toBe(0);
@@ -498,11 +500,22 @@ describe('Finance refund ↔ estoque (sem reentrada automática)', () => {
             unit_id: TEST_UNIT_ID,
             comanda_id: null,
             guardian_id: null,
-            final_amount: 45,
-            original_amount: 45,
+            final_amount: 90,
+            original_amount: 90,
             status: 'pending',
             deleted_at: null,
           },
+        ],
+        hub_receivable_lines: [
+          productLine({ id: LINE_ID, quantity: 2, line_total: 45 }),
+          productLine({
+            id: LINE_ID_2,
+            hub_inventory_item_id: ITEM_ID_2,
+            hub_inventory_lot_id: LOT_ID_2,
+            quantity: 1,
+            line_total: 45,
+            description: 'Shampoo',
+          }),
         ],
         hub_payments: [],
       }),
@@ -510,7 +523,10 @@ describe('Finance refund ↔ estoque (sem reentrada automática)', () => {
 
     const res = await request(app)
       .delete(`/api/hub/finance/receivables/${RECEIVABLE_ID}/product-lines/${LINE_ID}`)
-      .query({ clinic_id: TEST_CLINIC_ID });
+      .query({
+        clinic_id: TEST_CLINIC_ID,
+        idempotency_key: '11111111-1111-4111-8111-111111112012',
+      });
     expect(res.status).toBe(200);
     const restored = (getMockSupabaseClient()._state.tables.hub_stock_movements ?? []).filter(
       (m) =>

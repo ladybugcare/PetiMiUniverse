@@ -14,6 +14,7 @@ import {
   Syringe,
   User,
 } from 'lucide-react';
+import { useAlert } from '../../../components/AlertProvider';
 import { HubLoading } from '../../../components/HubLoading';
 import { HubSearchableCombobox } from '../../../components/HubSearchableCombobox';
 import { HubTabs } from '../../../components/HubTabs';
@@ -200,6 +201,38 @@ const ClinicRecordsDetail: React.FC<Props> = ({
   const [resultAttachmentOnly, setResultAttachmentOnly] = useState(false);
   const [preventiveOpen, setPreventiveOpen] = useState(false);
   const [dewormings, setDewormings] = useState<HubDeworming[]>([]);
+  const { showConfirm, showError, showSuccess } = useAlert();
+
+  const reversePreventive = (kind: 'vaccination' | 'deworming', id: string, label: string) => {
+    if (!clinicId || !pet?.id) return;
+    const petId = pet.id;
+    showConfirm(
+      `Estornar «${label}»? Por segurança sanitária, o medicamento NÃO retorna automaticamente ao estoque vendável (estorno registrado como aplicado/consumido). Se a cobrança já foi faturada, estorne antes no Financeiro.`,
+      () => {
+        const call =
+          kind === 'vaccination'
+            ? hubClinicalApi.reverseVaccination(clinicId, id, { stock_disposition: 'applied' })
+            : hubClinicalApi.reverseDeworming(clinicId, id, { stock_disposition: 'applied' });
+        void call
+          .then((res) => {
+            showSuccess(
+              res.stock_restored
+                ? 'Aplicação estornada; estoque reposto (erro de lançamento).'
+                : 'Aplicação estornada (sem retorno ao estoque vendável).',
+            );
+            void hubClinicalApi
+              .listDewormings(clinicId, { petId })
+              .then((r) => setDewormings(r.dewormings ?? []))
+              .catch(() => undefined);
+            onPreventiveCompleted?.();
+          })
+          .catch((e: unknown) => {
+            showError((e as Error)?.message || 'Erro ao estornar aplicação');
+          });
+      },
+      'Estornar aplicação',
+    );
+  };
 
   useEffect(() => {
     if (!clinicId || !pet?.id || (tab !== 'vacinas' && tab !== 'termos')) return;
@@ -562,6 +595,15 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                               ].filter((f): f is { label: string; value: string } => Boolean(f))}
                             />
                             {v.notes ? <p className="hub-rx-card__notes">{v.notes}</p> : null}
+                            {canWrite && clinicId && group === 'clinic' ? (
+                              <button
+                                type="button"
+                                className="hub-cws-registry__action"
+                                onClick={() => reversePreventive('vaccination', v.id, v.vaccine_name)}
+                              >
+                                Estornar
+                              </button>
+                            ) : null}
                           </li>
                         ))}
                       </ul>
@@ -569,7 +611,7 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                   );
                 })}
                 {dewormings.length > 0 ? (
-                  <RecordGroup title="Vermifugações na clínica" hint="Aplicadas no atendimento preventivo ou consulta">
+                  <RecordGroup title="Vermifugações" hint="Na clínica (estoque e cobrança) ou da carteirinha">
                     <ul className="hub-rx-cards">
                       {[...dewormings]
                         .sort(
@@ -578,11 +620,16 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                             new Date(a.administered_at || 0).getTime(),
                         )
                         .map((d) => (
-                          <li key={d.id} className="hub-rx-card hub-rx-card--clinic">
+                          <li
+                            key={d.id}
+                            className={`hub-rx-card ${d.source === 'external' ? 'hub-rx-card--home' : 'hub-rx-card--clinic'}`}
+                          >
                             <div className="hub-rx-card__head">
-                              <span className="hub-rx-kind hub-rx-kind--clinic">
-                                <Syringe size={12} aria-hidden />
-                                Vermífugo
+                              <span
+                                className={`hub-rx-kind ${d.source === 'external' ? 'hub-rx-kind--home' : 'hub-rx-kind--clinic'}`}
+                              >
+                                {d.source === 'external' ? <Home size={12} aria-hidden /> : <Syringe size={12} aria-hidden />}
+                                {d.source === 'external' ? 'Vermífugo (carteirinha)' : 'Vermífugo'}
                               </span>
                               <span className="hub-clientes__muted hub-rx-card__date">
                                 {formatRecordDate(d.administered_at)}
@@ -602,6 +649,15 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                               ].filter((f): f is { label: string; value: string } => Boolean(f))}
                             />
                             {d.notes ? <p className="hub-rx-card__notes">{d.notes}</p> : null}
+                            {canWrite && clinicId && d.source !== 'external' ? (
+                              <button
+                                type="button"
+                                className="hub-cws-registry__action"
+                                onClick={() => reversePreventive('deworming', d.id, d.product_name)}
+                              >
+                                Estornar
+                              </button>
+                            ) : null}
                           </li>
                         ))}
                     </ul>

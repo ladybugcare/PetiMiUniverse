@@ -232,11 +232,26 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
   const [addProductLotId, setAddProductLotId] = useState('');
   const [addProductQty, setAddProductQty] = useState('1');
   const [addProductUnitAmount, setAddProductUnitAmount] = useState('');
+  const [addProductReason, setAddProductReason] = useState('');
   const [showAddService, setShowAddService] = useState(false);
   const [addServiceLoading, setAddServiceLoading] = useState(false);
   const [addServiceTypeId, setAddServiceTypeId] = useState('');
   const [addServicePetId, setAddServicePetId] = useState('');
   const [addServiceQty, setAddServiceQty] = useState('1');
+  const mutationIdemRef = useRef<Record<string, { sig: string; key: string }>>({});
+  const getOrCreateMutationIdemKey = useCallback((slot: string, sig: string): string => {
+    const prev = mutationIdemRef.current[slot];
+    if (prev && prev.sig === sig) return prev.key;
+    const key =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `00000000-0000-4000-8000-${Date.now().toString(16).padStart(12, '0')}`.slice(0, 36);
+    mutationIdemRef.current[slot] = { sig, key };
+    return key;
+  }, []);
+  const clearMutationIdemKey = useCallback((slot: string) => {
+    delete mutationIdemRef.current[slot];
+  }, []);
   const [addServiceUnitAmount, setAddServiceUnitAmount] = useState('');
   const [addServiceReason, setAddServiceReason] = useState('');
   const [comandaPets, setComandaPets] = useState<Array<{ id: string; name: string }>>([]);
@@ -384,6 +399,22 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
     return [...names];
   }, [comandaPetNames, detail?.lines]);
 
+  const isPurePendingReceivable = Boolean(
+    detail &&
+      detail.status === 'pending' &&
+      Number(detail.paid_amount ?? 0) <= 0.009 &&
+      Number(detail.posted_amount ?? 0) <= 0.009 &&
+      Number(detail.returned_amount ?? 0) <= 0.009 &&
+      (detail.payments?.length ?? 0) === 0 &&
+      (detail.adjustments?.length ?? 0) === 0,
+  );
+
+  const canComplementReceivable = Boolean(
+    hasPermission('hub.receivables.complement') ||
+      hasPermission('hub.receivables.manage') ||
+      hasPermission('hub.financial.write'),
+  );
+
   const canRegisterPayment = Boolean(
     detail &&
       hasPermission('hub.cash.receive') &&
@@ -391,20 +422,35 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
   );
   const canAddProductLine = Boolean(
     detail &&
-      hasPermission('hub.financial.write') &&
-      !['cancelled', 'refunded'].includes(detail.status),
+      !['cancelled', 'refunded'].includes(detail.status) &&
+      (isPurePendingReceivable
+        ? hasPermission('hub.financial.write') ||
+          hasPermission('hub.receivables.create') ||
+          canComplementReceivable
+        : canComplementReceivable),
   );
-  /** Remoção de linha de produto no recebível exige inventory.write (mesma regra da API). */
+  /** Remoção de linha avulsa: somente título pending puro com >1 linha e permissão financeira/gestão. */
   const canRemoveProductLine = Boolean(
     detail &&
-      hasPermission('hub.inventory.write') &&
-      !['cancelled', 'refunded'].includes(detail.status),
+      isPurePendingReceivable &&
+      (detail.lines?.length ?? 0) > 1 &&
+      (hasPermission('hub.financial.write') || hasPermission('hub.receivables.manage')),
   );
-  /** Gestão de cobrança (CADMIN): incluir/remover serviço avulso, inclusive em recebível pago. */
+  /** Inclusão de serviço: pending puro soma no título; após pagamento gera cobrança complementar (permissão delegável). */
   const canManageServiceLines = Boolean(
     detail &&
-      hasPermission('hub.receivables.manage') &&
-      !['cancelled', 'refunded'].includes(detail.status),
+      !['cancelled', 'refunded'].includes(detail.status) &&
+      (isPurePendingReceivable
+        ? hasPermission('hub.financial.write') ||
+          hasPermission('hub.receivables.create') ||
+          canComplementReceivable
+        : canComplementReceivable),
+  );
+  const canRemoveServiceLine = Boolean(
+    detail &&
+      isPurePendingReceivable &&
+      (detail.lines?.length ?? 0) > 1 &&
+      (hasPermission('hub.financial.write') || hasPermission('hub.receivables.manage')),
   );
   const canHistoricalCash = Boolean(
     detail &&
@@ -819,12 +865,21 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
     setPaymentLoading(true);
     try {
       const stockFields = pendingMerchandise ? merchandiseReturnApiFields(cancelMerchandiseReturn) : {};
+      const cancelSig = JSON.stringify({
+        id: detail.id,
+        reason: cancelReason.trim(),
+        intent: cancelIntent,
+        stockFields,
+      });
+      const idemKey = getOrCreateMutationIdemKey(`cancel:${detail.id}`, cancelSig);
       const res = await hubFinancialApi.cancelReceivable(detail.id, {
         clinic_id: clinicId,
         reason: cancelReason.trim(),
         intent: cancelIntent,
+        idempotency_key: idemKey,
         ...stockFields,
       });
+      clearMutationIdemKey(`cancel:${detail.id}`);
       const statusNote =
         res.comanda_status === 'cancelada'
           ? ' Comanda cancelada.'
@@ -851,6 +906,8 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
     cancelIntent,
     cancelMerchandiseReturn,
     pendingMerchandiseLines,
+    getOrCreateMutationIdemKey,
+    clearMutationIdemKey,
     showError,
     showSuccess,
     loadDetail,
@@ -937,9 +994,11 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
 
   const onRemoveProductLine = async (lineId: string) => {
     if (!clinicId || !detail) return;
-    showConfirm('Remover este produto e devolver ao estoque?', async () => {
+    showConfirm('Remover este produto avulso e devolver ao estoque?', async () => {
       try {
-        await hubFinancialApi.removeReceivableProductLine(detail.id, lineId, clinicId);
+        const idemKey = getOrCreateMutationIdemKey(`rm-prod:${detail.id}:${lineId}`, lineId);
+        await hubFinancialApi.removeReceivableProductLine(detail.id, lineId, clinicId, idemKey);
+        clearMutationIdemKey(`rm-prod:${detail.id}:${lineId}`);
         showSuccess('Produto removido e estoque ajustado.');
         await loadDetail();
         onRefreshComanda?.();
@@ -956,6 +1015,7 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
     setAddProductLotId('');
     setAddProductQty('1');
     setAddProductUnitAmount('');
+    setAddProductReason('');
     try {
       const [invRes, lotsRes] = await Promise.all([
         hubInventoryApi.items.list(clinicId, false, 'product'),
@@ -996,19 +1056,43 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
       showError('Informe a quantidade.');
       return;
     }
+    if (!isPurePendingReceivable && addProductReason.trim().length < 3) {
+      showError('Informe o motivo da complementação (mín. 3 caracteres).');
+      return;
+    }
     setAddProductLoading(true);
     try {
-      await hubFinancialApi.addReceivableProductLine(detail.id, {
+      const prodSig = JSON.stringify({
+        id: detail.id,
+        item_id: addProductItemId,
+        lot_id: addProductLotId,
+        qty,
+        unit,
+        reason: addProductReason.trim() || null,
+      });
+      const idemKey = getOrCreateMutationIdemKey(`add-prod:${detail.id}`, prodSig);
+      const res = await hubFinancialApi.addReceivableProductLine(detail.id, {
         clinic_id: clinicId,
         item_id: addProductItemId,
         lot_id: addProductLotId,
         quantity: qty,
         unit_sale_amount: unit,
+        ...(addProductReason.trim() ? { reason: addProductReason.trim() } : {}),
+        idempotency_key: idemKey,
       });
-      showSuccess('Produto adicionado e estoque baixado.');
+      clearMutationIdemKey(`add-prod:${detail.id}`);
+      showSuccess(
+        res.complementary
+          ? 'Cobrança complementar criada e estoque baixado — recebível original preservado.'
+          : 'Produto adicionado e estoque baixado.',
+      );
       setShowAddProduct(false);
+      setAddProductReason('');
       await loadDetail();
       onRefreshComanda?.();
+      if (res.complementary && res.receivable?.id) {
+        onSelectReceivable?.(res.receivable.id);
+      }
     } catch (e) {
       showError((e as Error)?.message || 'Erro ao adicionar produto');
     } finally {
@@ -1054,22 +1138,36 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
     }
     setAddServiceLoading(true);
     try {
-      await hubFinancialApi.addReceivableServiceLine(detail.id, {
+      const svcSig = JSON.stringify({
+        id: detail.id,
+        hub_service_type_id: addServiceTypeId,
+        pet_id: addServicePetId || null,
+        qty,
+        unit,
+        reason: addServiceReason.trim(),
+      });
+      const idemKey = getOrCreateMutationIdemKey(`add-svc:${detail.id}`, svcSig);
+      const res = await hubFinancialApi.addReceivableServiceLine(detail.id, {
         clinic_id: clinicId,
         hub_service_type_id: addServiceTypeId,
         pet_id: addServicePetId || null,
         quantity: qty,
         unit_sale_amount: unit,
         reason: addServiceReason.trim(),
+        idempotency_key: idemKey,
       });
+      clearMutationIdemKey(`add-svc:${detail.id}`);
       showSuccess(
-        detail.status === 'paid'
-          ? 'Serviço incluído. A cobrança voltou a ter saldo a receber.'
+        res.complementary
+          ? 'Cobrança complementar criada — recebível original preservado.'
           : 'Serviço incluído na cobrança.',
       );
       setShowAddService(false);
       await loadDetail();
       onRefreshComanda?.();
+      if (res.complementary && res.receivable?.id) {
+        onSelectReceivable?.(res.receivable.id);
+      }
     } catch (e) {
       showError((e as Error)?.message || 'Erro ao incluir serviço');
     } finally {
@@ -1079,12 +1177,15 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
 
   const onRemoveServiceLine = (lineId: string) => {
     if (!clinicId || !detail) return;
-    showConfirm('Remover este serviço da cobrança? A remoção fica registrada na linha do tempo.', async () => {
+    showConfirm('Remover este serviço avulso da cobrança? A remoção fica registrada na linha do tempo.', async () => {
       try {
+        const idemKey = getOrCreateMutationIdemKey(`rm-svc:${detail.id}:${lineId}`, lineId);
         await hubFinancialApi.removeReceivableServiceLine(detail.id, lineId, {
           clinic_id: clinicId,
           reason: 'Remoção manual de serviço pela gestão de cobrança',
+          idempotency_key: idemKey,
         });
+        clearMutationIdemKey(`rm-svc:${detail.id}:${lineId}`);
         showSuccess('Serviço removido da cobrança.');
         await loadDetail();
         onRefreshComanda?.();
@@ -1399,26 +1500,33 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
                 <strong>{formatBrl(Number(line.line_total ?? 0))}</strong>
               </td>
               <td className="hub-clientes__td-actions">
-                {line.line_kind === 'product' && canRemoveProductLine ? (
+                {line.line_kind === 'product' &&
+                canRemoveProductLine &&
+                !line.comanda_item_id &&
+                !line.source_line_id ? (
                   <div className="hub-clientes__td-actions-inner hub-checkout-drawer__row-actions">
                     <button
                       type="button"
                       className="hub-dayboard__action-btn hub-dayboard__action-btn--danger"
-                      title="Remover produto"
-                      aria-label="Remover produto"
+                      title="Remover produto avulso"
+                      aria-label="Remover produto avulso"
                       onClick={() => void onRemoveProductLine(line.id)}
                     >
                       <Trash2 size={15} strokeWidth={2} />
                     </button>
                   </div>
                 ) : null}
-                {line.line_kind === 'manual' && line.hub_service_type_id && canManageServiceLines ? (
+                {line.line_kind === 'manual' &&
+                line.hub_service_type_id &&
+                canRemoveServiceLine &&
+                !line.comanda_item_id &&
+                !line.source_line_id ? (
                   <div className="hub-clientes__td-actions-inner hub-checkout-drawer__row-actions">
                     <button
                       type="button"
                       className="hub-dayboard__action-btn hub-dayboard__action-btn--danger"
-                      title="Remover serviço"
-                      aria-label="Remover serviço"
+                      title="Remover serviço avulso"
+                      aria-label="Remover serviço avulso"
                       onClick={() => onRemoveServiceLine(line.id)}
                     >
                       <Trash2 size={15} strokeWidth={2} />
@@ -1571,8 +1679,8 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
         {showAddService ? (
           <div className="hub-sell-package__line-card" style={{ marginBottom: 12 }}>
             <p className="hub-clientes__muted hub-sell-package__hint" style={{ marginTop: 0 }}>
-              {detail.status === 'paid'
-                ? 'Esta cobrança já está paga: o serviço entra como saldo a receber e fica registrado na linha do tempo da comanda.'
+              {!isPurePendingReceivable
+                ? 'Esta cobrança já possui vínculo financeiro: o serviço será lançado em uma cobrança complementar vinculada, preservando os valores originais.'
                 : 'Adiciona o serviço à cobrança e registra o motivo na linha do tempo da comanda.'}
             </p>
             <div className="hub-clientes__field">
@@ -1661,7 +1769,9 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
         {showAddProduct ? (
           <div className="hub-sell-package__line-card" style={{ marginBottom: 12 }}>
             <p className="hub-clientes__muted hub-sell-package__hint" style={{ marginTop: 0 }}>
-              Adiciona produto ao recebível e baixa o estoque.
+              {!isPurePendingReceivable
+                ? 'Esta cobrança já possui vínculo financeiro: o produto gera uma cobrança complementar vinculada e baixa o estoque, preservando o recebível original.'
+                : 'Adiciona produto ao recebível e baixa o estoque.'}
             </p>
             <div className="hub-clientes__field">
               <label className="hub-clientes__label" htmlFor="recv-add-product">
@@ -1721,6 +1831,21 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
                 />
               </label>
             </div>
+            {!isPurePendingReceivable ? (
+              <div className="hub-clientes__field">
+                <label className="hub-clientes__label" htmlFor="recv-add-product-reason">
+                  Motivo da complementação (obrigatório)
+                </label>
+                <textarea
+                  id="recv-add-product-reason"
+                  className="hub-clientes__input"
+                  rows={2}
+                  value={addProductReason}
+                  onChange={(e) => setAddProductReason(e.target.value)}
+                  placeholder="Ex.: produto adicional entregue na saída"
+                />
+              </div>
+            ) : null}
             <div className="hub-sell-package__footer" style={{ padding: 0, marginTop: 10 }}>
               <button
                 type="button"

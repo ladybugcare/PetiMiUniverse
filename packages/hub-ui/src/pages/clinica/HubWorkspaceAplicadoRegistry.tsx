@@ -6,6 +6,7 @@ import {
   type HubMedicationAdministration,
   type HubVaccination,
 } from '../../api/hubClinicalApi';
+import { useAlert } from '../../components/AlertProvider';
 import { HubCwsGroupedRegistry, type HubCwsRegistryRow } from './HubCwsGroupedRegistry';
 
 function formatMoneyBrl(n: number | null | undefined): string {
@@ -24,11 +25,19 @@ export function HubWorkspaceAplicadoRegistry({
   encounter,
   clinicId,
   refreshKey = 0,
+  readOnly = false,
+  onReversed,
 }: {
   encounter: HubEncounter;
   clinicId: string;
   refreshKey?: number;
+  /** Atendimento concluído/cancelado ou sem permissão de escrita: oculta o estorno. */
+  readOnly?: boolean;
+  /** Chamado após estornar uma aplicação (recarregar painel clínico). */
+  onReversed?: () => void;
 }) {
+  const { showConfirm, showError, showSuccess } = useAlert();
+  const [localKey, setLocalKey] = useState(0);
   const [meds, setMeds] = useState<HubMedicationAdministration[]>([]);
   const [vax, setVax] = useState<HubVaccination[]>([]);
   const [dewormings, setDewormings] = useState<HubDeworming[]>([]);
@@ -61,7 +70,33 @@ export function HubWorkspaceAplicadoRegistry({
     return () => {
       cancelled = true;
     };
-  }, [clinicId, encounter.id, encounter.pet_id, refreshKey]);
+  }, [clinicId, encounter.id, encounter.pet_id, refreshKey, localKey]);
+
+  const reverse = (kind: 'vaccination' | 'deworming', id: string, label: string) => {
+    showConfirm(
+      `Estornar «${label}»? Por segurança sanitária, o medicamento NÃO retorna automaticamente ao estoque vendável (estorno registrado como aplicado/consumido). Se a cobrança já foi faturada, estorne antes no Financeiro.`,
+      () => {
+        const call =
+          kind === 'vaccination'
+            ? hubClinicalApi.reverseVaccination(clinicId, id, { stock_disposition: 'applied' })
+            : hubClinicalApi.reverseDeworming(clinicId, id, { stock_disposition: 'applied' });
+        void call
+          .then((res) => {
+            showSuccess(
+              res.stock_restored
+                ? 'Aplicação estornada; estoque reposto (erro de lançamento).'
+                : 'Aplicação estornada (sem retorno ao estoque vendável).',
+            );
+            setLocalKey((k) => k + 1);
+            onReversed?.();
+          })
+          .catch((e: unknown) => {
+            showError((e as Error)?.message || 'Erro ao estornar aplicação');
+          });
+      },
+      'Estornar aplicação',
+    );
+  };
 
   const rows = useMemo(() => {
     const out: HubCwsRegistryRow[] = [];
@@ -102,10 +137,17 @@ export function HubWorkspaceAplicadoRegistry({
         title: v.vaccine_name,
         meta: meta || undefined,
         when: v.administered_at ? v.administered_at.slice(0, 10) : undefined,
+        action: readOnly
+          ? undefined
+          : {
+              label: 'Estornar',
+              title: 'Estorna a aplicação e devolve o item ao estoque',
+              onClick: () => reverse('vaccination', v.id, v.vaccine_name),
+            },
       });
     }
 
-    for (const d of dewormings) {
+    for (const d of dewormings.filter((x) => x.source !== 'external')) {
       const meta = [
         d.batch_number ? `lote ${d.batch_number}` : null,
         formatMoneyBrl(d.price) || null,
@@ -119,11 +161,19 @@ export function HubWorkspaceAplicadoRegistry({
         title: d.product_name,
         meta: meta || undefined,
         when: d.administered_at ? d.administered_at.slice(0, 10) : undefined,
+        action: readOnly
+          ? undefined
+          : {
+              label: 'Estornar',
+              title: 'Estorna a aplicação e devolve o item ao estoque',
+              onClick: () => reverse('deworming', d.id, d.product_name),
+            },
       });
     }
 
     return out;
-  }, [meds, vax, dewormings, encounter.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meds, vax, dewormings, encounter.id, readOnly]);
 
   return (
     <HubCwsGroupedRegistry

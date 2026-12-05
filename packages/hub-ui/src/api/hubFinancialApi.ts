@@ -99,6 +99,8 @@ export type HubFinanceReceivable = {
   guardian_id: string | null;
   guardian?: { id: string; full_name: string } | null;
   comanda_id?: string | null;
+  parent_receivable_id?: string | null;
+  header_discount_applied?: number | null;
   source_type: string;
   source_id: string;
   original_amount: number;
@@ -123,6 +125,8 @@ export type HubFinanceReceivable = {
   lines?: Array<{
     id: string;
     line_kind: string;
+    comanda_item_id?: string | null;
+    source_line_id?: string | null;
     description: string;
     quantity: number;
     unit_sale_amount: number;
@@ -1162,22 +1166,39 @@ export const hubFinancialApi = {
       unit_sale_amount: number;
       description?: string | null;
       notes?: string | null;
+      reason?: string | null;
+      idempotency_key: string;
     }
-  ): Promise<{ receivable: HubFinanceReceivable }> {
+  ): Promise<{
+    receivable: HubFinanceReceivable;
+    complementary?: boolean;
+    parent_receivable_id?: string | null;
+    replayed?: boolean;
+  }> {
     return apiRequest(`${base}/receivables/${encodeURIComponent(receivableId)}/product-lines`, {
       method: 'POST',
       body: JSON.stringify(body),
-    }) as Promise<{ receivable: HubFinanceReceivable }>;
+    }) as Promise<{
+      receivable: HubFinanceReceivable;
+      complementary?: boolean;
+      parent_receivable_id?: string | null;
+      replayed?: boolean;
+    }>;
   },
 
-  async removeReceivableProductLine(receivableId: string, lineId: string, clinicId: string): Promise<{ receivable: HubFinanceReceivable }> {
-    const q = new URLSearchParams({ clinic_id: clinicId });
+  async removeReceivableProductLine(
+    receivableId: string,
+    lineId: string,
+    clinicId: string,
+    idempotencyKey: string,
+  ): Promise<{ receivable: HubFinanceReceivable; replayed?: boolean }> {
+    const q = new URLSearchParams({ clinic_id: clinicId, idempotency_key: idempotencyKey });
     return apiRequest(`${base}/receivables/${encodeURIComponent(receivableId)}/product-lines/${encodeURIComponent(lineId)}?${q}`, {
       method: 'DELETE',
-    }) as Promise<{ receivable: HubFinanceReceivable }>;
+    }) as Promise<{ receivable: HubFinanceReceivable; replayed?: boolean }>;
   },
 
-  /** Gestão de cobrança (CADMIN): inclui serviço avulso, inclusive em recebível já pago. */
+  /** Complementação/gestão de cobrança: inclui serviço avulso (pending puro soma no título; após pagamento gera cobrança complementar). */
   async addReceivableServiceLine(
     receivableId: string,
     body: {
@@ -1188,23 +1209,34 @@ export const hubFinancialApi = {
       unit_sale_amount: number;
       description?: string | null;
       reason: string;
+      idempotency_key: string;
     },
-  ): Promise<{ receivable: HubFinanceReceivable }> {
+  ): Promise<{
+    receivable: HubFinanceReceivable;
+    complementary?: boolean;
+    parent_receivable_id?: string | null;
+    replayed?: boolean;
+  }> {
     return apiRequest(`${base}/receivables/${encodeURIComponent(receivableId)}/service-lines`, {
       method: 'POST',
       body: JSON.stringify(body),
-    }) as Promise<{ receivable: HubFinanceReceivable }>;
+    }) as Promise<{
+      receivable: HubFinanceReceivable;
+      complementary?: boolean;
+      parent_receivable_id?: string | null;
+      replayed?: boolean;
+    }>;
   },
 
   async removeReceivableServiceLine(
     receivableId: string,
     lineId: string,
-    body: { clinic_id: string; reason: string },
-  ): Promise<{ receivable: HubFinanceReceivable }> {
+    body: { clinic_id: string; reason: string; idempotency_key: string },
+  ): Promise<{ receivable: HubFinanceReceivable; replayed?: boolean }> {
     return apiRequest(
       `${base}/receivables/${encodeURIComponent(receivableId)}/service-lines/${encodeURIComponent(lineId)}`,
       { method: 'DELETE', body: JSON.stringify(body) },
-    ) as Promise<{ receivable: HubFinanceReceivable }>;
+    ) as Promise<{ receivable: HubFinanceReceivable; replayed?: boolean }>;
   },
 
   async cancelReceivable(
@@ -1217,6 +1249,7 @@ export const hubFinancialApi = {
       confirm_stock_return?: boolean;
       stock_return_condition?: 'sellable' | 'unsellable' | null;
       stock_return_lines?: Array<{ line_id: string; qty?: number }> | null;
+      idempotency_key: string;
     },
   ): Promise<{
     receivable: HubFinanceReceivable;
@@ -1224,6 +1257,7 @@ export const hubFinancialApi = {
     stock_restored?: number;
     stock_unsellable?: number;
     warning?: string | null;
+    replayed?: boolean;
   }> {
     return apiRequest(`${base}/receivables/${encodeURIComponent(receivableId)}/cancel`, {
       method: 'POST',
@@ -1234,6 +1268,7 @@ export const hubFinancialApi = {
       stock_restored?: number;
       stock_unsellable?: number;
       warning?: string | null;
+      replayed?: boolean;
     }>;
   },
 

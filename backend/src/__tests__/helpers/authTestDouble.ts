@@ -42,7 +42,7 @@ export function getAuthMiddlewareModule(options?: AuthMockOptions) {
       req.user = opts.user;
       next();
     },
-    requirePermission: (permission: string) => async (req: Request, res: Response, next: NextFunction) => {
+    requirePermission: (permission: string | string[]) => async (req: Request, res: Response, next: NextFunction) => {
       const opts = live();
       if (!opts.authenticated || !req.user?.id) {
         return res.status(401).json({ error: 'Usuário não autenticado' });
@@ -51,9 +51,18 @@ export function getAuthMiddlewareModule(options?: AuthMockOptions) {
       if (!clinic_id) {
         return res.status(400).json({ error: 'clinic_id não fornecido' });
       }
-      const allowed = opts.checkPermission
-        ? await opts.checkPermission(req.user.id, String(clinic_id), permission)
-        : true;
+      const perms = Array.isArray(permission) ? permission : [permission];
+      let allowed = false;
+      if (!opts.checkPermission) {
+        allowed = true;
+      } else {
+        for (const p of perms) {
+          if (await opts.checkPermission(req.user.id, String(clinic_id), p)) {
+            allowed = true;
+            break;
+          }
+        }
+      }
       if (!allowed) {
         return res.status(403).json({ error: 'Permissão negada' });
       }

@@ -30,11 +30,14 @@ import {
 import {
   canHandoffExistingReceivables,
   computeBalanceDueFromParts,
+  computeConsumedHeaderDiscountForReceivables,
+  floorConsumedHeaderDiscountForLegacyBackfill,
   formatHandoffResultForNotes,
   isSkippableLeavePendingHandoffCode,
   isSkippableLeavePendingHandoffError,
   openLinesHeaderDiscount,
   type LeavePendingHandoffCode,
+  type ReceivableHeaderDiscountSource,
 } from './comandaFinanceHandoff';
 export {
   isSkippableLeavePendingHandoffError,
@@ -70,14 +73,23 @@ import {
 import { validateProductSalePricing } from './productSalePriceRules';
 import {
   markHubAppointmentPaidFromReceivable,
+  syncHubAppointmentPaidFromComanda,
   syncHubAppointmentPaidFromReceivable,
 } from './appointmentPaidFromBilling';
 import {
-  consumeHubCustomerCredit,
   CustomerCreditError,
   restoreCustomerCreditIfNeeded,
   restoreHubCustomerCredit,
 } from './hubCustomerCredit';
+import {
+  FinanceLedgerError,
+  resolveComandaCancellationAtomic,
+  updateSeriesInvoiceDiscountAtomic,
+} from './hubFinanceLedger';
+import {
+  computeCanonicalPayloadHash,
+  resolveIdempotencyKey,
+} from './hubReceivableServiceLine';
 import type { HubQuotePricingVariantInput } from './hubPricingResolve';
 import {
   assertServiceLinesHaveExecutor,
@@ -159,6 +171,7 @@ async function resolveComandaItemPricingVariant(item: Record<string, unknown>): 
 }
 
 import {
+  canAddExtrasInContext,
   computeComandaEditScopes,
   editScopeErrorMessage,
   type ComandaEditContext,
@@ -172,8 +185,9 @@ const comandaEditContextSchema = z.enum(['caixa', 'financeiro']).optional().defa
 async function assertComandaEditAllowed(
   comandaId: string,
   clinicId: string,
-  context: ComandaEditContext
-): Promise<void> {
+  context: ComandaEditContext,
+  opts?: { allowExtras?: boolean }
+): Promise<{ extrasOnly: boolean }> {
   const { data: comandaRow, error } = await supabaseAdmin
     .from('hub_comandas')
     .select('*')
@@ -188,8 +202,15 @@ async function assertComandaEditAllowed(
   const operational_complete = await isOperationalCompleteForComanda(comandaRow as Record<string, unknown>);
   const scopes = computeComandaEditScopes(comandaRow as Record<string, unknown>, operational_complete, balance_due);
   if (!scopes[context]) {
+    if (
+      opts?.allowExtras &&
+      canAddExtrasInContext(scopes, context, comandaRow.finance_handoff_at as string | null | undefined)
+    ) {
+      return { extrasOnly: true };
+    }
     throw new Error(editScopeErrorMessage(scopes, context));
   }
+  return { extrasOnly: false };
 }
 
 /**
@@ -862,6 +883,65 @@ async function computeComandaCardFeeTotals(
 }
 
 /** Saldo em linhas ainda não faturadas (líquidas do desconto de cabeçalho) + resíduo dos recebíveis. */
+async function loadConsumedHeaderDiscountForComanda(
+  comandaId: string,
+  clinicId: string,
+  prefetchedRecs?: Array<Record<string, unknown>> | null,
+  opts?: { headerDiscount?: number; invoicedLinesTotal?: number },
+): Promise<number> {
+  let recs = prefetchedRecs ?? null;
+  if (!recs) {
+    const primary = await supabaseAdmin
+      .from('hub_receivables')
+      .select(
+        'id, original_amount, final_amount, net_amount_at_sale, status, returned_amount, cancel_rebill, parent_receivable_id, header_discount_applied',
+      )
+      .eq('comanda_id', comandaId)
+      .eq('clinic_id', clinicId)
+      .is('deleted_at', null);
+    if (primary.error) {
+      const legacy = await supabaseAdmin
+        .from('hub_receivables')
+        .select('id, original_amount, final_amount, net_amount_at_sale, status, returned_amount')
+        .eq('comanda_id', comandaId)
+        .eq('clinic_id', clinicId);
+      if (legacy.error) return 0;
+      recs = (legacy.data ?? []) as Array<Record<string, unknown>>;
+    } else {
+      recs = (primary.data ?? []) as Array<Record<string, unknown>>;
+    }
+  }
+  const activeIds = recs
+    .filter((r) => !(String(r.status ?? '') === 'cancelled' && Number(r.returned_amount ?? 0) <= 0.009))
+    .map((r) => String(r.id))
+    .filter(Boolean);
+
+  const manualAdjMap = new Map<string, number>();
+  if (activeIds.length > 0) {
+    const { data: adjs } = await supabaseAdmin
+      .from('hub_financial_adjustments')
+      .select('receivable_id, adjustment_type, amount')
+      .in('receivable_id', activeIds)
+      .in('adjustment_type', ['discount', 'credit', 'manual_adjustment']);
+    for (const a of adjs ?? []) {
+      const rid = String(a.receivable_id ?? '');
+      if (!rid) continue;
+      manualAdjMap.set(rid, round2((manualAdjMap.get(rid) ?? 0) + Number(a.amount ?? 0)));
+    }
+  }
+
+  const derived = computeConsumedHeaderDiscountForReceivables(
+    recs as ReceivableHeaderDiscountSource[],
+    manualAdjMap,
+  );
+  return floorConsumedHeaderDiscountForLegacyBackfill({
+    consumedFromReceivables: derived,
+    headerDiscount: Number(opts?.headerDiscount ?? 0),
+    receivables: recs as ReceivableHeaderDiscountSource[],
+    invoicedLinesTotal: Number(opts?.invoicedLinesTotal ?? 0),
+  });
+}
+
 async function computeComandaBalancePayload(
   comandaId: string,
   clinicId: string
@@ -946,13 +1026,21 @@ async function computeComandaBalancePayload(
   {
     const primary = await supabaseAdmin
       .from('hub_receivables')
-      .select('id, final_amount, status, returned_amount, cancel_rebill')
+      .select(
+        'id, original_amount, final_amount, net_amount_at_sale, status, returned_amount, cancel_rebill, parent_receivable_id, header_discount_applied',
+      )
       .eq('comanda_id', comandaId)
-      .eq('clinic_id', clinicId);
-    if (primary.error && String(primary.error.message || '').includes('cancel_rebill')) {
+      .eq('clinic_id', clinicId)
+      .is('deleted_at', null);
+    if (
+      primary.error &&
+      (String(primary.error.message || '').includes('cancel_rebill') ||
+        String(primary.error.message || '').includes('header_discount_applied') ||
+        String(primary.error.message || '').includes('parent_receivable_id'))
+    ) {
       const legacy = await supabaseAdmin
         .from('hub_receivables')
-        .select('id, final_amount, status, returned_amount')
+        .select('id, original_amount, final_amount, net_amount_at_sale, status, returned_amount')
         .eq('comanda_id', comandaId)
         .eq('clinic_id', clinicId);
       if (legacy.error) throw new Error(legacy.error.message);
@@ -969,6 +1057,7 @@ async function computeComandaBalancePayload(
   let returnedTotal = 0;
   let lineRefundsTotal = 0;
   let paidNetTotal = 0;
+  const manualNonReturnAdjByRec = new Map<string, number>();
 
   for (const r of recs ?? []) {
     const rid = r.id as string;
@@ -980,7 +1069,7 @@ async function computeComandaBalancePayload(
     netTotal = round2(netTotal + fa);
     returnedTotal = round2(returnedTotal + returnedAmt);
 
-    const [{ data: pays }, { data: refundAdjs }] = await Promise.all([
+    const [{ data: pays }, { data: allAdjs }] = await Promise.all([
       supabaseAdmin
         .from('hub_payments')
         .select('amount')
@@ -988,16 +1077,24 @@ async function computeComandaBalancePayload(
         .eq('status', 'posted'),
       supabaseAdmin
         .from('hub_financial_adjustments')
-        .select('amount, payment_id')
-        .eq('receivable_id', rid)
-        .eq('adjustment_type', 'refund'),
+        .select('amount, payment_id, adjustment_type')
+        .eq('receivable_id', rid),
     ]);
     const postedRec = round2((pays ?? []).reduce((a, row) => a + Number(row.amount ?? 0), 0));
     const lineRefundsRec = round2(
-      (refundAdjs ?? [])
-        .filter((row) => row.payment_id == null)
+      (allAdjs ?? [])
+        .filter((row) => String(row.adjustment_type ?? '') === 'refund' && row.payment_id == null)
         .reduce((a, row) => a + Number(row.amount ?? 0), 0),
     );
+    const manualNonReturnRec = round2(
+      (allAdjs ?? [])
+        .filter((row) =>
+          ['discount', 'credit', 'manual_adjustment'].includes(String(row.adjustment_type ?? '')),
+        )
+        .reduce((a, row) => a + Number(row.amount ?? 0), 0),
+    );
+    if (manualNonReturnRec > 0) manualNonReturnAdjByRec.set(rid, manualNonReturnRec);
+
     lineRefundsTotal = round2(lineRefundsTotal + lineRefundsRec);
     const netPaidRec = round2(Math.max(0, postedRec - lineRefundsRec));
     paidNetTotal = round2(paidNetTotal + netPaidRec);
@@ -1007,13 +1104,25 @@ async function computeComandaBalancePayload(
     }
   }
 
-  // Itens ainda não faturados entram no líquido vigente da comanda.
+  const consumedHeaderDiscount = floorConsumedHeaderDiscountForLegacyBackfill({
+    consumedFromReceivables: computeConsumedHeaderDiscountForReceivables(
+      (recs ?? []) as ReceivableHeaderDiscountSource[],
+      manualNonReturnAdjByRec,
+    ),
+    headerDiscount,
+    receivables: (recs ?? []) as ReceivableHeaderDiscountSource[],
+    invoicedLinesTotal: round2(Math.max(0, allLinesTotal - openLinesTotal)),
+  });
+
+  // Itens ainda não faturados entram no líquido vigente da comanda (usando apenas
+  // o desconto de cabeçalho ainda não consumido — sem desconto fantasma após reabertura).
   const openHeaderDisc = openLinesHeaderDiscount({
     openLinesTotal,
     allLinesTotal,
     headerDiscount,
     openItemsCount: openItemIds.length,
     allItemsCount: allItems.length,
+    consumedHeaderDiscount,
   });
   netTotal = round2(netTotal + Math.max(0, openLinesTotal - openHeaderDisc));
 
@@ -1024,6 +1133,7 @@ async function computeComandaBalancePayload(
     openItemsCount: openItemIds.length,
     allItemsCount: allItems.length,
     receivableResidual,
+    consumedHeaderDiscount,
   });
   return {
     /** Pago líquido efetivo (posted − refunds de linha). */
@@ -2347,6 +2457,8 @@ async function buildComandaItemsFromEncounter(
     .from('hub_deworming_records')
     .select('id, product_name, hub_inventory_item_id, hub_inventory_lot_id, price')
     .eq('hub_encounter_id', encounterId)
+    // Vermífugo externo (carteirinha) não tem item de estoque: não entra na comanda.
+    .not('hub_inventory_item_id', 'is', null)
     .is('deleted_at', null);
   const dewormList = dewormErr && isMissingPostgrestRelation(dewormErr) ? [] : dewormRows ?? [];
   const dewormItemIds = [
@@ -4371,12 +4483,17 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
     const openLinesGross = round2(items.reduce((s, it) => s + Number(it.line_total ?? 0), 0));
     const allLinesGross = round2(allComandaItems.reduce((s, it) => s + Number(it.line_total ?? 0), 0));
     const headerDiscount = Number(comanda.discount_amount ?? 0);
+    const consumedHeaderDiscount = await loadConsumedHeaderDiscountForComanda(comandaId, clinic_id, null, {
+      headerDiscount,
+      invoicedLinesTotal: round2(Math.max(0, allLinesGross - openLinesGross)),
+    });
     const checkoutDiscountPool = openLinesHeaderDiscount({
       openLinesTotal: openLinesGross,
       allLinesTotal: allLinesGross,
       headerDiscount,
       openItemsCount: items.length,
       allItemsCount: allComandaItems.length,
+      consumedHeaderDiscount,
     });
     let discountRemaining = checkoutDiscountPool;
 
@@ -4473,6 +4590,7 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
         guardian_id: guardianId,
         original_amount: subtotal,
         final_amount: finalAmount,
+        header_discount_applied: groupDiscount,
         due_date: action === 'leave_pending' ? (due_date ?? null) : null,
         lines,
       });
@@ -4682,33 +4800,9 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
 
         const idempotencyKey = pay.idempotency_key ?? null;
 
-        if (pay.payment_method === 'customer_credit') {
-          if (!guardianId) {
-            await rollbackReceivables();
-            return res.status(409).json({ error: 'Comanda sem tutor — não é possível pagar com crédito.' });
-          }
-          try {
-            await consumeHubCustomerCredit({
-              clinicId: clinic_id,
-              guardianId,
-              amount: round2(pay.amount),
-              reason: 'Pagamento com crédito do tutor (checkout)',
-              comandaId,
-              receivableId: rid,
-              createdByUserId: userId,
-            });
-            creditConsumptions.push({
-              guardianId,
-              amount: round2(pay.amount),
-              receivableId: rid,
-            });
-          } catch (e) {
-            await rollbackReceivables();
-            if (e instanceof CustomerCreditError) {
-              return res.status(e.status).json({ error: e.message });
-            }
-            throw e;
-          }
+        if (pay.payment_method === 'customer_credit' && !guardianId) {
+          await rollbackReceivables();
+          return res.status(409).json({ error: 'Comanda sem tutor — não é possível pagar com crédito.' });
         }
 
         let tenderedAmount: number | null = null;
@@ -4743,6 +4837,13 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
           return res.status(inserted.status ?? 500).json({
             error: inserted.error,
             ...(inserted.existing ? { existing_payment: inserted.existing } : {}),
+          });
+        }
+        if (pay.payment_method === 'customer_credit' && guardianId && !inserted.replayed) {
+          creditConsumptions.push({
+            guardianId,
+            amount: round2(pay.amount),
+            receivableId: rid,
           });
         }
 
@@ -4935,12 +5036,17 @@ export async function leavePendingHandoffComanda(
     const allComandaItems = detail.items as Record<string, unknown>[];
     const allLinesGross = round2(allComandaItems.reduce((s, it) => s + Number(it.line_total ?? 0), 0));
     const headerDiscount = Number(comanda.discount_amount ?? 0);
+    const consumedHeaderDiscount = await loadConsumedHeaderDiscountForComanda(comandaId, clinicId, null, {
+      headerDiscount,
+      invoicedLinesTotal: round2(Math.max(0, allLinesGross - subtotal)),
+    });
     const handoffDiscount = openLinesHeaderDiscount({
       openLinesTotal: subtotal,
       allLinesTotal: allLinesGross,
       headerDiscount,
       openItemsCount: items.length,
       allItemsCount: allComandaItems.length,
+      consumedHeaderDiscount,
     });
     const finalAmount = round2(Math.max(0, subtotal - handoffDiscount));
 
@@ -5024,6 +5130,7 @@ export async function leavePendingHandoffComanda(
           guardian_id: guardianId,
           original_amount: subtotal,
           final_amount: finalAmount,
+          header_discount_applied: handoffDiscount,
           due_date: dueDate,
           lines,
         },
@@ -5468,16 +5575,124 @@ async function listOpenComandaIdsForEncounter(
   return { ids: [...ids], appointmentId, caseId };
 }
 
-/** Sincroniza comanda já aberta quando o vet registra item cobrável (medicação, vacina, exame). */
+/** Comanda `fechada` do atendimento (origem encounter ou appointment), a mais recente. */
+async function findClosedComandaIdForEncounter(
+  clinicId: string,
+  encounterId: string,
+  appointmentId: string | null,
+): Promise<string | null> {
+  const origins: Array<[string, string]> = [['encounter', encounterId]];
+  if (appointmentId) origins.push(['appointment', appointmentId]);
+  let best: { id: string; closed_at: string | null } | null = null;
+  for (const [originType, originId] of origins) {
+    const { data, error } = await supabaseAdmin
+      .from('hub_comandas')
+      .select('id, closed_at')
+      .eq('clinic_id', clinicId)
+      .eq('origin_type', originType)
+      .eq('origin_id', originId)
+      .eq('status', 'fechada')
+      .is('deleted_at', null)
+      .order('closed_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) continue;
+    const row = data as { id: string; closed_at: string | null };
+    if (!best || String(row.closed_at ?? '') > String(best.closed_at ?? '')) best = row;
+  }
+  return best?.id ?? null;
+}
+
+/**
+ * Reabre comanda fechada somente se o snapshot do atendimento tem item cobrável
+ * (origem ainda não presente na comanda). Sem novidade, mantém fechada.
+ */
+async function reopenClosedComandaIfNewChargeable(clinicId: string, comandaId: string): Promise<boolean> {
+  const { data: comanda, error } = await supabaseAdmin
+    .from('hub_comandas')
+    .select('*')
+    .eq('id', comandaId)
+    .eq('clinic_id', clinicId)
+    .eq('status', 'fechada')
+    .is('deleted_at', null)
+    .maybeSingle();
+  if (error || !comanda) return false;
+  if (String(comanda.origin_type) === 'manual') return false;
+
+  let built: Awaited<ReturnType<typeof buildDesiredComandaSnapshot>>;
+  try {
+    built = await buildDesiredComandaSnapshot(clinicId, comanda as Record<string, unknown>);
+  } catch {
+    return false;
+  }
+  const { data: existing } = await supabaseAdmin
+    .from('hub_comanda_items')
+    .select('origin_type, origin_id')
+    .eq('comanda_id', comandaId);
+  const existingKeys = new Set(
+    (existing ?? [])
+      .filter((r) => r.origin_type && r.origin_id)
+      .map((r) => `${r.origin_type}:${r.origin_id}`),
+  );
+  const hasNew = built.items.some(
+    (it) =>
+      Number(it.line_total ?? 0) > 0 &&
+      it.origin_type &&
+      it.origin_id &&
+      !existingKeys.has(`${it.origin_type}:${it.origin_id}`),
+  );
+  if (!hasNew) return false;
+
+  const { error: reopenErr } = await supabaseAdmin
+    .from('hub_comandas')
+    .update({ status: 'aberta', closed_at: null })
+    .eq('id', comandaId)
+    .eq('clinic_id', clinicId)
+    .eq('status', 'fechada');
+  if (reopenErr) throw new Error(reopenErr.message);
+  void syncHubAppointmentPaidFromComanda({ clinicId, comandaId });
+  return true;
+}
+
+/**
+ * Sincroniza comanda já aberta quando o vet registra item cobrável (medicação, vacina, exame).
+ * Com `reopenClosed`, atendimento já concluído sem comanda aberta: reabre a fechada (se houver
+ * item novo cobrável) ou cria uma comanda; re-fecha sozinha se não sobrar saldo.
+ */
 export async function syncOpenComandasAfterEncounterChargeableChange(
   clinicId: string,
   encounterId: string,
+  opts?: { reopenClosed?: boolean },
 ): Promise<void> {
   try {
-    const { ids } = await listOpenComandaIdsForEncounter(clinicId, encounterId);
-    for (const id of ids) {
-      await syncAndTryAutoCloseComanda(clinicId, id);
+    const { ids, appointmentId, caseId } = await listOpenComandaIdsForEncounter(clinicId, encounterId);
+    if (ids.length > 0) {
+      for (const id of ids) {
+        await syncAndTryAutoCloseComanda(clinicId, id);
+      }
+      return;
     }
+    if (!opts?.reopenClosed) return;
+
+    const { data: enc } = await supabaseAdmin
+      .from('hub_encounters')
+      .select('status')
+      .eq('id', encounterId)
+      .eq('clinic_id', clinicId)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (String((enc as { status?: string } | null)?.status ?? '') !== 'completed') return;
+    if (await isAppointmentTerminalCancelled(clinicId, appointmentId)) return;
+
+    const closedId = await findClosedComandaIdForEncounter(clinicId, encounterId, appointmentId);
+    if (closedId) {
+      if (await reopenClosedComandaIfNewChargeable(clinicId, closedId)) {
+        await syncAndTryAutoCloseComanda(clinicId, closedId);
+      }
+      return;
+    }
+    await ensureOpenComandaForCompletedEncounter(clinicId, encounterId, appointmentId, caseId);
   } catch (e) {
     console.error('syncOpenComandasAfterEncounterChargeableChange', e);
   }
@@ -5670,6 +5885,7 @@ const resolveCancellationBodySchema = z
     resolution: z.enum(['refund', 'customer_credit', 'keep_billing']),
     reason: z.string().trim().min(3).max(2000),
     cash_session_id: uuidStr.optional().nullable(),
+    idempotency_key: uuidStr.optional(),
   })
   .strict();
 
@@ -6565,6 +6781,12 @@ export const getHubComandaCancellationPendingCount = async (req: Request, res: R
   }
 };
 
+const resolveCancellationTestIdem = new Map<string, { payloadHash: string; body: Record<string, unknown> }>();
+
+export function clearResolveCancellationTestIdempotencyStore(): void {
+  resolveCancellationTestIdem.clear();
+}
+
 export const postHubComandaResolveCancellation = async (req: Request, res: Response) => {
   try {
     const idParsed = uuidStr.safeParse(req.params.id);
@@ -6574,7 +6796,73 @@ export const postHubComandaResolveCancellation = async (req: Request, res: Respo
     }
     const comandaId = idParsed.data;
     const { clinic_id, resolution, reason, cash_session_id } = parsed.data;
+    const idempotencyKey = resolveIdempotencyKey({
+      bodyKey: parsed.data.idempotency_key,
+      headerKey: req.headers['idempotency-key'] ?? req.headers['x-idempotency-key'],
+    });
+    if (!idempotencyKey) {
+      return res.status(400).json({
+        error: 'idempotency_key (UUID) obrigatório para resolver cancelamento de comanda.',
+      });
+    }
     const userId = req.user?.id ?? null;
+    const payloadHash = computeCanonicalPayloadHash({
+      comanda_id: comandaId,
+      resolution,
+      reason,
+      cash_session_id: cash_session_id ?? null,
+    });
+
+    // Caminho principal: RPC 100% atômica e idempotente no PostgreSQL
+    let useTestFallback = false;
+    try {
+      const rpcRes = await resolveComandaCancellationAtomic({
+        clinicId: clinic_id,
+        comandaId,
+        idempotencyKey,
+        payloadHash,
+        resolution,
+        reason,
+        cashSessionId: cash_session_id ?? null,
+        userId,
+      });
+      void syncHubAppointmentPaidFromComanda({ clinicId: clinic_id, comandaId });
+      const detail = await getHubComandaDetailPayload(comandaId, clinic_id);
+      return res.json({
+        comanda: detail.comanda,
+        detail,
+        replayed: rpcRes.replayed,
+        credit_granted: rpcRes.credit_granted,
+        total_reversed: rpcRes.total_reversed,
+      });
+    } catch (e: unknown) {
+      if (e instanceof FinanceLedgerError) {
+        if (e.status === 501 && e.message === 'RPC_FALLBACK_TEST') {
+          useTestFallback = true;
+        } else {
+          return res.status(e.status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+        }
+      } else {
+        throw e;
+      }
+    }
+
+    if (!useTestFallback) {
+      return res.status(503).json({ error: 'Serviço de resolução de cancelamento indisponível.' });
+    }
+
+    // Fallback exclusivo de testes (Jest/mock sem RPC PostgreSQL)
+    const idemStoreKey = `${clinic_id}:resolve_comanda_cancellation:${idempotencyKey}`;
+    const prevIdem = resolveCancellationTestIdem.get(idemStoreKey);
+    if (prevIdem) {
+      if (prevIdem.payloadHash !== payloadHash) {
+        return res.status(409).json({
+          error: 'Esta idempotency_key já foi usada com outro payload. Gere uma nova chave.',
+          code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH',
+        });
+      }
+      return res.json({ ...prevIdem.body, replayed: true });
+    }
 
     const { data: comanda, error: cErr } = await supabaseAdmin
       .from('hub_comandas')
@@ -6597,7 +6885,6 @@ export const postHubComandaResolveCancellation = async (req: Request, res: Respo
       if (paid_total <= 0.009) {
         return res.status(409).json({ error: 'Não há pagamentos na comanda para reembolsar.' });
       }
-      await reverseAllComandaPayments(clinic_id, comandaId, reason, userId);
     } else if (resolution === 'customer_credit') {
       if (!guardianId) {
         return res.status(409).json({ error: 'Comanda sem tutor — não é possível creditar saldo.' });
@@ -6605,25 +6892,63 @@ export const postHubComandaResolveCancellation = async (req: Request, res: Respo
       if (paid_total <= 0.009) {
         return res.status(409).json({ error: 'Não há pagamentos na comanda para converter em crédito.' });
       }
-      const { totalReversed, restoredCustomerCredit } = await reverseAllComandaPayments(
+      if (cash_session_id) {
+        const { data: sess } = await supabaseAdmin
+          .from('hub_cash_sessions')
+          .select('id, clinic_id, status')
+          .eq('id', cash_session_id)
+          .maybeSingle();
+        if (!sess || sess.clinic_id !== clinic_id || sess.status !== 'open') {
+          return res.status(409).json({ error: 'Sessão de caixa inválida' });
+        }
+      }
+    } else {
+      if (paid_total + 0.02 < total_amount && total_amount > 0.009) {
+        return res.status(409).json({
+          error: 'Pagamento antecipado não cobre o total da comanda. Use reembolso ou crédito, ou ajuste a comanda antes de manter cobrança.',
+        });
+      }
+    }
+
+    // Guarda otimista no fallback: reivindica a pendência antes de creditar/estornar
+    const now = new Date().toISOString();
+    const { data: claimed, error: claimErr } = await supabaseAdmin
+      .from('hub_comandas')
+      .update({
+        cancellation_resolution: resolution,
+        cancellation_resolution_reason: reason,
+        cancellation_resolved_at: now,
+        cancellation_resolved_by_user_id: userId,
+        cancellation_pending_at: null,
+        status: 'fechada',
+        closed_at: now,
+        financial_status: 'balanced',
+      })
+      .eq('id', comandaId)
+      .eq('clinic_id', clinic_id)
+      .is('cancellation_resolved_at', null)
+      .not('cancellation_pending_at', 'is', null)
+      .select('id');
+    if (claimErr) return res.status(500).json({ error: claimErr.message });
+    if (!claimed || claimed.length === 0) {
+      return res.status(409).json({ error: 'Esta comanda não possui pendência de cancelamento para resolver.' });
+    }
+
+    let totalReversed = 0;
+    let creditGranted = 0;
+    if (resolution === 'refund') {
+      const r = await reverseAllComandaPayments(clinic_id, comandaId, reason, userId);
+      totalReversed = r.totalReversed;
+    } else if (resolution === 'customer_credit') {
+      const { totalReversed: tr, restoredCustomerCredit } = await reverseAllComandaPayments(
         clinic_id,
         comandaId,
         reason,
         userId,
       );
-      // Pagamentos já feitos com crédito voltam no reverse; aqui só credita o restante (pix/dinheiro/etc.).
-      const creditToGrant = round2(totalReversed - restoredCustomerCredit);
-      if (creditToGrant > 0.009) {
-        if (cash_session_id) {
-          const { data: sess } = await supabaseAdmin
-            .from('hub_cash_sessions')
-            .select('id, clinic_id, status')
-            .eq('id', cash_session_id)
-            .maybeSingle();
-          if (!sess || sess.clinic_id !== clinic_id || sess.status !== 'open') {
-            return res.status(409).json({ error: 'Sessão de caixa inválida' });
-          }
-        }
+      totalReversed = tr;
+      const creditToGrant = round2(Math.max(0, Math.min(paid_total, totalReversed) - restoredCustomerCredit));
+      if (creditToGrant > 0.009 && guardianId) {
         const { error: crErr } = await supabaseAdmin.from('hub_customer_credit_movements').insert({
           clinic_id,
           guardian_id: guardianId,
@@ -6637,47 +6962,33 @@ export const postHubComandaResolveCancellation = async (req: Request, res: Respo
           notes: 'Crédito por cancelamento operacional (comanda)',
           created_by_user_id: userId,
         });
-        if (crErr) {
-          if (String(crErr.message || '').includes('hub_customer_credit')) {
-            return res.status(503).json({ error: 'Tabela de crédito do tutor não encontrada.' });
-          }
-          return res.status(500).json({ error: crErr.message });
-        }
+        if (crErr) return res.status(500).json({ error: crErr.message });
+        creditGranted = creditToGrant;
       }
     } else {
-      // keep_billing — mantém pagamentos; apenas encerra pendência
-      if (paid_total + 0.02 < total_amount && total_amount > 0.009) {
-        return res.status(409).json({
-          error: 'Pagamento antecipado não cobre o total da comanda. Use reembolso ou crédito, ou ajuste a comanda antes de manter cobrança.',
-        });
+      const { balance_due } = await computeComandaBalancePayload(comandaId, clinic_id);
+      const financialStatus: 'balanced' | 'awaiting_balance' =
+        balance_due <= 0.02 ? 'balanced' : 'awaiting_balance';
+      if (financialStatus !== 'balanced') {
+        await supabaseAdmin
+          .from('hub_comandas')
+          .update({ financial_status: financialStatus })
+          .eq('id', comandaId)
+          .eq('clinic_id', clinic_id);
       }
     }
 
-    const now = new Date().toISOString();
-    let financialStatus: 'balanced' | 'awaiting_balance' = 'balanced';
-    if (resolution === 'keep_billing') {
-      const { balance_due } = await computeComandaBalancePayload(comandaId, clinic_id);
-      financialStatus = balance_due <= 0.02 ? 'balanced' : 'awaiting_balance';
-    }
-
-    const { error: updErr } = await supabaseAdmin
-      .from('hub_comandas')
-      .update({
-        cancellation_resolution: resolution,
-        cancellation_resolution_reason: reason,
-        cancellation_resolved_at: now,
-        cancellation_resolved_by_user_id: userId,
-        cancellation_pending_at: null,
-        status: 'fechada',
-        closed_at: now,
-        financial_status: financialStatus,
-      })
-      .eq('id', comandaId)
-      .eq('clinic_id', clinic_id);
-    if (updErr) return res.status(500).json({ error: updErr.message });
-
+    void syncHubAppointmentPaidFromComanda({ clinicId: clinic_id, comandaId });
     const detail = await getHubComandaDetailPayload(comandaId, clinic_id);
-    return res.json({ comanda: detail.comanda, detail });
+    const body = {
+      comanda: detail.comanda,
+      detail,
+      replayed: false,
+      credit_granted: creditGranted,
+      total_reversed: totalReversed,
+    };
+    resolveCancellationTestIdem.set(idemStoreKey, { payloadHash, body });
+    return res.json(body);
   } catch (e: unknown) {
     console.error('postHubComandaResolveCancellation', e);
     return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
@@ -6745,10 +7056,12 @@ async function syncSeriesInvoiceTotalsAfterDiscount(
     .eq('status', 'pending');
 
   for (const rec of receivables ?? []) {
-    const patch: Record<string, unknown> = { final_amount: newTotal };
-    if (paid_total <= 0.009) {
-      patch.original_amount = newTotal;
-    }
+    // Preserva original_amount intacto; atualiza apenas final_amount, net_amount_at_sale e header_discount_applied.
+    const patch: Record<string, unknown> = {
+      final_amount: newTotal,
+      net_amount_at_sale: newTotal,
+      header_discount_applied: round2(Number(comanda.discount_amount ?? 0)),
+    };
     const { error } = await supabaseAdmin
       .from('hub_receivables')
       .update(patch)
@@ -6775,6 +7088,7 @@ const addComandaItemsBodySchema = z
   .object({
     clinic_id: uuidStr,
     edit_context: comandaEditContextSchema,
+    idempotency_key: uuidStr.optional(),
     items: z
       .array(
         z.object({
@@ -6793,6 +7107,12 @@ const addComandaItemsBodySchema = z
   })
   .strict();
 
+const addComandaExtrasIdemStore = new Map<string, { payloadHash: string; detail: Record<string, unknown> }>();
+
+export function clearAddComandaExtrasTestIdempotencyStore(): void {
+  addComandaExtrasIdemStore.clear();
+}
+
 export const postHubComandaAddItems = async (req: Request, res: Response) => {
   try {
     const idParsed = uuidStr.safeParse(req.params.id);
@@ -6802,14 +7122,61 @@ export const postHubComandaAddItems = async (req: Request, res: Response) => {
     }
     const comandaId = idParsed.data;
     const { clinic_id, items, edit_context } = parsed.data;
+    const idempotencyKey = resolveIdempotencyKey({
+      bodyKey: parsed.data.idempotency_key,
+      headerKey: req.headers['idempotency-key'] ?? req.headers['x-idempotency-key'],
+    });
     const userId = req.user?.id ?? null;
 
+    let extrasOnly = false;
     try {
-      await assertComandaEditAllowed(comandaId, clinic_id, edit_context);
+      ({ extrasOnly } = await assertComandaEditAllowed(comandaId, clinic_id, edit_context, { allowExtras: true }));
     } catch (e: unknown) {
       const msg = (e as Error).message;
       if (msg === 'NOT_FOUND') return res.status(404).json({ error: 'Comanda não encontrada' });
       return res.status(409).json({ error: msg });
+    }
+
+    const extrasPayloadHash = idempotencyKey
+      ? computeCanonicalPayloadHash({ comanda_id: comandaId, edit_context, items })
+      : null;
+
+    if (extrasOnly && !idempotencyKey) {
+      return res.status(400).json({
+        error: 'idempotency_key (UUID) obrigatório ao lançar adicionais em comanda já faturada/fechada.',
+      });
+    }
+
+    if (idempotencyKey && extrasPayloadHash) {
+      // Checa tabela persistente (quando existir no Postgres) e fallback em memória
+      const { data: existingIdemRow, error: idemQueryErr } = await supabaseAdmin
+        .from('hub_financial_idempotency_requests')
+        .select('payload_hash, response')
+        .eq('clinic_id', clinic_id)
+        .eq('operation', 'add_comanda_extras')
+        .eq('idempotency_key', idempotencyKey)
+        .maybeSingle();
+      if (!idemQueryErr && existingIdemRow) {
+        if (String(existingIdemRow.payload_hash) !== extrasPayloadHash) {
+          return res.status(409).json({
+            error: 'Esta idempotency_key já foi usada com outro payload. Gere uma nova chave.',
+            code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH',
+          });
+        }
+        const replayDetail = await getHubComandaDetailPayload(comandaId, clinic_id);
+        return res.status(200).json({ ...replayDetail, replayed: true });
+      }
+      const memKey = `${clinic_id}:add_comanda_extras:${idempotencyKey}`;
+      const memHit = addComandaExtrasIdemStore.get(memKey);
+      if (memHit) {
+        if (memHit.payloadHash !== extrasPayloadHash) {
+          return res.status(409).json({
+            error: 'Esta idempotency_key já foi usada com outro payload. Gere uma nova chave.',
+            code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH',
+          });
+        }
+        return res.status(200).json({ ...memHit.detail, replayed: true });
+      }
     }
 
     const { data: comanda, error: cErr } = await supabaseAdmin
@@ -6934,6 +7301,29 @@ export const postHubComandaAddItems = async (req: Request, res: Response) => {
 
     await recomputeComandaTotals(comandaId, clinic_id);
 
+    // Adicional em comanda quitada/fechada: reabre para cobrar só o saldo do adicional.
+    if (extrasOnly && String(comanda.status) === 'fechada') {
+      const { error: reopenErr } = await supabaseAdmin
+        .from('hub_comandas')
+        .update({ status: 'aberta', closed_at: null })
+        .eq('id', comandaId)
+        .eq('clinic_id', clinic_id)
+        .eq('status', 'fechada');
+      if (reopenErr) return res.status(500).json({ error: reopenErr.message });
+    }
+    if (extrasOnly) {
+      const { data: fresh } = await supabaseAdmin
+        .from('hub_comandas')
+        .select('*')
+        .eq('id', comandaId)
+        .eq('clinic_id', clinic_id)
+        .maybeSingle();
+      if (fresh) {
+        await refreshComandaFinancialStatus(comandaId, clinic_id, fresh as Record<string, unknown>);
+      }
+      void syncHubAppointmentPaidFromComanda({ clinicId: clinic_id, comandaId });
+    }
+
     for (const row of insertRows) {
       void recordComandaItemAddedEvent({
         clinic_id,
@@ -6958,11 +7348,28 @@ export const postHubComandaAddItems = async (req: Request, res: Response) => {
       action: 'comanda_add_items',
       entity_type: 'hub_comandas',
       entity_id: comandaId,
-      new_values: { count: items.length },
+      new_values: { count: items.length, ...(extrasOnly ? { extras_after_paid: true } : {}) },
       ...meta,
     });
 
     const detail = await getHubComandaDetailPayload(comandaId, clinic_id);
+    if (idempotencyKey && extrasPayloadHash) {
+      addComandaExtrasIdemStore.set(`${clinic_id}:add_comanda_extras:${idempotencyKey}`, {
+        payloadHash: extrasPayloadHash,
+        detail: detail as unknown as Record<string, unknown>,
+      });
+      await supabaseAdmin
+        .from('hub_financial_idempotency_requests')
+        .insert({
+          clinic_id,
+          operation: 'add_comanda_extras',
+          idempotency_key: idempotencyKey,
+          payload_hash: extrasPayloadHash,
+          response: { ok: true, comanda_id: comandaId, count: items.length },
+          created_by_user_id: userId,
+        })
+        .then(() => undefined, () => undefined);
+    }
     return res.status(201).json(detail);
   } catch (e: unknown) {
     console.error('postHubComandaAddItems', e);
@@ -7016,6 +7423,38 @@ export const patchHubComandaItem = async (req: Request, res: Response) => {
     const originType = String(item.origin_type ?? '');
     const lotEditableOrigin =
       originType === 'manual' || originType === 'vaccination' || originType === 'deworming';
+
+    // Vacina/vermífugo = 1 aplicação = 1 dose baixada no estoque: quantidade fixa em 1.
+    if (
+      (originType === 'vaccination' || originType === 'deworming') &&
+      updates.quantity !== undefined &&
+      Number(updates.quantity) !== 1
+    ) {
+      return res.status(409).json({
+        error: 'Vacina e vermífugo são cobrados por aplicação (quantidade 1). Registre outra aplicação se necessário.',
+      });
+    }
+
+    // Registro clínico já baixado do estoque: trocar o lote aqui não moveria a baixa (estoque divergente).
+    if (
+      (originType === 'vaccination' || originType === 'deworming') &&
+      updates.hub_inventory_lot_id !== undefined &&
+      updates.hub_inventory_lot_id !== ((item.hub_inventory_lot_id as string | null) ?? null) &&
+      (item.origin_id as string | null)
+    ) {
+      const { data: preventiveRec } = await supabaseAdmin
+        .from(originType === 'vaccination' ? 'hub_vaccination_records' : 'hub_deworming_records')
+        .select('stock_movement_id')
+        .eq('id', item.origin_id as string)
+        .eq('clinic_id', clinic_id)
+        .maybeSingle();
+      if (preventiveRec && (preventiveRec as { stock_movement_id?: string | null }).stock_movement_id) {
+        return res.status(409).json({
+          error:
+            'Esta aplicação já baixou o estoque do lote atual. Estorne a aplicação no atendimento e registre novamente com o lote correto.',
+        });
+      }
+    }
 
     // Permitir edição de qualquer item não faturado (manual ou operacional).
     // 'description' só pode ser alterada em itens manuais.
@@ -7572,31 +8011,12 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
                 }
                 const validatedCashSessionId = cashCheck.cash_session_id;
 
-                if (payment_method === 'customer_credit') {
-                  const creditGuardianId =
-                    (rec.guardian_id as string | null) ??
-                    ((detail.comanda as Record<string, unknown>).guardian_id as string | null);
-                  if (!creditGuardianId) {
-                    payError = 'Comanda sem tutor — não é possível pagar com crédito.';
-                    break;
-                  }
-                  try {
-                    await consumeHubCustomerCredit({
-                      clinicId: clinic_id,
-                      guardianId: creditGuardianId,
-                      amount: due,
-                      reason: 'Pagamento com crédito do tutor (checkout em lote)',
-                      comandaId,
-                      receivableId: rid,
-                      createdByUserId: userId,
-                    });
-                  } catch (e) {
-                    payError =
-                      e instanceof CustomerCreditError
-                        ? e.message
-                        : (e as Error).message ?? 'Erro ao debitar crédito do tutor';
-                    break;
-                  }
+                const creditGuardianId =
+                  (rec.guardian_id as string | null) ??
+                  ((detail.comanda as Record<string, unknown>).guardian_id as string | null);
+                if (payment_method === 'customer_credit' && !creditGuardianId) {
+                  payError = 'Comanda sem tutor — não é possível pagar com crédito.';
+                  break;
                 }
 
                 const lineKey = bulkIdempotencyKeys?.[rid] ?? bulkIdempotencyKeys?.[comandaId] ?? null;
@@ -7761,38 +8181,14 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
           }
           const validatedCashSessionId = cashCheck.cash_session_id;
 
-          if (payment_method === 'customer_credit') {
-            if (!guardianId) {
-              await rollbackBulkBill();
-              results.push({
-                comanda_id: comandaId,
-                receivable_ids: [],
-                error: 'Comanda sem tutor — não é possível pagar com crédito.',
-              });
-              continue;
-            }
-            try {
-              await consumeHubCustomerCredit({
-                clinicId: clinic_id,
-                guardianId,
-                amount: round2(subtotal),
-                reason: 'Pagamento com crédito do tutor (checkout em lote)',
-                comandaId,
-                receivableId,
-                createdByUserId: userId,
-              });
-            } catch (e) {
-              await rollbackBulkBill();
-              results.push({
-                comanda_id: comandaId,
-                receivable_ids: [],
-                error:
-                  e instanceof CustomerCreditError
-                    ? e.message
-                    : (e as Error).message ?? 'Erro ao debitar crédito do tutor',
-              });
-              continue;
-            }
+          if (payment_method === 'customer_credit' && !guardianId) {
+            await rollbackBulkBill();
+            results.push({
+              comanda_id: comandaId,
+              receivable_ids: [],
+              error: 'Comanda sem tutor — não é possível pagar com crédito.',
+            });
+            continue;
           }
 
           const lineKey = bulkIdempotencyKeys?.[comandaId] ?? null;
@@ -7881,7 +8277,7 @@ export const patchHubComanda = async (req: Request, res: Response) => {
 
     const { data: comanda, error: cErr } = await supabaseAdmin
       .from('hub_comandas')
-      .select('id, status, clinic_id, finance_handoff_at, origin_type, discount_amount')
+      .select('id, status, clinic_id, finance_handoff_at, origin_type, origin_id, discount_amount, subtotal_amount')
       .eq('id', comandaId)
       .eq('clinic_id', clinic_id)
       .is('deleted_at', null)
@@ -7923,10 +8319,85 @@ export const patchHubComanda = async (req: Request, res: Response) => {
       }
     }
 
-    const previousDiscount = Number((comanda as { discount_amount?: number }).discount_amount ?? 0);
+    const previousDiscount = round2(Number((comanda as { discount_amount?: number }).discount_amount ?? 0));
+    const discountChanged =
+      discount_amount !== undefined && Math.abs(round2(discount_amount) - previousDiscount) > 0.009;
+    const isSeriesInvoice = String((comanda as { origin_type?: string }).origin_type ?? '') === 'series_invoice';
+    let handledSeriesDiscountAtomically = false;
+
+    if (discountChanged && discount_amount !== undefined) {
+      const { data: cItems } = await supabaseAdmin
+        .from('hub_comanda_items')
+        .select('line_total')
+        .eq('comanda_id', comandaId);
+      const currentSubtotal = round2(
+        (cItems ?? []).length > 0
+          ? (cItems ?? []).reduce((s, r) => s + Number(r.line_total ?? 0), 0)
+          : Number((comanda as { subtotal_amount?: number }).subtotal_amount ?? 0),
+      );
+      if (round2(discount_amount) > currentSubtotal + 0.009) {
+        return res.status(400).json({
+          error: `Desconto (R$ ${round2(discount_amount).toFixed(2)}) não pode exceder o subtotal da comanda (R$ ${currentSubtotal.toFixed(2)}).`,
+        });
+      }
+
+      const [{ data: activeRecs }, currentDetailForDisc] = await Promise.all([
+        supabaseAdmin
+          .from('hub_receivables')
+          .select('id, status')
+          .eq('comanda_id', comandaId)
+          .eq('clinic_id', clinic_id)
+          .is('deleted_at', null)
+          .neq('status', 'cancelled'),
+        getHubComandaDetailPayload(comandaId, clinic_id),
+      ]);
+      const hasBilled =
+        (activeRecs ?? []).length > 0 || (currentDetailForDisc.invoiced_item_ids ?? []).length > 0;
+
+      if (hasBilled && !isSeriesInvoice) {
+        return res.status(409).json({
+          error:
+            'Não é possível alterar o desconto do cabeçalho após faturamento. Use ajuste/desconto financeiro diretamente no recebível.',
+        });
+      }
+
+      if (hasBilled && isSeriesInvoice) {
+        try {
+          await updateSeriesInvoiceDiscountAtomic({
+            clinicId: clinic_id,
+            comandaId,
+            discountAmount: round2(discount_amount),
+          });
+          handledSeriesDiscountAtomically = true;
+        } catch (e: unknown) {
+          if (e instanceof FinanceLedgerError) {
+            if (e.status === 501 && e.message === 'RPC_FALLBACK_TEST') {
+              // Fallback TS apenas em testes: só permite se todos os recebíveis ativos forem pending puro
+              // e preserva original_amount sem sobrescrever!
+              const { isPurePendingReceivable } = await import('./hubFinanceLedger.js');
+              for (const rec of activeRecs ?? []) {
+                const pure = await isPurePendingReceivable(clinic_id, String(rec.id));
+                if (!pure) {
+                  return res.status(409).json({
+                    error:
+                      'Não é possível alterar desconto da fatura recorrente com recebível fora de pendente puro (já pago, parcial, ajustado ou devolvido).',
+                  });
+                }
+              }
+            } else {
+              return res.status(e.status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+            }
+          } else {
+            throw e;
+          }
+        }
+      }
+    }
 
     const patch: Record<string, unknown> = {};
-    if (discount_amount !== undefined) patch.discount_amount = discount_amount;
+    if (discount_amount !== undefined && !handledSeriesDiscountAtomically) {
+      patch.discount_amount = round2(discount_amount);
+    }
     if (notes !== undefined) patch.notes = notes;
     if (finance_notes !== undefined) patch.finance_notes = finance_notes?.trim() || null;
     if (client_notes !== undefined) patch.client_notes = client_notes?.trim() || null;
@@ -7941,7 +8412,7 @@ export const patchHubComanda = async (req: Request, res: Response) => {
       if (upErr) return res.status(500).json({ error: upErr.message });
     }
 
-    if (discount_amount !== undefined) {
+    if (discount_amount !== undefined && !handledSeriesDiscountAtomically) {
       await recomputeComandaTotals(comandaId, clinic_id);
       const sync = await syncSeriesInvoiceTotalsAfterDiscount(comandaId, clinic_id);
       if (!sync.ok) {

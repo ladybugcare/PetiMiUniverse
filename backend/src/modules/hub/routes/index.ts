@@ -60,6 +60,7 @@ const requireUserCapacityWrite = requireHubEntitlement({
   capacity: 'user',
 });
 import { getHubDayOpsSummary } from '../hubDayOpsSummaryController';
+import fiscalRoutes from '../fiscal/fiscalRoutes';
 import {
   previewHubInvitation,
   signupFromHubInvitation,
@@ -332,8 +333,10 @@ import {
   getHubPrescriptionPdf,
   listHubVaccinations,
   createHubVaccination,
+  reverseHubVaccination,
   listHubDewormings,
   createHubDeworming,
+  reverseHubDeworming,
   listHubMedicationAdministrations,
   createHubMedicationAdministration,
   listHubClinicalAttachments,
@@ -1660,6 +1663,12 @@ router.post(
   createHubVaccination
 );
 router.post(
+  '/clinical/vaccinations/:id/reverse',
+  authenticateUser,
+  requirePermission('hub.clinic.write'), requireClinicWrite,
+  reverseHubVaccination
+);
+router.post(
   '/clinical/preventive/apply',
   authenticateUser,
   requirePermission('hub.clinic.write'), requireClinicWrite,
@@ -1676,6 +1685,12 @@ router.post(
   authenticateUser,
   requirePermission('hub.clinic.write'), requireClinicWrite,
   createHubDeworming
+);
+router.post(
+  '/clinical/dewormings/:id/reverse',
+  authenticateUser,
+  requirePermission('hub.clinic.write'), requireClinicWrite,
+  reverseHubDeworming
 );
 router.get(
   '/clinical/medication-administrations',
@@ -2158,25 +2173,29 @@ router.post(
 router.post(
   '/finance/receivables/:id/product-lines',
   authenticateUser,
-  requirePermission('hub.inventory.write'), requireCoreCatalogWrite,
+  requirePermission(['hub.financial.write', 'hub.receivables.create', 'hub.receivables.complement', 'hub.receivables.manage']),
+  requireCoreOpsWrite,
   postHubFinanceReceivableProductLine
 );
 router.delete(
   '/finance/receivables/:id/product-lines/:lineId',
   authenticateUser,
-  requirePermission('hub.inventory.write'), requireCoreCatalogWrite,
+  requirePermission(['hub.financial.write', 'hub.receivables.manage']),
+  requireCoreOpsWrite,
   deleteHubFinanceReceivableProductLine
 );
 router.post(
   '/finance/receivables/:id/service-lines',
   authenticateUser,
-  requirePermission('hub.receivables.manage'), requireCoreOpsWrite,
+  requirePermission(['hub.financial.write', 'hub.receivables.create', 'hub.receivables.complement', 'hub.receivables.manage']),
+  requireCoreOpsWrite,
   postHubFinanceReceivableServiceLine
 );
 router.delete(
   '/finance/receivables/:id/service-lines/:lineId',
   authenticateUser,
-  requirePermission('hub.receivables.manage'), requireCoreOpsWrite,
+  requirePermission(['hub.financial.write', 'hub.receivables.manage']),
+  requireCoreOpsWrite,
   deleteHubFinanceReceivableServiceLine
 );
 router.post(
@@ -2909,5 +2928,8 @@ router.post(
  * Schema restrito (não é escrita arbitrária).
  */
 router.post('/message-logs', authenticateUser, requireClinicAccess, postHubMessageLog);
+
+// ─── Módulo Fiscal — Fundação isolada (DEV-FISCAL-001, Fatia 1 somente leitura) ───
+router.use('/fiscal', fiscalRoutes);
 
 export default router;

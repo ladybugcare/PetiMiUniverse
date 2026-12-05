@@ -13,6 +13,7 @@ import {
   validateLotStockForOut,
 } from './hubInventoryStockUtils.js';
 import { assertPetInClinic, assertStaffInClinic } from './hubTenantAsserts';
+import { reversePreventiveRecordsForEncounter } from './hubPreventiveReversal';
 
 /** Import dinâmico evita ciclo routes → preventive → encounters/clinical → routes. */
 async function loadOrchestrationHandlers() {
@@ -371,6 +372,18 @@ export const applyHubPreventive = async (req: Request, res: Response) => {
       kind: b.kind,
     });
   } catch (e: unknown) {
+    try {
+      // Rollback técnico antes da conclusão: erro de lançamento -> devolve estoque vendável.
+      await reversePreventiveRecordsForEncounter({
+        clinicId: b.clinic_id,
+        encounterId,
+        actorUserId: authUser?.id ?? null,
+        reason: 'Rollback da vacina/vermifugação rápida',
+        stockDisposition: 'entry_error',
+      });
+    } catch {
+      /* ignore rollback secondary errors */
+    }
     try {
       await cancelEncounterAndCase({
         clinicId: b.clinic_id,

@@ -45,6 +45,7 @@ export type CheckoutBillGroup = {
   guardian_id: string | null;
   original_amount: number;
   final_amount: number;
+  header_discount_applied?: number;
   due_date: string | null;
   lines: CheckoutBillLine[];
 };
@@ -166,6 +167,9 @@ async function billComandaCheckoutTsFallback(opts: {
           original_amount: g.original_amount,
           final_amount: g.final_amount,
           net_amount_at_sale: g.final_amount,
+          header_discount_applied:
+            g.header_discount_applied ??
+            Math.max(0, Math.round(((g.original_amount - g.final_amount) + Number.EPSILON) * 100) / 100),
           returned_amount: 0,
           status: 'pending',
           due_date: g.due_date,

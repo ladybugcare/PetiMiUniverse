@@ -374,3 +374,13 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 188. **`188_alter_hub_clinical_term_templates_category_free.sql`** — remove CHECK fixo de `category`; permite categoria livre (1–80 chars) cadastrada na hora. Executar depois do item 168/187.
 
 189. **`189_alter_hub_clinical_term_documents_proof.sql`** — termos emitidos: `notes` + vínculos (`hub_case_id` / cirurgia / internação) + `signed_attachment_id`; `hub_clinical_attachments.clinical_term_document_id`; evento `signed_uploaded`. Executar depois de 187 e 025j/025q.
+
+190. **`190_create_hub_deworming_records.sql`** — registros de vermifugação clínica (`hub_deworming_records`) vinculados ao pet/atendimento/estoque.
+
+191. **`191_alter_hub_clinical_timeline_deworming.sql`** — inclui `deworming` no histórico clínico (`hub_clinical_timeline_events`).
+
+192. **`192_comment_hub_inventory_items_ean.sql`** — documentação de código de barras / EAN em `hub_inventory_items`.
+
+193. **`193_alter_hub_deworming_records_source.sql`** — coluna `source` (`in_clinic` | `external`) em `hub_deworming_records`.
+
+194. **`194_hub_financial_integrity_g03.sql`** — P0 Integridade Financeira (G-03, independente do Fiscal): FKs multi-tenant (`parent_receivable_id`, `payment_id` em `hub_customer_credit_movements`), `header_discount_applied`, tabela `hub_financial_idempotency_requests` (SHA-256 + payload mismatch), `ON DELETE RESTRICT` + trigger anti-hard-delete em `hub_receivable_lines` (via GUC transacional local, sem `pg_trigger_depth`), RPCs atômicas (`hub_add_receivable_line_atomic`, `hub_create_complementary_receivable_atomic`, `hub_remove_receivable_line_atomic`, `hub_cancel_receivable_atomic`, `hub_update_series_invoice_discount_atomic`, `hub_resolve_comanda_cancellation_atomic`, `hub_reverse_preventive_record_atomic`), correção de crédito 2x + `hub_net_paid_effective` em `hub_post_payment`/`hub_reverse_payment`/`hub_return_receivable_product_lines`, bloqueio de restock `sellable` em consumo clínico e restrição `service_role` em todas as RPCs financeiras. Diagnóstico somente leitura em `diagnostics/g03_financial_integrity_audit_readonly.sql`. Executar depois de 186, 190 e 193.

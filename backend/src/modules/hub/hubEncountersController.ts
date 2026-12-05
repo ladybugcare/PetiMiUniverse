@@ -14,6 +14,7 @@ import {
   financialAdjustmentFlagsForAppointments,
 } from './hubComandasController';
 import { handleComandaAfterOperationalCancel } from './hubComandaOperationalCancel';
+import { reversePreventiveRecordsForEncounter } from './hubPreventiveReversal';
 import { fetchHubPetsMapByIds, resolvePrimaryPetIdsByGuardians } from './hubDayBoardPets';
 import {
   attachEncounterToAppointmentSurgery,
@@ -1927,6 +1928,29 @@ export const patchHubEncounter = async (req: Request, res: Response) => {
       patch.care_location_kind = careResolved.value.care_location_kind;
       patch.hub_partner_clinic_id = careResolved.value.hub_partner_clinic_id;
       patch.unit_id = careResolved.value.unit_id;
+    }
+
+    // Cancelamento: estorna vacinas/vermífugos aplicados na clínica.
+    // Por padrão, NÃO devolve automaticamente ao estoque vendável (`stockDisposition = 'applied'`),
+    // pois doses já registradas em atendimento podem ter sido aplicadas/abertas.
+    // Se o chamador informar explicitamente `preventive_stock_disposition: 'entry_error' | 'unsellable'`, respeita.
+    // Se alguma aplicação já foi faturada, bloqueia o cancelamento (nada é estornado).
+    if (patch.status === 'cancelled' && String(existing.status ?? '') !== 'cancelled') {
+      const rawDisp = req.body?.preventive_stock_disposition;
+      const stockDisposition =
+        rawDisp === 'entry_error' || rawDisp === 'unsellable' || rawDisp === 'applied'
+          ? rawDisp
+          : 'applied';
+      const reversal = await reversePreventiveRecordsForEncounter({
+        clinicId: b.clinic_id,
+        encounterId: id.data,
+        actorUserId: req.user?.id ?? null,
+        reason: 'Cancelamento do atendimento clínico',
+        stockDisposition,
+      });
+      if (!reversal.ok) {
+        return res.status(reversal.status).json({ error: reversal.error });
+      }
     }
 
     let data: Record<string, unknown> | null = null;

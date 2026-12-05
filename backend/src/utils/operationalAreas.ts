@@ -49,6 +49,7 @@ export const OPERATIONAL_AREA_PERMISSIONS: Record<HubOperationalArea, readonly s
     'hub.cash.session',
     'hub.cash.receive',
     'hub.receivables.create',
+    'hub.receivables.complement',
     'hub.reports.read',
   ],
   financeiro: [
@@ -56,6 +57,7 @@ export const OPERATIONAL_AREA_PERMISSIONS: Record<HubOperationalArea, readonly s
     'hub.financial.write',
     'hub.reports.read',
     'hub.receivables.create',
+    'hub.receivables.complement',
     'hub.cash.receive',
     'hub.payments.reverse',
     'hub.financial.adjust',

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   hubFinancialApi,
   type HubFinanceReceivableDetail,
@@ -40,6 +40,7 @@ export function HubReceivableCancelPanel({ open, clinicId, receivableId, onClose
   const [merchandiseReturn, setMerchandiseReturn] = useState<MerchandiseReturnValue>(() =>
     emptyMerchandiseReturnValue(),
   );
+  const idemRef = useRef<{ sig: string; key: string } | null>(null);
 
   const load = useCallback(async () => {
     if (!open || !clinicId || !receivableId) {
@@ -116,12 +117,30 @@ export function HubReceivableCancelPanel({ open, clinicId, receivableId, onClose
     setSaving(true);
     try {
       const stockFields = pendingMerchandise ? merchandiseReturnApiFields(merchandiseReturn) : {};
+      const sig = JSON.stringify({
+        receivableId,
+        reason: reason.trim(),
+        intent,
+        stockFields,
+      });
+      if (!idemRef.current || idemRef.current.sig !== sig) {
+        const key =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+                const r = (Math.random() * 16) | 0;
+                return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+              });
+        idemRef.current = { sig, key };
+      }
       const res = await hubFinancialApi.cancelReceivable(receivableId, {
         clinic_id: clinicId,
         reason: reason.trim(),
         intent,
+        idempotency_key: idemRef.current.key,
         ...stockFields,
       });
+      idemRef.current = null;
       const statusNote =
         res.comanda_status === 'cancelada'
           ? ' Comanda cancelada.'

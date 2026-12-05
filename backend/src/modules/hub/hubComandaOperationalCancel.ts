@@ -118,21 +118,34 @@ async function resolveOpenComandaIdForCancellation(
 async function computePaidTotalForComanda(clinicId: string, comandaId: string): Promise<number> {
   const { data: recs, error } = await supabaseAdmin
     .from('hub_receivables')
-    .select('id')
+    .select('id, status, returned_amount')
     .eq('comanda_id', comandaId)
     .eq('clinic_id', clinicId)
-    .is('deleted_at', null)
-    .neq('status', 'cancelled');
+    .is('deleted_at', null);
   if (error) throw new Error(error.message);
-  const ids = (recs ?? []).map((r) => r.id as string);
+  const ids = (recs ?? [])
+    .filter((r) => !(String(r.status) === 'cancelled' && Number(r.returned_amount ?? 0) <= 0.009))
+    .map((r) => r.id as string);
   if (ids.length === 0) return 0;
-  const { data: pays, error: pErr } = await supabaseAdmin
-    .from('hub_payments')
-    .select('amount')
-    .in('receivable_id', ids)
-    .eq('status', 'posted');
+  const [{ data: pays, error: pErr }, { data: adjs, error: aErr }] = await Promise.all([
+    supabaseAdmin
+      .from('hub_payments')
+      .select('amount')
+      .in('receivable_id', ids)
+      .eq('status', 'posted'),
+    supabaseAdmin
+      .from('hub_financial_adjustments')
+      .select('amount, payment_id')
+      .in('receivable_id', ids)
+      .eq('adjustment_type', 'refund'),
+  ]);
   if (pErr) throw new Error(pErr.message);
-  return Math.round(((pays ?? []).reduce((s, row) => s + Number(row.amount ?? 0), 0) + Number.EPSILON) * 100) / 100;
+  if (aErr) throw new Error(aErr.message);
+  const posted = (pays ?? []).reduce((s, row) => s + Number(row.amount ?? 0), 0);
+  const lineRefunds = (adjs ?? [])
+    .filter((row) => row.payment_id == null)
+    .reduce((s, row) => s + Number(row.amount ?? 0), 0);
+  return Math.round((Math.max(0, posted - lineRefunds) + Number.EPSILON) * 100) / 100;
 }
 
 async function fetchActiveReceivableKeys(clinicId: string): Promise<Set<string>> {

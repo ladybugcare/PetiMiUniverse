@@ -9,6 +9,7 @@ import {
 } from '../../utils/supabaseSchemaErrors.js';
 import { streamPrescriptionPdf, streamValidatablePrescriptionPdf } from './hubPrescriptionPdf';
 import { recordTimelineEvent } from './hubClinicalTimelineController';
+import { reversePreventiveRecord, type PreventiveKind } from './hubPreventiveReversal';
 import { ensureCaseAndAdmissionEncounter, CaseSelectionRequiredError, CaseReopenRequiredError } from './hubClinicalCasesController';
 import {
   computeDocumentStatus,
@@ -876,6 +877,13 @@ export const createHubVaccination = async (req: Request, res: Response) => {
   let inventoryLot: Awaited<ReturnType<typeof assertClinicInventoryLot>> = null;
   let priceSnapshot: number | null = null;
 
+  // Aplicação na clínica sempre baixa estoque: item e lote são obrigatórios (carteirinha = source external).
+  if (b.source === 'in_clinic' && !b.hub_inventory_item_id) {
+    return res.status(400).json({
+      error: 'Selecione a vacina do estoque para registrar a aplicação na clínica (ou use Carteirinha).',
+    });
+  }
+
   if (b.source === 'in_clinic' && b.hub_inventory_item_id) {
     if (!b.hub_inventory_lot_id) {
       return res.status(400).json({ error: 'Selecione o lote da vacina no estoque.' });
@@ -972,12 +980,80 @@ export const createHubVaccination = async (req: Request, res: Response) => {
     created_by: b.hub_staff_member_id ?? null,
   });
 
-  if (b.hub_encounter_id) {
-    void syncOpenComandasAfterEncounterChargeableChange(b.clinic_id, b.hub_encounter_id);
+  if (b.hub_encounter_id && b.source === 'in_clinic') {
+    // Reabre/cria comanda se o atendimento já foi concluído (aplicação registrada depois).
+    void syncOpenComandasAfterEncounterChargeableChange(b.clinic_id, b.hub_encounter_id, {
+      reopenClosed: true,
+    });
   }
 
-  return res.status(201).json({ vaccination: data });
+  return res.status(201).json({
+    vaccination: data,
+    billable: b.source === 'in_clinic' ? Number(priceSnapshot ?? 0) > 0 : false,
+  });
 };
+
+/** POST /clinical/vaccinations/:id/reverse — estorna aplicação (estoque volta; 409 se faturada). */
+export const reverseHubVaccination = async (req: Request, res: Response) => {
+  return reversePreventiveHandler('vaccination', req, res);
+};
+
+/** POST /clinical/dewormings/:id/reverse — estorna aplicação (estoque volta; 409 se faturada). */
+export const reverseHubDeworming = async (req: Request, res: Response) => {
+  return reversePreventiveHandler('deworming', req, res);
+};
+
+async function reversePreventiveHandler(kind: PreventiveKind, req: Request, res: Response) {
+  const headerIdem =
+    (typeof req.headers['idempotency-key'] === 'string' && req.headers['idempotency-key']) ||
+    (typeof req.headers['x-idempotency-key'] === 'string' && req.headers['x-idempotency-key']) ||
+    undefined;
+  const parsed = z
+    .object({
+      clinic_id: uuidStr,
+      reason: z.string().trim().max(500).optional().nullable(),
+      stock_disposition: z.enum(['entry_error', 'applied', 'unsellable']).optional().default('applied'),
+      idempotency_key: uuidStr,
+    })
+    .safeParse({
+      clinic_id: req.body?.clinic_id ?? req.query.clinic_id,
+      reason: req.body?.reason,
+      stock_disposition: req.body?.stock_disposition ?? req.query.stock_disposition,
+      idempotency_key: req.body?.idempotency_key ?? req.query.idempotency_key ?? headerIdem,
+    });
+  const id = uuidStr.safeParse(req.params.id);
+  if (!parsed.success || !id.success) {
+    return res.status(400).json({
+      error:
+        'id, clinic_id e idempotency_key (UUID) obrigatórios; stock_disposition deve ser entry_error, applied ou unsellable.',
+    });
+  }
+  try {
+    const result = await reversePreventiveRecord({
+      kind,
+      clinicId: parsed.data.clinic_id,
+      recordId: id.data,
+      actorUserId: (req as { user?: { id?: string } }).user?.id ?? null,
+      reason: parsed.data.reason ?? null,
+      stockDisposition: parsed.data.stock_disposition,
+      idempotencyKey: parsed.data.idempotency_key,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error, code: result.code });
+    }
+    return res.json({
+      ok: true,
+      replayed: Boolean(result.replayed),
+      already_reversed: result.already_reversed,
+      stock_disposition: result.stock_disposition,
+      stock_restored: result.stock_restored,
+      comanda_synced: result.comanda_synced,
+    });
+  } catch (e: unknown) {
+    console.error('reversePreventiveHandler', kind, e);
+    return res.status(500).json({ error: (e as Error)?.message || 'Erro ao estornar aplicação' });
+  }
+}
 
 // ── Vermifugação clínica (estoque medication + cobrança sale_amount) ───────────
 
@@ -1021,8 +1097,9 @@ export const createHubDeworming = async (req: Request, res: Response) => {
       next_dose_at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
       hub_staff_member_id: uuidStr.optional().nullable(),
       notes: z.string().trim().max(2000).optional().nullable(),
-      hub_inventory_item_id: uuidStr,
-      hub_inventory_lot_id: uuidStr,
+      source: z.enum(['in_clinic', 'external']).optional().default('in_clinic'),
+      hub_inventory_item_id: uuidStr.optional().nullable(),
+      hub_inventory_lot_id: uuidStr.optional().nullable(),
       expiry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
     })
     .safeParse(req.body);
@@ -1042,7 +1119,60 @@ export const createHubDeworming = async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Referência inválida' });
   }
 
-  const inventoryItem = await assertClinicInventoryItem(b.clinic_id, b.hub_inventory_item_id);
+  // Carteirinha/externo: apenas histórico (sem estoque, sem cobrança, sem comanda).
+  if (b.source === 'external') {
+    const { data: extInserted, error: extErr } = await supabaseAdmin
+      .from('hub_deworming_records')
+      .insert({
+        clinic_id: b.clinic_id,
+        pet_id: b.pet_id,
+        hub_encounter_id: b.hub_encounter_id ?? null,
+        hub_case_id: b.hub_case_id ?? null,
+        product_name: b.product_name,
+        batch_number: b.batch_number?.trim() || null,
+        administered_at: b.administered_at,
+        next_dose_at: b.next_dose_at ?? null,
+        hub_staff_member_id: b.hub_staff_member_id ?? null,
+        notes: b.notes ?? null,
+        expiry_date: b.expiry_date ?? null,
+        source: 'external',
+        hub_inventory_item_id: null,
+        hub_inventory_lot_id: null,
+        price: null,
+        stock_movement_id: null,
+      })
+      .select('*')
+      .single();
+    if (extErr || !extInserted) {
+      if (isMissingPostgrestRelation(extErr)) {
+        return res.status(503).json({ error: 'Tabela de vermifugação ainda não migrada neste ambiente.' });
+      }
+      return res.status(500).json({ error: extErr?.message || 'Erro ao registrar vermifugação.' });
+    }
+    void recordTimelineEvent({
+      clinic_id: b.clinic_id,
+      pet_id: b.pet_id,
+      hub_case_id: b.hub_case_id ?? null,
+      hub_encounter_id: b.hub_encounter_id ?? null,
+      event_type: 'deworming_applied',
+      ref_type: 'deworming',
+      ref_id: (extInserted as { id: string }).id,
+      title: `Vermífugo (carteirinha): ${b.product_name}`,
+      body: b.next_dose_at ? `Próxima dose: ${b.next_dose_at}` : null,
+      created_by: b.hub_staff_member_id ?? null,
+    });
+    return res.status(201).json({ deworming: extInserted, billable: false });
+  }
+
+  if (!b.hub_inventory_item_id || !b.hub_inventory_lot_id) {
+    return res.status(400).json({
+      error: 'Selecione o vermífugo e o lote do estoque para registrar a aplicação na clínica (ou use Carteirinha).',
+    });
+  }
+  const inventoryItemId = b.hub_inventory_item_id;
+  const inventoryLotId = b.hub_inventory_lot_id;
+
+  const inventoryItem = await assertClinicInventoryItem(b.clinic_id, inventoryItemId);
   if (!inventoryItem || !inventoryItem.active) {
     return res.status(400).json({ error: 'Item de estoque inválido ou inativo.' });
   }
@@ -1051,13 +1181,13 @@ export const createHubDeworming = async (req: Request, res: Response) => {
   }
 
   const inventoryLot = await assertClinicInventoryLot(b.clinic_id, b.hub_inventory_lot_id);
-  if (!inventoryLot || inventoryLot.item_id !== b.hub_inventory_item_id) {
+  if (!inventoryLot || inventoryLot.item_id !== inventoryItemId) {
     return res.status(400).json({ error: 'Lote inválido para o vermífugo selecionado.' });
   }
   const stockErr = await validateLotStockForOut(
     b.clinic_id,
-    b.hub_inventory_item_id,
-    b.hub_inventory_lot_id,
+    inventoryItemId,
+    inventoryLotId,
     1,
   );
   if (stockErr) return res.status(400).json({ error: stockErr });
@@ -1081,8 +1211,8 @@ export const createHubDeworming = async (req: Request, res: Response) => {
       next_dose_at: b.next_dose_at ?? null,
       hub_staff_member_id: b.hub_staff_member_id ?? null,
       notes: b.notes ?? null,
-      hub_inventory_item_id: b.hub_inventory_item_id,
-      hub_inventory_lot_id: b.hub_inventory_lot_id,
+      hub_inventory_item_id: inventoryItemId,
+      hub_inventory_lot_id: inventoryLotId,
       expiry_date: expiryDate,
       price: priceSnapshot,
       stock_movement_id: null,
@@ -1101,8 +1231,8 @@ export const createHubDeworming = async (req: Request, res: Response) => {
 
   const movement = await createEncounterStockOut({
     clinicId: b.clinic_id,
-    itemId: b.hub_inventory_item_id,
-    lotId: b.hub_inventory_lot_id,
+    itemId: inventoryItemId,
+    lotId: inventoryLotId,
     qty: 1,
     notes: `Vermífugo aplicado: ${b.product_name}`,
     referenceType: 'deworming',
@@ -1138,10 +1268,13 @@ export const createHubDeworming = async (req: Request, res: Response) => {
   });
 
   if (b.hub_encounter_id) {
-    void syncOpenComandasAfterEncounterChargeableChange(b.clinic_id, b.hub_encounter_id);
+    // Reabre/cria comanda se o atendimento já foi concluído (aplicação registrada depois).
+    void syncOpenComandasAfterEncounterChargeableChange(b.clinic_id, b.hub_encounter_id, {
+      reopenClosed: true,
+    });
   }
 
-  return res.status(201).json({ deworming: data });
+  return res.status(201).json({ deworming: data, billable: priceSnapshot > 0 });
 };
 
 // ── Medicação aplicada na consulta ────────────────────────────────────────────

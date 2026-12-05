@@ -57,6 +57,8 @@ export type HubComandaEditScopes = {
   caixa: boolean;
   financeiro: boolean;
   locked_reason: 'closed' | 'paid_and_complete' | 'finance_handoff' | null;
+  /** Comanda quitada/fechada: só permite ADICIONAR itens (adicional); reabre com saldo do adicional. */
+  extras?: boolean;
 };
 
 export type HubComandaEventType = 'item_added' | 'item_removed' | 'item_updated' | 'items_synced';
@@ -344,12 +346,13 @@ export const hubComandaApi = {
       resolution: CancellationResolution;
       reason: string;
       cash_session_id?: string | null;
+      idempotency_key: string;
     }
-  ): Promise<{ comanda: unknown; detail: HubComandaDetailResponse }> {
+  ): Promise<{ comanda: unknown; detail: HubComandaDetailResponse; replayed?: boolean }> {
     return apiRequest(`${base}/${encodeURIComponent(comandaId)}/resolve-cancellation`, {
       method: 'POST',
       body: JSON.stringify(body),
-    }) as Promise<{ comanda: unknown; detail: HubComandaDetailResponse }>;
+    }) as Promise<{ comanda: unknown; detail: HubComandaDetailResponse; replayed?: boolean }>;
   },
 
   // ── Itens de comanda (adicionar/editar/remover manualmente) ─────────────
@@ -359,6 +362,7 @@ export const hubComandaApi = {
     body: {
       clinic_id: string;
       edit_context?: HubComandaEditContext;
+      idempotency_key?: string;
       items: Array<{
         pet_id?: string | null;
         hub_service_type_id?: string | null;
