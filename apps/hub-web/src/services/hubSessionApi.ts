@@ -33,6 +33,19 @@ export type HubSubscriptionSession = {
   } | null;
 };
 
+export type HubFiscalFeatureSession = {
+  enabled: boolean;
+  environment: 'homologation' | 'disabled';
+  gate0_status: 'closed';
+  production_emission_blocked: true;
+  transmission_enabled: false;
+  nfe55_commercial_enabled: false;
+};
+
+export type HubSessionFeatures = {
+  fiscal?: HubFiscalFeatureSession;
+};
+
 export type HubSessionContext = {
   clinicUser: HubSessionClinicUser | null;
   onboarding: {
@@ -44,6 +57,7 @@ export type HubSessionContext = {
     shouldCompleteFirstUnit?: boolean;
   };
   subscription?: HubSubscriptionSession | null;
+  features?: HubSessionFeatures;
 };
 
 export function applyHubSessionContext(ctx: HubSessionContext): string | null {
@@ -57,6 +71,11 @@ export function applyHubSessionContext(ctx: HubSessionContext): string | null {
     localStorage.setItem('hub_subscription', JSON.stringify(ctx.subscription));
   } else {
     localStorage.removeItem('hub_subscription');
+  }
+  if (ctx.features) {
+    localStorage.setItem('hub_features', JSON.stringify(ctx.features));
+  } else {
+    localStorage.removeItem('hub_features');
   }
   const clinicId = ctx.clinicUser?.clinic_id || ctx.onboarding?.clinicId || null;
   if (clinicId) {

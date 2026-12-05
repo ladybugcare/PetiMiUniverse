@@ -384,3 +384,9 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 193. **`193_alter_hub_deworming_records_source.sql`** — coluna `source` (`in_clinic` | `external`) em `hub_deworming_records`.
 
 194. **`194_hub_financial_integrity_g03.sql`** — P0 Integridade Financeira (G-03, independente do Fiscal): FKs multi-tenant (`parent_receivable_id`, `payment_id` em `hub_customer_credit_movements`), `header_discount_applied`, tabela `hub_financial_idempotency_requests` (SHA-256 + payload mismatch), `ON DELETE RESTRICT` + trigger anti-hard-delete em `hub_receivable_lines` (via GUC transacional local, sem `pg_trigger_depth`), RPCs atômicas (`hub_add_receivable_line_atomic`, `hub_create_complementary_receivable_atomic`, `hub_remove_receivable_line_atomic`, `hub_cancel_receivable_atomic`, `hub_update_series_invoice_discount_atomic`, `hub_resolve_comanda_cancellation_atomic`, `hub_reverse_preventive_record_atomic`), correção de crédito 2x + `hub_net_paid_effective` em `hub_post_payment`/`hub_reverse_payment`/`hub_return_receivable_product_lines`, bloqueio de restock `sellable` em consumo clínico e restrição `service_role` em todas as RPCs financeiras. Diagnóstico somente leitura em `diagnostics/g03_financial_integrity_audit_readonly.sql`. Executar depois de 186, 190 e 193.
+
+### Fiscal — rascunhos aguardando aprovação (`pending_approval_fiscal/`)
+
+> **NÃO APLICAR** até GO formal de `ADR-F02` / `ADR-F03`. Numeração reservada **após 194** para não colidir com G-03.
+
+195–198 (pasta `pending_approval_fiscal/`): emitentes + vínculo temporal unidade→emitente; perfis fiscais + links tipados; obrigações/documentos/outbox/snapshots (com `header_discount_applied_cents`); cofre de certificados desacoplado. Ver `pending_approval_fiscal/README.md` e `docs/architecture/ADR_HUB_FISCAL_FUNDACAO.md`.

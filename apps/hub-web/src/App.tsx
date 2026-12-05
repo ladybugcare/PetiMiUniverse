@@ -35,6 +35,7 @@ import {
   HubComandaReadyToSendPage,
   HubChargeBundleReadyToSendPage,
   HubFinanceiroPage,
+  HubFiscalRoutes,
   HubDashboardPage,
   HubRelatoriosPage,
   HubSupportTicketsPage,
@@ -55,6 +56,7 @@ import HubAppShell from './components/HubAppShell';
 import { HubUnitProvider } from './contexts/HubUnitContext';
 import { HubCashSessionProvider } from './contexts/HubCashSessionContext';
 import HubOnboardingGuard from './routes/HubOnboardingGuard';
+import HubFiscalRouteGuard from './routes/HubFiscalRouteGuard';
 import HubMeuPerfilPage from './pages/HubMeuPerfilPage';
 import HubNotificationsPage from './pages/HubNotificationsPage';
 import HubClinicaPerfilPage from './pages/HubClinicaPerfilPage';
@@ -156,6 +158,14 @@ const router = createBrowserRouter(
         <Route path="caixa" element={<HubCaixaPage />} />
         <Route path="caixa/comanda/:id" element={<HubComandaPage />} />
         <Route path="caixa/comanda/:id/pronto-para-envio" element={<HubComandaReadyToSendPage />} />
+        <Route
+          path="fiscal/*"
+          element={
+            <HubFiscalRouteGuard>
+              <HubFiscalRoutes />
+            </HubFiscalRouteGuard>
+          }
+        />
         <Route path="orcamentos/*" element={<HubOrcamentosRoutes />} />
         <Route path="servicos/*" element={<HubServicosRoutes />} />
         <Route path="clinica/*" element={<HubClinicRoutes />} />

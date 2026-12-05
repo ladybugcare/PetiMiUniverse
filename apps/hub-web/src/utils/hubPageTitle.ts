@@ -143,6 +143,12 @@ const ROUTES: RouteTitle[] = [
   { path: '/hub/clientes', crumbs: [{ label: 'Clientes' }] },
   { path: '/hub/pets', crumbs: [{ label: 'Pets' }] },
   { path: '/hub/financeiro', crumbs: [{ label: 'Financeiro' }] },
+  { path: '/hub/fiscal/documentos', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Documentos Fiscais' }] },
+  { path: '/hub/fiscal/pendencias', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Pendências' }] },
+  { path: '/hub/fiscal/onboarding', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Onboarding Fiscal' }] },
+  { path: '/hub/fiscal/configuracoes', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Configurações' }] },
+  { path: '/hub/fiscal/exportacao', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Exportação Contábil' }] },
+  { path: '/hub/fiscal', crumbs: [{ label: 'Fiscal' }] },
   {
     path: '/hub/servicos/adicionais/novo',
     crumbs: [{ label: 'Serviços', to: '/hub/servicos' }, { label: 'Adicionais' }, { label: 'Novo' }],

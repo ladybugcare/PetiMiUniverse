@@ -2,7 +2,13 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "types": ["node", "jest"],
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@petimi/fiscal-engine": ["../packages/fiscal-engine/src/index.ts"],
+      "@petimi/fiscal-engine/*": ["../packages/fiscal-engine/src/*"],
+      "@petimi/fiscal-contracts": ["../packages/fiscal-contracts/src/index.ts"],
+      "@petimi/fiscal-contracts/*": ["../packages/fiscal-contracts/src/*"]
+    }
   },
   "include": [
     "src/**/*",

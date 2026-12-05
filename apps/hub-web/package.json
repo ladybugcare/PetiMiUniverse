@@ -17,6 +17,7 @@
     "test:e2e:install": "playwright install chromium"
   },
   "dependencies": {
+    "@petimi/fiscal-contracts": "*",
     "@petimi/hub-ui": "*",
     "@petimi/web-core": "*",
     "@sentry/react": "^9.47.2",

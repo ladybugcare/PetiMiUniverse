@@ -1,0 +1,37 @@
+{
+  "name": "petmi-fiscal-poc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Harness isolado da Etapa 0 (Auditoria Sinete + PoCs 1, 2 e 3: NFS-e Nacional, NFC-e SEFAZ-SP, NF-e SEFAZ-SP). Sem código de produção.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:guards": "tsx src/test-guards.ts",
+    "test:schema:20261124": "tsx src/nfse-20261124/test-schema-20261124.ts",
+    "test:nfse:adapter": "tsx src/nfse-20261124/test-nfse-adapter.ts",
+    "test:nfse:idempotency": "tsx src/nfse-20261124/test-idempotency-nfse.ts",
+    "validate:poc1": "tsx src/nfse-20261124/validate-poc1-artifacts.ts",
+    "audit:sinete": "tsx src/audit-sinete.ts",
+    "test:cjs-interop": "node -e \"import('sinete/nfe').then(m => console.log('dynamic import OK, exports:', Object.keys(m).length))\"",
+    "poc:1:ladybug": "tsx src/poc1-ladybug-interactive.ts",
+    "poc:1:ladybug:retomar": "tsx src/poc1-ladybug-interactive.ts --retomar",
+    "poc:1:cancelar-nota": "tsx src/poc1-cancelar-nota.ts",
+    "poc:1:nfse": "tsx src/poc1-nfse-nacional.ts",
+    "poc:1:nfse:live": "tsx src/poc1-nfse-nacional.ts --live",
+    "poc:2:nfce": "tsx src/poc2-nfce-sp.ts",
+    "poc:2:nfce:live": "tsx src/poc2-nfce-sp.ts --live",
+    "poc:3:nfe": "tsx src/poc3-nfe-sp.ts",
+    "poc:3:nfe:live": "tsx src/poc3-nfe-sp.ts --live",
+    "poc:all:sim": "tsx src/poc1-nfse-nacional.ts --sim && tsx src/poc2-nfce-sp.ts --sim && tsx src/poc3-nfe-sp.ts --sim",
+    "poc:all:live": "tsx src/poc1-nfse-nacional.ts --live && tsx src/poc2-nfce-sp.ts --live && tsx src/poc3-nfe-sp.ts --live"
+  },
+  "dependencies": {
+    "sinete": "0.8.0"
+  },
+  "devDependencies": {
+    "@sinete/sefaz-sim": "0.4.1",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

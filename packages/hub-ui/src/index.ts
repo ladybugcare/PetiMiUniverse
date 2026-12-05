@@ -288,6 +288,13 @@ export { HubChargeBundlePublicView } from './pages/finance/HubChargeBundlePublic
 export type { HubChargeBundlePublicPayload, HubChargeBundlePublicViewProps } from './pages/finance/HubChargeBundlePublicView';
 export { ChargeBundleHistorySection } from './pages/finance/ChargeBundleHistorySection';
 export { default as HubFinanceiroPage } from './pages/finance/HubFinanceiroPage';
+export { default as HubFiscalRoutes } from './pages/fiscal/HubFiscalRoutes';
+export { hubFiscalApi } from './api/hubFiscalApi';
+export type {
+  HubFiscalStatusResponse,
+  HubFiscalCapabilitiesResponse,
+  HubFiscalEligibilityPreviewResponse,
+} from './api/hubFiscalApi';
 export { default as HubDashboardPage } from './pages/finance/HubDashboardPage';
 export { default as HubTodayDashboardPage } from './pages/dashboard/HubTodayDashboardPage';
 export type { HubDayOpsSummary } from './pages/dashboard/todayOpsTypes';

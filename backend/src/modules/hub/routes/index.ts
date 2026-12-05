@@ -499,6 +499,7 @@ import {
   getPublicComanda,
 } from '../hubComandasController';
 import { postHubCustomerCreditMovement, getHubCustomerCreditBalance } from '../hubCustomerCreditController';
+import fiscalRoutes from '../fiscal/fiscalRoutes';
 import {
   listHubPackages,
   getHubPackage,
@@ -2927,5 +2928,8 @@ router.post(
  * Schema restrito (não é escrita arbitrária).
  */
 router.post('/message-logs', authenticateUser, requireClinicAccess, postHubMessageLog);
+
+// ─── Fiscal (DEV-FISCAL-001) — namespace isolado; feature flag + RBAC no próprio router
+router.use('/fiscal', fiscalRoutes);
 
 export default router;

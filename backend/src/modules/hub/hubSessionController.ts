@@ -5,6 +5,7 @@ import {
   getClinicSubscription,
   toSessionSubscriptionPayloadAsync,
 } from './hubSubscriptionService.js';
+import { buildSessionFiscalFeaturePayload } from './fiscal/fiscalFeatureFlag.js';
 
 const ALLOWED_CLINIC_ROLES = new Set([
   'CADMIN',
@@ -170,5 +171,8 @@ export const getHubSessionContext = asyncHandler(async (req: Request, res: Respo
       shouldCompleteFirstUnit,
     },
     subscription,
+    features: {
+      fiscal: buildSessionFiscalFeaturePayload(resolvedClinicId),
+    },
   });
 });

@@ -1,0 +1,35 @@
+{
+  "name": "@petimi/fiscal-engine",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Motor fiscal interno do PetMi Hub (NFS-e Nacional + NFC-e 65 SP). Fatia 2 de DEV-FISCAL-001. ESM Node ≥ 22.12. Preserva adapters validados na PoC sem alterar experiments/fiscal-poc/.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./nfse": "./src/nfse/index.ts",
+    "./nfce": "./src/nfce/index.ts",
+    "./nfe": "./src/nfe/index.ts",
+    "./outbox": "./src/outbox/index.ts",
+    "./vault": "./src/vault/index.ts",
+    "./security": "./src/security/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "tsx --test src/**/*.test.ts src/**/**/*.test.ts"
+  },
+  "dependencies": {
+    "@petimi/fiscal-contracts": "*",
+    "@sinete/sefaz-sim": "0.4.1",
+    "sinete": "0.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

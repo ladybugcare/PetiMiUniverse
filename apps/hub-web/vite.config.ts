@@ -17,6 +17,7 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
     alias: {
+      '@petimi/fiscal-contracts': path.resolve(__dirname, '../../packages/fiscal-contracts/src'),
       '@petimi/web-core': path.resolve(__dirname, '../../packages/web-core/src'),
       '@petimi/hub-ui': path.resolve(__dirname, '../../packages/hub-ui/src'),
       react: path.join(reactRoot),

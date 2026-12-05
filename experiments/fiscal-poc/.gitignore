@@ -1,0 +1,11 @@
+# Nunca versionar certificados, chaves, senhas ou outputs temporários da PoC
+node_modules/
+dist/
+.env
+.env.*
+*.pfx
+*.p12
+*.pem
+*.key
+*.crt
+out/

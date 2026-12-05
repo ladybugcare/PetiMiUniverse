@@ -13,6 +13,7 @@ import {
   Car,
   DollarSign,
   Wallet,
+  Receipt,
   Package,
   Briefcase,
   UserSquare2,
@@ -31,6 +32,7 @@ import { useHubCashSession } from '../contexts/HubCashSessionContext';
 import { getHubSupportWhatsappHref } from '../constants/hubSupportWhatsapp';
 import { useHubSupportUnread } from '../hooks/useHubSupportUnread';
 import { useHubEntitlements } from '../hooks/useHubEntitlements';
+import { useHubFiscalFeature } from '../hooks/useHubFiscalFeature';
 
 const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
 const logoSrc = `${baseUrl}petmi-hub.svg`;
@@ -246,13 +248,38 @@ const HubSidebar: React.FC<HubSidebarProps> = ({
   const { pathname } = useLocation();
   const { hasPermission, loading: permLoading } = usePermissions();
   const { navItemAllowed } = useHubEntitlements();
+  const fiscalFeature = useHubFiscalFeature();
   const { isOpen: caixaOpen, pendingBillingCount } = useHubCashSession();
   const supportUnread = useHubSupportUnread();
 
-  const allSections = useMemo(() => buildNavSections(getHubSupportWhatsappHref()), []);
+  const allSections = useMemo<NavSection[]>(() => {
+    const base = buildNavSections(getHubSupportWhatsappHref());
+    if (!fiscalFeature.enabled) return base;
+    const fiscalItem: InternalNavItem = {
+      to: '/hub/fiscal',
+      label: 'Fiscal',
+      icon: Receipt,
+      permission: 'hub.fiscal.read',
+    };
+    return base.map((section) =>
+      section.id === 'financeiro'
+        ? {
+            ...section,
+            items: [...section.items, fiscalItem],
+          }
+        : section,
+    );
+  }, [fiscalFeature.enabled]);
 
   const visibleSections = useMemo(() => {
-    if (permLoading) return allSections;
+    if (permLoading) {
+      return allSections.map((section) => ({
+        ...section,
+        items: section.items.filter(
+          (item) => !isInternalNavItem(item) || item.to !== '/hub/fiscal',
+        ),
+      }));
+    }
     return allSections
       .map((section) => ({
         ...section,
