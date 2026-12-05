@@ -5,6 +5,11 @@ export type ComandaEditScopes = {
   caixa: boolean;
   financeiro: boolean;
   locked_reason: ComandaLockedReason;
+  /**
+   * Lançar adicional (somente ADICIONAR itens) em comanda quitada/fechada.
+   * Não permite editar nem remover itens existentes; ao adicionar, a comanda reabre com saldo só do adicional.
+   */
+  extras: boolean;
 };
 
 /**
@@ -22,15 +27,15 @@ export function computeComandaEditScopes(
   const paidAndComplete = operationalComplete && balanceDue <= 0.02 && total > 0.02;
 
   if (status !== 'aberta') {
-    return { caixa: false, financeiro: false, locked_reason: 'closed' };
+    return { caixa: false, financeiro: false, locked_reason: 'closed', extras: status === 'fechada' };
   }
   if (paidAndComplete) {
-    return { caixa: false, financeiro: false, locked_reason: 'paid_and_complete' };
+    return { caixa: false, financeiro: false, locked_reason: 'paid_and_complete', extras: true };
   }
   if (financeHandoffAt) {
-    return { caixa: false, financeiro: true, locked_reason: 'finance_handoff' };
+    return { caixa: false, financeiro: true, locked_reason: 'finance_handoff', extras: false };
   }
-  return { caixa: true, financeiro: true, locked_reason: null };
+  return { caixa: true, financeiro: true, locked_reason: null, extras: false };
 }
 
 export function editScopeErrorMessage(scopes: ComandaEditScopes, context: ComandaEditContext): string {
@@ -44,4 +49,18 @@ export function editScopeErrorMessage(scopes: ComandaEditScopes, context: Comand
     return 'Comanda não está aberta';
   }
   return 'Comanda não pode ser editada neste contexto';
+}
+
+/**
+ * Adicional em comanda travada: caixa só enquanto a comanda não foi enviada ao financeiro.
+ * Financeiro sempre pode (quando `extras`).
+ */
+export function canAddExtrasInContext(
+  scopes: ComandaEditScopes,
+  context: ComandaEditContext,
+  financeHandoffAt: string | null | undefined,
+): boolean {
+  if (!scopes.extras) return false;
+  if (context === 'caixa' && financeHandoffAt) return false;
+  return true;
 }

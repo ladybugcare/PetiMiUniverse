@@ -60,7 +60,6 @@ const requireUserCapacityWrite = requireHubEntitlement({
   capacity: 'user',
 });
 import { getHubDayOpsSummary } from '../hubDayOpsSummaryController';
-import fiscalRoutes from '../fiscal/fiscalRoutes';
 import {
   previewHubInvitation,
   signupFromHubInvitation,
@@ -2928,8 +2927,5 @@ router.post(
  * Schema restrito (não é escrita arbitrária).
  */
 router.post('/message-logs', authenticateUser, requireClinicAccess, postHubMessageLog);
-
-// ─── Módulo Fiscal — Fundação isolada (DEV-FISCAL-001, Fatia 1 somente leitura) ───
-router.use('/fiscal', fiscalRoutes);
 
 export default router;
