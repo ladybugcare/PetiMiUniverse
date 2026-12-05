@@ -240,7 +240,7 @@ describe('isolamento multi-tenant, RBAC sem wildcard e somente leitura da Fatia 
     expect(statusRes.status).toBe(200);
     expect(statusRes.body).toMatchObject({
       authorization: 'DEV-FISCAL-001',
-      slice: 'fatia_2_engine_homolog_sim',
+      slice: 'fatia_3_persist_homolog',
       gate0_status: 'closed',
       environment: 'homologation',
       tp_amb: 2,
@@ -264,5 +264,106 @@ describe('isolamento multi-tenant, RBAC sem wildcard e somente leitura da Fatia 
     for (const d of capsRes.body.pending_accounting_decisions) {
       expect(d.status).toBe('pending_accountant_approval');
     }
+  });
+
+  it('isola novas rotas (events, export ZIP, onboarding) por clínica e permissão', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.user = { id: USER_ID } as Express.Request['user'];
+      next();
+    });
+    const deps: FiscalAccessDependencies = {
+      loadMembership: async (_uid, cid) => (cid === CLINIC_A ? cadminMembership : null),
+      isUnitInClinic: async () => true,
+      hasExplicitUnitEmitterLink: async () => true,
+      env: {
+        NODE_ENV: 'staging',
+        HUB_FISCAL_ENABLED: 'true',
+        HUB_FISCAL_ALLOWED_CLINIC_IDS: CLINIC_A,
+      },
+    };
+    const router = express.Router();
+    router.get(
+      '/events',
+      requireFiscalFoundationAccess({ permission: 'hub.fiscal.read', deps }),
+      (req, res) => res.json({ clinic_id: req.fiscalContext?.clinicId, items: [] }),
+    );
+    router.get(
+      '/export/homolog-zip',
+      requireFiscalFoundationAccess({ permission: 'hub.fiscal.export', deps }),
+      (req, res) => {
+        res.setHeader('Content-Type', 'application/zip');
+        return res.send(Buffer.from('PK'));
+      },
+    );
+    router.patch(
+      '/emitters/:emitterId/onboarding',
+      requireFiscalFoundationAccess({ permission: 'hub.fiscal.config', deps }),
+      (req, res) => res.json({ clinic_id: req.fiscalContext?.clinicId, ok: true }),
+    );
+    app.use('/api/hub/fiscal', router);
+
+    const okEvents = await request(app).get(`/api/hub/fiscal/events?clinic_id=${CLINIC_A}`);
+    expect(okEvents.status).toBe(200);
+    expect(okEvents.body.clinic_id).toBe(CLINIC_A);
+
+    const crossEvents = await request(app).get(`/api/hub/fiscal/events?clinic_id=${CLINIC_B}`);
+    expect(crossEvents.status).toBe(403);
+
+    const okExport = await request(app).get(
+      `/api/hub/fiscal/export/homolog-zip?clinic_id=${CLINIC_A}`,
+    );
+    expect(okExport.status).toBe(200);
+
+    const crossExport = await request(app).get(
+      `/api/hub/fiscal/export/homolog-zip?clinic_id=${CLINIC_B}`,
+    );
+    expect(crossExport.status).toBe(403);
+
+    const okOnboarding = await request(app)
+      .patch(`/api/hub/fiscal/emitters/eee/onboarding?clinic_id=${CLINIC_A}`)
+      .send({ status: 'homologation_ready' });
+    expect(okOnboarding.status).toBe(200);
+
+    const crossOnboarding = await request(app)
+      .patch(`/api/hub/fiscal/emitters/eee/onboarding?clinic_id=${CLINIC_B}`)
+      .send({ status: 'homologation_ready' });
+    expect(crossOnboarding.status).toBe(403);
+
+    // CASSISTANT sem hub.fiscal.export → 403
+    const assistApp = express();
+    assistApp.use(express.json());
+    assistApp.use((req, _res, next) => {
+      req.user = { id: USER_ID } as Express.Request['user'];
+      next();
+    });
+    const assistDeps: FiscalAccessDependencies = {
+      loadMembership: async () => ({
+        role: 'CASSISTANT',
+        status: 'active',
+        unit_id: UNIT_1,
+        operational_areas: ['caixa'],
+      }),
+      isUnitInClinic: async () => true,
+      hasExplicitUnitEmitterLink: async () => true,
+      env: {
+        NODE_ENV: 'staging',
+        HUB_FISCAL_ENABLED: 'true',
+        HUB_FISCAL_ALLOWED_CLINIC_IDS: CLINIC_A,
+      },
+    };
+    const assistRouter = express.Router();
+    assistRouter.get(
+      '/export/homolog-zip',
+      requireFiscalFoundationAccess({ permission: 'hub.fiscal.export', deps: assistDeps }),
+      (_req, res) => res.send(Buffer.from('PK')),
+    );
+    assistApp.use('/api/hub/fiscal', assistRouter);
+    const deniedExport = await request(assistApp).get(
+      `/api/hub/fiscal/export/homolog-zip?clinic_id=${CLINIC_A}`,
+    );
+    expect(deniedExport.status).toBe(403);
+    expect(deniedExport.body.code).toBe('FISCAL_PERMISSION_DENIED');
   });
 });

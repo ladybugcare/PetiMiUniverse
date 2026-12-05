@@ -14,6 +14,7 @@
  */
 
 import type { NextFunction, Request, Response } from 'express';
+import { supabaseAdmin } from '../../../config/supabase';
 import { PERMISSIONS, type Role } from '../../../utils/permissions';
 import {
   permissionsFromOperationalAreas,
@@ -29,6 +30,24 @@ import {
   evaluateFiscalFeatureAccess,
   type FiscalFeatureAccessResult,
 } from './fiscalFeatureFlag';
+
+/** Vínculo vigente unidade → emitente (sem fallback para clinics.cnpj / unidade principal). */
+async function hasExplicitUnitEmitterLinkDb(clinicId: string, unitId: string): Promise<boolean> {
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabaseAdmin
+    .from('fiscal_unit_emitters')
+    .select('id')
+    .eq('clinic_id', clinicId)
+    .eq('unit_id', unitId)
+    .lte('effective_from', nowIso)
+    .or(`effective_until.is.null,effective_until.gt.${nowIso}`)
+    .limit(1);
+  if (error) {
+    console.error('[fiscalMiddleware] hasExplicitUnitEmitterLink', error.message);
+    return false;
+  }
+  return (data?.length ?? 0) > 0;
+}
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -62,11 +81,7 @@ export type FiscalAccessDependencies = {
 const defaultDeps: FiscalAccessDependencies = {
   loadMembership: loadClinicUserMembership,
   isUnitInClinic: assertUnitInClinic,
-  /**
-   * Fatia 1 não aplica migrations estruturais (sem tabela `fiscal_unit_emitters`):
-   * qualquer operação que exija vínculo unidade → emitente falha FECHADA.
-   */
-  hasExplicitUnitEmitterLink: async () => false,
+  hasExplicitUnitEmitterLink: hasExplicitUnitEmitterLinkDb,
 };
 
 /**

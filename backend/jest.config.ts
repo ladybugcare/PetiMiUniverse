@@ -24,6 +24,7 @@ const config: Config = {
   moduleNameMapper: {
     '^(\\.{1,2}/.*)\\.js$': '$1',
     '^@petimi/fiscal-engine/nfse$': '<rootDir>/../packages/fiscal-engine/src/nfse/index.ts',
+    '^@petimi/fiscal-engine/outbox$': '<rootDir>/../packages/fiscal-engine/src/outbox/index.ts',
     '^@petimi/fiscal-engine$': '<rootDir>/../packages/fiscal-engine/src/index.ts',
     '^@petimi/fiscal-contracts$': '<rootDir>/../packages/fiscal-contracts/src/index.ts',
   },

@@ -24,6 +24,8 @@
 .env.production.local
 .env.preprod.local
 .env.staging.local
+.env.fiscal.homolog.local
+**/.env.fiscal.homolog.local
 .env.staging
 .env.production
 **/.env.preprod.local
