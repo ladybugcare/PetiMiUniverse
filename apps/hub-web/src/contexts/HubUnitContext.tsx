@@ -90,13 +90,13 @@ export const HubUnitProvider: React.FC<{ children: ReactNode }> = ({ children })
       setLoading(true);
       let id = getStoredClinicId();
 
-      if (!id) {
-        try {
-          const ctx = await hubSessionApi.getContext();
-          id = applyHubSessionContext(ctx);
-        } catch {
-          /* sessão sem clínica ou API indisponível */
-        }
+      // Sempre renova o contexto de sessão (inclui features.fiscal) — evita hub_features
+      // ausente/desatualizado após restart da API local com HUB_FISCAL_* ligado.
+      try {
+        const ctx = await hubSessionApi.getContext();
+        id = applyHubSessionContext(ctx) || id;
+      } catch {
+        /* sessão sem clínica ou API indisponível */
       }
 
       setClinicId(id);

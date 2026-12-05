@@ -1,7 +1,31 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { KeyRound, Layers, Settings2 } from 'lucide-react';
+import { getStoredClinicId } from '@petimi/web-core';
+import { hubFiscalApi, type HubFiscalStatusResponse } from '../../api/hubFiscalApi';
 
 const HubFiscalSettingsPage: React.FC = () => {
+  const clinicId = getStoredClinicId();
+  const [status, setStatus] = useState<HubFiscalStatusResponse | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!clinicId) return undefined;
+    hubFiscalApi
+      .getStatus(clinicId)
+      .then((res) => {
+        if (!cancelled) setStatus(res);
+      })
+      .catch(() => {
+        if (!cancelled) setStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clinicId]);
+
+  const vaultApproved = status?.governance_gates.certificate_vault_approved ?? false;
+
   return (
     <div className="hub-fiscal__page">
       <div className="hub-fiscal__header">
@@ -21,14 +45,14 @@ const HubFiscalSettingsPage: React.FC = () => {
             Emitentes, Unidades e Séries (ADR-F02)
           </h2>
           <p className="hub-fiscal__card-desc">
-            Os cadastros fiscais de emitentes, inscrições estadual/municipal, endereço estruturado
-            com IBGE e vínculo temporal unidade → emitente serão habilitados após a aprovação das
-            migrations estruturais (`190_+`).
+            Cadastro de emitentes, vínculo unidade → emitente e marcação de homologação ficam no
+            onboarding fiscal. Séries/numeração e perfis seguem dependentes das migrations
+            estruturais (`190_+`).
           </p>
           <div>
-            <span className="hub-fiscal__badge hub-fiscal__badge--pending">
-              Aguardando aprovação ADR-F02
-            </span>
+            <Link to="/hub/fiscal/onboarding" className="hub-fiscal__link">
+              Abrir onboarding fiscal
+            </Link>
           </div>
         </section>
 
@@ -51,16 +75,34 @@ const HubFiscalSettingsPage: React.FC = () => {
         <section className="hub-fiscal__card">
           <h2 className="hub-fiscal__card-title">
             <KeyRound size={18} strokeWidth={1.8} aria-hidden />
-            Certificados A1 e CSC (ADR-F03)
+            Cofre de certificados (somente leitura)
           </h2>
           <p className="hub-fiscal__card-desc">
-            O upload e o armazenamento de certificados A1 reais estão bloqueados até aprovação
-            formal e revisão de segurança do cofre com envelope encryption (AES-256-GCM + AAD +
-            separação de KEK). Download de chave privada é permanentemente proibido.
+            <strong>Status do cofre: sintético / infra vazia — custódia real bloqueada até KMS.</strong>{' '}
+            Não há upload de certificado nem de senha pela UI. Em homologação, o A1 é efêmero e vem de
+            variáveis de ambiente do servidor. Download de chave privada é permanentemente proibido.
+            Comercialização: Fiscal como add-on (incluso em planos superiores no futuro) — cobrança e
+            franquia ainda não enforçadas; o add-on nunca libera emissão em produção sozinho.
           </p>
+          <ul className="hub-fiscal__result-meta">
+            <li>
+              <span>Modo</span>
+              <code>sintético (sem custódia real)</code>
+            </li>
+            <li>
+              <span>Infra KMS</span>
+              <code>vazia</code>
+            </li>
+            <li>
+              <span>Gate do cofre</span>
+              <code>
+                {status ? (vaultApproved ? 'aprovado' : 'não aprovado (ADR-F03)') : 'indisponível'}
+              </code>
+            </li>
+          </ul>
           <div>
             <span className="hub-fiscal__badge hub-fiscal__badge--blocked">
-              Upload bloqueado · ADR-F03 pendente
+              Custódia real bloqueada · aguardando KMS
             </span>
           </div>
         </section>

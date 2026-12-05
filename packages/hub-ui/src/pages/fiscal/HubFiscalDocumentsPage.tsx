@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { FileText, Loader2, ShieldAlert } from 'lucide-react';
+import { Loader2, ShieldAlert } from 'lucide-react';
 import { getStoredClinicId } from '@petimi/web-core';
 import {
   hubFiscalApi,
   type HubFiscalNfseHomologSimResponse,
 } from '../../api/hubFiscalApi';
+import HubFiscalLiveIssueSection from './HubFiscalLiveIssueSection';
+import HubFiscalDocumentsPanel from './HubFiscalDocumentsPanel';
 
 type FormState = {
   cnpj: string;
@@ -38,6 +40,11 @@ const HubFiscalDocumentsPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<HubFiscalNfseHomologSimResponse | null>(null);
+  const [nfceBusy, setNfceBusy] = useState(false);
+  const [nfceError, setNfceError] = useState<string | null>(null);
+  const [nfceResult, setNfceResult] = useState<Record<string, unknown> | null>(null);
+  const [modelFilter, setModelFilter] = useState<'all' | 'nfse' | 'nfce'>('all');
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const onChange =
     (key: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -82,8 +89,9 @@ const HubFiscalDocumentsPage: React.FC = () => {
         <div>
           <h1 className="hub-fiscal__title">Documentos Fiscais</h1>
           <p className="hub-fiscal__subtitle">
-            Painel de NFS-e Nacional e NFC-e 65 (SP). Nesta etapa, a emissão pela UI usa apenas o
-            simulador local (certs sintéticos) — sem Fatia 5, sem tabelas fiscais e sem produção.
+            Painel de NFS-e Nacional e NFC-e 65 (SP). A UI emite apenas em homologação: simulador
+            local (certs sintéticos, efêmero) ou emissão live tpAmb=2 com certificado A1 efêmero no
+            servidor. Sem produção.
           </p>
         </div>
       </div>
@@ -211,18 +219,95 @@ const HubFiscalDocumentsPage: React.FC = () => {
         ) : null}
       </section>
 
-      {!result ? (
-        <div className="hub-fiscal__empty" style={{ marginTop: 20 }}>
-          <div className="hub-fiscal__empty-icon">
-            <FileText size={28} strokeWidth={1.7} aria-hidden />
-          </div>
-          <h2 className="hub-fiscal__empty-title">Sem documentos persistidos</h2>
-          <p className="hub-fiscal__empty-text">
-            Migrations `195–198` ainda aguardam aprovação de ADR-F02. Emissões sim acima não gravam
-            em `fiscal_*` nem alteram Financeiro, Caixa ou Estoque.
+      <section className="hub-fiscal__card" style={{ marginTop: 20 }}>
+        <h2 className="hub-fiscal__card-title">Emitir NFC-e 65 (sim / rascunho homologação)</h2>
+        <p className="hub-fiscal__list-item-sub" style={{ marginBottom: 16 }}>
+          Sem A1/CSC reais. Monta rascunho tpAmb=2 + contingência tpEmis=9. PoC 2 live permanece
+          BLOCKED (Gate 0). Placeholders tributários explícitos.
+        </p>
+        {nfceError ? (
+          <p className="hub-fiscal__form-error" role="alert">
+            {nfceError}
           </p>
-        </div>
-      ) : null}
+        ) : null}
+        <button
+          type="button"
+          className="hub-fiscal__btn-primary"
+          disabled={nfceBusy || !clinicId}
+          onClick={() => {
+            if (!clinicId) return;
+            setNfceBusy(true);
+            setNfceError(null);
+            setNfceResult(null);
+            void hubFiscalApi
+              .issueNfceHomologSim(clinicId, {
+                cnpj: form.cnpj,
+                ie: '123456789012',
+                c_mun: form.c_mun,
+                v_item_cents: 8990,
+                include_contingency: true,
+              })
+              .then((r) => setNfceResult(r))
+              .catch((err: unknown) => {
+                setNfceError(err instanceof Error ? err.message : 'Falha NFC-e sim.');
+              })
+              .finally(() => setNfceBusy(false));
+          }}
+        >
+          {nfceBusy ? (
+            <>
+              <Loader2 size={16} className="hub-fiscal__spin" aria-hidden /> Gerando rascunho…
+            </>
+          ) : (
+            'Gerar rascunho NFC-e (sim)'
+          )}
+        </button>
+        {nfceResult ? (
+          <div className="hub-fiscal__homolog-result" role="status" style={{ marginTop: 12 }}>
+            <p className="hub-fiscal__list-item-title">Rascunho NFC-e (sim)</p>
+            <ul className="hub-fiscal__result-meta">
+              <li>
+                <span>tpAmb</span>
+                <code>{String(nfceResult.tpAmb)}</code>
+              </li>
+              <li>
+                <span>tpEmis</span>
+                <code>{String((nfceResult.draft as { tpEmis?: number } | undefined)?.tpEmis)}</code>
+              </li>
+              <li>
+                <span>Contingência</span>
+                <code>
+                  {nfceResult.contingencyDraft
+                    ? `tpEmis=${String((nfceResult.contingencyDraft as { tpEmis?: number }).tpEmis)}`
+                    : '—'}
+                </code>
+              </li>
+              <li>
+                <span>PoC 2 live</span>
+                <code>{String(nfceResult.poc2LiveStatus)}</code>
+              </li>
+            </ul>
+          </div>
+        ) : null}
+      </section>
+
+      <HubFiscalLiveIssueSection onIssued={() => setRefreshKey((k) => k + 1)} />
+
+      <div style={{ marginTop: 16, display: 'flex', gap: 8 }}>
+        {(['all', 'nfse', 'nfce'] as const).map((f) => (
+          <button
+            key={f}
+            type="button"
+            className="hub-fiscal__btn-primary"
+            aria-pressed={modelFilter === f}
+            onClick={() => setModelFilter(f)}
+          >
+            Filtro {f === 'all' ? 'todos' : f.toUpperCase()}
+          </button>
+        ))}
+      </div>
+
+      <HubFiscalDocumentsPanel refreshKey={refreshKey} modelFilter={modelFilter} />
     </div>
   );
 };

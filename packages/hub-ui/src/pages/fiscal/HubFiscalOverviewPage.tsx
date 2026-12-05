@@ -96,7 +96,7 @@ const HubFiscalOverviewPage: React.FC = () => {
             <div className="hub-fiscal__metric-value">
               {status?.counters.emitters_configured ?? 0}
             </div>
-            <div className="hub-fiscal__metric-sub">Cadastro bloqueado até aprovação ADR-F02</div>
+            <div className="hub-fiscal__metric-sub">Add-on / incluso no plano — cobrança futura</div>
           </div>
           <div className="hub-fiscal__metric-icon">
             <Building2 size={20} strokeWidth={1.8} aria-hidden />
@@ -109,7 +109,7 @@ const HubFiscalOverviewPage: React.FC = () => {
             <div className="hub-fiscal__metric-value">
               {status?.counters.documents_authorized ?? 0}
             </div>
-            <div className="hub-fiscal__metric-sub">Transmissão desabilitada na Fatia 1</div>
+            <div className="hub-fiscal__metric-sub">Homologação UI · produção bloqueada</div>
           </div>
           <div className="hub-fiscal__metric-icon">
             <FileText size={20} strokeWidth={1.8} aria-hidden />
@@ -163,12 +163,26 @@ const HubFiscalOverviewPage: React.FC = () => {
             </li>
             <li className="hub-fiscal__list-item">
               <div>
-                <p className="hub-fiscal__list-item-title">Migrations estruturais (`190_+`) e Cofre A1</p>
+                <p className="hub-fiscal__list-item-title">Migrations `195_+` e Cofre A1 (ADR-F03)</p>
                 <p className="hub-fiscal__list-item-sub">
-                  Aguardando aprovação formal de ADR-F02 e ADR-F03. Zero certificados reais armazenados.
+                  Migrations em development/preprod. Custódia real bloqueada até GO ADR-F03/KMS. Zero
+                  certificados reais no vault. Comercial: add-on preparado, enforcement desligado.
                 </p>
               </div>
-              <span className="hub-fiscal__badge hub-fiscal__badge--pending">Aguardando aprovação</span>
+              <span className="hub-fiscal__badge hub-fiscal__badge--pending">Cofre sintético</span>
+            </li>
+            <li className="hub-fiscal__list-item">
+              <div>
+                <p className="hub-fiscal__list-item-title">Modelo comercial (add-on)</p>
+                <p className="hub-fiscal__list-item-sub">
+                  Feature flag, entitlement, RBAC e autorização governamental são controles
+                  independentes. Contratar o add-on não libera emissão em produção.
+                  {status?.commercial
+                    ? ` Enforcement: ${status.commercial.enforcement}.`
+                    : ''}
+                </p>
+              </div>
+              <span className="hub-fiscal__badge hub-fiscal__badge--ok">addon_ready</span>
             </li>
             <li className="hub-fiscal__list-item">
               <div>
