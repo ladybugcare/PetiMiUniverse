@@ -7,6 +7,7 @@ import {
   type HubFinanceDayBoardItem,
   type HubFinanceUnbilledSourceType,
 } from '../../api/hubFinancialApi';
+import { hubComandaApi } from '../../api/hubComandaApi';
 import { HubViewDateToolbar, type HubViewMode } from '../../components/HubViewDateToolbar';
 import { formatYmd, parseIsoYmd, todayYmd } from '../../utils/hubCalendar';
 import { addDays, startOfWeekMonday } from '../agenda/agendaModel';
@@ -25,6 +26,8 @@ import { HubReceivableCancelPanel } from './HubReceivableCancelPanel';
 import { HubLoading } from '../../components/HubLoading';
 import { useAlert } from '../../components/AlertProvider';
 import { MarkExecutionModal } from './MarkExecutionModal';
+import { isRecebeConfigured } from './recebeLinkActions';
+import { RecebePaymentSidePanel } from './RecebePaymentSidePanel';
 
 function normalizeText(s: string): string {
   return s
@@ -145,6 +148,17 @@ export function FinanceDayBoardSection({
   const { showError, showSuccess } = useAlert();
   const { hasPermission } = usePermissions();
   const canManageReceivables = hasPermission('hub.receivables.manage');
+  const canRecebeCreate = hasPermission('hub.recebe.create');
+  const [recebeConfigured, setRecebeConfigured] = useState(false);
+  const [recebeBusyKey, setRecebeBusyKey] = useState<string | null>(null);
+  const [recebePanel, setRecebePanel] = useState<{
+    comandaId: string;
+    receivableIds: string[];
+    guardianId: string | null;
+    customer: { name?: string; phone_number?: string; email?: string };
+    amountHint?: number | null;
+    dueDateLabel?: string;
+  } | null>(null);
   const [dayBoardItems, setDayBoardItems] = useState<HubFinanceDayBoardItem[]>([]);
   const [dayBoardDate, setDayBoardDate] = useState(() => todayYmd());
   const [view, setView] = useState<HubViewMode>('all');
@@ -293,6 +307,68 @@ export function FinanceDayBoardSection({
   const onShareComanda = (item: HubFinanceDayBoardItem) => {
     if (item.billing.comanda_id) {
       navigate(`/hub/financeiro/comanda/${item.billing.comanda_id}/pronto-para-envio`);
+    }
+  };
+
+  useEffect(() => {
+    if (!clinicId || !canRecebeCreate) {
+      setRecebeConfigured(false);
+      return;
+    }
+    let cancelled = false;
+    void isRecebeConfigured(clinicId)
+      .then((ok) => {
+        if (!cancelled) setRecebeConfigured(ok);
+      })
+      .catch(() => {
+        if (!cancelled) setRecebeConfigured(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canRecebeCreate, clinicId]);
+
+  const onGenerateRecebeLink = async (item: HubFinanceDayBoardItem) => {
+    if (!clinicId || !canRecebeCreate || !recebeConfigured) {
+      showError('Petmi Recebe não está pronto nesta clínica.');
+      return;
+    }
+    const comandaId = item.billing.comanda_id;
+    if (!comandaId) return;
+    const key = itemKey(item);
+    setRecebeBusyKey(key);
+    try {
+      let phone: string | undefined;
+      let email: string | undefined;
+      let name = item.guardian?.full_name;
+      try {
+        const detail = await hubComandaApi.getComandaDetail(comandaId, clinicId);
+        const g = (detail.comanda as Record<string, unknown> | undefined)?.guardian as
+          | { full_name?: string; phone?: string | null; email?: string | null }
+          | null
+          | undefined;
+        phone = g?.phone?.trim() || undefined;
+        email = g?.email?.trim() || undefined;
+        if (g?.full_name) name = g.full_name;
+      } catch {
+        /* painel abre mesmo sem telefone */
+      }
+      setRecebePanel({
+        comandaId,
+        receivableIds: item.billing.active_receivable_id
+          ? [item.billing.active_receivable_id]
+          : [],
+        guardianId: item.guardian_id ?? item.guardian?.id ?? null,
+        customer: {
+          name,
+          phone_number: phone,
+          email,
+        },
+        amountHint: item.billing.receivable_amount ?? item.estimated_amount,
+        dueDateLabel: item.billing.due_date ?? undefined,
+      });
+    } finally {
+      setRecebeBusyKey(null);
     }
   };
 
@@ -527,6 +603,9 @@ export function FinanceDayBoardSection({
           onMarkExecution={onMarkExecutionFromBoard}
           onCancelReceivable={onCancelReceivableFromBoard}
           onManageReceivable={canManageReceivables ? onManageReceivable : undefined}
+          canGenerateRecebeLink={canRecebeCreate && recebeConfigured}
+          onGenerateRecebeLink={(item) => void onGenerateRecebeLink(item)}
+          recebeBusyKey={recebeBusyKey}
           onRowClick={onViewComanda}
           busy={dayBoardBusy}
           selectionEnabled={canCreateReceivable}
@@ -609,6 +688,24 @@ export function FinanceDayBoardSection({
         showError={showError}
         showSuccess={showSuccess}
       />
+
+      {recebePanel ? (
+        <RecebePaymentSidePanel
+          open
+          onClose={() => setRecebePanel(null)}
+          clinicId={clinicId}
+          sourceType="comanda"
+          sourceId={recebePanel.comandaId}
+          receivableIds={recebePanel.receivableIds}
+          guardianId={recebePanel.guardianId}
+          customer={recebePanel.customer}
+          amountHint={recebePanel.amountHint}
+          dueDateLabel={recebePanel.dueDateLabel}
+          onChanged={() => {
+            void loadDayBoard();
+          }}
+        />
+      ) : null}
     </>
   );
 }

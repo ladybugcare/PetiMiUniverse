@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
-import { Check, Copy, Download, ExternalLink, MessageCircle } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, Link2, MessageCircle } from 'lucide-react';
 import {
   useAuth,
   getStoredClinicId,
@@ -23,15 +23,19 @@ import {
   buildWhatsAppMessageChargePdfVariant,
   buildWhatsAppMessageComandaLinkVariant,
   buildWhatsAppMessageComandaPdfVariant,
+  buildWhatsAppMessageRecebeCheckout,
   formatBrlLabel,
   formatDueDateLabel,
   guardianFirstName,
   waMeUrlWithText,
 } from './hubComandaShareUtils';
+import { hubRecebeApi } from '../../api/hubRecebeApi';
+import { isRecebeConfigured } from './recebeLinkActions';
+import { RecebePaymentSidePanel } from './RecebePaymentSidePanel';
 import '../clientes/clientes.css';
 import '../orcamentos/orcamentos-page.css';
 
-type MessageVariant = 'link' | 'pdf';
+type MessageVariant = 'link' | 'pdf' | 'recebe';
 
 function extractGuardian(comanda: Record<string, unknown>): HubComandaGuardianEmbed | null {
   const g = comanda.guardian as HubComandaGuardianEmbed | null | undefined;
@@ -59,9 +63,32 @@ const HubComandaReadyToSendPage: React.FC = () => {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [messageCopied, setMessageCopied] = useState(false);
   const [dueDateLabel, setDueDateLabel] = useState('—');
+  const [recebeCheckoutUrl, setRecebeCheckoutUrl] = useState<string | null>(null);
+  const [recebeAmountLabel, setRecebeAmountLabel] = useState<string | null>(null);
 
   const accessAllowed = hasPermission('hub.receivables.create');
   const canWrite = hasPermission('hub.receivables.create');
+  const canRecebeCreate = hasPermission('hub.recebe.create');
+  const [recebeConfigured, setRecebeConfigured] = useState(false);
+  const [recebePanelOpen, setRecebePanelOpen] = useState(false);
+
+  useEffect(() => {
+    if (!clinicId || !canRecebeCreate) {
+      setRecebeConfigured(false);
+      return;
+    }
+    let cancelled = false;
+    void isRecebeConfigured(clinicId)
+      .then((ok) => {
+        if (!cancelled) setRecebeConfigured(ok);
+      })
+      .catch(() => {
+        if (!cancelled) setRecebeConfigured(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canRecebeCreate, clinicId]);
 
   const load = useCallback(async () => {
     if (!clinicId || !id) return;
@@ -87,11 +114,27 @@ const HubComandaReadyToSendPage: React.FC = () => {
       } else {
         setDueDateLabel('—');
       }
+
+      try {
+        const { intents } = await hubRecebeApi.listIntents(clinicId, 'comanda', id);
+        const open = intents.find((i) => i.status === 'open' && i.checkout_url) || intents[0] || null;
+        setRecebeCheckoutUrl(open?.checkout_url ?? null);
+        setRecebeAmountLabel(
+          open?.amount_cents != null
+            ? formatBrlLabel(Number(open.amount_cents) / 100)
+            : null,
+        );
+      } catch {
+        setRecebeCheckoutUrl(null);
+        setRecebeAmountLabel(null);
+      }
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Erro ao carregar');
       setDetail(null);
       setPublicUrl('');
       setDueDateLabel('—');
+      setRecebeCheckoutUrl(null);
+      setRecebeAmountLabel(null);
     } finally {
       setLoading(false);
     }
@@ -121,6 +164,15 @@ const HubComandaReadyToSendPage: React.FC = () => {
   const guardianPhone = guardian?.phone?.trim() ?? '';
 
   const messageText = useMemo(() => {
+    if (messageVariant === 'recebe') {
+      if (!recebeCheckoutUrl) return '';
+      return buildWhatsAppMessageRecebeCheckout(
+        firstName,
+        recebeCheckoutUrl,
+        recebeAmountLabel ?? amountLabel,
+        financeMode ? dueDateLabel : undefined,
+      );
+    }
     if (!publicUrl) return '';
     if (financeMode) {
       return messageVariant === 'link'
@@ -130,7 +182,16 @@ const HubComandaReadyToSendPage: React.FC = () => {
     return messageVariant === 'link'
       ? buildWhatsAppMessageComandaLinkVariant(firstName, publicUrl, amountLabel)
       : buildWhatsAppMessageComandaPdfVariant(firstName, publicUrl, amountLabel);
-  }, [amountLabel, dueDateLabel, financeMode, firstName, messageVariant, publicUrl]);
+  }, [
+    amountLabel,
+    dueDateLabel,
+    financeMode,
+    firstName,
+    messageVariant,
+    publicUrl,
+    recebeAmountLabel,
+    recebeCheckoutUrl,
+  ]);
 
   const whatsAppHref = useMemo(() => {
     if (!messageText) return null;
@@ -267,16 +328,25 @@ const HubComandaReadyToSendPage: React.FC = () => {
       <HubTabs
         ariaLabel="Modelo de mensagem"
         activeId={messageVariant}
-        onTabChange={(tabId) => setMessageVariant(tabId as 'link' | 'pdf')}
+        onTabChange={(tabId) => setMessageVariant(tabId as MessageVariant)}
         items={[
           { id: 'link', label: 'Mensagem com link' },
           { id: 'pdf', label: 'Mensagem com PDF' },
+          { id: 'recebe', label: 'Mensagem com link de pagamento' },
         ]}
       />
 
       <section className="hub-orcamento-novo__card hub-quote-ready__message-card">
+        {messageVariant === 'recebe' && !recebeCheckoutUrl ? (
+          <p className="hub-quote-ready__wa-hint" style={{ marginBottom: 12 }}>
+            Ainda não há link InfinitePay. Abra «Pagamento online» para gerar e volte a esta aba.
+          </p>
+        ) : null}
         <pre className="hub-quote-ready__message-pre" tabIndex={0}>
-          {messageText}
+          {messageText ||
+            (messageVariant === 'recebe'
+              ? 'Abra «Pagamento online» para gerar o link e montar a mensagem.'
+              : '')}
         </pre>
         <div className="hub-quote-ready__message-actions">
           <button
@@ -349,6 +419,55 @@ const HubComandaReadyToSendPage: React.FC = () => {
           </a>
         </div>
       </section>
+
+      {canRecebeCreate && recebeConfigured ? (
+        <section className="hub-orcamento-novo__card hub-quote-ready__links-card">
+          <p className="hub-orcamento-novo__label" style={{ marginBottom: 8 }}>
+            Pagamento online (Petmi Recebe)
+          </p>
+          <p className="hub-quote-ready__wa-hint" style={{ marginBottom: 12 }}>
+            Link InfinitePay separado do resumo da cobrança. Gere, envie no WhatsApp ou cancele no painel.
+          </p>
+          <button
+            type="button"
+            className="hub-orcamento-novo__btn hub-orcamento-novo__btn--primary"
+            onClick={() => setRecebePanelOpen(true)}
+          >
+            <Link2 size={18} aria-hidden />
+            {recebeCheckoutUrl ? 'Abrir pagamento online' : 'Pagamento online'}
+          </button>
+        </section>
+      ) : null}
+
+      {clinicId && id ? (
+        <RecebePaymentSidePanel
+          open={recebePanelOpen}
+          onClose={() => setRecebePanelOpen(false)}
+          clinicId={clinicId}
+          sourceType="comanda"
+          sourceId={id}
+          receivableIds={(detail.active_receivable_ids as string[] | undefined) ?? []}
+          guardianId={guardian?.id ?? null}
+          customer={{
+            name: guardian?.full_name,
+            phone_number: guardian?.phone ?? undefined,
+            email: guardian?.email ?? undefined,
+          }}
+          amountHint={detail.balance_due}
+          dueDateLabel={financeMode ? dueDateLabel : undefined}
+          onChanged={() => {
+            void load();
+          }}
+          onIntentReady={(intent) => {
+            setRecebeCheckoutUrl(intent.checkout_url);
+            setRecebeAmountLabel(
+              intent.amount_cents != null
+                ? formatBrlLabel(Number(intent.amount_cents) / 100)
+                : null,
+            );
+          }}
+        />
+      ) : null}
     </div>
   );
 };

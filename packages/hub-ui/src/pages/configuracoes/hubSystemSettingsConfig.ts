@@ -14,6 +14,7 @@ export type HubSettingsItemId =
   | 'termos-clinicos'
   | 'clinicas-parceiras'
   | 'formas-pagamento'
+  | 'petmi-recebe'
   | 'leva-e-traz'
   | 'hotel-creche';
 
@@ -112,6 +113,14 @@ export const HUB_SETTINGS_ITEMS: readonly HubSettingsItemDefinition[] = [
     permissionsAny: ['hub.financial.read'],
   },
   {
+    id: 'petmi-recebe',
+    category: 'financeiro',
+    title: 'Petmi Recebe',
+    description: 'Cobrança online ao tutor via InfinitePay (add-on).',
+    slug: 'petmi-recebe',
+    permissionsAny: ['hub.recebe.read', 'hub.recebe.manage', 'hub.financial.read'],
+  },
+  {
     id: 'leva-e-traz',
     category: 'modulos',
     title: 'Leva e Traz',
@@ -135,6 +144,8 @@ export const HUB_SETTINGS_AREA_PERMISSIONS: readonly string[] = [
   'hub.appointments.read',
   'hub.clinic.read',
   'hub.financial.read',
+  'hub.recebe.read',
+  'hub.recebe.manage',
   'pickup.routes.read',
   'boarding.reservations.manage',
 ];

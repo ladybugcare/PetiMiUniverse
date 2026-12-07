@@ -65,6 +65,7 @@ import PublicQuotePage from './pages/PublicQuotePage';
 import PublicClinicProfilePage from './pages/PublicClinicProfilePage';
 import PublicBoardingCarePage from './pages/PublicBoardingCarePage';
 import PublicComandaPage from './pages/PublicComandaPage';
+import InfinitePayReturnPage from './pages/InfinitePayReturnPage';
 import PublicChargeBundlePage from './pages/PublicChargeBundlePage';
 import PublicPrescriptionPage from './pages/PublicPrescriptionPage';
 import ValidatePrescriptionPage from './pages/ValidatePrescriptionPage';
@@ -115,6 +116,7 @@ const router = createBrowserRouter(
       <Route path="/cuidados-hospedagem/:token" element={<PublicBoardingCarePage />} />
       <Route path="/comanda/:token" element={<PublicComandaPage />} />
       <Route path="/cobranca/:token" element={<PublicChargeBundlePage />} />
+      <Route path="/pagamentos/infinitepay/retorno" element={<InfinitePayReturnPage />} />
       <Route path="/receita/:token" element={<PublicPrescriptionPage />} />
       <Route path="/validar-receita" element={<ValidatePrescriptionPage />} />
       <Route path="/solicitacao-exame/:token" element={<PublicExamOrderPage />} />

@@ -1,0 +1,178 @@
+import { supabaseAdmin } from '../../../config/supabase.js';
+import { allocateProviderTransaction } from './recebeAllocateService.js';
+import { restoreHubCustomerCredit } from '../hubCustomerCredit.js';
+
+export async function openPaymentException(opts: {
+  clinicId: string;
+  intentId?: string | null;
+  providerTransactionId?: string | null;
+  kind: string;
+  payload?: Record<string, unknown>;
+}) {
+  // Evita flood: se já existe open do mesmo kind+txn, não duplica
+  if (opts.providerTransactionId) {
+    const { data: existing } = await supabaseAdmin
+      .from('hub_payment_exceptions')
+      .select('id')
+      .eq('clinic_id', opts.clinicId)
+      .eq('provider_transaction_id', opts.providerTransactionId)
+      .eq('kind', opts.kind)
+      .eq('status', 'open')
+      .maybeSingle();
+    if (existing) return existing;
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('hub_payment_exceptions')
+    .insert({
+      clinic_id: opts.clinicId,
+      intent_id: opts.intentId ?? null,
+      provider_transaction_id: opts.providerTransactionId ?? null,
+      kind: opts.kind,
+      status: 'open',
+      payload: opts.payload ?? {},
+    })
+    .select('*')
+    .single();
+  if (error) {
+    console.warn('[recebe] openPaymentException', error);
+    return null;
+  }
+  return data;
+}
+
+export async function listOpenExceptions(clinicId: string) {
+  const { data, error } = await supabaseAdmin
+    .from('hub_payment_exceptions')
+    .select('*')
+    .eq('clinic_id', clinicId)
+    .eq('status', 'open')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error) throw error;
+  return data || [];
+}
+
+export async function resolvePaymentException(opts: {
+  clinicId: string;
+  exceptionId: string;
+  action: 'allocate_now' | 'grant_customer_credit' | 'mark_external_refund_done' | 'writeoff_after_refund';
+  actorUserId: string;
+  notes?: string | null;
+  guardianId?: string | null;
+  creditAmount?: number | null;
+}) {
+  const { data: exc, error } = await supabaseAdmin
+    .from('hub_payment_exceptions')
+    .select('*')
+    .eq('id', opts.exceptionId)
+    .eq('clinic_id', opts.clinicId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!exc || exc.status !== 'open') {
+    throw Object.assign(new Error('Exception não encontrada ou já resolvida'), { status: 404 });
+  }
+
+  let resolution_payment_id: string | null = null;
+  let resolution_credit_movement_id: string | null = null;
+
+  if (opts.action === 'allocate_now') {
+    if (!exc.provider_transaction_id) {
+      throw Object.assign(new Error('Exception sem transação para alocar'), { status: 400 });
+    }
+    const alloc = await allocateProviderTransaction({
+      clinicId: opts.clinicId,
+      providerTransactionId: String(exc.provider_transaction_id),
+      actorUserId: opts.actorUserId,
+    });
+    if (!alloc.ok) {
+      throw Object.assign(new Error(alloc.error || 'Falha ao alocar'), { status: 409 });
+    }
+    const ids = (alloc.result as { ledger_payment_ids?: string[] })?.ledger_payment_ids || [];
+    resolution_payment_id = ids[0] || null;
+    if (!resolution_payment_id && (alloc.result as { accounting_status?: string }).accounting_status !== 'allocated') {
+      throw Object.assign(new Error('Alocação não concluiu — exception permanece aberta'), {
+        status: 409,
+      });
+    }
+  } else if (opts.action === 'grant_customer_credit') {
+    if (!opts.guardianId || !(opts.creditAmount && opts.creditAmount > 0)) {
+      throw Object.assign(new Error('guardianId e creditAmount são obrigatórios'), { status: 400 });
+    }
+    await restoreHubCustomerCredit({
+      clinicId: opts.clinicId,
+      guardianId: opts.guardianId,
+      amount: opts.creditAmount,
+      reason: opts.notes || 'Crédito por divergência Petmi Recebe',
+      notes: 'Resolução de exception Petmi Recebe',
+      createdByUserId: opts.actorUserId,
+    });
+    const { data: mov } = await supabaseAdmin
+      .from('hub_customer_credit_movements')
+      .select('id')
+      .eq('clinic_id', opts.clinicId)
+      .eq('guardian_id', opts.guardianId)
+      .eq('direction', 'in')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    resolution_credit_movement_id = mov?.id ? String(mov.id) : null;
+    if (!resolution_credit_movement_id) {
+      throw Object.assign(new Error('Crédito criado mas id não encontrado'), { status: 500 });
+    }
+    if (exc.provider_transaction_id) {
+      await supabaseAdmin
+        .from('hub_payment_provider_transactions')
+        .update({
+          accounting_status: 'allocated_via_credit',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', exc.provider_transaction_id);
+    }
+  } else if (
+    opts.action === 'mark_external_refund_done' ||
+    opts.action === 'writeoff_after_refund'
+  ) {
+    if (!opts.notes || opts.notes.trim().length < 5) {
+      throw Object.assign(new Error('Notas obrigatórias para registrar estorno externo'), {
+        status: 400,
+      });
+    }
+  } else {
+    throw Object.assign(new Error('Ação inválida'), { status: 400 });
+  }
+
+  const { data: updated, error: uErr } = await supabaseAdmin
+    .from('hub_payment_exceptions')
+    .update({
+      status: 'resolved',
+      resolution_action: opts.action,
+      resolution_payment_id,
+      resolution_credit_movement_id,
+      resolution_notes: opts.notes ?? null,
+      resolved_by_user_id: opts.actorUserId,
+      resolved_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', opts.exceptionId)
+    .select('*')
+    .single();
+  if (uErr) throw uErr;
+
+  await supabaseAdmin.from('hub_payment_intent_events').insert({
+    clinic_id: opts.clinicId,
+    intent_id: exc.intent_id ?? null,
+    provider_transaction_id: exc.provider_transaction_id ?? null,
+    event_type: 'exception_resolved',
+    details_sanitized: {
+      exception_id: opts.exceptionId,
+      action: opts.action,
+      kind: exc.kind,
+      resolution_payment_id,
+      resolution_credit_movement_id,
+      actor_user_id: opts.actorUserId,
+    },
+  });
+
+  return updated;
+}

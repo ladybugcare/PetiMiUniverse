@@ -151,12 +151,19 @@ export const getHubSessionContext = asyncHandler(async (req: Request, res: Respo
   const shouldCompleteFirstUnit = Boolean(isOwnerCapable && needsOnboarding);
 
   let subscription = null;
+  let addons: Record<string, unknown> | null = null;
   if (resolvedClinicId && !needsOnboarding) {
     try {
       const sub = await getClinicSubscription(resolvedClinicId);
       subscription = await toSessionSubscriptionPayloadAsync(sub);
     } catch (subErr) {
       console.warn('[hub_session] subscription', subErr);
+    }
+    try {
+      const { buildRecebeSessionAddon } = await import('./recebe/recebeEntitlements.js');
+      addons = { recebe: await buildRecebeSessionAddon(resolvedClinicId) };
+    } catch (addonErr) {
+      console.warn('[hub_session] addons', addonErr);
     }
   }
 
@@ -171,6 +178,7 @@ export const getHubSessionContext = asyncHandler(async (req: Request, res: Respo
       shouldCompleteFirstUnit,
     },
     subscription,
+    addons,
     features: {
       fiscal: buildSessionFiscalFeaturePayload(resolvedClinicId),
     },

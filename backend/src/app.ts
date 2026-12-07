@@ -38,6 +38,7 @@ import publicChargeBundlesRoutes from './modules/hub/routes/publicChargeBundles.
 import publicPrescriptionsRoutes from './modules/hub/routes/publicPrescriptions.js';
 import publicExamReferralsRoutes from './modules/hub/routes/publicExamReferrals.js';
 import publicMercadoPagoRoutes from './modules/hub/routes/publicMercadoPago.js';
+import publicRecebeRoutes from './modules/hub/routes/publicRecebe.js';
 import publicBoardingCareRoutes from './modules/hub/routes/publicBoardingCare.js';
 import publicClinicProfilesRoutes from './modules/hub/routes/publicClinicProfiles.js';
 import alexaRouter from './modules/integrations/alexa/alexaRouter.js';
@@ -245,6 +246,7 @@ app.use('/api/public', publicChargeBundlesRoutes);
 app.use('/api/public', publicPrescriptionsRoutes);
 app.use('/api/public', publicExamReferralsRoutes);
 app.use('/api/public', publicMercadoPagoRoutes);
+app.use('/api/public', publicRecebeRoutes);
 app.use('/api/public', publicBoardingCareRoutes);
 app.use('/api/public', publicClinicProfilesRoutes);
 
@@ -318,5 +320,15 @@ app.use((_req, res) => {
 
 // 🔹 Middleware de tratamento de erros global (deve ser o último)
 app.use(errorHandler);
+
+// Petmi Recebe — poll leve da inbox (sem broker). Desligado se flag off.
+if (process.env.HUB_RECEBE_ENABLED === 'true' && process.env.NODE_ENV !== 'test') {
+  const intervalMs = Number(process.env.HUB_RECEBE_INBOX_POLL_MS || 15000);
+  setInterval(() => {
+    void import('./modules/hub/recebe/recebeInbox.js')
+      .then(({ pollRecebeInbox }) => pollRecebeInbox(5))
+      .catch((e) => console.warn('[recebe] inbox poll', e));
+  }, Math.max(5000, intervalMs)).unref?.();
+}
 
 export default app;

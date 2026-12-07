@@ -5,6 +5,7 @@ import {
   Coins,
   FilePlus2,
   Loader2,
+  Link2,
   MessageCircle,
   Pencil,
   Receipt,
@@ -136,6 +137,11 @@ export type FinanceDayBoardTableProps = {
   /** Gestão de cobrança (CADMIN): abre a cobrança paga/aberta para correção. */
   onManageReceivable?: (item: HubFinanceDayBoardItem) => void;
   onShareComanda: (item: HubFinanceDayBoardItem) => void;
+  /** Petmi Recebe — gera link InfinitePay (Caixa). */
+  canGenerateRecebeLink?: boolean;
+  onGenerateRecebeLink?: (item: HubFinanceDayBoardItem) => void;
+  /** `origin_type:origin_id` enquanto gera link Recebe. */
+  recebeBusyKey?: string | null;
   onRowClick?: (item: HubFinanceDayBoardItem) => void;
   busy: boolean;
   /** Multi-seleção (Financeiro e Caixa). Keys: `origin_type:origin_id`. */
@@ -243,6 +249,9 @@ export function FinanceDayBoardTable({
   onCancelReceivable,
   onManageReceivable,
   onShareComanda,
+  canGenerateRecebeLink = false,
+  onGenerateRecebeLink,
+  recebeBusyKey = null,
   onRowClick,
   busy,
   selectionEnabled = false,
@@ -505,6 +514,32 @@ export function FinanceDayBoardTable({
                         <SlidersHorizontal size={15} strokeWidth={2} />
                       </button>
                     )}
+                    {hasComanda &&
+                      item.billing.comanda_id &&
+                      !isViewOnly &&
+                      canGenerateRecebeLink &&
+                      onGenerateRecebeLink &&
+                      item.billing.receivable_status !== 'paid' && (
+                        <button
+                          type="button"
+                          className="hub-dayboard__action-btn"
+                          title={
+                            recebeBusyKey === itemKey(item)
+                              ? 'Abrindo cobrança online…'
+                              : 'Pagamento online (Petmi Recebe)'
+                          }
+                          aria-label="Link de pagamento"
+                          aria-busy={recebeBusyKey === itemKey(item)}
+                          disabled={busy}
+                          onClick={() => onGenerateRecebeLink(item)}
+                        >
+                          {recebeBusyKey === itemKey(item) ? (
+                            <Loader2 size={15} strokeWidth={2} className="hub-finance-page__spin" />
+                          ) : (
+                            <Link2 size={15} strokeWidth={2} />
+                          )}
+                        </button>
+                      )}
                     {hasComanda && item.billing.comanda_id && !isViewOnly && (
                       <button
                         type="button"

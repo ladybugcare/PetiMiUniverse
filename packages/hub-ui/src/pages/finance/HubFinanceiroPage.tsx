@@ -17,6 +17,7 @@ import HubPaymentReversalPanel from './HubPaymentReversalPanel';
 import HubExpensesSection from './HubExpensesSection';
 import HubPayablesSection from './HubPayablesSection';
 import { FinanceDayBoardSection } from './FinanceDayBoardSection';
+import RecebeExceptionsSection from './RecebeExceptionsSection';
 import { useSelectedUnitId } from '../../utils/useSelectedUnitId';
 import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
@@ -341,6 +342,8 @@ const HubFinanceiroPage: React.FC = () => {
           </Link>
         </div>
       ) : null}
+
+      <RecebeExceptionsSection />
 
       <HubTabs
         ariaLabel="Seções financeiras"

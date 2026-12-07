@@ -87,6 +87,11 @@ export const PERMISSIONS: Record<Role, string[]> = {
     'hub.fiscal.cancel',
     'hub.fiscal.reconcile',
     'hub.fiscal.export',
+    /** Petmi Recebe (add-on cobrança online). */
+    'hub.recebe.read',
+    'hub.recebe.manage',
+    'hub.recebe.create',
+    'hub.recebe.resolve',
   ],
   CMANAGER: [
     'unit.edit',
@@ -146,6 +151,9 @@ export const PERMISSIONS: Record<Role, string[]> = {
     'hub.fiscal.read',
     'hub.fiscal.reconcile',
     'hub.fiscal.export',
+    'hub.recebe.read',
+    'hub.recebe.create',
+    'hub.recebe.resolve',
   ],
   CASSISTANT: [
     'unit.view',
@@ -178,6 +186,8 @@ export const PERMISSIONS: Record<Role, string[]> = {
     'hub.receivables.complement',
     'reception.ops.read',
     'reception.ops.manage',
+    'hub.recebe.read',
+    'hub.recebe.create',
   ],
   CVET_INTERNAL: [
     'unit.view',
@@ -221,6 +231,9 @@ export const PERMISSIONS: Record<Role, string[]> = {
     'hub.financial.write',
     'hub.reports.read',
     'hub.receivables.create',
+    'hub.recebe.read',
+    'hub.recebe.create',
+    'hub.recebe.resolve',
     'hub.cash.receive',
     'hub.payments.reverse',
     'hub.financial.adjust',

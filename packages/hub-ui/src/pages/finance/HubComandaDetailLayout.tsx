@@ -18,6 +18,7 @@ import {
   Coins,
   DollarSign,
   FileDown,
+  Link2,
   Printer,
   Send,
   Share2,
@@ -87,6 +88,8 @@ export interface HubComandaDetailLayoutProps {
   onCheckout?: () => void;
   checkoutLabel?: string;
   onSendToFinancial?: () => void;
+  /** Petmi Recebe — gera checkout InfinitePay. */
+  onGenerateRecebeLink?: () => void;
   onOpenPdf: () => void;
   onOpenCupom?: () => void;
   onCopyPublic: () => void;
@@ -133,6 +136,7 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
   onCheckout,
   checkoutLabel = 'Cobrar',
   onSendToFinancial,
+  onGenerateRecebeLink,
   onOpenPdf,
   onOpenCupom,
   onCopyPublic,
@@ -278,6 +282,18 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
               >
                 <Send size={18} strokeWidth={2} aria-hidden />
                 Enviar ao financeiro
+              </button>
+            ) : null}
+            {onGenerateRecebeLink && balanceDue > 0.009 ? (
+              <button
+                type="button"
+                className="hub-quote-detail__btn hub-quote-detail__btn--outline hub-comanda-hero__recebe"
+                disabled={saving}
+                onClick={onGenerateRecebeLink}
+                title="Abrir cobrança online (Petmi Recebe)"
+              >
+                <Link2 size={18} strokeWidth={2} aria-hidden />
+                <span className="hub-quote-detail__btn-text">Pagamento online</span>
               </button>
             ) : null}
             {canEdit && onSave ? (

@@ -55,7 +55,11 @@ export const HubSidePanel: React.FC<HubSidePanelProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      // Não fecha o painel se houver alerta/confirm do Hub por cima.
+      const alertOpen = document.querySelector('[data-hub-alert-open="true"]');
+      if (alertOpen) return;
+      onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);

@@ -290,6 +290,12 @@ export { ChargeBundleHistorySection } from './pages/finance/ChargeBundleHistoryS
 export { default as HubFinanceiroPage } from './pages/finance/HubFinanceiroPage';
 export { default as HubFiscalRoutes } from './pages/fiscal/HubFiscalRoutes';
 export { hubFiscalApi } from './api/hubFiscalApi';
+export { hubRecebeApi } from './api/hubRecebeApi';
+export type { HubRecebeIntent, HubRecebeException } from './api/hubRecebeApi';
+export { default as HubRecebeSettingsCard } from './pages/configuracoes/HubRecebeSettingsCard';
+export { default as HubRecebeSettingsPage } from './pages/configuracoes/HubRecebeSettingsPage';
+export { default as RecebePaymentLinkPanel } from './pages/finance/RecebePaymentLinkPanel';
+export { default as RecebeExceptionsSection } from './pages/finance/RecebeExceptionsSection';
 export type {
   HubFiscalStatusResponse,
   HubFiscalCapabilitiesResponse,

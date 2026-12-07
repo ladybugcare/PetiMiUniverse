@@ -26,6 +26,8 @@ export type HubComandaPublicPayload = {
   pets?: HubPublicComandaPet[];
   paid_total?: number;
   balance_due?: number;
+  /** Checkout InfinitePay (Petmi Recebe) — complementar ao resumo; não substitui a página. */
+  payment_checkout_url?: string | null;
 };
 
 function statusLabelPt(status: string): string {
@@ -230,6 +232,18 @@ export const HubComandaPublicView: React.FC<HubComandaPublicViewProps> = ({ payl
             <div className="hub-public-quote__totals-row hub-public-quote__totals-row--warn">
               <span>Pendente</span>
               <span>{brl(balanceDue)}</span>
+            </div>
+          ) : null}
+          {hasPending && payload.payment_checkout_url ? (
+            <div style={{ marginTop: 16 }}>
+              <a
+                className="hub-orcamento-novo__btn hub-orcamento-novo__btn--primary"
+                href={payload.payment_checkout_url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Pagar agora
+              </a>
             </div>
           ) : null}
         </footer>

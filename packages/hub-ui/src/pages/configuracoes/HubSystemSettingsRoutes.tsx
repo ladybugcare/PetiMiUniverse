@@ -8,6 +8,7 @@ import HubMessageTemplatesPage from './HubMessageTemplatesPage';
 import HubClinicalTermsPage from './HubClinicalTermsPage';
 import HubServiceGroupChecklistsPage from './HubServiceGroupChecklistsPage';
 import HubPaymentMethodsPage from './HubPaymentMethodsPage';
+import HubRecebeSettingsPage from './HubRecebeSettingsPage';
 import HubPrintSettingsPage from './HubPrintSettingsPage';
 import HubPickupSettingsPage from './HubPickupSettingsPage';
 import HubResourcesSettingsPage from './HubResourcesSettingsPage';
@@ -30,6 +31,7 @@ const HubSystemSettingsRoutes: React.FC = () => {
           <Route path="termos-clinicos" element={<HubClinicalTermsPage />} />
           <Route path="checklists" element={<HubServiceGroupChecklistsPage />} />
           <Route path="formas-pagamento" element={<HubPaymentMethodsPage />} />
+          <Route path="petmi-recebe" element={<HubRecebeSettingsPage />} />
           <Route path="impressao" element={<HubPrintSettingsPage />} />
           <Route path="clinicas-parceiras" element={<HubPartnerClinicsPage />} />
           <Route path="leva-e-traz" element={<HubPickupSettingsPage />} />

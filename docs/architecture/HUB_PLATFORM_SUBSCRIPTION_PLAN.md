@@ -122,6 +122,9 @@ Ativar catálogo comercial com `HUB_SUBSCRIPTION_MODE=catalog` após validar enf
 | `boarding` | `module.boarding` | Hotel & Creche |
 | área `leva_traz` | plan_config | Leva e Traz |
 | área `recepcao` | plan_config | Recepção |
+| add-on `recebe` | `module.recebe` via `clinic_hub_addon_entitlements` | Petmi Recebe (não entra em `enabled_modules` / não liberado por `is_beta`) |
+
+Add-ons comerciais opcionais (ex.: Recebe) usam grant canônico separado — ver [ADR_HUB_RECEBE_INFINITEPAY.md](./ADR_HUB_RECEBE_INFINITEPAY.md).
 
 ---
 

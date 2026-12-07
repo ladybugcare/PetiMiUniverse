@@ -137,6 +137,26 @@ export function buildWhatsAppMessagePaymentReceipt(
   ].join('\n');
 }
 
+/** Mensagem Petmi Recebe — checkout InfinitePay (sem link público PetiMi como CTA de pagar). */
+export function buildWhatsAppMessageRecebeCheckout(
+  firstName: string,
+  checkoutUrl: string,
+  amountLabel: string,
+  dueDateLabel?: string,
+): string {
+  return [
+    `Olá, ${firstName}! 😊`,
+    '',
+    `Segue o link para pagar ${amountLabel} com cartão ou Pix:`,
+    checkoutUrl,
+    '',
+    dueDateLabel && dueDateLabel !== '—' ? dueDateMessageLine(dueDateLabel) : null,
+    'Qualquer dúvida, é só me chamar! 🧡',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 export function waMeUrlWithText(phone: string | undefined | null, message: string): string | null {
   return buildWhatsappLink(phone, message);
 }

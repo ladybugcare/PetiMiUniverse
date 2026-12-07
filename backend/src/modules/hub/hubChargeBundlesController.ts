@@ -269,6 +269,29 @@ export const getPublicChargeBundle = async (req: Request, res: Response) => {
       unknown
     >;
 
+    let payment_checkout_url: string | null = null;
+    try {
+      const { data: intent } = await supabaseAdmin
+        .from('hub_payment_intents')
+        .select('checkout_url, status, valid_until')
+        .eq('clinic_id', bundle.clinic_id as string)
+        .eq('source_type', 'charge_bundle')
+        .eq('source_id', bundle.id)
+        .eq('status', 'open')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (
+        intent?.checkout_url &&
+        intent.valid_until &&
+        new Date(String(intent.valid_until)).getTime() > Date.now()
+      ) {
+        payment_checkout_url = String(intent.checkout_url);
+      }
+    } catch {
+      /* migration Recebe pode ainda não existir */
+    }
+
     return res.json({
       bundle: {
         id: detail.id,
@@ -286,6 +309,7 @@ export const getPublicChargeBundle = async (req: Request, res: Response) => {
         guardian,
         items,
       },
+      payment_checkout_url,
     });
   } catch (e: unknown) {
     console.error('getPublicChargeBundle', e);

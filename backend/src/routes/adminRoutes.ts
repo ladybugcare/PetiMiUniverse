@@ -22,6 +22,10 @@ import {
   getAdminClinicSubscription,
   patchAdminClinicSubscription,
 } from '../controllers/admin/adminClinicSubscriptionController';
+import {
+  adminGetRecebeGrant,
+  adminUpsertRecebeGrant,
+} from '../modules/hub/recebe/recebeController.js';
 
 // Controllers de relatórios admin
 import { getAdminOverview, getAdminSpecialties, getAdminUsage } from '../controllers/adminReportsController';
@@ -70,6 +74,8 @@ router.get('/units', authenticateUser, getAllActiveUnits);
 // Assinatura SaaS Hub (Beta / planos) por clínica
 router.get('/clinics/:clinicId/subscription', authenticateUser, getAdminClinicSubscription);
 router.patch('/clinics/:clinicId/subscription', authenticateUser, patchAdminClinicSubscription);
+router.get('/clinics/:clinicId/recebe', authenticateUser, adminGetRecebeGrant);
+router.put('/clinics/:clinicId/recebe', authenticateUser, adminUpsertRecebeGrant);
 
 // Aprovar ou rejeitar unidade
 router.patch('/units/:id/review', authenticateUser, reviewUnit);

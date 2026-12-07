@@ -32,6 +32,10 @@ const ROUTES: RouteTitle[] = [
     crumbs: [{ label: 'Configurações', to: '/hub/configuracoes-sistema' }, { label: 'Formas de pagamento' }],
   },
   {
+    path: '/hub/configuracoes-sistema/petmi-recebe',
+    crumbs: [{ label: 'Configurações', to: '/hub/configuracoes-sistema' }, { label: 'Petmi Recebe' }],
+  },
+  {
     path: '/hub/configuracoes-sistema/templates-mensagem',
     crumbs: [{ label: 'Configurações', to: '/hub/configuracoes-sistema' }, { label: 'Templates de mensagem' }],
   },

@@ -8,6 +8,7 @@ import {
   CreditCard,
   Hotel,
   Layers,
+  Link2,
   MessageSquare,
   PackageOpen,
   Printer,
@@ -38,6 +39,7 @@ const ITEM_ICONS: Record<HubSettingsItemId, React.ElementType> = {
   'termos-clinicos': Stethoscope,
   'clinicas-parceiras': Building2,
   'formas-pagamento': CreditCard,
+  'petmi-recebe': Link2,
   'leva-e-traz': Truck,
   'hotel-creche': Hotel,
 };

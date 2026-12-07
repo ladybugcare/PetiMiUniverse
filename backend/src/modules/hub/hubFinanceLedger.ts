@@ -1569,6 +1569,8 @@ export async function insertPostedPaymentWithIdempotency(opts: {
   idempotencyKey?: string | null;
   tenderedAmount?: number | null;
   changeAmount?: number | null;
+  /** Quando true, não aplica card_machine_fees da clínica (gateways / Petmi Recebe). */
+  skipCardMachineFees?: boolean;
 }): Promise<
   | { ok: true; payment: Record<string, unknown>; replayed: boolean }
   | { ok: false; error: string; status?: number; existing?: Record<string, unknown> }
@@ -1631,7 +1633,10 @@ export async function insertPostedPaymentWithIdempotency(opts: {
   let cardFeeRate: number | null = null;
   let cardFeeAmount: number | null = null;
   let netAmount: number | null = null;
-  if (opts.paymentMethod === 'credit_card' || opts.paymentMethod === 'debit_card') {
+  if (
+    !opts.skipCardMachineFees &&
+    (opts.paymentMethod === 'credit_card' || opts.paymentMethod === 'debit_card')
+  ) {
     try {
       const { getOrCreateHubClinicSettings } = await import('./hubClinicSettingsController.js');
       const { computeCardFeeSnapshot } = await import('./hubCardMachineFees.js');

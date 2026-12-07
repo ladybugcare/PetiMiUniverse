@@ -293,6 +293,8 @@ export type HubPublicChargeBundleResponse = {
     guardian?: { full_name?: string; phone?: string | null; email?: string | null } | null;
     items: HubChargeBundleItem[];
   };
+  /** Checkout InfinitePay (Petmi Recebe) — não substitui o resumo público. */
+  payment_checkout_url?: string | null;
 };
 
 export type HubFinanceDashboardSummary = {

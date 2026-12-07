@@ -18,7 +18,9 @@ Este diretório documenta a estratégia oficial para evoluir o monorepo **PetiMi
 | [HUB_EPIC1_MANUAL_QA.md](./HUB_EPIC1_MANUAL_QA.md) | Checklist de QA manual do Epic 1 (tutores / `hub_guardians`) |
 | [HUB_SIGNUP_FIRST_ADMIN_AND_UNIT.md](./HUB_SIGNUP_FIRST_ADMIN_AND_UNIT.md) | **Backlog:** visão de cadastro no Hub — pessoa como admin, depois primeira unidade (vs. signup Vet centrado na empresa) |
 | [HUB_QUOTES_AND_PROSPECTS.md](./HUB_QUOTES_AND_PROSPECTS.md) | Orçamentos e contatos (prospects) sem «falso cliente»; API `/api/hub/prospects` e `/api/hub/quotes` + UI Hub em `/hub/orcamentos` |
-| [HUB_FINANCIAL_MODEL.md](./HUB_FINANCIAL_MODEL.md) | Modelo financeiro Hub: recebíveis, fluxo «Gerar cobrança», sem cobrança, orçamentos, caixa; `payment_link` = baixa manual; Payment Intent (cobrança ao tutor) fora do escopo atual; comissões |
+| [HUB_FINANCIAL_MODEL.md](./HUB_FINANCIAL_MODEL.md) | Modelo financeiro Hub: recebíveis, fluxo «Gerar cobrança», sem cobrança, orçamentos, caixa; `payment_link` = baixa manual; Petmi Recebe / Payment Intent (add-on); comissões |
+| [ADR_HUB_RECEBE_INFINITEPAY.md](./ADR_HUB_RECEBE_INFINITEPAY.md) | ADR Petmi Recebe + InfinitePay |
+| [HUB_RECEBE_FOUNDER_RUNBOOK.md](./HUB_RECEBE_FOUNDER_RUNBOOK.md) | Runbook fundador Recebe (sem sandbox) |
 | [HUB_FINANCIAL_IMPLEMENTATION_PLAN.md](./HUB_FINANCIAL_IMPLEMENTATION_PLAN.md) | Plano por fases (Fase 1–4) e checklist de entrega do módulo Financeiro e Caixa |
 | [HUB_MANAGERIAL_FINANCE_SKETCH.md](./HUB_MANAGERIAL_FINANCE_SKETCH.md) | **Esboço:** gestão financeira gerencial (previsão orçamentária, DRE, conciliação bancária) fora do Caixa/Financeiro operacional |
 | [HUB_NOTES_AND_HANDOFF_BACKLOG.md](./HUB_NOTES_AND_HANDOFF_BACKLOG.md) | **Backlog pós-MVP:** notas internas, herança orçamento/agenda → comanda, congelamento de histórico |

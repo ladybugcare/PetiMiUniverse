@@ -50,6 +50,8 @@ import {
   guardianFirstName,
   waMeUrlWithText,
 } from './hubComandaShareUtils';
+import { isRecebeConfigured } from './recebeLinkActions';
+import { RecebePaymentSidePanel } from './RecebePaymentSidePanel';
 import {
   canSendToFinanceiroHandoff,
   resolveComandaCheckoutCTA,
@@ -101,9 +103,12 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
 
   const canWrite = hasPermission('hub.receivables.create');
   const canApprovePrices = hasPermission('hub.financial.write');
+  const canRecebeCreate = hasPermission('hub.recebe.create');
 
   const { loading, refreshing, begin, succeed, finish } = useKeepContentLoad(comandaId);
   const [saving, setSaving] = useState(false);
+  const [recebeConfigured, setRecebeConfigured] = useState(false);
+  const [recebePanelOpen, setRecebePanelOpen] = useState(false);
   const [payload, setPayload] = useState<HubComandaDetailResponse | null>(null);
   const [serviceTypes, setServiceTypes] = useState<HubServiceType[]>([]);
   const [inventoryItems, setInventoryItems] = useState<HubInventoryItem[]>([]);
@@ -197,6 +202,24 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
   useEffect(() => {
     void load();
   }, [load, refreshKey]);
+
+  useEffect(() => {
+    if (!clinicId || !canRecebeCreate) {
+      setRecebeConfigured(false);
+      return;
+    }
+    let cancelled = false;
+    void isRecebeConfigured(clinicId)
+      .then((ok) => {
+        if (!cancelled) setRecebeConfigured(ok);
+      })
+      .catch(() => {
+        if (!cancelled) setRecebeConfigured(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clinicId, canRecebeCreate]);
 
   useEffect(() => {
     if (mode !== 'financeiro' || !payload) return;
@@ -589,6 +612,25 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
         setSaving(false);
       }
     });
+  };
+
+  const openRecebePanel = async () => {
+    if (!clinicId || !comandaId || !canRecebeCreate || !recebeConfigured) {
+      showError('Petmi Recebe não está pronto nesta clínica.');
+      return;
+    }
+    if (canWrite && status === 'aberta') {
+      try {
+        setSaving(true);
+        await persistComanda();
+      } catch (e: unknown) {
+        showError((e as Error)?.message || 'Salve a comanda antes de gerar o link');
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
+    setRecebePanelOpen(true);
   };
 
   const handleGuardianChange = async (guardianId: string) => {
@@ -1009,6 +1051,9 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
         }
         checkoutLabel={checkoutLabel}
         onSendToFinancial={showSendToFinanceiro ? handleSendToFinancial : undefined}
+        onGenerateRecebeLink={
+          canRecebeCreate && recebeConfigured ? () => void openRecebePanel() : undefined
+        }
         onOpenPdf={() => void openPdf()}
         onOpenCupom={() => void openCupom()}
         onCopyPublic={() => void copyPublicLink()}
@@ -1076,6 +1121,27 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
         showError={showError}
         showSuccess={showSuccess}
       />
+
+      {clinicId && comandaId ? (
+        <RecebePaymentSidePanel
+          open={recebePanelOpen}
+          onClose={() => setRecebePanelOpen(false)}
+          clinicId={clinicId}
+          sourceType="comanda"
+          sourceId={comandaId}
+          receivableIds={payload?.active_receivable_ids ?? []}
+          guardianId={guardian?.id ?? null}
+          customer={{
+            name: guardian?.full_name,
+            phone_number: guardian?.phone ?? undefined,
+            email: guardian?.email ?? undefined,
+          }}
+          amountHint={payload?.balance_due ?? summary.total}
+          onChanged={() => {
+            void load();
+          }}
+        />
+      ) : null}
     </>
   );
 }

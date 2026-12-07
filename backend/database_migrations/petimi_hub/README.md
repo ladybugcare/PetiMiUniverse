@@ -387,6 +387,12 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 
 199. **`199_hub_g03_p0_update_guards_and_cutover.sql`** — follow-up P0 G-03: `hub_ops_flags` + `hub_assert_financial_writes_enabled` (trava de cutover sem redeploy), triggers anti-UPDATE destrutivo em `hub_receivable_lines` / snapshot de cabeçalho (`original_amount` / `net_amount_at_sale` / `header_discount_applied`), com bypass GUC local. **Não** aplica Fiscal. Executar depois de 194. Numeração **199** evita colisão com 195–198 reservados em `pending_approval_fiscal/`.
 
+202. **`202_create_hub_recebe_addon_entitlements.sql`** — Add-on Petmi Recebe: seed `hub_platform_modules.recebe` + `clinic_hub_addon_entitlements` (+ events). Grant canônico por clínica (sem espelho em `enabled_modules`). Executar depois de 082.
+
+203. **`203_create_hub_recebe_payment_core.sql`** — Config/secrets InfinitePay versionados, intents, allocations, provider_transactions, webhook inbox, exceptions. Executar depois de 035/102/202.
+
+204. **`204_hub_allocate_provider_transaction.sql`** — RPC `hub_allocate_provider_transaction` reutiliza `hub_post_payment` (fees null). Executar depois de 194 e 203.
+
 ### Fiscal — rascunhos aguardando aprovação (`pending_approval_fiscal/`)
 
 > **NÃO APLICAR** até GO formal de `ADR-F02` / `ADR-F03`. Numeração reservada **195–198** para não colidir com G-03 (194/199).

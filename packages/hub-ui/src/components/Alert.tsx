@@ -56,6 +56,7 @@ const Alert: React.FC<AlertProps> = ({
 
   return (
     <div
+      data-hub-alert-open="true"
       style={{
         position: 'fixed',
         inset: 0,

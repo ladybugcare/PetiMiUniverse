@@ -55,6 +55,8 @@ import {
 } from './hubCaixaSessionHistory';
 import { CaixaSessionHistoryTimeline } from './CaixaSessionHistoryTimeline';
 import { FinanceDayBoardTable, operationalStatusLabel } from './FinanceDayBoardTable';
+import { isRecebeConfigured } from './recebeLinkActions';
+import { RecebePaymentSidePanel } from './RecebePaymentSidePanel';
 import { BatchChargeDrawer } from './BatchChargeDrawer';
 import {
   applyVisitKeysToBatchItems,
@@ -183,6 +185,16 @@ const HubCaixaPage: React.FC = () => {
   const canFinancialWrite = hasPermission('hub.financial.write');
   const canCreateReceivable = hasPermission('hub.receivables.create');
   const canReversePayments = hasPermission('hub.payments.reverse');
+  const canRecebeCreate = hasPermission('hub.recebe.create');
+  const [recebeConfigured, setRecebeConfigured] = useState(false);
+  const [recebeBusyKey, setRecebeBusyKey] = useState<string | null>(null);
+  const [recebePanel, setRecebePanel] = useState<{
+    comandaId: string;
+    receivableIds: string[];
+    guardianId: string | null;
+    customer: { name?: string; phone_number?: string; email?: string };
+    amountHint?: number | null;
+  } | null>(null);
 
   const loadDayBoard = useCallback(
     async (dateOverride?: string) => {
@@ -334,6 +346,24 @@ const HubCaixaPage: React.FC = () => {
       setShowEstornos(false);
     }
   }, [cashOpen]);
+
+  useEffect(() => {
+    if (!clinicId || !canRecebeCreate) {
+      setRecebeConfigured(false);
+      return;
+    }
+    let cancelled = false;
+    void isRecebeConfigured(clinicId)
+      .then((ok) => {
+        if (!cancelled) setRecebeConfigured(ok);
+      })
+      .catch(() => {
+        if (!cancelled) setRecebeConfigured(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clinicId, canRecebeCreate]);
 
   const dayBoardFiltered = useMemo(() => {
     const searchTerm = normalizeText(dayBoardSearch.trim());
@@ -749,6 +779,49 @@ const HubCaixaPage: React.FC = () => {
   const onShareComanda = (item: HubFinanceDayBoardItem) => {
     if (item.billing.comanda_id) {
       navigate(`/hub/caixa/comanda/${item.billing.comanda_id}/pronto-para-envio`);
+    }
+  };
+
+  const onGenerateRecebeLink = async (item: HubFinanceDayBoardItem) => {
+    if (!clinicId || !canRecebeCreate || !recebeConfigured) {
+      showError('Petmi Recebe não está pronto nesta clínica.');
+      return;
+    }
+    const comandaId = item.billing.comanda_id;
+    if (!comandaId) return;
+    const key = `${item.origin_type}:${item.origin_id}`;
+    setRecebeBusyKey(key);
+    try {
+      let phone: string | undefined;
+      let email: string | undefined;
+      let name = item.guardian?.full_name;
+      try {
+        const detail = await hubComandaApi.getComandaDetail(comandaId, clinicId);
+        const g = (detail.comanda as Record<string, unknown> | undefined)?.guardian as
+          | { full_name?: string; phone?: string | null; email?: string | null }
+          | null
+          | undefined;
+        phone = g?.phone?.trim() || undefined;
+        email = g?.email?.trim() || undefined;
+        if (g?.full_name) name = g.full_name;
+      } catch {
+        /* painel abre mesmo sem telefone */
+      }
+      setRecebePanel({
+        comandaId,
+        receivableIds: item.billing.active_receivable_id
+          ? [item.billing.active_receivable_id]
+          : [],
+        guardianId: item.guardian_id ?? item.guardian?.id ?? null,
+        customer: {
+          name,
+          phone_number: phone,
+          email,
+        },
+        amountHint: item.billing.receivable_amount ?? item.estimated_amount,
+      });
+    } finally {
+      setRecebeBusyKey(null);
     }
   };
 
@@ -1369,6 +1442,9 @@ const HubCaixaPage: React.FC = () => {
                   onWaive={onWaiveFromBoard}
                   onMarkExecution={onMarkExecutionFromBoard}
                   onShareComanda={onShareComanda}
+                  canGenerateRecebeLink={canRecebeCreate && recebeConfigured}
+                  onGenerateRecebeLink={(item) => void onGenerateRecebeLink(item)}
+                  recebeBusyKey={recebeBusyKey}
                   onCancelReceivable={onCancelReceivableFromBoard}
                   onRowClick={onEditComanda}
                   busy={dayBoardBusy}
@@ -2265,6 +2341,24 @@ const HubCaixaPage: React.FC = () => {
         showError={showError}
         showSuccess={showSuccess}
       />
+
+      {clinicId && recebePanel ? (
+        <RecebePaymentSidePanel
+          open
+          onClose={() => setRecebePanel(null)}
+          clinicId={clinicId}
+          sourceType="comanda"
+          sourceId={recebePanel.comandaId}
+          receivableIds={recebePanel.receivableIds}
+          guardianId={recebePanel.guardianId}
+          customer={recebePanel.customer}
+          amountHint={recebePanel.amountHint}
+          onChanged={() => {
+            void loadDayBoard();
+            void loadOpenComandas();
+          }}
+        />
+      ) : null}
     </>,
   );
 };

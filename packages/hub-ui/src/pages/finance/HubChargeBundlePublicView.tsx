@@ -137,6 +137,18 @@ export const HubChargeBundlePublicView: React.FC<HubChargeBundlePublicViewProps>
               <span>{brl(balanceDue)}</span>
             </div>
           ) : null}
+          {balanceDue > 0.009 && payload.payment_checkout_url ? (
+            <div style={{ marginTop: 16 }}>
+              <a
+                className="hub-orcamento-novo__btn hub-orcamento-novo__btn--primary"
+                href={payload.payment_checkout_url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Pagar agora
+              </a>
+            </div>
+          ) : null}
         </footer>
       </div>
     </div>

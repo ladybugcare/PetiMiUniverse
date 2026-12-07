@@ -172,6 +172,18 @@ import {
   postHubSubscriptionSync,
 } from '../hubSubscriptionController.js';
 import {
+  getRecebeExceptions,
+  getRecebeIntents,
+  getRecebeStatus,
+  postCancelRecebeIntent,
+  postRecebeInboxPoll,
+  postRecebeInboxReprocess,
+  postRecebeIntent,
+  postRecebeManualVerify,
+  postResolveRecebeException,
+  putInfinitePayConfig,
+} from '../recebe/recebeController.js';
+import {
   listHubAppointments,
   getHubAppointmentsStatsByServiceGroup,
   listHubSeriesEndingSoon,
@@ -625,6 +637,48 @@ router.get('/subscription/plans', authenticateUser, getHubSubscriptionPlans);
 router.get('/subscription', authenticateUser, getHubSubscriptionMe);
 router.post('/subscription/checkout', authenticateUser, postHubSubscriptionCheckout);
 router.post('/subscription/sync', authenticateUser, postHubSubscriptionSync);
+
+/** Petmi Recebe (add-on cobrança online) */
+router.get('/recebe/status', authenticateUser, requirePermission('hub.recebe.read'), getRecebeStatus);
+router.put(
+  '/recebe/provider/infinitepay',
+  authenticateUser,
+  requirePermission('hub.recebe.manage'),
+  putInfinitePayConfig,
+);
+router.post('/recebe/intents', authenticateUser, requirePermission('hub.recebe.create'), postRecebeIntent);
+router.get('/recebe/intents', authenticateUser, requirePermission('hub.recebe.read'), getRecebeIntents);
+router.post(
+  '/recebe/intents/:id/cancel',
+  authenticateUser,
+  requirePermission('hub.recebe.create'),
+  postCancelRecebeIntent,
+);
+router.post(
+  '/recebe/verify',
+  authenticateUser,
+  requirePermission('hub.recebe.create'),
+  postRecebeManualVerify,
+);
+router.get(
+  '/recebe/exceptions',
+  authenticateUser,
+  requirePermission(['hub.recebe.resolve', 'hub.recebe.read']),
+  getRecebeExceptions,
+);
+router.post(
+  '/recebe/exceptions/:id/resolve',
+  authenticateUser,
+  requirePermission('hub.recebe.resolve'),
+  postResolveRecebeException,
+);
+router.post('/recebe/inbox/poll', postRecebeInboxPoll);
+router.post(
+  '/recebe/inbox/:id/reprocess',
+  authenticateUser,
+  requirePermission('hub.recebe.manage'),
+  postRecebeInboxReprocess,
+);
 
 router.get(
   '/day-ops-summary',

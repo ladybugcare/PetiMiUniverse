@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { Check, Copy, Download, ExternalLink, MessageCircle } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, Link2, MessageCircle } from 'lucide-react';
 import { useAuth, getStoredClinicId, usePermissions, type AppRole } from '@petimi/web-core';
 import { redirectAwayFromHub } from '../../utils/redirectAwayFromHub';
 import { useAlert } from '../../components/AlertProvider';
@@ -19,6 +19,8 @@ import {
   guardianFirstName,
   waMeUrlWithText,
 } from './hubChargeBundleShareUtils';
+import { isRecebeConfigured } from './recebeLinkActions';
+import { RecebePaymentSidePanel } from './RecebePaymentSidePanel';
 import '../clientes/clientes.css';
 import '../orcamentos/orcamentos-page.css';
 
@@ -40,6 +42,27 @@ const HubChargeBundleReadyToSendPage: React.FC = () => {
   const [messageCopied, setMessageCopied] = useState(false);
 
   const accessAllowed = hasPermission('hub.receivables.create');
+  const canRecebeCreate = hasPermission('hub.recebe.create');
+  const [recebeConfigured, setRecebeConfigured] = useState(false);
+  const [recebePanelOpen, setRecebePanelOpen] = useState(false);
+
+  useEffect(() => {
+    if (!clinicId || !canRecebeCreate) {
+      setRecebeConfigured(false);
+      return;
+    }
+    let cancelled = false;
+    void isRecebeConfigured(clinicId)
+      .then((ok) => {
+        if (!cancelled) setRecebeConfigured(ok);
+      })
+      .catch(() => {
+        if (!cancelled) setRecebeConfigured(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canRecebeCreate, clinicId]);
 
   const load = useCallback(async () => {
     if (!clinicId || !bundleId) return;
@@ -293,6 +316,49 @@ const HubChargeBundleReadyToSendPage: React.FC = () => {
           </a>
         </div>
       </section>
+
+      {canRecebeCreate && recebeConfigured ? (
+        <section className="hub-orcamento-novo__card hub-quote-ready__links-card">
+          <p className="hub-orcamento-novo__label" style={{ marginBottom: 8 }}>
+            Pagamento online (Petmi Recebe)
+          </p>
+          <p className="hub-quote-ready__wa-hint" style={{ marginBottom: 12 }}>
+            Link InfinitePay do lote. Gere, envie no WhatsApp ou cancele no painel.
+          </p>
+          <button
+            type="button"
+            className="hub-orcamento-novo__btn hub-orcamento-novo__btn--primary"
+            onClick={() => setRecebePanelOpen(true)}
+          >
+            <Link2 size={18} aria-hidden />
+            Pagamento online
+          </button>
+        </section>
+      ) : null}
+
+      {bundleId && clinicId ? (
+        <RecebePaymentSidePanel
+          open={recebePanelOpen}
+          onClose={() => setRecebePanelOpen(false)}
+          clinicId={clinicId}
+          sourceType="charge_bundle"
+          sourceId={bundleId}
+          receivableIds={(bundle.items ?? [])
+            .map((it) => it.receivable_id)
+            .filter((rid): rid is string => Boolean(rid))}
+          guardianId={bundle.guardian_id ?? guardian?.id ?? null}
+          customer={{
+            name: guardian?.full_name,
+            phone_number: guardian?.phone ?? undefined,
+            email: guardian?.email ?? undefined,
+          }}
+          amountHint={bundle.balance_due ?? bundle.total_amount}
+          dueDateLabel={dueDateLabel}
+          onChanged={() => {
+            void load();
+          }}
+        />
+      ) : null}
     </div>
   );
 };

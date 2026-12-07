@@ -123,15 +123,17 @@ Episódios **concluídos na operação** sem recebível ativo e sem **waive** de
 - Ao concluir conversão para tutor (`accepted`), definir `billing_state = awaiting_billing` até **Gerar cobrança**.
 - CTA na UI: **Gerar cobrança** (igual Grooming/Clínica).
 
-## Payment Intent (fase futura — fora do escopo atual)
+## Payment Intent / Petmi Recebe (add-on)
 
-Modelo alvo, **sem tabelas no MVP** e **sem trabalho previsto agora**:
+Cobrança online ao tutor via add-on **Petmi Recebe** (primeiro provedor: InfinitePay). Independente da assinatura SaaS Mercado Pago.
 
 ```text
-Receivable → PaymentIntent (pending | succeeded | failed | cancelled) → Payment
+Receivable(s) → PaymentIntent (link) → ProviderTransaction (payment_check) → hub_post_payment
 ```
 
-Útil quando houver gateway de **cobrança ao tutor** (ex.: Asaas, Stripe) com link + webhook liquidando `hub_receivables`. Isso é independente da assinatura/plano PetiMi Hub da clínica. Até lá, `payment_link` permanece só como método de registro manual no Caixa/Financeiro. Primeira migração `hub_payment_intents` apenas quando a integração de recebíveis for prioridade de produto.
+- `payment_link` no enum de `hub_payments` continua como **baixa manual** de link externo.
+- Baixa automática Recebe usa `pix` / `credit_card` conforme `capture_method`, sem taxa de maquininha local.
+- Ver [ADR_HUB_RECEBE_INFINITEPAY.md](./ADR_HUB_RECEBE_INFINITEPAY.md) e [HUB_RECEBE_FOUNDER_RUNBOOK.md](./HUB_RECEBE_FOUNDER_RUNBOOK.md).
 
 ## Comissões (fase 3 + produtos + grupo)
 

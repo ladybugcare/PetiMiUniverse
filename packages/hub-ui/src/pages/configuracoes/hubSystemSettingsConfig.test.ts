@@ -58,7 +58,13 @@ describe('catálogo de configurações — RBAC', () => {
     const fin = perms('hub.financial.read');
     expect(canAccessSettingsArea(fin)).toBe(true);
     const visible = getVisibleSettingsItems(fin).map((i) => i.id);
-    expect(visible).toEqual(['formas-pagamento']);
+    expect(visible).toEqual(['formas-pagamento', 'petmi-recebe']);
+  });
+
+  it('Petmi Recebe aparece com hub.recebe.read', () => {
+    const recebe = perms('hub.recebe.read');
+    expect(canAccessSettingsArea(recebe)).toBe(true);
+    expect(getVisibleSettingsItems(recebe).map((i) => i.id)).toEqual(['petmi-recebe']);
   });
 
   it('sem permissões relevantes não acessa a área', () => {

@@ -4089,6 +4089,29 @@ export const getPublicComanda = async (req: Request, res: Response) => {
       .eq('id', clinicId)
       .maybeSingle();
 
+    let payment_checkout_url: string | null = null;
+    try {
+      const { data: intent } = await supabaseAdmin
+        .from('hub_payment_intents')
+        .select('checkout_url, status, valid_until')
+        .eq('clinic_id', clinicId)
+        .eq('source_type', 'comanda')
+        .eq('source_id', comanda.id)
+        .eq('status', 'open')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (
+        intent?.checkout_url &&
+        intent.valid_until &&
+        new Date(String(intent.valid_until)).getTime() > Date.now()
+      ) {
+        payment_checkout_url = String(intent.checkout_url);
+      }
+    } catch {
+      /* tabela pode não existir ainda */
+    }
+
     return res.json({
       comanda: {
         ...comandaPublic,
@@ -4103,6 +4126,7 @@ export const getPublicComanda = async (req: Request, res: Response) => {
       pets: detail.pets,
       paid_total: detail.paid_total,
       balance_due: detail.balance_due,
+      payment_checkout_url,
     });
   } catch (e: unknown) {
     console.error('getPublicComanda', e);
