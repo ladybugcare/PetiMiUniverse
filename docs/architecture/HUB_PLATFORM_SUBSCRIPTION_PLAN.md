@@ -4,7 +4,9 @@
 
 Plano de implementação da assinatura SaaS do PetMi Hub (o que a clínica/petshop paga para usar o produto). Distinto de **pacotes de serviço** (`hub_packages`), que são vendidos pelo negócio ao tutor.
 
-Referências: [PERMISSIONS_ROADMAP.md](./PERMISSIONS_ROADMAP.md) (entitlements `module.*`), [PRODUCT_BOUNDARIES.md](./PRODUCT_BOUNDARIES.md) (billing base em `platform`), [HUB_SIGNUP_FIRST_ADMIN_AND_UNIT.md](./HUB_SIGNUP_FIRST_ADMIN_AND_UNIT.md) (onboarding).
+> **Visão comercial consolidada:** [`COMMERCIAL_MODEL.md`](./COMMERCIAL_MODEL.md) — planos (incl. Solo), módulos, Extensões, divergências com este histórico e roadmap. Este arquivo permanece como registro do plano de implementação Beta/catálogo.
+
+Referências: [PERMISSIONS_ROADMAP.md](./PERMISSIONS_ROADMAP.md) (entitlements `module.*`), [PRODUCT_BOUNDARIES.md](./PRODUCT_BOUNDARIES.md) (billing base em `platform`), [HUB_SIGNUP_FIRST_ADMIN_AND_UNIT.md](./HUB_SIGNUP_FIRST_ADMIN_AND_UNIT.md) (onboarding), [COMMERCIAL_MODEL.md](./COMMERCIAL_MODEL.md).
 
 Plano executável com todos: [`.cursor/plans/planos_hub_beta.plan.md`](../../.cursor/plans/planos_hub_beta.plan.md)
 

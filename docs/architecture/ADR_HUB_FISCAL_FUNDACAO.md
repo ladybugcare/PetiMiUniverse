@@ -186,6 +186,8 @@ Independente do provedor de KEK:
 ## ADR-F06 — Comercialização do Fiscal como Add-on (Entitlements Independentes — Sem Cobrança Nesta Fase)
 
 > **STATUS (05/12/2026):** decisão preliminar de produto. Contratos tipados em `@petimi/fiscal-contracts` (`commercial.ts`). **Não** implementa preços, limites definitivos, checkout ou enforcement de franquia. Gate 0 FECHADO.
+>
+> Catálogo comercial de Extensões do Hub (Fiscal = Extensão “Fiscal”): [`COMMERCIAL_MODEL.md`](./COMMERCIAL_MODEL.md).
 
 ### 6.1 Decisão de produto
 

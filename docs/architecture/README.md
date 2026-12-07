@@ -6,6 +6,7 @@ Este diretório documenta a estratégia oficial para evoluir o monorepo **PetiMi
 
 | Documento | Conteúdo |
 |-----------|----------|
+| [COMMERCIAL_MODEL.md](./COMMERCIAL_MODEL.md) | **Fonte de verdade** do modelo comercial do Hub: planos, módulos, Extensões, capacidade, consumo, entitlements vs RBAC, diagnóstico e roadmap |
 | [PRODUCT_BOUNDARIES.md](./PRODUCT_BOUNDARIES.md) | Fronteiras entre platform, hub, vet-match, marketplace, petmi-id e admin |
 | [HUB_DOMAIN_MODEL.md](./HUB_DOMAIN_MODEL.md) | Modelo inicial de domínio do PetMi Hub (organização, unidades, staff, tutores, pets, agenda, atendimentos, timeline) |
 | [HUB_CARE_LOCATION_PARTNER_MVP.md](./HUB_CARE_LOCATION_PARTNER_MVP.md) | MVP: local de atendimento (unidade própria vs clínica parceira) |
@@ -37,7 +38,7 @@ Este diretório documenta a estratégia oficial para evoluir o monorepo **PetiMi
 1. **Modular monolith**: um API e um Postgres (Supabase) no curto/médio prazo; fronteiras fortes em código, schema e eventos.
 2. **Platform core primeiro**: identidade, RBAC, organizações/unidades, notificações, billing base e PetMi ID como camadas compartilhadas.
 3. **Hub como SO do negócio pet**: agenda, pets/tutores, atendimento e operação multi-unidade antes de módulos profundos (clínica avançada, AI).
-4. **Entitlements por organização**: módulos comerciais (Clinic, Grooming, Hotel, Staffing, CRM, BI) ativados por assinatura/feature flag.
+4. **Entitlements por organização**: módulos comerciais (Clinic, Grooming, Hotel, Staffing, CRM, BI) ativados por assinatura/feature flag. Detalhe do modelo comercial do Hub: [`COMMERCIAL_MODEL.md`](./COMMERCIAL_MODEL.md).
 
 ## Relação com o código atual
 

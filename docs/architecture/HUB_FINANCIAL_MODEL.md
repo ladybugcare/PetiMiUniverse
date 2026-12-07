@@ -2,6 +2,8 @@
 
 Este documento define a **fonte da verdade** financeira operacional do Hub e o fluxo único aplicável a Banho e Tosa, Clínica, Orçamentos e módulos futuros (Hotel, Creche, etc.).
 
+> **Não é o SaaS:** assinatura da organização (planos, módulos, Extensões) está em [`COMMERCIAL_MODEL.md`](./COMMERCIAL_MODEL.md). Este arquivo trata do financeiro da clínica (cobrança ao tutor).
+
 ## Fluxo único (sem exceções)
 
 ```text

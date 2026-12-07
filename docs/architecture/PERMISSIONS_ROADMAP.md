@@ -214,6 +214,8 @@ Independente de role, a organização pode não ter módulo ativo:
 
 **Regra**: `hasPermission(user, perm)` **e** `organizationHasModule(org, module)`.
 
+Visão comercial consolidada (planos, módulos Hub, Extensões, separação entitlement × RBAC e divergências com seeds atuais): [`COMMERCIAL_MODEL.md`](./COMMERCIAL_MODEL.md).
+
 ---
 
 ## Plano de implementação técnica (incremental)
