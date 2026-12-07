@@ -11,10 +11,6 @@ function backendPublicUrl(): string {
   return String(process.env.BACKEND_PUBLIC_URL || process.env.API_PUBLIC_URL || '').replace(/\/$/, '');
 }
 
-function hubWebUrl(): string {
-  return String(process.env.HUB_WEB_URL || 'https://hub.petmi.app').replace(/\/$/, '');
-}
-
 function fingerprintOf(parts: unknown): string {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
@@ -460,7 +456,6 @@ async function finalizeCreateWithProvider(opts: {
   const clinicId = String(opts.intent.clinic_id);
   const amountCents = Number(opts.intent.amount_cents);
   const provider = getTutorPaymentProvider('infinitepay');
-  const redirectUrl = `${hubWebUrl()}/pagamentos/infinitepay/retorno`;
   const webhookUrl = `${backendPublicUrl()}/api/public/recebe/infinitepay/webhook`;
   if (!backendPublicUrl()) {
     await markCreationUnknown(intentId, clinicId, 'BACKEND_PUBLIC_URL não configurada');
@@ -474,10 +469,11 @@ async function finalizeCreateWithProvider(opts: {
       ? opts.items
       : [{ quantity: 1, price: amountCents, description: 'Cobrança' }];
 
+  // Sem redirect_url: a InfinitePay mostra o comprovante ao cliente.
+  // Confirmação no Hub fica no webhook (rota /retorno permanece só para links antigos).
   const canonicalPayload: Record<string, unknown> = {
     handle: opts.handle.replace(/^\$/, ''),
     order_nsu: String(opts.intent.order_nsu),
-    redirect_url: redirectUrl,
     webhook_url: webhookUrl,
     customer: opts.customer,
     items,

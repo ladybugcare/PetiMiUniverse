@@ -20,7 +20,6 @@ export class InfinitePayProvider implements TutorPaymentProvider {
     const requestPayload: Record<string, unknown> = {
       handle: input.handle.replace(/^\$/, ''),
       order_nsu: input.orderNsu,
-      redirect_url: input.redirectUrl,
       webhook_url: input.webhookUrl,
       customer: input.customer,
       items: input.items.map((it) => ({
@@ -33,6 +32,9 @@ export class InfinitePayProvider implements TutorPaymentProvider {
         valid_until: input.validUntilIso,
       },
     };
+    if (input.redirectUrl) {
+      requestPayload.redirect_url = input.redirectUrl;
+    }
 
     const res = await fetch(LINKS_URL, {
       method: 'POST',

@@ -776,14 +776,6 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
     [mode, payload],
   );
 
-  /** Comanda quitada/fechada: ainda abre o painel do recebível (devolução/estorno). */
-  useEffect(() => {
-    if (mode !== 'financeiro' || !payload) return;
-    if (checkoutCta.kind !== 'receivable_drawer') return;
-    if (!searchParams.get('receivable_id') && !(payload.active_receivable_ids?.length)) return;
-    setShowReceivableDrawer(true);
-  }, [mode, payload, checkoutCta.kind, searchParams]);
-
   const showSendToFinanceiro = useMemo(
     () =>
       mode === 'caixa' &&

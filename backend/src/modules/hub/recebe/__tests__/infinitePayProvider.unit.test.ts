@@ -20,7 +20,6 @@ describe('InfinitePayProvider', () => {
       amountCents: 1500,
       description: 'Teste',
       items: [{ quantity: 1, priceCents: 1500, description: 'Teste' }],
-      redirectUrl: 'https://hub/retorno',
       webhookUrl: 'https://api/webhook',
       validUntilIso: '2026-12-31T23:59:59-03:00',
       singlePayment: true,
@@ -34,7 +33,33 @@ describe('InfinitePayProvider', () => {
     expect(body.options.single_payment).toBe(true);
     expect(body.options.valid_until).toBeTruthy();
     expect(body.items[0].price).toBe(1500);
+    expect(body.redirect_url).toBeUndefined();
     expect(call[1].headers['X-Api-Key']).toBe('inchk_abc');
+  });
+
+  it('inclui redirect_url só quando informado', async () => {
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ url: 'https://checkout.example/x' }),
+    })) as unknown as typeof fetch;
+    global.fetch = fetchMock;
+
+    const p = new InfinitePayProvider();
+    await p.createCheckoutLink({
+      orderNsu: 'order-2',
+      amountCents: 1000,
+      description: 'Teste',
+      items: [{ quantity: 1, priceCents: 1000, description: 'Teste' }],
+      redirectUrl: 'https://hub/retorno',
+      webhookUrl: 'https://api/webhook',
+      validUntilIso: '2026-12-31T23:59:59-03:00',
+      singlePayment: true,
+      handle: 'loja',
+      apiKey: 'inchk_abc',
+    });
+
+    const body = JSON.parse(String((fetchMock as unknown as jest.Mock).mock.calls[0][1].body));
+    expect(body.redirect_url).toBe('https://hub/retorno');
   });
 
   it('createCheckoutLinkFromExactPayload reenvia o mesmo body', async () => {

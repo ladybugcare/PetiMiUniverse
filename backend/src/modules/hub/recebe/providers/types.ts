@@ -6,7 +6,8 @@ export type CreateCheckoutLinkInput = {
   description: string;
   items: Array<{ quantity: number; priceCents: number; description: string }>;
   customer?: { name?: string; email?: string; phone_number?: string };
-  redirectUrl: string;
+  /** Se omitido, a InfinitePay exibe o comprovante (sem voltar ao Hub). */
+  redirectUrl?: string;
   webhookUrl: string;
   validUntilIso: string;
   singlePayment: true;
