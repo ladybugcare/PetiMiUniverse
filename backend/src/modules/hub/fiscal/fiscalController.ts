@@ -31,6 +31,8 @@ import {
   createFiscalTaxProfileVersion,
   createHomologConfigVersion,
   createUnitEmitterLink,
+  deleteFiscalTaxProfileIfNeverApproved,
+  updateFiscalEmitter,
   getFiscalDocument,
   getFiscalTaxCoverage,
   listCatalogTaxLinks,
@@ -46,6 +48,7 @@ import {
   listUnitEmitterLinks,
   resolveCatalogTaxProfile,
   updateEmitterOnboardingStatus,
+  updateFiscalTaxProfileDraftVersion,
   upsertCatalogTaxLink,
 } from './fiscalRepository';
 import { assertPlanConservation, planFiscalDocuments } from './fiscalDocumentPlan';
@@ -433,6 +436,13 @@ export const listHubFiscalEmitters = async (req: Request, res: Response) => {
         ie: e.ie,
         im: e.im,
         legal_name: e.legal_name,
+        address: {
+          logradouro: e.address_street ?? '',
+          numero: e.address_number ?? '',
+          bairro: e.address_district ?? '',
+          cep: e.address_cep ?? '',
+          uf: e.address_uf ?? '',
+        },
         unit_links: links
           .filter((l) => String((l as { fiscal_emitter_id?: string }).fiscal_emitter_id) === e.id)
           .map((l) => {
@@ -769,6 +779,85 @@ export const postHubFiscalTaxProfileVersionApprove = async (req: Request, res: R
   }
 };
 
+export const patchHubFiscalTaxProfileDraftVersion = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const profileId = String(req.params.profileId ?? '').trim();
+    const versionId = String(req.params.versionId ?? '').trim();
+    const body = req.body ?? {};
+    if (!profileId || !versionId) {
+      return res.status(400).json({
+        error: 'Informe perfil e versão.',
+        code: 'FISCAL_TAX_PROFILE_VERSION_REQUIRED',
+      });
+    }
+    const codeKeys = [
+      'c_trib_nac',
+      'c_trib_mun',
+      'nbs',
+      'ncm',
+      'cest',
+      'cfop',
+      'csosn',
+    ] as const;
+    const codes: Record<string, string | null | undefined> = {};
+    for (const key of codeKeys) {
+      if (body[key] !== undefined) {
+        codes[key] = body[key] == null ? null : String(body[key]);
+      }
+    }
+    const version = await updateFiscalTaxProfileDraftVersion({
+      clinicId: ctx.clinicId,
+      profileId,
+      versionId,
+      accountantReference:
+        body.accountant_reference !== undefined
+          ? body.accountant_reference
+            ? String(body.accountant_reference)
+            : null
+          : undefined,
+      codes,
+    });
+    return res.json({
+      clinic_id: ctx.clinicId,
+      fatia_5_operational_integration: false,
+      version,
+    });
+  } catch (e) {
+    return res.status(422).json({
+      error: e instanceof Error ? e.message : 'Falha ao atualizar rascunho.',
+      code: 'FISCAL_TAX_PROFILE_VERSION_UPDATE_FAILED',
+    });
+  }
+};
+
+export const deleteHubFiscalTaxProfile = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const profileId = String(req.params.profileId ?? '').trim();
+    if (!profileId) {
+      return res.status(400).json({
+        error: 'Informe o perfil.',
+        code: 'FISCAL_TAX_PROFILE_ID_REQUIRED',
+      });
+    }
+    const result = await deleteFiscalTaxProfileIfNeverApproved({
+      clinicId: ctx.clinicId,
+      profileId,
+    });
+    return res.json({
+      clinic_id: ctx.clinicId,
+      fatia_5_operational_integration: false,
+      ...result,
+    });
+  } catch (e) {
+    return res.status(422).json({
+      error: e instanceof Error ? e.message : 'Falha ao remover perfil.',
+      code: 'FISCAL_TAX_PROFILE_DELETE_FAILED',
+    });
+  }
+};
+
 export const getHubFiscalTaxCatalogStatus = async (req: Request, res: Response) => {
   try {
     const ctx = req.fiscalContext!;
@@ -994,6 +1083,71 @@ export const postHubFiscalEmitter = async (req: Request, res: Response) => {
   }
 };
 
+export const patchHubFiscalEmitter = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const emitterId = String(req.params.emitterId ?? '').trim();
+    const body = req.body ?? {};
+    if (!emitterId) {
+      return res.status(400).json({
+        error: 'Informe o emitente.',
+        code: 'FISCAL_EMITTER_ID_REQUIRED',
+      });
+    }
+    const address = (body.address ?? {}) as Record<string, string | undefined>;
+    const emitter = await updateFiscalEmitter({
+      clinicId: ctx.clinicId,
+      emitterId,
+      legalName: body.legal_name !== undefined ? String(body.legal_name) : undefined,
+      tradeName: body.trade_name !== undefined ? body.trade_name : undefined,
+      ie: body.ie !== undefined ? body.ie : undefined,
+      im: body.im !== undefined ? body.im : undefined,
+      taxRegime: body.tax_regime !== undefined ? String(body.tax_regime) : undefined,
+      addressCmun:
+        body.address_cmun !== undefined || body.c_mun !== undefined
+          ? (body.address_cmun ?? body.c_mun)
+          : undefined,
+      addressCity:
+        body.address_city !== undefined || body.x_mun !== undefined || address.cidade !== undefined
+          ? (body.address_city ?? body.x_mun ?? address.cidade)
+          : undefined,
+      addressUf:
+        body.address_uf !== undefined || address.uf !== undefined
+          ? (body.address_uf ?? address.uf)
+          : undefined,
+      addressCep:
+        body.address_cep !== undefined || address.cep !== undefined
+          ? (body.address_cep ?? address.cep)
+          : undefined,
+      addressStreet:
+        body.address_street !== undefined || address.logradouro !== undefined
+          ? (body.address_street ?? address.logradouro)
+          : undefined,
+      addressNumber:
+        body.address_number !== undefined || address.numero !== undefined
+          ? (body.address_number ?? address.numero)
+          : undefined,
+      addressDistrict:
+        body.address_district !== undefined || address.bairro !== undefined
+          ? (body.address_district ?? address.bairro)
+          : undefined,
+    });
+    return res.json({
+      emitter: {
+        ...emitter,
+        homologation_ready: emitter.onboarding_status === 'homologation_ready',
+        c_mun: emitter.address_cmun,
+        x_mun: emitter.address_city,
+      },
+    });
+  } catch (e) {
+    return res.status(422).json({
+      error: e instanceof Error ? e.message : 'Falha ao atualizar emitente.',
+      code: 'FISCAL_EMITTER_UPDATE_FAILED',
+    });
+  }
+};
+
 export const patchHubFiscalEmitterOnboarding = async (req: Request, res: Response) => {
   try {
     const ctx = req.fiscalContext!;
@@ -1008,7 +1162,14 @@ export const patchHubFiscalEmitterOnboarding = async (req: Request, res: Respons
       emitterId,
       status,
     });
-    return res.json({ emitter });
+    return res.json({
+      emitter: {
+        ...emitter,
+        homologation_ready: emitter.onboarding_status === 'homologation_ready',
+        c_mun: emitter.address_cmun,
+        x_mun: emitter.address_city,
+      },
+    });
   } catch (e) {
     return res.status(422).json({
       error: e instanceof Error ? e.message : 'Falha ao atualizar onboarding.',

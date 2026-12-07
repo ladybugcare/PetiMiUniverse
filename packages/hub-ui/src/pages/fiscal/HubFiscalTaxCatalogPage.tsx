@@ -36,6 +36,63 @@ function situationTone(item: HubFiscalTaxCatalogStatusItem): 'ok' | 'pending' | 
   return 'blocked';
 }
 
+function draftNeedsCodes(
+  profile: HubFiscalTaxProfile,
+  draft: NonNullable<HubFiscalTaxProfile['current_version']>,
+): boolean {
+  if (profile.target_model === 'nfse') {
+    return !(draft.c_trib_nac ?? '').trim();
+  }
+  if (profile.target_model === 'nfce') {
+    return !(draft.ncm ?? '').trim() || !(draft.cfop ?? '').trim() || !(draft.csosn ?? '').trim();
+  }
+  return true;
+}
+
+const emptyDraftCodes = {
+  c_trib_nac: '',
+  ncm: '',
+  cfop: '',
+  csosn: '',
+  accountant_reference: '',
+};
+
+function coverageFromItems(
+  clinicId: string,
+  emitterId: string,
+  items: HubFiscalTaxCatalogStatusItem[],
+): HubFiscalTaxCoverageResponse {
+  const services = items.filter((i) => i.kind === 'service');
+  const products = items.filter((i) => i.kind === 'product');
+  const isInvalid = (o: string) =>
+    o === 'unapproved' || o === 'invalid_codes' || o === 'missing_profile';
+  const isPending = (o: string) => !isInvalid(o) && o !== 'ready' && o !== 'deferred';
+  return {
+    clinic_id: clinicId,
+    emitter_id: emitterId,
+    services: {
+      total: services.length,
+      ready_specific: services.filter(
+        (s) => s.outcome === 'ready' && s.resolution_origin === 'service_specific',
+      ).length,
+      ready_inherited: services.filter(
+        (s) => s.outcome === 'ready' && s.resolution_origin === 'service_group_default',
+      ).length,
+      deferred: services.filter((s) => s.outcome === 'deferred').length,
+      pending: services.filter((s) => isPending(s.outcome)).length,
+      invalid: services.filter((s) => isInvalid(s.outcome)).length,
+    },
+    products: {
+      total: products.length,
+      ready: products.filter((p) => p.outcome === 'ready').length,
+      deferred: products.filter((p) => p.outcome === 'deferred').length,
+      pending: products.filter((p) => isPending(p.outcome)).length,
+      invalid: products.filter((p) => isInvalid(p.outcome)).length,
+    },
+    fatia_5_operational_integration: false,
+  };
+}
+
 const HubFiscalTaxCatalogPage: React.FC = () => {
   const clinicId = getStoredClinicId();
   const [loading, setLoading] = useState(true);
@@ -67,22 +124,18 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
   const [newName, setNewName] = useState('');
   const [newCode, setNewCode] = useState('');
   const [newKind, setNewKind] = useState<'service' | 'product'>('service');
-  const [draftCodes, setDraftCodes] = useState({
-    c_trib_nac: '',
-    ncm: '',
-    cfop: '',
-    csosn: '',
-    accountant_reference: '',
-  });
+  const [draftCodes, setDraftCodes] = useState(emptyDraftCodes);
   const [creatingProfile, setCreatingProfile] = useState(false);
+  const [completingProfileId, setCompletingProfileId] = useState<string | null>(null);
+  const [completeCodes, setCompleteCodes] = useState(emptyDraftCodes);
 
-  const reload = useCallback(async () => {
-    if (!clinicId || !emitterId) return;
+  const reload = useCallback(async (): Promise<boolean> => {
+    if (!clinicId || !emitterId) return false;
     setBusy(true);
     setError(null);
     try {
-      const [cov, prof, grp, links, status] = await Promise.all([
-        hubFiscalApi.getTaxCoverage(clinicId, emitterId),
+      // Status já resolve cada item; derivamos a cobertura no cliente para evitar N+1 duplicado.
+      const [prof, grp, links, status] = await Promise.all([
         hubFiscalApi.listTaxProfiles(clinicId, emitterId),
         hubServiceGroupsApi.list(clinicId, true),
         hubFiscalApi.listCatalogTaxLinks(clinicId, emitterId),
@@ -91,7 +144,7 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
           kind: 'all',
         }),
       ]);
-      setCoverage(cov);
+      const nextItems = status.items ?? [];
       setProfiles(prof.profiles ?? []);
       setGroups((grp.service_groups ?? []).filter((g) => !g.archived_at));
       const map: Record<string, string> = {};
@@ -101,9 +154,12 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
         if (gid && pid) map[gid] = pid;
       }
       setGroupLinks(map);
-      setItems(status.items ?? []);
+      setItems(nextItems);
+      setCoverage(coverageFromItems(clinicId, emitterId, nextItems));
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível carregar a tributação.');
+      return false;
     } finally {
       setBusy(false);
       setLoading(false);
@@ -186,6 +242,8 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
 
   const onBatch = async () => {
     if (!clinicId || !emitterId || !batchProfileId || selectedIds.length === 0) return;
+    const appliedIds = [...selectedIds];
+    const profile = profiles.find((p) => p.id === batchProfileId) ?? null;
     setBusy(true);
     setError(null);
     try {
@@ -195,10 +253,38 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
         hub_service_type_ids: kind === 'service' ? selectedIds : undefined,
         hub_inventory_item_ids: kind === 'product' ? selectedIds : undefined,
       });
-      setOk(`${selectedIds.length} itens atualizados.`);
+      // Patch otimista: o filtro "Pendentes" esconderia itens que viraram ready.
+      const optimisticItems = items.map((item) =>
+        appliedIds.includes(item.id)
+          ? {
+              ...item,
+              outcome: 'ready' as const,
+              binding_mode: 'specific' as const,
+              resolution_origin:
+                kind === 'service'
+                  ? ('service_specific' as const)
+                  : ('inventory_item' as const),
+              profile_id: batchProfileId,
+              profile_name: profile?.name ?? item.profile_name,
+              version_id: profile?.current_version?.id ?? item.version_id,
+              guidance: 'Perfil tributário vinculado.',
+            }
+          : item,
+      );
+      setItems(optimisticItems);
+      setCoverage(coverageFromItems(clinicId, emitterId, optimisticItems));
+      setAttention('ready');
+      setOk(`${appliedIds.length} itens atualizados. Mostrando os prontos.`);
       setSelectedIds([]);
       setBatchMode(false);
-      await reload();
+      setBatchProfileId('');
+      const refreshed = await reload();
+      if (!refreshed) {
+        setOk(null);
+        setError(
+          'Os vínculos foram salvos, mas a lista não recarregou. Abra a aba Prontos ou atualize a página.',
+        );
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível associar em lote.');
     } finally {
@@ -241,6 +327,17 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
       setError('Informe um nome para o perfil.');
       return;
     }
+    if (newKind === 'service' && !draftCodes.c_trib_nac.trim()) {
+      setError('Informe o código tributário nacional (cTribNac) antes de criar e liberar.');
+      return;
+    }
+    if (
+      newKind === 'product' &&
+      (!draftCodes.ncm.trim() || !draftCodes.cfop.trim() || !draftCodes.csosn.trim())
+    ) {
+      setError('Informe NCM, CFOP e CSOSN antes de criar e liberar.');
+      return;
+    }
     setCreatingProfile(true);
     setError(null);
     try {
@@ -264,7 +361,7 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
       setOk(`Perfil “${name}” criado e liberado para homologação.`);
       setNewName('');
       setNewCode('');
-      setDraftCodes({ c_trib_nac: '', ncm: '', cfop: '', csosn: '', accountant_reference: '' });
+      setDraftCodes(emptyDraftCodes);
       await reload();
     } catch (e) {
       setError(
@@ -272,8 +369,64 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
           ? e.message
           : 'Não foi possível criar o perfil. Confira se os códigos mínimos estão preenchidos.',
       );
+      await reload();
     } finally {
       setCreatingProfile(false);
+    }
+  };
+
+  const openCompleteDraft = (profile: HubFiscalTaxProfile) => {
+    const draft = profile.current_version;
+    setCompletingProfileId(profile.id);
+    setCompleteCodes({
+      c_trib_nac: draft?.c_trib_nac ?? '',
+      ncm: draft?.ncm ?? '',
+      cfop: draft?.cfop ?? '',
+      csosn: draft?.csosn ?? '',
+      accountant_reference: draft?.accountant_reference ?? '',
+    });
+    setError(null);
+  };
+
+  const onCompleteAndApproveDraft = async (profile: HubFiscalTaxProfile) => {
+    if (!clinicId || !profile.current_version) return;
+    if (profile.target_model === 'nfse' && !completeCodes.c_trib_nac.trim()) {
+      setError('Informe o código tributário nacional (cTribNac) para liberar.');
+      return;
+    }
+    if (
+      profile.target_model === 'nfce' &&
+      (!completeCodes.ncm.trim() || !completeCodes.cfop.trim() || !completeCodes.csosn.trim())
+    ) {
+      setError('Informe NCM, CFOP e CSOSN para liberar.');
+      return;
+    }
+    const confirmed = window.confirm(
+      'Salvar os códigos e liberar esta versão para homologação? Isso não substitui o parecer contábil de produção.',
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const versionId = profile.current_version.id;
+      await hubFiscalApi.updateTaxProfileDraftVersion(clinicId, profile.id, versionId, {
+        c_trib_nac: completeCodes.c_trib_nac || null,
+        ncm: completeCodes.ncm || null,
+        cfop: completeCodes.cfop || null,
+        csosn: completeCodes.csosn || null,
+        accountant_reference: completeCodes.accountant_reference || null,
+      });
+      await hubFiscalApi.approveTaxProfileVersion(clinicId, profile.id, versionId, {
+        accountant_reference: completeCodes.accountant_reference || undefined,
+      });
+      setCompletingProfileId(null);
+      setCompleteCodes(emptyDraftCodes);
+      setOk('Códigos salvos e versão liberada para homologação.');
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível completar e liberar o perfil.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -290,6 +443,29 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
       await reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível liberar a versão.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onDeleteDraftProfile = async (profile: HubFiscalTaxProfile) => {
+    if (!clinicId) return;
+    const confirmed = window.confirm(
+      `Remover o perfil “${profile.name}”? Só é permitido enquanto ele não tiver sido liberado.`,
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await hubFiscalApi.deleteTaxProfile(clinicId, profile.id);
+      if (completingProfileId === profile.id) {
+        setCompletingProfileId(null);
+        setCompleteCodes(emptyDraftCodes);
+      }
+      setOk(`Perfil “${profile.name}” removido.`);
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível remover o perfil.');
     } finally {
       setBusy(false);
     }
@@ -552,7 +728,7 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
               disabled={busy || !batchProfileId}
               onClick={() => void onBatch()}
             >
-              Aplicar perfil
+              {busy ? 'Aplicando…' : 'Aplicar perfil'}
             </button>
           </div>
         ) : null}
@@ -620,7 +796,11 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
             ))}
           </ul>
         )}
-        {busy ? <p className="hub-fiscal__muted-note">Atualizando…</p> : null}
+        {busy ? (
+          <p className="hub-fiscal__muted-note" role="status" aria-live="polite">
+            Atualizando lista…
+          </p>
+        ) : null}
       </section>
 
       <p className="hub-fiscal__muted-note">
@@ -709,12 +889,13 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
 
         {newKind === 'service' ? (
           <div className="hub-clientes__field">
-            <label className="hub-clientes__label">Código tributário nacional</label>
+            <label className="hub-clientes__label">Código tributário nacional (obrigatório)</label>
             <input
               className="hub-clientes__input"
               value={draftCodes.c_trib_nac}
               onChange={(e) => setDraftCodes((s) => ({ ...s, c_trib_nac: e.target.value }))}
-              placeholder="Informado pelo contador"
+              placeholder="Informado pelo contador (ex.: 050801)"
+              required
             />
           </div>
         ) : (
@@ -773,32 +954,150 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
                   p.current_version && p.current_version.approval_status === 'draft'
                     ? p.current_version
                     : null;
+                const incomplete = Boolean(draft && draftNeedsCodes(p, draft));
+                const completing = completingProfileId === p.id;
                 return (
-                  <li key={p.id} className="hub-fiscal__list-item">
-                    <div>
-                      <p className="hub-fiscal__list-item-title">{p.name}</p>
-                      <p className="hub-fiscal__list-item-sub">
-                        {p.target_model === 'nfse' ? 'Serviços' : 'Produtos'} ·{' '}
-                        {p.has_approved_version ? 'Liberado' : 'Aguardando liberação'}
-                      </p>
+                  <li
+                    key={p.id}
+                    className="hub-fiscal__list-item hub-fiscal__list-item--stack"
+                    style={{ alignItems: 'stretch', flexDirection: 'column', gap: 12 }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        alignItems: 'flex-start',
+                      }}
+                    >
+                      <div>
+                        <p className="hub-fiscal__list-item-title">{p.name}</p>
+                        <p className="hub-fiscal__list-item-sub">
+                          {p.target_model === 'nfse' ? 'Serviços' : 'Produtos'} ·{' '}
+                          {p.has_approved_version
+                            ? 'Liberado'
+                            : incomplete
+                              ? 'Falta código tributário'
+                              : 'Aguardando liberação'}
+                        </p>
+                      </div>
+                      <div className="hub-fiscal__row-actions hub-fiscal__row-actions--wrap">
+                        {draft && incomplete && !completing ? (
+                          <button
+                            type="button"
+                            className="hub-fiscal__btn-secondary"
+                            disabled={busy}
+                            onClick={() => openCompleteDraft(p)}
+                          >
+                            Completar
+                          </button>
+                        ) : null}
+                        {draft && !incomplete ? (
+                          <button
+                            type="button"
+                            className="hub-fiscal__btn-secondary"
+                            disabled={busy}
+                            onClick={() => void onApproveExistingDraft(p.id, draft.id)}
+                          >
+                            Liberar
+                          </button>
+                        ) : null}
+                        {!p.has_approved_version ? (
+                          <button
+                            type="button"
+                            className="hub-fiscal__btn-danger"
+                            disabled={busy}
+                            onClick={() => void onDeleteDraftProfile(p)}
+                          >
+                            Remover
+                          </button>
+                        ) : (
+                          <span className="hub-fiscal__badge hub-fiscal__badge--ok">Em uso</span>
+                        )}
+                      </div>
                     </div>
-                    {draft ? (
-                      <button
-                        type="button"
-                        className="hub-fiscal__btn-secondary"
-                        onClick={() => void onApproveExistingDraft(p.id, draft.id)}
-                      >
-                        Liberar
-                      </button>
-                    ) : (
-                      <span
-                        className={`hub-fiscal__badge hub-fiscal__badge--${
-                          p.has_approved_version ? 'ok' : 'pending'
-                        }`}
-                      >
-                        {p.has_approved_version ? 'Em uso' : 'Rascunho'}
-                      </span>
-                    )}
+
+                    {draft && completing ? (
+                      <div style={{ display: 'grid', gap: 12 }}>
+                        {p.target_model === 'nfse' ? (
+                          <div className="hub-clientes__field">
+                            <label className="hub-clientes__label">Código tributário nacional</label>
+                            <input
+                              className="hub-clientes__input"
+                              value={completeCodes.c_trib_nac}
+                              onChange={(e) =>
+                                setCompleteCodes((s) => ({ ...s, c_trib_nac: e.target.value }))
+                              }
+                              placeholder="Ex.: 050801 (banho e tosa — confirme com o contador)"
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            <div className="hub-clientes__field">
+                              <label className="hub-clientes__label">NCM</label>
+                              <input
+                                className="hub-clientes__input"
+                                value={completeCodes.ncm}
+                                onChange={(e) =>
+                                  setCompleteCodes((s) => ({ ...s, ncm: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div className="hub-clientes__field">
+                              <label className="hub-clientes__label">CFOP</label>
+                              <input
+                                className="hub-clientes__input"
+                                value={completeCodes.cfop}
+                                onChange={(e) =>
+                                  setCompleteCodes((s) => ({ ...s, cfop: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div className="hub-clientes__field">
+                              <label className="hub-clientes__label">CSOSN</label>
+                              <input
+                                className="hub-clientes__input"
+                                value={completeCodes.csosn}
+                                onChange={(e) =>
+                                  setCompleteCodes((s) => ({ ...s, csosn: e.target.value }))
+                                }
+                              />
+                            </div>
+                          </>
+                        )}
+                        <div className="hub-clientes__field">
+                          <label className="hub-clientes__label">
+                            Referência do contador (opcional)
+                          </label>
+                          <input
+                            className="hub-clientes__input"
+                            value={completeCodes.accountant_reference}
+                            onChange={(e) =>
+                              setCompleteCodes((s) => ({
+                                ...s,
+                                accountant_reference: e.target.value,
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="hub-fiscal__row-actions">
+                          <HubCancelButton
+                            onClick={() => {
+                              setCompletingProfileId(null);
+                              setCompleteCodes(emptyDraftCodes);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="hub-fiscal__btn-primary"
+                            disabled={busy}
+                            onClick={() => void onCompleteAndApproveDraft(p)}
+                          >
+                            Salvar e liberar
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                   </li>
                 );
               })}

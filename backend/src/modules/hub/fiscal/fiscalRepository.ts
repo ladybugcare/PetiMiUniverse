@@ -4,11 +4,14 @@
  */
 
 import { supabaseAdmin } from '../../../config/supabase';
+import { assertEmitterReadyForHomologation } from './fiscalEmitterValidation';
 import {
   assertCodesReadyForApproval,
   computeHasValidTaxCodes,
   type FiscalTaxCodeFields,
 } from './fiscalTaxCodeValidation';
+
+export { assertEmitterReadyForHomologation } from './fiscalEmitterValidation';
 
 export type FiscalEmitterRow = {
   id: string;
@@ -94,11 +97,88 @@ export async function createFiscalEmitter(input: CreateEmitterInput): Promise<Fi
   return data as FiscalEmitterRow;
 }
 
+export type UpdateEmitterInput = {
+  clinicId: string;
+  emitterId: string;
+  legalName?: string;
+  tradeName?: string | null;
+  ie?: string | null;
+  im?: string | null;
+  taxRegime?: string;
+  addressCmun?: string | null;
+  addressCity?: string | null;
+  addressUf?: string | null;
+  addressCep?: string | null;
+  addressStreet?: string | null;
+  addressNumber?: string | null;
+  addressDistrict?: string | null;
+};
+
+/** Atualiza dados cadastrais do emitente (CNPJ permanece imutável). */
+export async function updateFiscalEmitter(input: UpdateEmitterInput): Promise<FiscalEmitterRow> {
+  const { data: existing, error: exErr } = await supabaseAdmin
+    .from('fiscal_emitters')
+    .select('*')
+    .eq('clinic_id', input.clinicId)
+    .eq('id', input.emitterId)
+    .maybeSingle();
+  if (exErr) throw new Error(exErr.message);
+  if (!existing) throw new Error('Emitente fiscal não encontrado nesta clínica.');
+
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (input.legalName !== undefined) patch.legal_name = input.legalName.trim();
+  if (input.tradeName !== undefined) patch.trade_name = input.tradeName?.trim() || null;
+  if (input.ie !== undefined) patch.ie = input.ie?.trim() || null;
+  if (input.im !== undefined) patch.im = input.im?.trim() || null;
+  if (input.taxRegime !== undefined) patch.tax_regime = input.taxRegime;
+  if (input.addressCmun !== undefined) {
+    patch.address_cmun = input.addressCmun ? digits(input.addressCmun, 7) : null;
+  }
+  if (input.addressCity !== undefined) patch.address_city = input.addressCity?.trim() || null;
+  if (input.addressUf !== undefined) {
+    patch.address_uf = input.addressUf?.trim().toUpperCase() || null;
+  }
+  if (input.addressCep !== undefined) {
+    patch.address_cep = input.addressCep ? digits(input.addressCep, 8) : null;
+  }
+  if (input.addressStreet !== undefined) {
+    patch.address_street = input.addressStreet?.trim() || null;
+  }
+  if (input.addressNumber !== undefined) {
+    patch.address_number = input.addressNumber?.trim() || null;
+  }
+  if (input.addressDistrict !== undefined) {
+    patch.address_district = input.addressDistrict?.trim() || null;
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('fiscal_emitters')
+    .update(patch)
+    .eq('clinic_id', input.clinicId)
+    .eq('id', input.emitterId)
+    .select('*')
+    .single();
+  if (error) throw new Error(error.message);
+  return data as FiscalEmitterRow;
+}
+
 export async function updateEmitterOnboardingStatus(opts: {
   clinicId: string;
   emitterId: string;
   status: 'draft' | 'homologation_ready' | 'homologation_validated' | 'suspended';
 }): Promise<FiscalEmitterRow> {
+  if (opts.status === 'homologation_ready' || opts.status === 'homologation_validated') {
+    const { data: existing, error: exErr } = await supabaseAdmin
+      .from('fiscal_emitters')
+      .select('cnpj, legal_name, im, address_cmun')
+      .eq('clinic_id', opts.clinicId)
+      .eq('id', opts.emitterId)
+      .maybeSingle();
+    if (exErr) throw new Error(exErr.message);
+    if (!existing) throw new Error('Emitente fiscal não encontrado nesta clínica.');
+    assertEmitterReadyForHomologation(existing);
+  }
+
   const { data, error } = await supabaseAdmin
     .from('fiscal_emitters')
     .update({ onboarding_status: opts.status, updated_at: new Date().toISOString() })
@@ -359,7 +439,12 @@ async function findActiveLink(opts: {
 
   const { data, error } = await q.maybeSingle();
   if (error) {
-    if (/does not exist|relation|schema cache|column/i.test(error.message)) {
+    // Evita casar "line 1, column N" de erros PostgREST com /column/i genérico.
+    if (
+      /does not exist|schema cache|could not find the table|could not find the ['"]?fiscal_catalog_links/i.test(
+        error.message,
+      )
+    ) {
       return { link: null, tablesUnavailable: true };
     }
     throw new Error(error.message);
@@ -564,7 +649,10 @@ export async function upsertCatalogTaxLink(input: UpsertCatalogLinkInput): Promi
     throw new Error('Adiar só se aplica a serviço ou produto.');
   }
 
-  const nowIso = new Date().toISOString();
+  const closeAt = new Date();
+  const closeIso = closeAt.toISOString();
+  // 1 ms depois do fechamento evita falso positivo no EXCLUDE gist em alguns hosts.
+  const openIso = new Date(closeAt.getTime() + 1).toISOString();
   let existingQ = supabaseAdmin
     .from('fiscal_catalog_links')
     .select('*')
@@ -590,7 +678,7 @@ export async function upsertCatalogTaxLink(input: UpsertCatalogLinkInput): Promi
   if (existing?.id) {
     const { error: closeErr } = await supabaseAdmin
       .from('fiscal_catalog_links')
-      .update({ effective_until: nowIso, updated_at: nowIso })
+      .update({ effective_until: closeIso, updated_at: closeIso })
       .eq('clinic_id', input.clinicId)
       .eq('id', existing.id);
     if (closeErr) throw new Error(closeErr.message);
@@ -606,7 +694,7 @@ export async function upsertCatalogTaxLink(input: UpsertCatalogLinkInput): Promi
       hub_service_type_id: input.hubServiceTypeId ?? null,
       hub_inventory_item_id: input.hubInventoryItemId ?? null,
       hub_service_group_id: input.hubServiceGroupId ?? null,
-      effective_from: nowIso,
+      effective_from: openIso,
       created_by_user_id: input.createdByUserId ?? null,
     })
     .select('*')
@@ -1181,6 +1269,150 @@ export async function approveFiscalTaxProfileVersion(opts: {
     .eq('id', opts.profileId);
 
   return approved as Record<string, unknown>;
+}
+
+/** Atualiza códigos de uma versão ainda em rascunho (antes da liberação). */
+export async function updateFiscalTaxProfileDraftVersion(opts: {
+  clinicId: string;
+  profileId: string;
+  versionId: string;
+  codes?: FiscalTaxCodeFields;
+  accountantReference?: string | null;
+}): Promise<Record<string, unknown>> {
+  const { data: profile, error: pErr } = await supabaseAdmin
+    .from('fiscal_tax_profiles')
+    .select('id, target_model')
+    .eq('clinic_id', opts.clinicId)
+    .eq('id', opts.profileId)
+    .maybeSingle();
+  if (pErr) throw new Error(pErr.message);
+  if (!profile) throw new Error('Perfil tributário não encontrado.');
+
+  const { data: version, error: vErr } = await supabaseAdmin
+    .from('fiscal_tax_profile_versions')
+    .select('*')
+    .eq('clinic_id', opts.clinicId)
+    .eq('fiscal_tax_profile_id', opts.profileId)
+    .eq('id', opts.versionId)
+    .maybeSingle();
+  if (vErr) throw new Error(vErr.message);
+  if (!version) throw new Error('Versão do perfil não encontrada.');
+  if (String(version.approval_status) !== 'draft') {
+    throw new Error('Somente versões em rascunho podem ser editadas.');
+  }
+
+  const codes = opts.codes ?? {};
+  const patch: Record<string, unknown> = {
+    // Draft permanece com has_valid_tax_codes=false (CHECK da migration 196).
+    has_valid_tax_codes: false,
+  };
+  const setCode = (key: keyof FiscalTaxCodeFields, column: string) => {
+    if (codes[key] === undefined) return;
+    patch[column] = String(codes[key] ?? '').trim() || null;
+  };
+  setCode('c_trib_nac', 'c_trib_nac');
+  setCode('c_trib_mun', 'c_trib_mun');
+  setCode('nbs', 'nbs');
+  setCode('ncm', 'ncm');
+  setCode('cest', 'cest');
+  setCode('cfop', 'cfop');
+  setCode('csosn', 'csosn');
+  if (opts.accountantReference !== undefined) {
+    patch.accountant_reference = opts.accountantReference?.trim() || null;
+  }
+
+  const { data: updated, error: uErr } = await supabaseAdmin
+    .from('fiscal_tax_profile_versions')
+    .update(patch)
+    .eq('clinic_id', opts.clinicId)
+    .eq('id', opts.versionId)
+    .select('*')
+    .single();
+  if (uErr) throw new Error(uErr.message);
+
+  const nextCodes: FiscalTaxCodeFields = {
+    c_trib_nac: (updated.c_trib_nac as string | null) ?? null,
+    c_trib_mun: (updated.c_trib_mun as string | null) ?? null,
+    nbs: (updated.nbs as string | null) ?? null,
+    ncm: (updated.ncm as string | null) ?? null,
+    cest: (updated.cest as string | null) ?? null,
+    cfop: (updated.cfop as string | null) ?? null,
+    csosn: (updated.csosn as string | null) ?? null,
+  };
+
+  await supabaseAdmin
+    .from('fiscal_tax_profiles')
+    .update({ updated_at: new Date().toISOString() })
+    .eq('clinic_id', opts.clinicId)
+    .eq('id', opts.profileId);
+
+  return {
+    ...(updated as Record<string, unknown>),
+    codes_ready_for_approval: computeHasValidTaxCodes(String(profile.target_model), nextCodes),
+    target_model: profile.target_model,
+  };
+}
+
+/**
+ * Remove perfil que nunca foi liberado (só rascunhos), para destravar cadastros incompletos.
+ * Recusa se já houve aprovação ou se ainda há vínculo no catálogo.
+ */
+export async function deleteFiscalTaxProfileIfNeverApproved(opts: {
+  clinicId: string;
+  profileId: string;
+}): Promise<{ deleted: true; profile_id: string }> {
+  const { data: profile, error: pErr } = await supabaseAdmin
+    .from('fiscal_tax_profiles')
+    .select('id')
+    .eq('clinic_id', opts.clinicId)
+    .eq('id', opts.profileId)
+    .maybeSingle();
+  if (pErr) throw new Error(pErr.message);
+  if (!profile) throw new Error('Perfil tributário não encontrado.');
+
+  const { data: versions, error: vErr } = await supabaseAdmin
+    .from('fiscal_tax_profile_versions')
+    .select('id, approval_status')
+    .eq('clinic_id', opts.clinicId)
+    .eq('fiscal_tax_profile_id', opts.profileId);
+  if (vErr) throw new Error(vErr.message);
+
+  const locked = (versions ?? []).some((v) =>
+    ['approved', 'superseded'].includes(String(v.approval_status)),
+  );
+  if (locked) {
+    throw new Error(
+      'Não é possível remover: este perfil já foi liberado. Crie uma nova versão se precisar alterar códigos.',
+    );
+  }
+
+  const { count: linkCount, error: lErr } = await supabaseAdmin
+    .from('fiscal_catalog_links')
+    .select('id', { count: 'exact', head: true })
+    .eq('clinic_id', opts.clinicId)
+    .eq('fiscal_tax_profile_id', opts.profileId);
+  if (lErr) throw new Error(lErr.message);
+  if ((linkCount ?? 0) > 0) {
+    throw new Error(
+      'Não é possível remover: ainda há serviços/produtos ou grupos vinculados a este perfil.',
+    );
+  }
+
+  const { error: delVersionsErr } = await supabaseAdmin
+    .from('fiscal_tax_profile_versions')
+    .delete()
+    .eq('clinic_id', opts.clinicId)
+    .eq('fiscal_tax_profile_id', opts.profileId);
+  if (delVersionsErr) throw new Error(delVersionsErr.message);
+
+  const { error: delProfileErr } = await supabaseAdmin
+    .from('fiscal_tax_profiles')
+    .delete()
+    .eq('clinic_id', opts.clinicId)
+    .eq('id', opts.profileId);
+  if (delProfileErr) throw new Error(delProfileErr.message);
+
+  return { deleted: true, profile_id: opts.profileId };
 }
 
 export async function createHomologConfigVersion(opts: {

@@ -23,6 +23,7 @@ import {
   listHubFiscalTaxProfiles,
   listHubFiscalTaxProfileVersions,
   listHubFiscalUnitEmitterLinks,
+  patchHubFiscalEmitter,
   patchHubFiscalEmitterOnboarding,
   postHubFiscalCatalogTaxLink,
   postHubFiscalCatalogTaxLinksBatch,
@@ -36,6 +37,8 @@ import {
   postHubFiscalNfseHomologRecover,
   postHubFiscalNfseHomologSim,
   postHubFiscalNfseHomologSubstitute,
+  deleteHubFiscalTaxProfile,
+  patchHubFiscalTaxProfileDraftVersion,
   postHubFiscalTaxProfile,
   postHubFiscalTaxProfileVersion,
   postHubFiscalTaxProfileVersionApprove,
@@ -108,6 +111,13 @@ router.post(
 );
 
 router.patch(
+  '/emitters/:emitterId',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CONFIG }),
+  patchHubFiscalEmitter,
+);
+
+router.patch(
   '/emitters/:emitterId/onboarding',
   auth,
   requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CONFIG }),
@@ -174,6 +184,20 @@ router.post(
   auth,
   requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CONFIG }),
   postHubFiscalTaxProfileVersionApprove,
+);
+
+router.patch(
+  '/tax-profiles/:profileId/versions/:versionId',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CONFIG }),
+  patchHubFiscalTaxProfileDraftVersion,
+);
+
+router.delete(
+  '/tax-profiles/:profileId',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CONFIG }),
+  deleteHubFiscalTaxProfile,
 );
 
 router.post(

@@ -559,6 +559,24 @@ export const hubFiscalApi = {
     }) as Promise<{ emitter: HubFiscalEmitter }>;
   },
 
+  updateEmitter(
+    clinicId: string,
+    emitterId: string,
+    body: {
+      legal_name?: string;
+      im?: string | null;
+      ie?: string | null;
+      c_mun?: string;
+      x_mun?: string;
+      address?: Partial<HubFiscalEmitterAddress>;
+    },
+  ): Promise<{ emitter: HubFiscalEmitter }> {
+    return apiRequest(`/api/hub/fiscal/emitters/${encodeURIComponent(emitterId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ clinic_id: clinicId, ...body }),
+    }) as Promise<{ emitter: HubFiscalEmitter }>;
+  },
+
   markEmitterHomologationReady(clinicId: string, emitterId: string): Promise<{ emitter: HubFiscalEmitter }> {
     return apiRequest(`/api/hub/fiscal/emitters/${encodeURIComponent(emitterId)}/homologation-ready`, {
       method: 'POST',
@@ -796,6 +814,37 @@ export const hubFiscalApi = {
         body: JSON.stringify({ clinic_id: clinicId, ...(body ?? {}) }),
       },
     ) as Promise<{ version: HubFiscalTaxProfileVersion }>;
+  },
+
+  updateTaxProfileDraftVersion(
+    clinicId: string,
+    profileId: string,
+    versionId: string,
+    body: {
+      c_trib_nac?: string | null;
+      c_trib_mun?: string | null;
+      nbs?: string | null;
+      ncm?: string | null;
+      cest?: string | null;
+      cfop?: string | null;
+      csosn?: string | null;
+      accountant_reference?: string | null;
+    },
+  ): Promise<{ version: HubFiscalTaxProfileVersion }> {
+    return apiRequest(
+      `/api/hub/fiscal/tax-profiles/${encodeURIComponent(profileId)}/versions/${encodeURIComponent(versionId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ clinic_id: clinicId, ...body }),
+      },
+    ) as Promise<{ version: HubFiscalTaxProfileVersion }>;
+  },
+
+  deleteTaxProfile(clinicId: string, profileId: string): Promise<{ deleted: true; profile_id: string }> {
+    const qs = new URLSearchParams({ clinic_id: clinicId });
+    return apiRequest(`/api/hub/fiscal/tax-profiles/${encodeURIComponent(profileId)}?${qs}`, {
+      method: 'DELETE',
+    }) as Promise<{ deleted: true; profile_id: string }>;
   },
 
   listTaxCatalogStatus(

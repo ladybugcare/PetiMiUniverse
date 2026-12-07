@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Building2,
@@ -753,8 +754,12 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
                 {missingEmitterFields.length > 0 ? (
                   <p className="hub-fiscal__config-hint" role="status">
                     <AlertTriangle size={14} aria-hidden />
-                    Cadastro do emitente incompleto ({missingEmitterFields.join(', ')}). Complete no
-                    Onboarding fiscal — a emissão não inventa esses dados.
+                    Cadastro do emitente incompleto ({missingEmitterFields.join(', ')}).{' '}
+                    <Link to="/hub/fiscal/onboarding" className="hub-fiscal__link">
+                      Abrir onboarding
+                    </Link>{' '}
+                    e use <strong>Completar cadastro</strong> no emitente — a emissão não inventa
+                    esses dados.
                   </p>
                 ) : null}
               </section>
