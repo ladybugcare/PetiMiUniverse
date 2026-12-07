@@ -17,6 +17,7 @@ type EmitterForm = {
   cnpj: string;
   legal_name: string;
   im: string;
+  ie: string;
   c_mun: string;
   x_mun: string;
   logradouro: string;
@@ -31,6 +32,7 @@ const EMPTY_EMITTER_FORM: EmitterForm = {
   cnpj: '',
   legal_name: '',
   im: '',
+  ie: '',
   c_mun: '',
   x_mun: '',
   logradouro: '',
@@ -195,6 +197,7 @@ const HubFiscalOnboardingPage: React.FC = () => {
       cnpj: em.cnpj ?? '',
       legal_name: em.legal_name ?? '',
       im: em.im ?? '',
+      ie: em.ie ?? '',
       c_mun: em.c_mun ?? '',
       x_mun: em.x_mun ?? '',
       logradouro: em.address?.logradouro ?? '',
@@ -252,6 +255,7 @@ const HubFiscalOnboardingPage: React.FC = () => {
         await hubFiscalApi.updateEmitter(clinicId, editingEmitterId, {
           legal_name: form.legal_name.trim(),
           im: form.im.trim(),
+          ie: form.ie.trim() || null,
           c_mun: digitsOnly(form.c_mun),
           x_mun: form.x_mun.trim() || undefined,
           address,
@@ -262,6 +266,7 @@ const HubFiscalOnboardingPage: React.FC = () => {
           cnpj: digitsOnly(form.cnpj),
           legal_name: form.legal_name.trim(),
           im: form.im.trim(),
+          ie: form.ie.trim() || undefined,
           c_mun: digitsOnly(form.c_mun),
           x_mun: form.x_mun.trim() || undefined,
           address,
@@ -446,6 +451,7 @@ const HubFiscalOnboardingPage: React.FC = () => {
           <ul className="hub-fiscal__list">
             {emitters.map((em) => {
               const missingIm = !(em.im ?? '').trim();
+              const missingIe = !digitsOnly(em.ie ?? '');
               const missingCmun = digitsOnly(em.c_mun ?? '').length !== 7;
               return (
               <li key={em.id} className="hub-fiscal__list-item" style={{ alignItems: 'flex-start' }}>
@@ -454,6 +460,7 @@ const HubFiscalOnboardingPage: React.FC = () => {
                   <p className="hub-fiscal__list-item-sub">
                     CNPJ {formatFiscalCnpj(em.cnpj)}
                     {em.im ? ` · IM ${em.im}` : ' · IM pendente'}
+                    {em.ie ? ` · IE ${em.ie}` : ' · IE pendente'}
                     {em.x_mun ? ` · ${em.x_mun}` : ''}
                   </p>
                   <p className="hub-fiscal__list-item-sub">
@@ -462,12 +469,17 @@ const HubFiscalOnboardingPage: React.FC = () => {
                       ? em.unit_links.map((l) => l.unit_name || unitName(l.unit_id)).join(', ')
                       : 'nenhuma vinculada'}
                   </p>
-                  {missingIm || missingCmun ? (
+                  {missingIm || missingCmun || missingIe ? (
                     <p className="hub-fiscal__config-hint" style={{ marginTop: 8 }}>
-                      Falta {[missingIm ? 'inscrição municipal (IM)' : null, missingCmun ? 'código IBGE' : null]
+                      Falta{' '}
+                      {[
+                        missingIm ? 'inscrição municipal (IM)' : null,
+                        missingCmun ? 'código IBGE' : null,
+                        missingIe ? 'inscrição estadual (IE, p/ NFC-e)' : null,
+                      ]
                         .filter(Boolean)
-                        .join(' e ')}{' '}
-                      — edite o cadastro para emitir NFS-e.
+                        .join(', ')}{' '}
+                      — edite o cadastro pela interface.
                     </p>
                   ) : null}
                 </div>
@@ -576,6 +588,15 @@ const HubFiscalOnboardingPage: React.FC = () => {
                 required
                 autoComplete="off"
                 placeholder="Informada pela prefeitura"
+              />
+            </label>
+            <label>
+              Inscrição estadual (IE)
+              <input
+                value={form.ie}
+                onChange={onChange('ie')}
+                autoComplete="off"
+                placeholder="Obrigatória para NFC-e"
               />
             </label>
             <label className="hub-fiscal__homolog-span2">

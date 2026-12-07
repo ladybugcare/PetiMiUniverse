@@ -14,6 +14,7 @@ import {
   hubFiscalApi,
   isHubFiscalApiUnavailable,
   type HubFiscalCatalogTaxResolveResponse,
+  type HubFiscalDocumentPlanResponse,
   type HubFiscalEmitter,
   type HubFiscalNfseHomologSimResponse,
 } from '../../api/hubFiscalApi';
@@ -77,14 +78,14 @@ const MODE_COPY: Record<
   nfse_sim: {
     title: 'NFS-e · simulação com cadastros',
     blurb:
-      'Reutiliza emitente, unidade, cliente e serviço já cadastrados. Não envia à prefeitura e não aparece na lista de documentos.',
+      'Reutiliza emitente, unidade, cliente e um ou mais serviços. Mostra a prévia dos documentos antes de simular. Não envia à prefeitura.',
     submit: 'Emitir simulação',
     tone: 'sim',
   },
   nfse_homolog: {
     title: 'NFS-e · homologação governamental',
     blurb:
-      'Envia à SEFIN em homologação com emitente vinculado à unidade e dados do catálogo. Não é produção.',
+      'Envia à SEFIN em homologação com emitente vinculado e um ou mais serviços do catálogo. Prévia dos documentos antes do envio. Não é produção.',
     submit: 'Emitir em homologação',
     tone: 'homolog',
   },
@@ -121,6 +122,27 @@ function parseMoneyToNumber(raw: string): number {
   return Number.isFinite(n) ? n : NaN;
 }
 
+function moneyToCents(raw: string): number {
+  const n = parseMoneyToNumber(raw);
+  if (!Number.isFinite(n) || n <= 0) return NaN;
+  return Math.round(n * 100);
+}
+
+function centsToMoneyLabel(cents: number): string {
+  return (cents / 100).toFixed(2).replace('.', ',');
+}
+
+type IssueServiceLine = {
+  key: string;
+  serviceTypeId: string;
+  description: string;
+  value: string;
+};
+
+function newServiceLineKey(): string {
+  return `svc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
   const clinicId = getStoredClinicId();
   const [step, setStep] = useState<'pick' | 'form'>('pick');
@@ -138,9 +160,8 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
   const [tomadorNome, setTomadorNome] = useState('');
 
   const [services, setServices] = useState<HubServiceType[]>([]);
-  const [serviceTypeId, setServiceTypeId] = useState('');
-  const [serviceDesc, setServiceDesc] = useState('');
-  const [serviceValue, setServiceValue] = useState('');
+  const [serviceLines, setServiceLines] = useState<IssueServiceLine[]>([]);
+  const [pendingServiceTypeId, setPendingServiceTypeId] = useState('');
 
   const [products, setProducts] = useState<HubInventoryItem[]>([]);
   const [productId, setProductId] = useState('');
@@ -151,6 +172,9 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
   const [taxBusy, setTaxBusy] = useState(false);
   const [showTaxConfig, setShowTaxConfig] = useState(false);
   const [taxRefreshKey, setTaxRefreshKey] = useState(0);
+  const [taxConfigTargetId, setTaxConfigTargetId] = useState<string | null>(null);
+  const [docPlan, setDocPlan] = useState<HubFiscalDocumentPlanResponse | null>(null);
+  const [planBusy, setPlanBusy] = useState(false);
 
   const [avulsoForm, setAvulsoForm] = useState<AvulsoNfseForm>(EMPTY_AVULSO);
   const [nfceAvulsoValue, setNfceAvulsoValue] = useState('');
@@ -180,13 +204,14 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
     setTomadorMode('catalog');
     setTomadorCpf('');
     setTomadorNome('');
-    setServiceTypeId('');
-    setServiceDesc('');
-    setServiceValue('');
+    setServiceLines([]);
+    setPendingServiceTypeId('');
     setProductId('');
     setProductDesc('');
     setProductValue('');
     setTaxResolve(null);
+    setTaxConfigTargetId(null);
+    setDocPlan(null);
     setAvulsoForm(EMPTY_AVULSO);
     setNfceAvulsoValue('');
   }, [open]);
@@ -293,14 +318,6 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
   }, [guardianId, guardians, tomadorMode]);
 
   useEffect(() => {
-    if (!serviceTypeId) return;
-    const svc = services.find((s) => s.id === serviceTypeId);
-    if (!svc) return;
-    setServiceDesc((svc.description?.trim() || svc.name).trim());
-    setServiceValue(moneyFromNumber(svc.sale_amount));
-  }, [serviceTypeId, services]);
-
-  useEffect(() => {
     if (!productId) return;
     const item = products.find((p) => p.id === productId);
     if (!item) return;
@@ -309,13 +326,11 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
   }, [productId, products]);
 
   useEffect(() => {
-    if (!clinicId || !emitterId || !isCatalogMode) {
-      setTaxResolve(null);
+    if (!clinicId || !emitterId || !isNfceCatalog) {
+      if (!isNfceCatalog) setTaxResolve(null);
       return;
     }
-    const targetService = isNfseCatalog ? serviceTypeId : '';
-    const targetProduct = isNfceCatalog ? productId : '';
-    if (!targetService && !targetProduct) {
+    if (!productId) {
       setTaxResolve(null);
       return;
     }
@@ -324,8 +339,7 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
     hubFiscalApi
       .resolveCatalogTax(clinicId, {
         emitterId,
-        hubServiceTypeId: targetService || undefined,
-        hubInventoryItemId: targetProduct || undefined,
+        hubInventoryItemId: productId,
       })
       .then((r) => {
         if (!cancelled) setTaxResolve(r);
@@ -354,14 +368,56 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
     return () => {
       cancelled = true;
     };
+  }, [clinicId, emitterId, productId, isNfceCatalog, taxRefreshKey]);
+
+  useEffect(() => {
+    if (!clinicId || !emitterId || !isNfseCatalog) {
+      setDocPlan(null);
+      return;
+    }
+    const readyLines = serviceLines.filter(
+      (l) => l.serviceTypeId && l.description.trim() && moneyToCents(l.value) > 0,
+    );
+    if (readyLines.length === 0) {
+      setDocPlan(null);
+      return;
+    }
+    let cancelled = false;
+    setPlanBusy(true);
+    hubFiscalApi
+      .planDocuments(clinicId, {
+        emitter_id: emitterId,
+        emitter_cmun: selected ? digitsOnly(selected.c_mun) : undefined,
+        tomador_tax_id: digitsOnly(tomadorCpf) || undefined,
+        tomador_nome: tomadorNome.trim() || undefined,
+        items: readyLines.map((l) => ({
+          key: l.key,
+          kind: 'service' as const,
+          net_cents: moneyToCents(l.value),
+          description: l.description.trim(),
+          hub_service_type_id: l.serviceTypeId,
+        })),
+      })
+      .then((plan) => {
+        if (!cancelled) setDocPlan(plan);
+      })
+      .catch(() => {
+        if (!cancelled) setDocPlan(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPlanBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [
     clinicId,
     emitterId,
-    serviceTypeId,
-    productId,
-    isCatalogMode,
     isNfseCatalog,
-    isNfceCatalog,
+    serviceLines,
+    selected,
+    tomadorCpf,
+    tomadorNome,
     taxRefreshKey,
   ]);
 
@@ -391,6 +447,12 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
 
   const taxReady = taxResolve?.outcome === 'ready';
   const taxGuidance = taxResolve && taxResolve.outcome !== 'ready' ? taxResolve.guidance : null;
+  const nfsePlanReady =
+    Boolean(docPlan) &&
+    docPlan!.conservation_ok &&
+    docPlan!.blocked_items.length === 0 &&
+    docPlan!.documents.length > 0 &&
+    docPlan!.item_resolutions.every((r) => r.outcome === 'ready' && r.version_id);
 
   const missingEmitterFields: string[] = [];
   if (selected) {
@@ -404,22 +466,52 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
   const canSubmitCatalog = (() => {
     if (!isCatalogMode || !selected || !unitId) return false;
     if (missingEmitterFields.length > 0) return false;
-    if (!taxReady) return false;
     if (isNfseCatalog) {
       if (tomadorMode === 'catalog' && (!guardianId || !digitsOnly(tomadorCpf) || !tomadorNome.trim())) {
         return false;
       }
       if (tomadorMode === 'avulso' && (!digitsOnly(tomadorCpf) || !tomadorNome.trim())) return false;
-      if (!serviceTypeId || !serviceDesc.trim() || !(parseMoneyToNumber(serviceValue) > 0)) return false;
-      if (!(taxResolve?.version?.c_trib_nac ?? '').trim()) return false;
+      if (serviceLines.length === 0) return false;
+      if (
+        !serviceLines.every(
+          (l) => l.serviceTypeId && l.description.trim() && moneyToCents(l.value) > 0,
+        )
+      ) {
+        return false;
+      }
+      if (planBusy || !nfsePlanReady) return false;
     }
     if (isNfceCatalog) {
+      if (!taxReady) return false;
       if (!productId || !productDesc.trim() || !(parseMoneyToNumber(productValue) > 0)) return false;
       const v = taxResolve?.version;
       if (!v?.ncm || !v?.cfop || !v?.csosn) return false;
     }
     return true;
   })();
+
+  const addServiceLine = (serviceTypeId: string) => {
+    const svc = services.find((s) => s.id === serviceTypeId);
+    if (!svc) return;
+    setServiceLines((prev) => [
+      ...prev,
+      {
+        key: newServiceLineKey(),
+        serviceTypeId: svc.id,
+        description: (svc.description?.trim() || svc.name).trim(),
+        value: moneyFromNumber(svc.sale_amount),
+      },
+    ]);
+    setPendingServiceTypeId('');
+  };
+
+  const updateServiceLine = (key: string, patch: Partial<IssueServiceLine>) => {
+    setServiceLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  };
+
+  const removeServiceLine = (key: string) => {
+    setServiceLines((prev) => prev.filter((l) => l.key !== key));
+  };
 
   const pickMode = (next: FiscalIssueMode) => {
     setMode(next);
@@ -484,39 +576,75 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
         });
         setNfceResult(res);
       } else if (mode === 'nfse_sim' || mode === 'nfse_homolog') {
-        if (!selected || !unitId || !taxReady || !taxResolve?.version?.c_trib_nac) {
+        if (!selected || !unitId || !docPlan || !nfsePlanReady) {
           setError(
-            taxGuidance ??
-              'Selecione emitente, unidade e serviço com perfil tributário aprovado antes de emitir.',
+            'Selecione emitente, unidade e serviços com perfil tributário aprovado. Confira a prévia dos documentos.',
           );
           setBusy(false);
           return;
         }
-        const payload = {
-          cnpj: digitsOnly(selected.cnpj),
-          im: selected.im ?? undefined,
-          x_nome: selected.legal_name,
-          c_mun: digitsOnly(selected.c_mun),
-          x_mun: selected.x_mun ?? undefined,
-          c_trib_nac: taxResolve.version.c_trib_nac.trim(),
-          x_desc_serv: serviceDesc.trim(),
-          v_serv: serviceValue.trim(),
-          tomador_cpf: digitsOnly(tomadorCpf),
-          tomador_nome: tomadorNome.trim(),
-          unit_id: unitId,
-          hub_service_type_id: serviceTypeId || undefined,
-        };
-        if (mode === 'nfse_sim') {
-          const issued = await hubFiscalApi.issueNfseHomologSim(clinicId, payload);
-          setSimResult(issued);
-        } else {
-          const res = await hubFiscalApi.issueNfseHomolog(clinicId, {
-            emitter_id: selected.id,
-            unit_id: unitId,
-            ...payload,
+        const lineByKey = new Map(serviceLines.map((l) => [l.key, l]));
+        let lastSim: HubFiscalNfseHomologSimResponse | null = null;
+        const issuedIds: string[] = [];
+        for (const doc of docPlan.documents) {
+          if (doc.model !== 'nfse') continue;
+          const lines = doc.item_keys
+            .map((k) => lineByKey.get(k))
+            .filter((l): l is IssueServiceLine => Boolean(l));
+          if (lines.length === 0) continue;
+          const resolveOne = await hubFiscalApi.resolveCatalogTax(clinicId, {
+            emitterId: selected.id,
+            hubServiceTypeId: lines[0].serviceTypeId,
           });
-          const docId = res.document?.id ?? '—';
-          setLiveOk(`NFS-e enviada em homologação. Documento registrado: ${String(docId).slice(0, 8)}…`);
+          const cTribNac = (resolveOne.version?.c_trib_nac ?? '').trim();
+          if (!cTribNac) {
+            throw new Error(
+              `Serviço “${lines[0].description}” sem cTribNac aprovado. Configure o perfil antes de emitir.`,
+            );
+          }
+          const totalCents = lines.reduce((acc, l) => acc + moneyToCents(l.value), 0);
+          const xDesc =
+            lines.length === 1
+              ? lines[0].description.trim()
+              : lines.map((l) => l.description.trim()).join(' · ');
+          const payload = {
+            cnpj: digitsOnly(selected.cnpj),
+            im: selected.im ?? undefined,
+            x_nome: selected.legal_name,
+            c_mun: digitsOnly(selected.c_mun),
+            x_mun: selected.x_mun ?? undefined,
+            c_trib_nac: cTribNac,
+            x_desc_serv: xDesc,
+            v_serv: centsToMoneyLabel(totalCents),
+            tomador_cpf: digitsOnly(tomadorCpf),
+            tomador_nome: tomadorNome.trim(),
+            unit_id: unitId,
+            hub_service_type_id: lines[0].serviceTypeId,
+          };
+          if (mode === 'nfse_sim') {
+            lastSim = await hubFiscalApi.issueNfseHomologSim(clinicId, payload);
+          } else {
+            const res = await hubFiscalApi.issueNfseHomolog(clinicId, {
+              emitter_id: selected.id,
+              unit_id: unitId,
+              ...payload,
+            });
+            issuedIds.push(String(res.document?.id ?? '—'));
+          }
+        }
+        if (mode === 'nfse_sim') {
+          setSimResult(lastSim);
+          if (docPlan.documents.length > 1) {
+            setLiveOk(
+              `Simulação concluída: ${docPlan.documents.length} documentos previstos (último resultado abaixo).`,
+            );
+          }
+        } else {
+          setLiveOk(
+            `NFS-e enviada em homologação: ${issuedIds.length} documento(s). IDs: ${issuedIds
+              .map((id) => String(id).slice(0, 8))
+              .join(', ')}…`,
+          );
           onIssued?.();
         }
       } else if (mode === 'nfce_sim') {
@@ -885,62 +1013,140 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
                 <section className="hub-fiscal__issue-section">
                   <h3 className="hub-fiscal__issue-section-title">
                     <Sparkles size={16} strokeWidth={1.8} aria-hidden />
-                    Serviço
+                    Serviços
                   </h3>
+                  {serviceLines.length > 0 ? (
+                    <ul className="hub-fiscal__list" style={{ marginBottom: 12 }}>
+                      {serviceLines.map((line, idx) => {
+                        const resolution = docPlan?.item_resolutions.find((r) => r.key === line.key);
+                        const blocked = docPlan?.blocked_items.find((b) => b.key === line.key);
+                        return (
+                          <li
+                            key={line.key}
+                            className="hub-fiscal__list-item hub-fiscal__list-item--stack"
+                            style={{ flexDirection: 'column', gap: 10, alignItems: 'stretch' }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                alignItems: 'center',
+                              }}
+                            >
+                              <p className="hub-fiscal__list-item-title">
+                                Serviço {idx + 1}
+                                {resolution?.outcome === 'ready' ? (
+                                  <span className="hub-fiscal__badge hub-fiscal__badge--ok">
+                                    Pronto
+                                  </span>
+                                ) : blocked || resolution ? (
+                                  <span className="hub-fiscal__badge hub-fiscal__badge--pending">
+                                    Pendente
+                                  </span>
+                                ) : null}
+                              </p>
+                              <button
+                                type="button"
+                                className="hub-fiscal__btn-secondary"
+                                onClick={() => removeServiceLine(line.key)}
+                                disabled={busy}
+                              >
+                                Remover
+                              </button>
+                            </div>
+                            <div className="hub-fiscal__issue-fields-grid">
+                              <div className="hub-clientes__field hub-fiscal__issue-field-span2">
+                                <label className="hub-clientes__label">
+                                  Descrição (snapshot)
+                                </label>
+                                <textarea
+                                  className="hub-clientes__input"
+                                  value={line.description}
+                                  onChange={(e) =>
+                                    updateServiceLine(line.key, { description: e.target.value })
+                                  }
+                                  required
+                                  rows={2}
+                                />
+                              </div>
+                              <div className="hub-clientes__field">
+                                <label className="hub-clientes__label">Valor (R$)</label>
+                                <input
+                                  className="hub-clientes__input"
+                                  value={line.value}
+                                  onChange={(e) =>
+                                    updateServiceLine(line.key, { value: e.target.value })
+                                  }
+                                  required
+                                  inputMode="decimal"
+                                  placeholder="0,00"
+                                />
+                              </div>
+                            </div>
+                            {blocked ? (
+                              <p className="hub-fiscal__config-hint" role="status">
+                                <AlertTriangle size={14} aria-hidden />
+                                {blocked.reason}
+                                <button
+                                  type="button"
+                                  className="hub-fiscal__btn-secondary"
+                                  style={{ marginLeft: 8 }}
+                                  onClick={() => {
+                                    setTaxConfigTargetId(line.serviceTypeId);
+                                    setShowTaxConfig(true);
+                                  }}
+                                >
+                                  Configurar
+                                </button>
+                              </p>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="hub-fiscal__muted-note">
+                      Adicione um ou mais serviços do catálogo para montar a emissão.
+                    </p>
+                  )}
                   <div className="hub-clientes__field">
-                    <label className="hub-clientes__label" htmlFor="fiscal-issue-service">
-                      Serviço do catálogo
+                    <label className="hub-clientes__label" htmlFor="fiscal-issue-service-add">
+                      Incluir serviço
                     </label>
                     <HubSearchableCombobox
-                      id="fiscal-issue-service"
+                      id="fiscal-issue-service-add"
                       options={serviceOptions}
-                      value={serviceTypeId}
-                      onChange={setServiceTypeId}
-                      placeholder="Buscar serviço…"
+                      value={pendingServiceTypeId}
+                      onChange={(id) => {
+                        setPendingServiceTypeId(id);
+                        if (id) addServiceLine(id);
+                      }}
+                      placeholder="Buscar e adicionar serviço…"
                       searchPlaceholder="Nome ou código"
-                      ariaLabel="Serviço"
+                      ariaLabel="Adicionar serviço"
                       triggerIcon={<Sparkles size={18} strokeWidth={2} aria-hidden />}
                     />
                   </div>
-                  {serviceTypeId ? (
-                    <div className="hub-fiscal__issue-fields-grid">
-                      <div className="hub-clientes__field hub-fiscal__issue-field-span2">
-                        <label className="hub-clientes__label" htmlFor="fiscal-issue-service-desc">
-                          Descrição (snapshot da emissão)
-                        </label>
-                        <textarea
-                          id="fiscal-issue-service-desc"
-                          className="hub-clientes__input"
-                          value={serviceDesc}
-                          onChange={(e) => setServiceDesc(e.target.value)}
-                          required
-                          rows={2}
-                        />
-                      </div>
-                      <div className="hub-clientes__field">
-                        <label className="hub-clientes__label" htmlFor="fiscal-issue-service-value">
-                          Valor (R$)
-                        </label>
-                        <input
-                          id="fiscal-issue-service-value"
-                          className="hub-clientes__input"
-                          value={serviceValue}
-                          onChange={(e) => setServiceValue(e.target.value)}
-                          required
-                          inputMode="decimal"
-                          placeholder="0,00"
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="hub-fiscal__muted-note">
-                      Escolha um serviço para preencher descrição e valor do catálogo.
-                    </p>
-                  )}
                   <p className="hub-fiscal__muted-note">
-                    Alterar descrição/valor aqui só afeta o snapshot desta emissão — o catálogo original
-                    não é modificado.
+                    Alterar descrição/valor só afeta o snapshot desta emissão — o catálogo não muda.
                   </p>
+                  {showTaxConfig && taxConfigTargetId && clinicId && emitterId ? (
+                    <div className="hub-fiscal__snapshot-card" style={{ marginTop: '0.75rem' }}>
+                      <HubFiscalCatalogBindingBlock
+                        clinicId={clinicId}
+                        kind="service"
+                        targetId={taxConfigTargetId}
+                        emitterId={emitterId}
+                        compact
+                        onSaved={() => {
+                          setTaxRefreshKey((k) => k + 1);
+                          setShowTaxConfig(false);
+                          setTaxConfigTargetId(null);
+                        }}
+                      />
+                    </div>
+                  ) : null}
                 </section>
               ) : null}
 
@@ -1007,9 +1213,56 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
               <section className="hub-fiscal__issue-section">
                 <h3 className="hub-fiscal__issue-section-title">
                   <Receipt size={16} strokeWidth={1.8} aria-hidden />
-                  Informações tributárias
+                  {isNfseCatalog ? 'Prévia dos documentos' : 'Informações tributárias'}
                 </h3>
-                {taxBusy ? (
+                {isNfseCatalog ? (
+                  planBusy ? (
+                    <p className="hub-fiscal__muted-note">Calculando prévia dos documentos…</p>
+                  ) : docPlan ? (
+                    <div className="hub-fiscal__snapshot-card">
+                      <p className="hub-fiscal__snapshot-card-title">
+                        {docPlan.totals.document_count} documento(s) ·{' '}
+                        {docPlan.totals.blocked_count > 0
+                          ? `${docPlan.totals.blocked_count} item(ns) bloqueado(s)`
+                          : 'todos prontos'}
+                        {docPlan.conservation_ok ? '' : ' · inconsistência de totais'}
+                      </p>
+                      <ul className="hub-fiscal__issue-summary">
+                        {docPlan.documents.map((d, i) => (
+                          <li key={d.key}>
+                            <span>
+                              NFS-e {i + 1} · {d.item_keys.length} serviço(s)
+                            </span>
+                            <strong>R$ {centsToMoneyLabel(d.total_net_cents)}</strong>
+                          </li>
+                        ))}
+                        {docPlan.blocked_items.map((b) => {
+                          const line = serviceLines.find((l) => l.key === b.key);
+                          return (
+                            <li key={`blocked-${b.key}`}>
+                              <span>{line?.description || b.key}</span>
+                              <strong style={{ color: 'var(--hub-danger, #b42318)' }}>
+                                Bloqueado
+                              </strong>
+                            </li>
+                          );
+                        })}
+                        <li>
+                          <span>Total líquido</span>
+                          <strong>R$ {centsToMoneyLabel(docPlan.totals.total_net_cents)}</strong>
+                        </li>
+                      </ul>
+                      <p className="hub-fiscal__muted-note">
+                        Serviços com a mesma tributação e tomador entram no mesmo documento. Fatia 5
+                        permanece bloqueada.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="hub-fiscal__muted-note">
+                      Adicione serviços com valor válido para ver quantos documentos serão gerados.
+                    </p>
+                  )
+                ) : taxBusy ? (
                   <p className="hub-fiscal__muted-note">Consultando perfil tributário…</p>
                 ) : taxReady && taxResolve?.version ? (
                   <div className="hub-fiscal__snapshot-card">
@@ -1024,36 +1277,23 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
                       <div>
                         <dt>Origem</dt>
                         <dd>
-                          {taxResolve.resolution_origin === 'service_group_default'
-                            ? 'Padrão do grupo (herança)'
-                            : taxResolve.resolution_origin === 'service_specific'
-                              ? 'Vínculo específico do serviço'
-                              : taxResolve.resolution_origin === 'inventory_item'
-                                ? 'Vínculo do produto'
-                                : taxResolve.resolution_origin ?? '—'}
+                          {taxResolve.resolution_origin === 'inventory_item'
+                            ? 'Vínculo do produto'
+                            : taxResolve.resolution_origin ?? '—'}
                         </dd>
                       </div>
-                      {isNfseCatalog ? (
-                        <div>
-                          <dt>cTribNac</dt>
-                          <dd>{taxResolve.version.c_trib_nac}</dd>
-                        </div>
-                      ) : (
-                        <>
-                          <div>
-                            <dt>NCM</dt>
-                            <dd>{taxResolve.version.ncm}</dd>
-                          </div>
-                          <div>
-                            <dt>CFOP</dt>
-                            <dd>{taxResolve.version.cfop}</dd>
-                          </div>
-                          <div>
-                            <dt>CSOSN</dt>
-                            <dd>{taxResolve.version.csosn}</dd>
-                          </div>
-                        </>
-                      )}
+                      <div>
+                        <dt>NCM</dt>
+                        <dd>{taxResolve.version.ncm}</dd>
+                      </div>
+                      <div>
+                        <dt>CFOP</dt>
+                        <dd>{taxResolve.version.cfop}</dd>
+                      </div>
+                      <div>
+                        <dt>CSOSN</dt>
+                        <dd>{taxResolve.version.csosn}</dd>
+                      </div>
                     </dl>
                   </div>
                 ) : taxGuidance ? (
@@ -1062,7 +1302,7 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
                       <AlertTriangle size={14} aria-hidden />
                       {taxGuidance}
                     </p>
-                    {(isNfseCatalog ? serviceTypeId : productId) && clinicId && emitterId ? (
+                    {productId && clinicId && emitterId ? (
                       <div style={{ marginTop: '0.75rem' }}>
                         <button
                           type="button"
@@ -1075,8 +1315,8 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
                           <div className="hub-fiscal__snapshot-card" style={{ marginTop: '0.75rem' }}>
                             <HubFiscalCatalogBindingBlock
                               clinicId={clinicId}
-                              kind={isNfceCatalog ? 'product' : 'service'}
-                              targetId={isNfceCatalog ? productId : serviceTypeId}
+                              kind="product"
+                              targetId={productId}
                               emitterId={emitterId}
                               compact
                               onSaved={() => {
@@ -1091,8 +1331,7 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
                   </div>
                 ) : (
                   <p className="hub-fiscal__muted-note">
-                    Selecione {isNfceCatalog ? 'um produto' : 'um serviço'} para carregar o perfil
-                    tributário vinculado.
+                    Selecione um produto para carregar o perfil tributário vinculado.
                   </p>
                 )}
               </section>
@@ -1120,12 +1359,20 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
                           <strong>{tomadorNome || '—'}</strong>
                         </li>
                         <li>
-                          <span>Serviço</span>
-                          <strong>{serviceDesc || '—'}</strong>
+                          <span>Serviços</span>
+                          <strong>{serviceLines.length || '—'}</strong>
                         </li>
                         <li>
-                          <span>Valor</span>
-                          <strong>{serviceValue ? `R$ ${serviceValue}` : '—'}</strong>
+                          <span>Documentos previstos</span>
+                          <strong>{docPlan?.totals.document_count ?? '—'}</strong>
+                        </li>
+                        <li>
+                          <span>Valor total</span>
+                          <strong>
+                            {docPlan
+                              ? `R$ ${centsToMoneyLabel(docPlan.totals.total_net_cents)}`
+                              : '—'}
+                          </strong>
                         </li>
                       </>
                     ) : (

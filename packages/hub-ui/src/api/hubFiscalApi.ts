@@ -337,6 +337,7 @@ export type HubFiscalCreateEmitterRequest = {
   cnpj: string;
   legal_name: string;
   im?: string;
+  ie?: string;
   c_mun: string;
   x_mun?: string;
   address: HubFiscalEmitterAddress;

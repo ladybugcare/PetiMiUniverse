@@ -128,6 +128,8 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
   const [creatingProfile, setCreatingProfile] = useState(false);
   const [completingProfileId, setCompletingProfileId] = useState<string | null>(null);
   const [completeCodes, setCompleteCodes] = useState(emptyDraftCodes);
+  const [versioningProfileId, setVersioningProfileId] = useState<string | null>(null);
+  const [versionCodes, setVersionCodes] = useState(emptyDraftCodes);
 
   const reload = useCallback(async (): Promise<boolean> => {
     if (!clinicId || !emitterId) return false;
@@ -448,6 +450,62 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
     }
   };
 
+  const openNewVersion = (profile: HubFiscalTaxProfile) => {
+    const current = profile.current_version;
+    setVersioningProfileId(profile.id);
+    setCompletingProfileId(null);
+    setVersionCodes({
+      c_trib_nac: current?.c_trib_nac ?? '',
+      ncm: current?.ncm ?? '',
+      cfop: current?.cfop ?? '',
+      csosn: current?.csosn ?? '',
+      accountant_reference: current?.accountant_reference ?? '',
+    });
+    setError(null);
+  };
+
+  const onCreateAndApproveNewVersion = async (profile: HubFiscalTaxProfile) => {
+    if (!clinicId) return;
+    if (profile.target_model === 'nfse' && !versionCodes.c_trib_nac.trim()) {
+      setError('Informe o código tributário nacional (cTribNac) na nova versão.');
+      return;
+    }
+    if (
+      profile.target_model === 'nfce' &&
+      (!versionCodes.ncm.trim() || !versionCodes.cfop.trim() || !versionCodes.csosn.trim())
+    ) {
+      setError('Informe NCM, CFOP e CSOSN na nova versão.');
+      return;
+    }
+    const confirmed = window.confirm(
+      'Criar e liberar uma nova versão deste perfil? A versão anterior deixa de ser a vigente na homologação.',
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const versionRes = await hubFiscalApi.createTaxProfileVersion(clinicId, profile.id, {
+        c_trib_nac: versionCodes.c_trib_nac || undefined,
+        ncm: versionCodes.ncm || undefined,
+        cfop: versionCodes.cfop || undefined,
+        csosn: versionCodes.csosn || undefined,
+        accountant_reference: versionCodes.accountant_reference || undefined,
+      });
+      await hubFiscalApi.approveTaxProfileVersion(clinicId, profile.id, versionRes.version.id, {
+        accountant_reference: versionCodes.accountant_reference || undefined,
+      });
+      setVersioningProfileId(null);
+      setVersionCodes(emptyDraftCodes);
+      setOk(`Nova versão do perfil “${profile.name}” liberada (v${versionRes.version.version_no}).`);
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível criar a nova versão.');
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onDeleteDraftProfile = async (profile: HubFiscalTaxProfile) => {
     if (!clinicId) return;
     const confirmed = window.confirm(
@@ -461,6 +519,10 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
       if (completingProfileId === profile.id) {
         setCompletingProfileId(null);
         setCompleteCodes(emptyDraftCodes);
+      }
+      if (versioningProfileId === profile.id) {
+        setVersioningProfileId(null);
+        setVersionCodes(emptyDraftCodes);
       }
       setOk(`Perfil “${profile.name}” removido.`);
       await reload();
@@ -1002,6 +1064,16 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
                             Liberar
                           </button>
                         ) : null}
+                        {p.has_approved_version && !draft && versioningProfileId !== p.id ? (
+                          <button
+                            type="button"
+                            className="hub-fiscal__btn-secondary"
+                            disabled={busy}
+                            onClick={() => openNewVersion(p)}
+                          >
+                            Nova versão
+                          </button>
+                        ) : null}
                         {!p.has_approved_version ? (
                           <button
                             type="button"
@@ -1012,10 +1084,100 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
                             Remover
                           </button>
                         ) : (
-                          <span className="hub-fiscal__badge hub-fiscal__badge--ok">Em uso</span>
+                          <span className="hub-fiscal__badge hub-fiscal__badge--ok">
+                            {p.current_version
+                              ? `Em uso · v${p.current_version.version_no}`
+                              : 'Em uso'}
+                          </span>
                         )}
                       </div>
                     </div>
+
+                    {versioningProfileId === p.id ? (
+                      <div style={{ display: 'grid', gap: 12 }}>
+                        <p className="hub-fiscal__muted-note">
+                          Nova versão sobrescreve a vigente na homologação após a liberação explícita.
+                          Produção permanece bloqueada.
+                        </p>
+                        {p.target_model === 'nfse' ? (
+                          <div className="hub-clientes__field">
+                            <label className="hub-clientes__label">Código tributário nacional</label>
+                            <input
+                              className="hub-clientes__input"
+                              value={versionCodes.c_trib_nac}
+                              onChange={(e) =>
+                                setVersionCodes((s) => ({ ...s, c_trib_nac: e.target.value }))
+                              }
+                              placeholder="Ex.: 050801"
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            <div className="hub-clientes__field">
+                              <label className="hub-clientes__label">NCM</label>
+                              <input
+                                className="hub-clientes__input"
+                                value={versionCodes.ncm}
+                                onChange={(e) =>
+                                  setVersionCodes((s) => ({ ...s, ncm: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div className="hub-clientes__field">
+                              <label className="hub-clientes__label">CFOP</label>
+                              <input
+                                className="hub-clientes__input"
+                                value={versionCodes.cfop}
+                                onChange={(e) =>
+                                  setVersionCodes((s) => ({ ...s, cfop: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div className="hub-clientes__field">
+                              <label className="hub-clientes__label">CSOSN</label>
+                              <input
+                                className="hub-clientes__input"
+                                value={versionCodes.csosn}
+                                onChange={(e) =>
+                                  setVersionCodes((s) => ({ ...s, csosn: e.target.value }))
+                                }
+                              />
+                            </div>
+                          </>
+                        )}
+                        <div className="hub-clientes__field">
+                          <label className="hub-clientes__label">
+                            Referência do contador (opcional)
+                          </label>
+                          <input
+                            className="hub-clientes__input"
+                            value={versionCodes.accountant_reference}
+                            onChange={(e) =>
+                              setVersionCodes((s) => ({
+                                ...s,
+                                accountant_reference: e.target.value,
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="hub-fiscal__row-actions">
+                          <HubCancelButton
+                            onClick={() => {
+                              setVersioningProfileId(null);
+                              setVersionCodes(emptyDraftCodes);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="hub-fiscal__btn-primary"
+                            disabled={busy}
+                            onClick={() => void onCreateAndApproveNewVersion(p)}
+                          >
+                            Criar e liberar versão
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
 
                     {draft && completing ? (
                       <div style={{ display: 'grid', gap: 12 }}>
