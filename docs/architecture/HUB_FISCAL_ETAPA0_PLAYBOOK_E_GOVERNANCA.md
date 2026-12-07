@@ -2,6 +2,7 @@
 
 > **STATUS: RASCUNHO OPERACIONAL E DE GOVERNANÇA — ETAPA 0 (GATE 0 FECHADO / EM ABERTO).**
 > - **PoC 1 Governamental (NFS-e Nacional Produção Restrita):** **`PASS`** (03/12/2026 — infraestrutura técnica validada com e-CNPJ A1 Ladybug Labs, incluindo `GET /dps/{id42}`, DANFSe v2, substituição `e105102` e cancelamento `e101101`, com 0 notas ativas ao final).
+> - **Marco Hub UI (05/12/2026):** primeira NFS-e governamental emitida pela UI do PetMi Hub — **`PASS`** (autorização, persistência, reinício, UNKNOWN, downloads, cancelamento; A1 efêmero; vault=0). **Não** altera os critérios do Gate 0 abaixo. Detalhes: [`HUB_FISCAL_POC_ETAPA0_REPORT.md`](HUB_FISCAL_POC_ETAPA0_REPORT.md) §5.1.1-B.
 > - **PoCs 2 e 3 Governamentais (SEFAZ-SP Homologação):** **`BLOCKED`** (aguardando Parceiro Fundador de SP — usar o checklist da Parte 5).
 > - **Validação Contábil:** **`PENDENTE`** (questionário da Parte 4).
 > - **Decisão de Produto DP-FISCAL-001 (APROVADA em 03/12/2026):** o **Fiscal V1** será lançado com **NFS-e Nacional + NFC-e 65 em conjunto**; a **NF-e 55** fica para a segunda entrega comercial (V2) e **DA-01 foi travada mantendo a PoC 3 como critério obrigatório do Gate 0** (homologação técnica ≠ disponibilidade comercial). Detalhes, estratégia determinística de pagamentos/rateio, validação de documentos externos, onboarding por emitente e auditoria do Hub atual em [`HUB_FISCAL_V1_ROADMAP_E_DECISAO_PRODUTO.md`](HUB_FISCAL_V1_ROADMAP_E_DECISAO_PRODUTO.md) e [`HUB_FISCAL_AUDITORIA_HUB_ATUAL.md`](HUB_FISCAL_AUDITORIA_HUB_ATUAL.md).

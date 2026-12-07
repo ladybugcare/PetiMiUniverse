@@ -144,9 +144,11 @@ const ROUTES: RouteTitle[] = [
   { path: '/hub/pets', crumbs: [{ label: 'Pets' }] },
   { path: '/hub/financeiro', crumbs: [{ label: 'Financeiro' }] },
   { path: '/hub/fiscal/documentos', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Documentos Fiscais' }] },
+  { path: '/hub/fiscal/eventos', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Eventos' }] },
   { path: '/hub/fiscal/pendencias', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Pendências' }] },
   { path: '/hub/fiscal/onboarding', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Onboarding Fiscal' }] },
   { path: '/hub/fiscal/configuracoes', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Configurações' }] },
+  { path: '/hub/fiscal/perfis', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Perfis e vínculos' }] },
   { path: '/hub/fiscal/exportacao', crumbs: [{ label: 'Fiscal', to: '/hub/fiscal' }, { label: 'Exportação Contábil' }] },
   { path: '/hub/fiscal', crumbs: [{ label: 'Fiscal' }] },
   {

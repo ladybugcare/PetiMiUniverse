@@ -29,10 +29,19 @@ export {
   type NfseHomologSimIssueResult,
 } from './homologationSimIssue.js';
 
-/** Limitações conhecidas do leitor DANFSe `@sinete/da@0.4.0` no schema 20261124 (não bloqueiam emissão). */
+/** Limitações conhecidas do leitor DANFSe `@sinete/da@0.4.0` no schema 20261124. */
 export const DANFSE_KNOWN_LIMITATIONS_20261124 = [
-  'Leitor não mapeia finNFSe/indDest em <infDPS> (exibe FINALIDADE: -).',
-  'cStat 101 sem descrição textual na substituta.',
-  'Possível truncamento de texto de regime (cortados >= 1).',
-  'Tipografia Helvetica (não Arial / não PDF/A).',
+  'MITIGADO (PDF): prepareNfseXmlForDanfseReader injeta finNFSe/indDest em IBSCBS só na geração do PDF — artefato XML persistido permanece intacto.',
+  'PARCIAL: cStat 101 — CSTAT_LABEL no motor; leitor pode ainda imprimir "101" literal.',
+  'PARCIAL: truncamento Simples Nacional — label ME/EPP encurtado quando detectado; layout Helvetica permanece upstream.',
+  'Tipografia Helvetica (não Arial / não PDF/A) — limitação upstream @sinete/da.',
+  'QR ≥ 15,2 mm: assert heurístico por tamanho do PDF; conferência visual no manual continua recomendada.',
 ] as const;
+
+export {
+  extractDpsDigestValue,
+  assertDpsDigestMatch,
+  prepareNfseXmlForDanfseReader,
+  assertDanfsePdfCompliance,
+  DANFSE_COMPAT_NOTES_20261124,
+} from './danfseCompat.js';

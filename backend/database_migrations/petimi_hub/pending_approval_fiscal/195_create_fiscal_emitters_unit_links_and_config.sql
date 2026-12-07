@@ -140,6 +140,36 @@ CREATE TABLE IF NOT EXISTS public.fiscal_production_authorizations (
 COMMENT ON TABLE public.fiscal_production_authorizations IS
   'Autorização efetiva de tpAmb=1. Exige Gate GP + desbloqueio de código. Vazia na fundação.';
 
+-- Isolamento multi-tenant (unidade deve pertencer à mesma clínica do vínculo)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'units_clinic_id_id_key'
+  ) THEN
+    ALTER TABLE public.units ADD CONSTRAINT units_clinic_id_id_key UNIQUE (clinic_id, id);
+  END IF;
+END $$;
+
+ALTER TABLE public.fiscal_unit_emitters
+  DROP CONSTRAINT IF EXISTS fiscal_unit_emitters_unit_clinic_fk;
+ALTER TABLE public.fiscal_unit_emitters
+  ADD CONSTRAINT fiscal_unit_emitters_unit_clinic_fk
+  FOREIGN KEY (clinic_id, unit_id) REFERENCES public.units (clinic_id, id);
+
+-- Anti-sobreposição de vigência para configs APROVADAS no mesmo ambiente
+ALTER TABLE public.fiscal_emitter_config_versions
+  DROP CONSTRAINT IF EXISTS fiscal_emitter_config_versions_approved_no_overlap;
+ALTER TABLE public.fiscal_emitter_config_versions
+  ADD CONSTRAINT fiscal_emitter_config_versions_approved_no_overlap
+  EXCLUDE USING gist (
+    clinic_id WITH =,
+    fiscal_emitter_id WITH =,
+    environment WITH =,
+    validity_period WITH &&
+  ) WHERE (approval_status = 'approved');
+
+-- RLS fail-closed: sem policies para anon/authenticated → nega tudo.
+-- service_role (API Hub) bypassa RLS no Supabase; toda autorização de negócio fica no backend.
 ALTER TABLE public.fiscal_emitters ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fiscal_unit_emitters ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fiscal_emitter_config_versions ENABLE ROW LEVEL SECURITY;

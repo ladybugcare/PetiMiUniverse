@@ -8,3 +8,9 @@ export {
   type NfcePaymentMethodCandidate,
   type NfceTaxPlaceholderStatus,
 } from './builder.js';
+
+export {
+  issueNfceHomologationSim,
+  type NfceHomologSimIssueInput,
+  type NfceHomologSimIssueResult,
+} from './homologationSimIssue.js';

@@ -1,0 +1,866 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Layers, Plus, Search } from 'lucide-react';
+import { getStoredClinicId } from '@petimi/web-core';
+import {
+  hubFiscalApi,
+  type HubFiscalEmitter,
+  type HubFiscalTaxCatalogStatusItem,
+  type HubFiscalTaxCoverageResponse,
+  type HubFiscalTaxProfile,
+} from '../../api/hubFiscalApi';
+import { hubServiceGroupsApi, type HubServiceGroupRow } from '../../api/hubServiceGroupsApi';
+import { HubSearchableCombobox, type HubComboboxOption } from '../../components/HubSearchableCombobox';
+import { HubCheckbox } from '../../components/HubCheckbox';
+import { HubSidePanel } from '../../components/HubSidePanel';
+import { HubCancelButton } from '../../components/HubCancelButton';
+import { HubLoading } from '../../components/HubLoading';
+import HubFiscalCatalogBindingBlock from './HubFiscalCatalogBindingBlock';
+import { formatFiscalCnpj } from './fiscalUiLabels';
+
+type CatalogKind = 'service' | 'product';
+type AttentionFilter = 'attention' | 'ready' | 'deferred' | 'all';
+
+function situationLabel(item: HubFiscalTaxCatalogStatusItem): string {
+  if (item.outcome === 'ready') {
+    return item.resolution_origin === 'service_group_default' ? 'Usa o padrão do grupo' : 'Pronto';
+  }
+  if (item.outcome === 'deferred') return 'Deixado para depois';
+  if (item.outcome === 'unapproved' || item.outcome === 'invalid_codes') return 'Perfil incompleto';
+  return 'Sem tributação';
+}
+
+function situationTone(item: HubFiscalTaxCatalogStatusItem): 'ok' | 'pending' | 'blocked' {
+  if (item.outcome === 'ready') return 'ok';
+  if (item.outcome === 'deferred') return 'pending';
+  return 'blocked';
+}
+
+const HubFiscalTaxCatalogPage: React.FC = () => {
+  const clinicId = getStoredClinicId();
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+
+  const [emitters, setEmitters] = useState<HubFiscalEmitter[]>([]);
+  const [emitterId, setEmitterId] = useState('');
+  const [coverage, setCoverage] = useState<HubFiscalTaxCoverageResponse | null>(null);
+  const [profiles, setProfiles] = useState<HubFiscalTaxProfile[]>([]);
+  const [groups, setGroups] = useState<HubServiceGroupRow[]>([]);
+  const [groupLinks, setGroupLinks] = useState<Record<string, string>>({});
+  const [items, setItems] = useState<HubFiscalTaxCatalogStatusItem[]>([]);
+
+  const [kind, setKind] = useState<CatalogKind>('service');
+  const [attention, setAttention] = useState<AttentionFilter>('attention');
+  const [groupFilter, setGroupFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchProfileId, setBatchProfileId] = useState('');
+
+  const [configureItem, setConfigureItem] = useState<HubFiscalTaxCatalogStatusItem | null>(null);
+  const [profilesOpen, setProfilesOpen] = useState(false);
+  const [groupsOpen, setGroupsOpen] = useState(false);
+
+  // Novo perfil — fluxo curto (sem perguntar modelo técnico)
+  const [newName, setNewName] = useState('');
+  const [newCode, setNewCode] = useState('');
+  const [newKind, setNewKind] = useState<'service' | 'product'>('service');
+  const [draftCodes, setDraftCodes] = useState({
+    c_trib_nac: '',
+    ncm: '',
+    cfop: '',
+    csosn: '',
+    accountant_reference: '',
+  });
+  const [creatingProfile, setCreatingProfile] = useState(false);
+
+  const reload = useCallback(async () => {
+    if (!clinicId || !emitterId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const [cov, prof, grp, links, status] = await Promise.all([
+        hubFiscalApi.getTaxCoverage(clinicId, emitterId),
+        hubFiscalApi.listTaxProfiles(clinicId, emitterId),
+        hubServiceGroupsApi.list(clinicId, true),
+        hubFiscalApi.listCatalogTaxLinks(clinicId, emitterId),
+        hubFiscalApi.listTaxCatalogStatus(clinicId, {
+          emitterId,
+          kind: 'all',
+        }),
+      ]);
+      setCoverage(cov);
+      setProfiles(prof.profiles ?? []);
+      setGroups((grp.service_groups ?? []).filter((g) => !g.archived_at));
+      const map: Record<string, string> = {};
+      for (const l of links.links ?? []) {
+        const gid = l.hub_service_group_id as string | null;
+        const pid = l.fiscal_tax_profile_id as string | null;
+        if (gid && pid) map[gid] = pid;
+      }
+      setGroupLinks(map);
+      setItems(status.items ?? []);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível carregar a tributação.');
+    } finally {
+      setBusy(false);
+      setLoading(false);
+    }
+  }, [clinicId, emitterId]);
+
+  useEffect(() => {
+    if (!clinicId) {
+      setLoading(false);
+      return;
+    }
+    hubFiscalApi
+      .listEmitters(clinicId)
+      .then((r) => {
+        const list = r.emitters ?? [];
+        setEmitters(list);
+        if (list[0]) setEmitterId((prev) => prev || list[0]!.id);
+        if (list.length === 0) setLoading(false);
+      })
+      .catch(() => {
+        setEmitters([]);
+        setLoading(false);
+      });
+  }, [clinicId]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const emitterOptions = useMemo(
+    (): HubComboboxOption[] =>
+      emitters.map((e) => ({
+        value: e.id,
+        label: `${e.legal_name} · ${formatFiscalCnpj(e.cnpj)}`,
+        searchText: e.cnpj,
+      })),
+    [emitters],
+  );
+
+  const groupOptions = useMemo(
+    (): HubComboboxOption[] => [
+      { value: '', label: 'Todos os grupos' },
+      ...groups.map((g) => ({ value: g.slug, label: g.name, searchText: g.slug })),
+    ],
+    [groups],
+  );
+
+  const approvedForKind = useMemo(() => {
+    const model = kind === 'service' ? 'nfse' : 'nfce';
+    return profiles.filter((p) => p.has_approved_version && p.target_model === model);
+  }, [profiles, kind]);
+
+  const approvedNfse = useMemo(
+    () => profiles.filter((p) => p.has_approved_version && p.target_model === 'nfse'),
+    [profiles],
+  );
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter((item) => {
+      if (item.kind !== kind) return false;
+      if (kind === 'service' && groupFilter && item.service_group !== groupFilter) return false;
+      if (q) {
+        const hay = `${item.name} ${item.code ?? ''} ${item.service_group ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (attention === 'attention') {
+        return item.outcome !== 'ready' && item.outcome !== 'deferred';
+      }
+      if (attention === 'ready') return item.outcome === 'ready';
+      if (attention === 'deferred') return item.outcome === 'deferred';
+      return true;
+    });
+  }, [items, kind, groupFilter, search, attention]);
+
+  const pendingCount = useMemo(() => {
+    const list = items.filter((i) => i.kind === kind);
+    return list.filter((i) => i.outcome !== 'ready' && i.outcome !== 'deferred').length;
+  }, [items, kind]);
+
+  const onBatch = async () => {
+    if (!clinicId || !emitterId || !batchProfileId || selectedIds.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await hubFiscalApi.batchCatalogTaxLinks(clinicId, {
+        emitter_id: emitterId,
+        fiscal_tax_profile_id: batchProfileId,
+        hub_service_type_ids: kind === 'service' ? selectedIds : undefined,
+        hub_inventory_item_ids: kind === 'product' ? selectedIds : undefined,
+      });
+      setOk(`${selectedIds.length} itens atualizados.`);
+      setSelectedIds([]);
+      setBatchMode(false);
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível associar em lote.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onSaveGroupDefault = async (groupId: string, profileId: string) => {
+    if (!clinicId || !emitterId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (!profileId) {
+        await hubFiscalApi.upsertCatalogTaxLink(clinicId, {
+          emitter_id: emitterId,
+          binding_mode: 'inherit',
+          hub_service_group_id: groupId,
+        });
+      } else {
+        await hubFiscalApi.upsertCatalogTaxLink(clinicId, {
+          emitter_id: emitterId,
+          binding_mode: 'specific',
+          fiscal_tax_profile_id: profileId,
+          hub_service_group_id: groupId,
+        });
+      }
+      setOk('Padrão do grupo atualizado.');
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível salvar o padrão.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onCreateAndReviewProfile = async () => {
+    if (!clinicId || !emitterId) return;
+    const name = newName.trim();
+    if (!name) {
+      setError('Informe um nome para o perfil.');
+      return;
+    }
+    setCreatingProfile(true);
+    setError(null);
+    try {
+      const created = await hubFiscalApi.createTaxProfile(clinicId, {
+        emitter_id: emitterId,
+        code: newCode.trim() || name,
+        name,
+        profile_kind: newKind,
+        target_model: newKind === 'service' ? 'nfse' : 'nfce',
+      });
+      const versionRes = await hubFiscalApi.createTaxProfileVersion(clinicId, created.profile.id, {
+        c_trib_nac: draftCodes.c_trib_nac || undefined,
+        ncm: draftCodes.ncm || undefined,
+        cfop: draftCodes.cfop || undefined,
+        csosn: draftCodes.csosn || undefined,
+        accountant_reference: draftCodes.accountant_reference || undefined,
+      });
+      await hubFiscalApi.approveTaxProfileVersion(clinicId, created.profile.id, versionRes.version.id, {
+        accountant_reference: draftCodes.accountant_reference || undefined,
+      });
+      setOk(`Perfil “${name}” criado e liberado para homologação.`);
+      setNewName('');
+      setNewCode('');
+      setDraftCodes({ c_trib_nac: '', ncm: '', cfop: '', csosn: '', accountant_reference: '' });
+      await reload();
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : 'Não foi possível criar o perfil. Confira se os códigos mínimos estão preenchidos.',
+      );
+    } finally {
+      setCreatingProfile(false);
+    }
+  };
+
+  const onApproveExistingDraft = async (profileId: string, versionId: string) => {
+    if (!clinicId) return;
+    const confirmed = window.confirm(
+      'Liberar esta versão para uso na homologação? Isso não substitui o parecer contábil de produção.',
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      await hubFiscalApi.approveTaxProfileVersion(clinicId, profileId, versionId);
+      setOk('Versão liberada para homologação.');
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível liberar a versão.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!clinicId) {
+    return (
+      <div className="hub-fiscal__page">
+        <p className="hub-fiscal__muted-note">Selecione uma clínica.</p>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return <HubLoading label="Carregando perfis e vínculos…" />;
+  }
+
+  return (
+    <div className="hub-fiscal__page hub-fiscal__catalog">
+      <div className="hub-fiscal__header">
+        <div>
+          <p className="hub-fiscal__subtitle hub-fiscal__subtitle--lead">
+            Defina como serviços e produtos são tributados neste emitente. Comece pelos itens
+            pendentes — o padrão do grupo cobre o restante.
+          </p>
+        </div>
+        <div className="hub-fiscal__header-actions">
+          <button type="button" className="hub-fiscal__btn-secondary" onClick={() => setGroupsOpen(true)}>
+            Padrões dos grupos
+          </button>
+          <button type="button" className="hub-fiscal__btn-primary" onClick={() => setProfilesOpen(true)}>
+            <Plus size={16} strokeWidth={2} aria-hidden />
+            Novo perfil
+          </button>
+        </div>
+      </div>
+
+      {emitters.length > 1 ? (
+        <div className="hub-fiscal__filters">
+          <div className="hub-fiscal__filter-field hub-fiscal__filter-field--emitter">
+            <span className="hub-date-field__label">Emitente</span>
+            <HubSearchableCombobox
+              className="hub-combobox--clientes"
+              value={emitterId}
+              onChange={(v) => {
+                setEmitterId(v);
+                setSelectedIds([]);
+                setConfigureItem(null);
+              }}
+              options={emitterOptions}
+              placeholder="Selecione"
+            />
+          </div>
+        </div>
+      ) : emitters[0] ? (
+        <p className="hub-fiscal__muted-note">
+          Emitente: <strong>{emitters[0].legal_name}</strong>
+        </p>
+      ) : (
+        <div className="hub-fiscal__empty">
+          <h3 className="hub-fiscal__empty-title">Nenhum emitente</h3>
+          <p className="hub-fiscal__empty-text">Cadastre um emitente no onboarding fiscal primeiro.</p>
+          <Link to="/hub/fiscal/onboarding" className="hub-fiscal__btn-primary">
+            Ir ao onboarding
+          </Link>
+        </div>
+      )}
+
+      {error ? (
+        <div className="hub-fiscal__error-box" role="alert">
+          {error}
+        </div>
+      ) : null}
+      {ok ? (
+        <p className="hub-fiscal__muted-note" role="status">
+          {ok}
+        </p>
+      ) : null}
+
+      {coverage ? (
+        <div className="hub-fiscal__catalog-coverage" role="group" aria-label="Resumo da cobertura">
+          <button
+            type="button"
+            className={`hub-fiscal__catalog-stat${attention === 'attention' && kind === 'service' ? ' hub-fiscal__catalog-stat--active' : ''}`}
+            onClick={() => {
+              setKind('service');
+              setAttention('attention');
+            }}
+          >
+            <span className="hub-fiscal__catalog-stat-value">
+              {(coverage.services.pending ?? 0) + (coverage.services.invalid ?? 0)}
+            </span>
+            <span className="hub-fiscal__catalog-stat-label">Serviços pendentes</span>
+          </button>
+          <button
+            type="button"
+            className={`hub-fiscal__catalog-stat${attention === 'ready' && kind === 'service' ? ' hub-fiscal__catalog-stat--active' : ''}`}
+            onClick={() => {
+              setKind('service');
+              setAttention('ready');
+            }}
+          >
+            <span className="hub-fiscal__catalog-stat-value">
+              {coverage.services.ready_specific + coverage.services.ready_inherited}
+            </span>
+            <span className="hub-fiscal__catalog-stat-label">Serviços prontos</span>
+          </button>
+          <button
+            type="button"
+            className={`hub-fiscal__catalog-stat${attention === 'attention' && kind === 'product' ? ' hub-fiscal__catalog-stat--active' : ''}`}
+            onClick={() => {
+              setKind('product');
+              setAttention('attention');
+            }}
+          >
+            <span className="hub-fiscal__catalog-stat-value">
+              {(coverage.products.pending ?? 0) + (coverage.products.invalid ?? 0)}
+            </span>
+            <span className="hub-fiscal__catalog-stat-label">Produtos pendentes</span>
+          </button>
+          <button
+            type="button"
+            className={`hub-fiscal__catalog-stat${attention === 'ready' && kind === 'product' ? ' hub-fiscal__catalog-stat--active' : ''}`}
+            onClick={() => {
+              setKind('product');
+              setAttention('ready');
+            }}
+          >
+            <span className="hub-fiscal__catalog-stat-value">{coverage.products.ready}</span>
+            <span className="hub-fiscal__catalog-stat-label">Produtos prontos</span>
+          </button>
+        </div>
+      ) : null}
+
+      <section className="hub-fiscal__card">
+        <div className="hub-fiscal__card-head">
+          <h2 className="hub-fiscal__card-title">
+            <Layers size={18} strokeWidth={1.8} aria-hidden />
+            {kind === 'service' ? 'Serviços' : 'Produtos'}
+          </h2>
+          <div className="hub-fiscal__row-actions">
+            {!batchMode ? (
+              <button
+                type="button"
+                className="hub-fiscal__btn-secondary"
+                onClick={() => setBatchMode(true)}
+                disabled={approvedForKind.length === 0}
+              >
+                Associar vários
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="hub-fiscal__btn-secondary"
+                onClick={() => {
+                  setBatchMode(false);
+                  setSelectedIds([]);
+                }}
+              >
+                Cancelar seleção
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="hub-fiscal__toolbar">
+          <div className="hub-fiscal__toolbar-chips">
+            <div className="hub-fiscal__filters" role="tablist" aria-label="Tipo">
+              <button
+                type="button"
+                className={`hub-fiscal__filter-chip${kind === 'service' ? ' hub-fiscal__filter-chip--active' : ''}`}
+                onClick={() => {
+                  setKind('service');
+                  setSelectedIds([]);
+                }}
+              >
+                Serviços
+              </button>
+              <button
+                type="button"
+                className={`hub-fiscal__filter-chip${kind === 'product' ? ' hub-fiscal__filter-chip--active' : ''}`}
+                onClick={() => {
+                  setKind('product');
+                  setSelectedIds([]);
+                }}
+              >
+                Produtos
+              </button>
+            </div>
+            <div className="hub-fiscal__filters" role="tablist" aria-label="Situação">
+              {(
+                [
+                  ['attention', `Pendentes${pendingCount ? ` (${pendingCount})` : ''}`],
+                  ['ready', 'Prontos'],
+                  ['deferred', 'Para depois'],
+                  ['all', 'Todos'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`hub-fiscal__filter-chip${attention === id ? ' hub-fiscal__filter-chip--active' : ''}`}
+                  onClick={() => setAttention(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="hub-fiscal__toolbar-fields">
+            {kind === 'service' ? (
+              <div className="hub-fiscal__filter-field">
+                <span className="hub-date-field__label">Grupo</span>
+                <HubSearchableCombobox
+                  className="hub-combobox--clientes"
+                  value={groupFilter}
+                  onChange={setGroupFilter}
+                  options={groupOptions}
+                />
+              </div>
+            ) : null}
+            <div className="hub-fiscal__filter-field hub-fiscal__filter-field--grow">
+              <span className="hub-date-field__label">Buscar</span>
+              <div className="hub-fiscal__search">
+                <span className="hub-fiscal__search-icon" aria-hidden>
+                  <Search size={18} strokeWidth={2} />
+                </span>
+                <input
+                  type="search"
+                  className="hub-fiscal__search-input"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Nome ou código"
+                  aria-label="Buscar serviços ou produtos"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {batchMode && selectedIds.length > 0 ? (
+          <div className="hub-fiscal__catalog-batch">
+            <span>{selectedIds.length} selecionado(s)</span>
+            <div className="hub-fiscal__filter-field hub-fiscal__filter-field--grow">
+              <HubSearchableCombobox
+                className="hub-combobox--clientes"
+                value={batchProfileId}
+                onChange={setBatchProfileId}
+                options={approvedForKind.map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                  searchText: p.code,
+                }))}
+                placeholder="Escolha o perfil"
+              />
+            </div>
+            <button
+              type="button"
+              className="hub-fiscal__btn-primary"
+              disabled={busy || !batchProfileId}
+              onClick={() => void onBatch()}
+            >
+              Aplicar perfil
+            </button>
+          </div>
+        ) : null}
+
+        {approvedForKind.length === 0 ? (
+          <div className="hub-fiscal__config-hint hub-fiscal__config-hint--actions" role="status">
+            <span>
+              Ainda não há perfil liberado para {kind === 'service' ? 'serviços' : 'produtos'}.
+            </span>
+            <button
+              type="button"
+              className="hub-fiscal__btn-secondary"
+              onClick={() => setProfilesOpen(true)}
+            >
+              Criar o primeiro perfil
+            </button>
+          </div>
+        ) : null}
+
+        {filteredItems.length === 0 ? (
+          <div className="hub-fiscal__empty" style={{ padding: '24px 0' }}>
+            <h3 className="hub-fiscal__empty-title">
+              {attention === 'attention' ? 'Nada pendente por aqui' : 'Nenhum item neste filtro'}
+            </h3>
+            <p className="hub-fiscal__empty-text">
+              {attention === 'attention'
+                ? 'Quando surgir um serviço ou produto sem tributação, ele aparece nesta lista.'
+                : 'Tente outro filtro ou limpe a busca.'}
+            </p>
+          </div>
+        ) : (
+          <ul className="hub-fiscal__list">
+            {filteredItems.map((item) => (
+              <li key={item.id} className="hub-fiscal__list-item">
+                {batchMode ? (
+                  <HubCheckbox
+                    checked={selectedIds.includes(item.id)}
+                    onChange={(checked) => {
+                      setSelectedIds((prev) =>
+                        checked ? [...prev, item.id] : prev.filter((x) => x !== item.id),
+                      );
+                    }}
+                    ariaLabel={`Selecionar ${item.name}`}
+                  />
+                ) : null}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <p className="hub-fiscal__list-item-title">{item.name}</p>
+                  <p className="hub-fiscal__list-item-sub">
+                    {[item.service_group, item.profile_name].filter(Boolean).join(' · ') || '—'}
+                  </p>
+                </div>
+                <span className={`hub-fiscal__badge hub-fiscal__badge--${situationTone(item)}`}>
+                  {situationLabel(item)}
+                </span>
+                {!batchMode ? (
+                  <button
+                    type="button"
+                    className="hub-fiscal__btn-secondary"
+                    onClick={() => setConfigureItem(item)}
+                  >
+                    Configurar
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        {busy ? <p className="hub-fiscal__muted-note">Atualizando…</p> : null}
+      </section>
+
+      <p className="hub-fiscal__muted-note">
+        Homologação não substitui o parecer contábil exigido para produção.{' '}
+        <Link to="/hub/fiscal/configuracoes" className="hub-fiscal__link">
+          Configurações
+        </Link>
+      </p>
+
+      {/* Configurar item */}
+      <HubSidePanel
+        open={Boolean(configureItem)}
+        onClose={() => setConfigureItem(null)}
+        title={configureItem?.name ?? 'Tributação'}
+        subtitle="Escolha como este item será tributado neste emitente."
+        size="wide"
+        contentKey={configureItem?.id}
+      >
+        {clinicId && configureItem ? (
+          <HubFiscalCatalogBindingBlock
+            clinicId={clinicId}
+            kind={configureItem.kind}
+            targetId={configureItem.id}
+            emitterId={emitterId}
+            compact
+            onSaved={() => {
+              setConfigureItem(null);
+              setOk('Tributação atualizada.');
+              void reload();
+            }}
+          />
+        ) : null}
+      </HubSidePanel>
+
+      {/* Perfis */}
+      <HubSidePanel
+        open={profilesOpen}
+        onClose={() => setProfilesOpen(false)}
+        title="Perfis tributários"
+        subtitle="Crie um perfil, informe os códigos e libere para homologação em um único passo."
+        size="wide"
+        footer={
+          <div className="hub-fiscal__row-actions">
+            <HubCancelButton onClick={() => setProfilesOpen(false)} />
+            <button
+              type="button"
+              className="hub-fiscal__btn-primary"
+              disabled={creatingProfile || !newName.trim()}
+              onClick={() => void onCreateAndReviewProfile()}
+            >
+              {creatingProfile ? 'Salvando…' : 'Criar e liberar'}
+            </button>
+          </div>
+        }
+      >
+        <div className="hub-clientes__field">
+          <label className="hub-clientes__label">Para</label>
+          <HubSearchableCombobox
+            className="hub-combobox--clientes"
+            value={newKind}
+            onChange={(v) => setNewKind(v as 'service' | 'product')}
+            options={[
+              { value: 'service', label: 'Serviços (nota de serviço)' },
+              { value: 'product', label: 'Produtos (nota de produto)' },
+            ]}
+          />
+        </div>
+        <div className="hub-clientes__field">
+          <label className="hub-clientes__label">Nome</label>
+          <input
+            className="hub-clientes__input"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Ex.: Banho e tosa — padrão"
+          />
+        </div>
+        <div className="hub-clientes__field">
+          <label className="hub-clientes__label">Código interno (opcional)</label>
+          <input
+            className="hub-clientes__input"
+            value={newCode}
+            onChange={(e) => setNewCode(e.target.value)}
+            placeholder="Gerado automaticamente se vazio"
+          />
+        </div>
+
+        {newKind === 'service' ? (
+          <div className="hub-clientes__field">
+            <label className="hub-clientes__label">Código tributário nacional</label>
+            <input
+              className="hub-clientes__input"
+              value={draftCodes.c_trib_nac}
+              onChange={(e) => setDraftCodes((s) => ({ ...s, c_trib_nac: e.target.value }))}
+              placeholder="Informado pelo contador"
+            />
+          </div>
+        ) : (
+          <>
+            <div className="hub-clientes__field">
+              <label className="hub-clientes__label">NCM</label>
+              <input
+                className="hub-clientes__input"
+                value={draftCodes.ncm}
+                onChange={(e) => setDraftCodes((s) => ({ ...s, ncm: e.target.value }))}
+              />
+            </div>
+            <div className="hub-clientes__field">
+              <label className="hub-clientes__label">CFOP</label>
+              <input
+                className="hub-clientes__input"
+                value={draftCodes.cfop}
+                onChange={(e) => setDraftCodes((s) => ({ ...s, cfop: e.target.value }))}
+              />
+            </div>
+            <div className="hub-clientes__field">
+              <label className="hub-clientes__label">CSOSN</label>
+              <input
+                className="hub-clientes__input"
+                value={draftCodes.csosn}
+                onChange={(e) => setDraftCodes((s) => ({ ...s, csosn: e.target.value }))}
+              />
+            </div>
+          </>
+        )}
+
+        <div className="hub-clientes__field">
+          <label className="hub-clientes__label">Referência do contador (opcional)</label>
+          <input
+            className="hub-clientes__input"
+            value={draftCodes.accountant_reference}
+            onChange={(e) =>
+              setDraftCodes((s) => ({ ...s, accountant_reference: e.target.value }))
+            }
+            placeholder="Ex.: parecer 12/2026"
+          />
+        </div>
+
+        <p className="hub-fiscal__muted-note">
+          Ao liberar, o perfil fica disponível só para homologação. Produção continua bloqueada.
+        </p>
+
+        {profiles.length > 0 ? (
+          <>
+            <h3 className="hub-fiscal__card-title" style={{ marginTop: 24, fontSize: 15 }}>
+              Já cadastrados
+            </h3>
+            <ul className="hub-fiscal__list">
+              {profiles.map((p) => {
+                const draft =
+                  p.current_version && p.current_version.approval_status === 'draft'
+                    ? p.current_version
+                    : null;
+                return (
+                  <li key={p.id} className="hub-fiscal__list-item">
+                    <div>
+                      <p className="hub-fiscal__list-item-title">{p.name}</p>
+                      <p className="hub-fiscal__list-item-sub">
+                        {p.target_model === 'nfse' ? 'Serviços' : 'Produtos'} ·{' '}
+                        {p.has_approved_version ? 'Liberado' : 'Aguardando liberação'}
+                      </p>
+                    </div>
+                    {draft ? (
+                      <button
+                        type="button"
+                        className="hub-fiscal__btn-secondary"
+                        onClick={() => void onApproveExistingDraft(p.id, draft.id)}
+                      >
+                        Liberar
+                      </button>
+                    ) : (
+                      <span
+                        className={`hub-fiscal__badge hub-fiscal__badge--${
+                          p.has_approved_version ? 'ok' : 'pending'
+                        }`}
+                      >
+                        {p.has_approved_version ? 'Em uso' : 'Rascunho'}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        ) : null}
+      </HubSidePanel>
+
+      {/* Padrões de grupo */}
+      <HubSidePanel
+        open={groupsOpen}
+        onClose={() => setGroupsOpen(false)}
+        title="Padrões dos grupos"
+        subtitle="Serviços sem regra própria herdam o perfil do grupo."
+        size="wide"
+        footer={<HubCancelButton onClick={() => setGroupsOpen(false)}>Fechar</HubCancelButton>}
+      >
+        {approvedNfse.length === 0 ? (
+          <p className="hub-fiscal__config-hint">
+            Crie e libere um perfil de serviço antes de definir padrões.{' '}
+            <button
+              type="button"
+              className="hub-fiscal__btn-secondary"
+              onClick={() => {
+                setGroupsOpen(false);
+                setProfilesOpen(true);
+                setNewKind('service');
+              }}
+            >
+              Criar perfil
+            </button>
+          </p>
+        ) : (
+          <ul className="hub-fiscal__list">
+            {groups.map((g) => (
+              <li key={g.id} className="hub-fiscal__list-item" style={{ alignItems: 'flex-start' }}>
+                <div style={{ flex: 1 }}>
+                  <p className="hub-fiscal__list-item-title">{g.name}</p>
+                  <div className="hub-clientes__field" style={{ marginTop: 8 }}>
+                    <HubSearchableCombobox
+                      className="hub-combobox--clientes"
+                      value={groupLinks[g.id] ?? ''}
+                      onChange={(v) => void onSaveGroupDefault(g.id, v)}
+                      options={[
+                        { value: '', label: 'Sem padrão' },
+                        ...approvedNfse.map((p) => ({
+                          value: p.id,
+                          label: p.name,
+                          searchText: p.code,
+                        })),
+                      ]}
+                      placeholder="Perfil do grupo"
+                    />
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </HubSidePanel>
+    </div>
+  );
+};
+
+export default HubFiscalTaxCatalogPage;

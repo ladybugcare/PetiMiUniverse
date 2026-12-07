@@ -22,6 +22,7 @@ import {
   transitionVaultStatus,
   CRYPTO_VERSION_V1,
 } from './vault/syntheticVault.js';
+import { createInMemoryKekProvider } from './vault/kekProvider.js';
 import { randomBytes } from 'node:crypto';
 import { buildCertificateEnvelopeAad } from '@petimi/fiscal-contracts';
 
@@ -250,5 +251,22 @@ describe('cofre sintético AES-GCM + AAD', () => {
       aadInput,
     });
     assert.notEqual(a.nonceB64, b.nonceB64);
+  });
+
+  it('KekProvider in-memory wrap/unwrap/rotate (somente sintético)', async () => {
+    const k1 = randomBytes(32);
+    const k2 = randomBytes(32);
+    const provider = createInMemoryKekProvider({
+      keys: { 'kek-v1': k1, 'kek-v2': k2 },
+      defaultKeyId: 'kek-v1',
+    });
+    const dek = randomBytes(32);
+    const wrapped = await provider.wrapDek(dek);
+    assert.equal(wrapped.kekKeyId, 'kek-v1');
+    const opened = await provider.unwrapDek(wrapped);
+    assert.deepEqual(opened, dek);
+    const rotated = await provider.rotate(wrapped, 'kek-v2');
+    assert.equal(rotated.kekKeyId, 'kek-v2');
+    assert.deepEqual(await provider.unwrapDek(rotated), dek);
   });
 });

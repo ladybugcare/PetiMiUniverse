@@ -66,6 +66,7 @@ import {
   type PerfilDocumento,
 } from 'sinete/emissor/perfil';
 import { danfse, gerarPdf } from 'sinete/da/nfse';
+import { prepareNfseXmlForDanfseReader } from './danfseCompat.js';
 import {
   nfseEndpoint,
   type EndpointResolvido,
@@ -962,11 +963,15 @@ export async function criarEmissorNfseAdaptado(
         bruto: r,
       };
     },
-    pdf: (nfseXml) => gerarPdf(danfse(nfseXml)),
+    pdf: (nfseXml) => {
+      const { xmlForPdf } = prepareNfseXmlForDanfseReader(nfseXml);
+      return gerarPdf(danfse(xmlForPdf));
+    },
     pdfCancelado: (nfseXml, eventoXml) => {
       const isSubst = /<e105102[\s>]/.test(eventoXml);
+      const { xmlForPdf } = prepareNfseXmlForDanfseReader(nfseXml);
       return gerarPdf(
-        danfse(nfseXml, isSubst ? { substituicao: eventoXml } : { cancelamento: eventoXml }),
+        danfse(xmlForPdf, isSubst ? { substituicao: eventoXml } : { cancelamento: eventoXml }),
       );
     },
   };

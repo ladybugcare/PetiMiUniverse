@@ -42,6 +42,8 @@ if (isManagedPlatform) {
     ...(environment !== 'test' ? [{ file: '.env.local', override: true }] : []), // Local
     { file: `.env.${environment}`, override: true }, // Ambiente específico
     { file: `.env.${environment}.local`, override: true }, // Mais específico
+    // Homologação fiscal local (A1 efêmero via bootstrap PoC 1) — nunca em plataforma gerenciada
+    ...(environment !== 'test' ? [{ file: '.env.fiscal.homolog.local', override: true }] : []),
   ].filter((item): item is { file: string; override: boolean } => Boolean(item));
 
   let found = false;

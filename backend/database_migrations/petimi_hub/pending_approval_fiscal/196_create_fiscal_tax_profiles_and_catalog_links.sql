@@ -134,6 +134,18 @@ CREATE TABLE IF NOT EXISTS public.fiscal_guardian_profiles (
     REFERENCES public.hub_guardians (clinic_id, id)
 );
 
+-- Anti-sobreposição de vigência para versões APROVADAS do mesmo perfil
+ALTER TABLE public.fiscal_tax_profile_versions
+  DROP CONSTRAINT IF EXISTS fiscal_tax_profile_versions_approved_no_overlap;
+ALTER TABLE public.fiscal_tax_profile_versions
+  ADD CONSTRAINT fiscal_tax_profile_versions_approved_no_overlap
+  EXCLUDE USING gist (
+    clinic_id WITH =,
+    fiscal_tax_profile_id WITH =,
+    validity_period WITH &&
+  ) WHERE (approval_status = 'approved');
+
+-- RLS fail-closed (sem policies → nega anon/authenticated; service_role bypassa)
 ALTER TABLE public.fiscal_tax_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fiscal_tax_profile_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fiscal_catalog_links ENABLE ROW LEVEL SECURITY;

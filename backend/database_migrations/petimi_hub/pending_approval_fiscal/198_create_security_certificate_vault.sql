@@ -69,9 +69,13 @@ CREATE TABLE IF NOT EXISTS public.security_certificate_audit_events (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- RLS fail-closed. secret_blobs: nenhuma policy mesmo para authenticated;
+-- somente service_role/worker de assinatura (via KEK externa) acessa após ADR-F03 GO.
 ALTER TABLE public.security_certificate_vault ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.security_certificate_secret_blobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.security_certificate_audit_events ENABLE ROW LEVEL SECURITY;
 
 -- Nota operacional: endpoint de upload de .pfx real permanece desabilitado em código
--- até aprovação ADR-F03. Testes usam apenas certificados sintéticos (@petimi/fiscal-engine/vault).
+-- até aprovação ADR-F03. Homologação Ladybug Labs pode usar PFX em path fora do Git
+-- (env, como PoC) SEM persistir no vault até este ADR receber GO.
+-- Testes usam apenas certificados sintéticos (@petimi/fiscal-engine/vault).

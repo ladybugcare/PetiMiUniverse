@@ -20,6 +20,7 @@ import {
   stockUnitShowsContentFields,
 } from './inventoryContentUtils';
 import { inventoryBarcodeFieldHint } from '../../utils/inventoryBarcode';
+import HubFiscalCatalogBindingBlock from '../fiscal/HubFiscalCatalogBindingBlock';
 import '../clientes/clientes.css';
 import '../clientes/clientes-drawer.css';
 import '../servicos/servicos-page.css';
@@ -773,6 +774,24 @@ export const HubEstoqueItemDrawer: React.FC<HubEstoqueItemDrawerProps> = ({
               </HubCheckbox>
             </div>
           </section>
+
+          {mode === 'edit' && clinicId && editingItem?.id ? (
+            <section className="hub-estoque-drawer__section" aria-labelledby="inv-fiscal-title">
+              <h3 id="inv-fiscal-title" className="hub-estoque-drawer__section-title">
+                Tributação
+              </h3>
+              <p className="hub-estoque-drawer__section-lead">
+                Associe um perfil aprovado ou marque para configurar depois. Sem baixa de estoque
+                nesta etapa (Fatia 5 bloqueada).
+              </p>
+              <HubFiscalCatalogBindingBlock
+                clinicId={clinicId}
+                kind="product"
+                targetId={editingItem.id}
+                compact
+              />
+            </section>
+          ) : null}
 
           <section
             className={`hub-estoque-drawer__section${mode === 'create' ? ' hub-estoque-drawer__section--lot' : ''}`}
