@@ -131,6 +131,11 @@ declare module '@petimi/fiscal-engine/nfce' {
     nNF?: number;
     vItemCents?: number;
     xProd?: string;
+    cProd?: string;
+    ncm?: string;
+    cfop?: string;
+    csosn?: string;
+    allowAccountingPlaceholders?: boolean;
     tPag?: '01' | '03' | '04' | '17' | '18' | '99';
     includeContingencyDraft?: boolean;
   };

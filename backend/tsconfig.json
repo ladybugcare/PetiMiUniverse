@@ -12,6 +12,12 @@
     "outDir": "./dist",
     "rootDir": "./src",
     "baseUrl": "./src",
+    "paths": {
+      "@petimi/fiscal-engine": ["types/fiscal-engine-stubs/root.ts"],
+      "@petimi/fiscal-engine/nfse": ["types/fiscal-engine-stubs/nfse.ts"],
+      "@petimi/fiscal-engine/nfce": ["types/fiscal-engine-stubs/nfce.ts"],
+      "@petimi/fiscal-engine/outbox": ["types/fiscal-engine-stubs/outbox.ts"]
+    },
     "types": ["node"],
     "noImplicitAny": true,
     "strictNullChecks": true,
