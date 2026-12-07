@@ -7,29 +7,61 @@
   "engines": {
     "node": ">=22.12.0"
   },
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./nfse": "./src/nfse/index.ts",
-    "./nfce": "./src/nfce/index.ts",
-    "./nfe": "./src/nfe/index.ts",
-    "./outbox": "./src/outbox/index.ts",
-    "./vault": "./src/vault/index.ts",
-    "./security": "./src/security/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./nfse": {
+      "types": "./dist/nfse/index.d.ts",
+      "import": "./dist/nfse/index.js",
+      "default": "./dist/nfse/index.js"
+    },
+    "./nfce": {
+      "types": "./dist/nfce/index.d.ts",
+      "import": "./dist/nfce/index.js",
+      "default": "./dist/nfce/index.js"
+    },
+    "./nfe": {
+      "types": "./dist/nfe/index.d.ts",
+      "import": "./dist/nfe/index.js",
+      "default": "./dist/nfe/index.js"
+    },
+    "./outbox": {
+      "types": "./dist/outbox/index.d.ts",
+      "import": "./dist/outbox/index.js",
+      "default": "./dist/outbox/index.js"
+    },
+    "./vault": {
+      "types": "./dist/vault/index.d.ts",
+      "import": "./dist/vault/index.js",
+      "default": "./dist/vault/index.js"
+    },
+    "./security": {
+      "types": "./dist/security/index.d.ts",
+      "import": "./dist/security/index.js",
+      "default": "./dist/security/index.js"
+    }
   },
   "scripts": {
+    "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test src/**/*.test.ts src/**/**/*.test.ts"
   },
+  "files": [
+    "dist"
+  ],
   "dependencies": {
     "@petimi/fiscal-contracts": "*",
     "@sinete/sefaz-sim": "0.4.1",
-    "sinete": "0.8.0"
+    "sinete": "0.8.0",
+    "typescript": "^5.7.3"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "tsx": "^4.19.2",
-    "typescript": "^5.7.3"
+    "tsx": "^4.19.2"
   }
 }
