@@ -30,7 +30,8 @@ export type NfceItemInput = {
   qCom: string;
   /** Valor unitário em string decimal; normalizado para TSDec2V2. */
   vUnCom: string;
-  taxPlaceholderStatus: NfceTaxPlaceholderStatus;
+  /** Ausente quando os códigos vêm de perfil tributário aprovado (sem placeholder). */
+  taxPlaceholderStatus?: NfceTaxPlaceholderStatus;
 };
 
 export type NfceDocumentDraft = {

@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { getStoredClinicId } from '@petimi/web-core';
 import {
   AlertTriangle,
@@ -6,23 +7,29 @@ import {
   CheckCircle2,
   FileText,
   Lock,
-  ShieldCheck,
+  Settings2,
+  Upload,
 } from 'lucide-react';
 import {
   hubFiscalApi,
+  isHubFiscalApiUnavailable,
+  type HubFiscalDocument,
   type HubFiscalEligibilityPreviewResponse,
+  type HubFiscalEmitter,
   type HubFiscalStatusResponse,
 } from '../../api/hubFiscalApi';
 import { HubLoading } from '../../components/HubLoading';
+import HubFiscalDiagnosticPanel from './HubFiscalDiagnosticPanel';
+import { fiscalEligibilityLabel } from './fiscalUiLabels';
 
-const ELIGIBILITY_LABELS: Record<
-  'eligible' | 'requires_review' | 'blocked',
-  { label: string; cls: string }
-> = {
-  eligible: { label: 'Elegível', cls: 'hub-fiscal__badge--ok' },
-  requires_review: { label: 'Requer revisão', cls: 'hub-fiscal__badge--pending' },
-  blocked: { label: 'Bloqueada', cls: 'hub-fiscal__badge--blocked' },
-};
+function normalizeDoc(raw: HubFiscalDocument): HubFiscalDocument {
+  return {
+    ...raw,
+    status: raw.legal_status ?? raw.status ?? 'draft',
+    model: raw.model ?? 'nfse',
+    environment: raw.environment ?? 'homologation',
+  };
+}
 
 const HubFiscalOverviewPage: React.FC = () => {
   const clinicId = getStoredClinicId();
@@ -31,6 +38,10 @@ const HubFiscalOverviewPage: React.FC = () => {
   const [status, setStatus] = useState<HubFiscalStatusResponse | null>(null);
   const [eligibility, setEligibility] =
     useState<HubFiscalEligibilityPreviewResponse | null>(null);
+  const [emitters, setEmitters] = useState<HubFiscalEmitter[]>([]);
+  const [documents, setDocuments] = useState<HubFiscalDocument[]>([]);
+  const [pendingOpsCount, setPendingOpsCount] = useState(0);
+  const [accountingPendingCount, setAccountingPendingCount] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -40,18 +51,36 @@ const HubFiscalOverviewPage: React.FC = () => {
     }
     setLoading(true);
     setError(null);
+
     Promise.all([
       hubFiscalApi.getStatus(clinicId),
       hubFiscalApi.getEligibilityPreview(clinicId),
+      hubFiscalApi.getCapabilities(clinicId).catch(() => null),
+      hubFiscalApi.listEmitters(clinicId).catch((e) => {
+        if (isHubFiscalApiUnavailable(e)) return { emitters: [] as HubFiscalEmitter[] };
+        throw e;
+      }),
+      hubFiscalApi.listDocuments(clinicId).catch((e) => {
+        if (isHubFiscalApiUnavailable(e)) return { documents: [] as HubFiscalDocument[] };
+        throw e;
+      }),
+      hubFiscalApi.listOperationalPendings(clinicId).catch((e) => {
+        if (isHubFiscalApiUnavailable(e)) return { documents: [], outbox_jobs: [] };
+        throw e;
+      }),
     ])
-      .then(([st, el]) => {
+      .then(([st, el, caps, em, docs, ops]) => {
         if (!active) return;
         setStatus(st);
         setEligibility(el);
+        setEmitters(em.emitters ?? []);
+        setDocuments((docs.documents ?? []).map(normalizeDoc));
+        setPendingOpsCount((ops?.documents?.length ?? 0) + (ops?.outbox_jobs?.length ?? 0));
+        setAccountingPendingCount(caps?.pending_accounting_decisions?.length ?? 0);
       })
       .catch((e: unknown) => {
         if (!active) return;
-        setError((e as Error)?.message || 'Não foi possível carregar o status fiscal.');
+        setError((e as Error)?.message || 'Não foi possível carregar a visão geral fiscal.');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -62,8 +91,23 @@ const HubFiscalOverviewPage: React.FC = () => {
     };
   }, [clinicId]);
 
+  const metrics = useMemo(() => {
+    const authorized = documents.filter((d) => d.status === 'authorized').length;
+    const readyEmitters = emitters.filter((e) => e.homologation_ready).length;
+    const linkedUnits = emitters.reduce((acc, e) => acc + (e.unit_links?.length ?? 0), 0);
+    const pendingTotal = pendingOpsCount + accountingPendingCount;
+    return {
+      emitters: emitters.length,
+      readyEmitters,
+      linkedUnits,
+      authorized,
+      documents: documents.length,
+      pendingTotal,
+    };
+  }, [documents, emitters, pendingOpsCount, accountingPendingCount]);
+
   if (loading) {
-    return <HubLoading label="Carregando fundação fiscal..." />;
+    return <HubLoading label="Carregando visão geral fiscal…" />;
   }
 
   if (error) {
@@ -79,24 +123,30 @@ const HubFiscalOverviewPage: React.FC = () => {
   return (
     <div className="hub-fiscal__page">
       <div className="hub-fiscal__header">
-        <div>
-          <h1 className="hub-fiscal__title">Visão Geral Fiscal</h1>
-          <p className="hub-fiscal__subtitle">
-            Painel da fundação fiscal ({status?.authorization ?? 'DEV-FISCAL-001'}). Todos os
-            contadores abaixo refletem o estado real do ambiente — nenhum documento fictício é
-            exibido como autorizado.
-          </p>
+        <p className="hub-fiscal__subtitle hub-fiscal__subtitle--lead">
+          Acompanhe documentos emitidos, situação dos emitentes e o que ainda falta configurar para
+          usar o Fiscal com segurança.
+        </p>
+        <div className="hub-fiscal__header-actions">
+          <Link to="/hub/fiscal/documentos" className="hub-fiscal__btn-primary">
+            <FileText size={16} aria-hidden />
+            Ver documentos
+          </Link>
+          <Link to="/hub/fiscal/onboarding" className="hub-fiscal__btn-secondary">
+            Configurar emitente
+          </Link>
         </div>
       </div>
 
       <div className="hub-fiscal__metrics">
         <div className="hub-fiscal__metric-card">
           <div>
-            <div className="hub-fiscal__metric-label">Emitentes configurados</div>
-            <div className="hub-fiscal__metric-value">
-              {status?.counters.emitters_configured ?? 0}
+            <div className="hub-fiscal__metric-label">Emitentes</div>
+            <div className="hub-fiscal__metric-value">{metrics.emitters}</div>
+            <div className="hub-fiscal__metric-sub">
+              {metrics.readyEmitters} prontos para homologação · {metrics.linkedUnits} vínculo(s) com
+              unidade
             </div>
-            <div className="hub-fiscal__metric-sub">Add-on / incluso no plano — cobrança futura</div>
           </div>
           <div className="hub-fiscal__metric-icon">
             <Building2 size={20} strokeWidth={1.8} aria-hidden />
@@ -106,10 +156,10 @@ const HubFiscalOverviewPage: React.FC = () => {
         <div className="hub-fiscal__metric-card">
           <div>
             <div className="hub-fiscal__metric-label">Documentos autorizados</div>
-            <div className="hub-fiscal__metric-value">
-              {status?.counters.documents_authorized ?? 0}
+            <div className="hub-fiscal__metric-value">{metrics.authorized}</div>
+            <div className="hub-fiscal__metric-sub">
+              {metrics.documents} documento(s) registrados neste ambiente
             </div>
-            <div className="hub-fiscal__metric-sub">Homologação UI · produção bloqueada</div>
           </div>
           <div className="hub-fiscal__metric-icon">
             <FileText size={20} strokeWidth={1.8} aria-hidden />
@@ -118,11 +168,11 @@ const HubFiscalOverviewPage: React.FC = () => {
 
         <div className="hub-fiscal__metric-card">
           <div>
-            <div className="hub-fiscal__metric-label">Pendências abertas</div>
-            <div className="hub-fiscal__metric-value">
-              {status?.counters.pending_actions_open ?? 0}
+            <div className="hub-fiscal__metric-label">Pendências</div>
+            <div className="hub-fiscal__metric-value">{metrics.pendingTotal}</div>
+            <div className="hub-fiscal__metric-sub">
+              {pendingOpsCount} operacional(is) · {accountingPendingCount} da contabilidade
             </div>
-            <div className="hub-fiscal__metric-sub">Conciliação pronta para integração</div>
           </div>
           <div className="hub-fiscal__metric-icon">
             <AlertTriangle size={20} strokeWidth={1.8} aria-hidden />
@@ -131,9 +181,9 @@ const HubFiscalOverviewPage: React.FC = () => {
 
         <div className="hub-fiscal__metric-card">
           <div>
-            <div className="hub-fiscal__metric-label">Produção (tpAmb=1)</div>
-            <div className="hub-fiscal__metric-value">Bloqueada</div>
-            <div className="hub-fiscal__metric-sub">Gate 0 fechado · apenas leitura</div>
+            <div className="hub-fiscal__metric-label">Produção</div>
+            <div className="hub-fiscal__metric-value">Desabilitada</div>
+            <div className="hub-fiscal__metric-sub">Somente homologação e simulação</div>
           </div>
           <div className="hub-fiscal__metric-icon">
             <Lock size={20} strokeWidth={1.8} aria-hidden />
@@ -144,93 +194,118 @@ const HubFiscalOverviewPage: React.FC = () => {
       <div className="hub-fiscal__grid">
         <section className="hub-fiscal__card">
           <h2 className="hub-fiscal__card-title">
-            <ShieldCheck size={18} strokeWidth={1.8} aria-hidden />
-            Gates e Controles Ativos
-          </h2>
-          <p className="hub-fiscal__card-desc">
-            A ativação comercial exige aprovação integral do Gate 0, parecer contábil e homologação
-            integrada de NFS-e + NFC-e em conjunto (DP-FISCAL-001).
-          </p>
-          <ul className="hub-fiscal__list">
-            <li className="hub-fiscal__list-item">
-              <div>
-                <p className="hub-fiscal__list-item-title">Gate 0 (PoCs 1, 2, 3 + Contábil + mTLS Linux)</p>
-                <p className="hub-fiscal__list-item-sub">
-                  PoC 1 aprovada em Produção Restrita; PoC 2, PoC 3 (DA-01), contábil e mTLS Linux pendentes.
-                </p>
-              </div>
-              <span className="hub-fiscal__badge hub-fiscal__badge--blocked">Fechado</span>
-            </li>
-            <li className="hub-fiscal__list-item">
-              <div>
-                <p className="hub-fiscal__list-item-title">Migrations `195_+` e Cofre A1 (ADR-F03)</p>
-                <p className="hub-fiscal__list-item-sub">
-                  Migrations em development/preprod. Custódia real bloqueada até GO ADR-F03/KMS. Zero
-                  certificados reais no vault. Comercial: add-on preparado, enforcement desligado.
-                </p>
-              </div>
-              <span className="hub-fiscal__badge hub-fiscal__badge--pending">Cofre sintético</span>
-            </li>
-            <li className="hub-fiscal__list-item">
-              <div>
-                <p className="hub-fiscal__list-item-title">Modelo comercial (add-on)</p>
-                <p className="hub-fiscal__list-item-sub">
-                  Feature flag, entitlement, RBAC e autorização governamental são controles
-                  independentes. Contratar o add-on não libera emissão em produção.
-                  {status?.commercial
-                    ? ` Enforcement: ${status.commercial.enforcement}.`
-                    : ''}
-                </p>
-              </div>
-              <span className="hub-fiscal__badge hub-fiscal__badge--ok">addon_ready</span>
-            </li>
-            <li className="hub-fiscal__list-item">
-              <div>
-                <p className="hub-fiscal__list-item-title">Frente Financeira Independente (G-03 P0)</p>
-                <p className="hub-fiscal__list-item-sub">
-                  Plano isolado de correção de mutações em recebíveis pagos sem alterar o Financeiro agora.
-                </p>
-              </div>
-              <span className="hub-fiscal__badge hub-fiscal__badge--pending">Frente separada</span>
-            </li>
-          </ul>
-        </section>
-
-        <section className="hub-fiscal__card">
-          <h2 className="hub-fiscal__card-title">
             <CheckCircle2 size={18} strokeWidth={1.8} aria-hidden />
-            Diagnóstico Preliminar de Unidades (G-04)
+            Situação dos estabelecimentos
           </h2>
           <p className="hub-fiscal__card-desc">
-            {eligibility?.note ??
-              'Análise somente leitura de vínculo unidade → emitente e elegibilidade NFC-e.'}
+            Elegibilidade para NFC-e com base no cadastro das unidades. Cada unidade precisa de vínculo
+            explícito com um emitente — não há uso automático da unidade principal.
           </p>
           {eligibility && eligibility.units.length > 0 ? (
             <ul className="hub-fiscal__list">
               {eligibility.units.map((u) => {
-                const badge = ELIGIBILITY_LABELS[u.nfce_eligibility];
+                const badge = fiscalEligibilityLabel(u.nfce_eligibility);
                 return (
                   <li key={u.unit_id} className="hub-fiscal__list-item">
                     <div>
                       <p className="hub-fiscal__list-item-title">
-                        {u.unit_name} {u.uf ? `· ${u.uf}` : ''}
+                        {u.unit_name}
+                        {u.uf ? ` · ${u.uf}` : ''}
                       </p>
                       <p className="hub-fiscal__list-item-sub">
                         {u.has_unit_cnpj
-                          ? 'CNPJ preenchido na unidade (vínculo fiscal formal ainda não configurado).'
-                          : 'Sem CNPJ próprio na unidade; fallback silencioso é proibido.'}
+                          ? 'CNPJ informado na unidade. Confirme o vínculo fiscal no onboarding.'
+                          : 'Sem CNPJ próprio na unidade. Complete o cadastro antes de emitir NFC-e.'}
                       </p>
                     </div>
-                    <span className={`hub-fiscal__badge ${badge.cls}`}>{badge.label}</span>
+                    <span className={`hub-fiscal__badge hub-fiscal__badge--${badge.tone}`}>
+                      {badge.label}
+                    </span>
                   </li>
                 );
               })}
             </ul>
           ) : (
-            <p className="hub-fiscal__card-desc">Nenhuma unidade encontrada no escopo atual.</p>
+            <p className="hub-fiscal__card-desc">Nenhuma unidade encontrada para esta clínica.</p>
           )}
         </section>
+
+        <section className="hub-fiscal__card">
+          <h2 className="hub-fiscal__card-title">
+            <Settings2 size={18} strokeWidth={1.8} aria-hidden />
+            Configuração fiscal
+          </h2>
+          <ul className="hub-fiscal__list">
+            <li className="hub-fiscal__list-item">
+              <div>
+                <p className="hub-fiscal__list-item-title">Ambiente atual</p>
+                <p className="hub-fiscal__list-item-sub">Homologação — sem valor fiscal</p>
+              </div>
+              <span className="hub-fiscal__badge hub-fiscal__badge--pending">Homologação</span>
+            </li>
+            <li className="hub-fiscal__list-item">
+              <div>
+                <p className="hub-fiscal__list-item-title">Certificados digitais</p>
+                <p className="hub-fiscal__list-item-sub">
+                  A custódia definitiva de certificados ainda não está disponível. Em homologação, o
+                  certificado é gerenciado pela equipe PetMi no servidor.
+                </p>
+              </div>
+              <span className="hub-fiscal__badge hub-fiscal__badge--blocked">Indisponível</span>
+            </li>
+            <li className="hub-fiscal__list-item">
+              <div>
+                <p className="hub-fiscal__list-item-title">Integração com Caixa e Comanda</p>
+                <p className="hub-fiscal__list-item-sub">
+                  A emissão automática a partir do financeiro ainda não está liberada. Use a emissão
+                  manual em Documentos.
+                </p>
+              </div>
+              <span className="hub-fiscal__badge hub-fiscal__badge--blocked">Bloqueada</span>
+            </li>
+          </ul>
+        </section>
       </div>
+
+      <section className="hub-fiscal__card">
+        <h2 className="hub-fiscal__card-title">Ações rápidas</h2>
+        <div className="hub-fiscal__quick-actions">
+          <Link to="/hub/fiscal/documentos" className="hub-fiscal__quick-action">
+            <FileText size={18} aria-hidden />
+            <span>
+              <strong>Documentos fiscais</strong>
+              <small>Listar, consultar e baixar XMLs</small>
+            </span>
+          </Link>
+          <Link to="/hub/fiscal/onboarding" className="hub-fiscal__quick-action">
+            <Building2 size={18} aria-hidden />
+            <span>
+              <strong>Configurar emitente</strong>
+              <small>Cadastro guiado por estabelecimento</small>
+            </span>
+          </Link>
+          <Link to="/hub/fiscal/pendencias" className="hub-fiscal__quick-action">
+            <AlertTriangle size={18} aria-hidden />
+            <span>
+              <strong>Resolver pendências</strong>
+              <small>
+                {metrics.pendingTotal > 0
+                  ? `${metrics.pendingTotal} item(ns) para revisar`
+                  : 'Nenhuma pendência aberta'}
+              </small>
+            </span>
+          </Link>
+          <Link to="/hub/fiscal/exportacao" className="hub-fiscal__quick-action">
+            <Upload size={18} aria-hidden />
+            <span>
+              <strong>Exportação contábil</strong>
+              <small>Baixar pacote de documentos da homologação</small>
+            </span>
+          </Link>
+        </div>
+      </section>
+
+      <HubFiscalDiagnosticPanel status={status} />
     </div>
   );
 };

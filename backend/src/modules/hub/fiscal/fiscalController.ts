@@ -23,19 +23,32 @@ import {
 } from './contracts';
 import { hasExplicitFiscalPermission } from './fiscalMiddleware';
 import {
+  approveFiscalTaxProfileVersion,
+  batchUpsertCatalogTaxLinks,
+  closeCatalogTaxLink,
   createFiscalEmitter,
+  createFiscalTaxProfile,
+  createFiscalTaxProfileVersion,
   createHomologConfigVersion,
   createUnitEmitterLink,
   getFiscalDocument,
+  getFiscalTaxCoverage,
+  listCatalogTaxLinks,
   listDocumentArtifacts,
   listFailedOutboxJobs,
   listFiscalDocumentTimeline,
   listFiscalDocuments,
   listFiscalEmitters,
+  listFiscalTaxCatalogStatus,
+  listFiscalTaxProfiles,
+  listFiscalTaxProfileVersions,
   listHomologOperationalPendings,
   listUnitEmitterLinks,
+  resolveCatalogTaxProfile,
   updateEmitterOnboardingStatus,
+  upsertCatalogTaxLink,
 } from './fiscalRepository';
+import { assertPlanConservation, planFiscalDocuments } from './fiscalDocumentPlan';
 import { decodeInlineArtifactPath } from './fiscalOutboxRepository';
 import {
   cancelNfseHomologationLive,
@@ -367,6 +380,11 @@ export const postHubFiscalNfceHomologSim = async (req: Request, res: Response) =
       nNF: body.n_nf != null ? Number(body.n_nf) : undefined,
       vItemCents: body.v_item_cents != null ? Number(body.v_item_cents) : undefined,
       xProd: body.x_prod != null ? String(body.x_prod) : undefined,
+      cProd: body.c_prod != null ? String(body.c_prod) : undefined,
+      ncm: body.ncm != null ? String(body.ncm) : undefined,
+      cfop: body.cfop != null ? String(body.cfop) : undefined,
+      csosn: body.csosn != null ? String(body.csosn) : undefined,
+      allowAccountingPlaceholders: body.allow_accounting_placeholders === true,
       tPag: body.t_pag as '01' | '03' | '04' | '17' | '18' | '99' | undefined,
       includeContingencyDraft: body.include_contingency !== false,
     });
@@ -388,30 +406,554 @@ export const postHubFiscalNfceHomologSim = async (req: Request, res: Response) =
 export const listHubFiscalEmitters = async (req: Request, res: Response) => {
   try {
     const ctx = req.fiscalContext!;
-    const [emitters, links] = await Promise.all([
+    const [emitters, links, unitsRes] = await Promise.all([
       listFiscalEmitters(ctx.clinicId),
       listUnitEmitterLinks(ctx.clinicId),
+      supabaseAdmin.from('units').select('id, name').eq('clinic_id', ctx.clinicId),
     ]);
+    if (unitsRes.error) {
+      return res.status(500).json({
+        error: unitsRes.error.message,
+        code: 'FISCAL_EMITTERS_LIST_FAILED',
+      });
+    }
+    const unitNameById = new Map(
+      ((unitsRes.data ?? []) as Array<{ id: string; name: string | null }>).map((u) => [
+        u.id,
+        u.name?.trim() || null,
+      ]),
+    );
     return res.json({
       clinic_id: ctx.clinicId,
       emitters: emitters.map((e) => ({
         ...e,
         homologation_ready: e.onboarding_status === 'homologation_ready',
         c_mun: e.address_cmun,
+        x_mun: e.address_city,
+        ie: e.ie,
+        im: e.im,
+        legal_name: e.legal_name,
         unit_links: links
           .filter((l) => String((l as { fiscal_emitter_id?: string }).fiscal_emitter_id) === e.id)
-          .map((l) => ({
-            id: (l as { id?: string }).id,
-            unit_id: String((l as { unit_id?: string }).unit_id ?? ''),
-            valid_from: (l as { effective_from?: string }).effective_from ?? null,
-            valid_to: (l as { effective_until?: string | null }).effective_until ?? null,
-          })),
+          .map((l) => {
+            const unitId = String((l as { unit_id?: string }).unit_id ?? '');
+            return {
+              id: (l as { id?: string }).id,
+              unit_id: unitId,
+              unit_name: unitNameById.get(unitId) ?? null,
+              valid_from: (l as { effective_from?: string }).effective_from ?? null,
+              valid_to: (l as { effective_until?: string | null }).effective_until ?? null,
+            };
+          }),
       })),
     });
   } catch (e) {
     return res.status(500).json({
       error: e instanceof Error ? e.message : 'Erro ao listar emitentes.',
       code: 'FISCAL_EMITTERS_LIST_FAILED',
+    });
+  }
+};
+
+/** Resolve somente leitura do perfil tributário do catálogo (sem Fatia 5 / sem fallback). */
+export const getHubFiscalCatalogTaxResolve = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const emitterId = String(req.query.emitter_id ?? req.query.fiscal_emitter_id ?? '').trim();
+    const serviceTypeId = String(req.query.hub_service_type_id ?? '').trim();
+    const inventoryItemId = String(req.query.hub_inventory_item_id ?? '').trim();
+
+    if (!emitterId) {
+      return res.status(400).json({
+        error: 'Informe emitter_id para resolver o perfil tributário.',
+        code: 'FISCAL_CATALOG_TAX_EMITTER_REQUIRED',
+      });
+    }
+    if (Boolean(serviceTypeId) === Boolean(inventoryItemId)) {
+      return res.status(400).json({
+        error: 'Informe exatamente um alvo: hub_service_type_id ou hub_inventory_item_id.',
+        code: 'FISCAL_CATALOG_TAX_TARGET_REQUIRED',
+      });
+    }
+
+    const result = await resolveCatalogTaxProfile({
+      clinicId: ctx.clinicId,
+      fiscalEmitterId: emitterId,
+      target: serviceTypeId
+        ? { kind: 'service', hubServiceTypeId: serviceTypeId }
+        : { kind: 'product', hubInventoryItemId: inventoryItemId },
+    });
+
+    return res.json({
+      clinic_id: ctx.clinicId,
+      emitter_id: emitterId,
+      ...result,
+    });
+  } catch (e) {
+    return res.status(500).json({
+      error: e instanceof Error ? e.message : 'Erro ao resolver perfil tributário do catálogo.',
+      code: 'FISCAL_CATALOG_TAX_RESOLVE_FAILED',
+    });
+  }
+};
+
+export const getHubFiscalTaxCoverage = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const emitterId = String(req.query.emitter_id ?? req.query.fiscal_emitter_id ?? '').trim();
+    if (!emitterId) {
+      return res.status(400).json({
+        error: 'Informe emitter_id para a cobertura tributária.',
+        code: 'FISCAL_TAX_COVERAGE_EMITTER_REQUIRED',
+      });
+    }
+    const coverage = await getFiscalTaxCoverage({
+      clinicId: ctx.clinicId,
+      fiscalEmitterId: emitterId,
+    });
+    return res.json({ clinic_id: ctx.clinicId, ...coverage });
+  } catch (e) {
+    return res.status(500).json({
+      error: e instanceof Error ? e.message : 'Erro ao calcular cobertura tributária.',
+      code: 'FISCAL_TAX_COVERAGE_FAILED',
+    });
+  }
+};
+
+export const postHubFiscalCatalogTaxLink = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const body = req.body ?? {};
+    const emitterId = String(body.emitter_id ?? body.fiscal_emitter_id ?? '').trim();
+    const bindingModeRaw = String(body.binding_mode ?? 'specific').trim();
+    if (!emitterId) {
+      return res.status(400).json({
+        error: 'Informe emitter_id.',
+        code: 'FISCAL_CATALOG_LINK_EMITTER_REQUIRED',
+      });
+    }
+    if (
+      bindingModeRaw !== 'specific' &&
+      bindingModeRaw !== 'defer' &&
+      bindingModeRaw !== 'inherit'
+    ) {
+      return res.status(400).json({
+        error: 'binding_mode deve ser specific, defer ou inherit.',
+        code: 'FISCAL_CATALOG_LINK_MODE_INVALID',
+      });
+    }
+
+    const hubServiceTypeId = body.hub_service_type_id ? String(body.hub_service_type_id) : null;
+    const hubInventoryItemId = body.hub_inventory_item_id
+      ? String(body.hub_inventory_item_id)
+      : null;
+    const hubServiceGroupId = body.hub_service_group_id ? String(body.hub_service_group_id) : null;
+
+    if (bindingModeRaw === 'inherit') {
+      const result = await closeCatalogTaxLink({
+        clinicId: ctx.clinicId,
+        fiscalEmitterId: emitterId,
+        hubServiceTypeId,
+        hubInventoryItemId,
+        hubServiceGroupId,
+      });
+      return res.status(200).json({
+        clinic_id: ctx.clinicId,
+        fatia_5_operational_integration: false,
+        binding_mode: 'inherit',
+        ...result,
+      });
+    }
+
+    const link = await upsertCatalogTaxLink({
+      clinicId: ctx.clinicId,
+      fiscalEmitterId: emitterId,
+      fiscalTaxProfileId: body.fiscal_tax_profile_id
+        ? String(body.fiscal_tax_profile_id)
+        : null,
+      bindingMode: bindingModeRaw,
+      hubServiceTypeId,
+      hubInventoryItemId,
+      hubServiceGroupId,
+      createdByUserId: ctx.userId ?? null,
+    });
+    return res.status(201).json({
+      clinic_id: ctx.clinicId,
+      fatia_5_operational_integration: false,
+      link,
+    });
+  } catch (e) {
+    return res.status(422).json({
+      error: e instanceof Error ? e.message : 'Falha ao gravar vínculo tributário.',
+      code: 'FISCAL_CATALOG_LINK_UPSERT_FAILED',
+    });
+  }
+};
+
+export const listHubFiscalTaxProfiles = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const emitterId = String(req.query.emitter_id ?? req.query.fiscal_emitter_id ?? '').trim();
+    if (!emitterId) {
+      return res.status(400).json({
+        error: 'Informe emitter_id.',
+        code: 'FISCAL_TAX_PROFILES_EMITTER_REQUIRED',
+      });
+    }
+    const profiles = await listFiscalTaxProfiles({
+      clinicId: ctx.clinicId,
+      fiscalEmitterId: emitterId,
+    });
+    return res.json({
+      clinic_id: ctx.clinicId,
+      emitter_id: emitterId,
+      profiles,
+      fatia_5_operational_integration: false,
+    });
+  } catch (e) {
+    return res.status(500).json({
+      error: e instanceof Error ? e.message : 'Erro ao listar perfis.',
+      code: 'FISCAL_TAX_PROFILES_LIST_FAILED',
+    });
+  }
+};
+
+export const postHubFiscalTaxProfile = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const body = req.body ?? {};
+    const emitterId = String(body.emitter_id ?? body.fiscal_emitter_id ?? '').trim();
+    const profileKind = String(body.profile_kind ?? '').trim();
+    const targetModel = String(body.target_model ?? '').trim();
+    if (!emitterId) {
+      return res.status(400).json({
+        error: 'Informe emitter_id.',
+        code: 'FISCAL_TAX_PROFILE_EMITTER_REQUIRED',
+      });
+    }
+    if (!['service', 'product', 'clinical_consumption', 'fee'].includes(profileKind)) {
+      return res.status(400).json({
+        error: 'profile_kind inválido.',
+        code: 'FISCAL_TAX_PROFILE_KIND_INVALID',
+      });
+    }
+    if (!['nfse', 'nfce', 'external_nfe55'].includes(targetModel)) {
+      return res.status(400).json({
+        error: 'target_model inválido.',
+        code: 'FISCAL_TAX_PROFILE_MODEL_INVALID',
+      });
+    }
+    const profile = await createFiscalTaxProfile({
+      clinicId: ctx.clinicId,
+      fiscalEmitterId: emitterId,
+      code: String(body.code ?? ''),
+      name: String(body.name ?? ''),
+      profileKind: profileKind as 'service' | 'product' | 'clinical_consumption' | 'fee',
+      targetModel: targetModel as 'nfse' | 'nfce' | 'external_nfe55',
+    });
+    return res.status(201).json({
+      clinic_id: ctx.clinicId,
+      fatia_5_operational_integration: false,
+      profile,
+    });
+  } catch (e) {
+    return res.status(422).json({
+      error: e instanceof Error ? e.message : 'Falha ao criar perfil.',
+      code: 'FISCAL_TAX_PROFILE_CREATE_FAILED',
+    });
+  }
+};
+
+export const listHubFiscalTaxProfileVersions = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const profileId = String(req.params.profileId ?? '').trim();
+    if (!profileId) {
+      return res.status(400).json({
+        error: 'Informe o perfil.',
+        code: 'FISCAL_TAX_PROFILE_ID_REQUIRED',
+      });
+    }
+    const versions = await listFiscalTaxProfileVersions({
+      clinicId: ctx.clinicId,
+      profileId,
+    });
+    return res.json({
+      clinic_id: ctx.clinicId,
+      profile_id: profileId,
+      versions,
+      fatia_5_operational_integration: false,
+    });
+  } catch (e) {
+    return res.status(500).json({
+      error: e instanceof Error ? e.message : 'Erro ao listar versões.',
+      code: 'FISCAL_TAX_PROFILE_VERSIONS_LIST_FAILED',
+    });
+  }
+};
+
+export const postHubFiscalTaxProfileVersion = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const profileId = String(req.params.profileId ?? '').trim();
+    const body = req.body ?? {};
+    if (!profileId) {
+      return res.status(400).json({
+        error: 'Informe o perfil.',
+        code: 'FISCAL_TAX_PROFILE_ID_REQUIRED',
+      });
+    }
+    const version = await createFiscalTaxProfileVersion({
+      clinicId: ctx.clinicId,
+      profileId,
+      accountantReference: body.accountant_reference
+        ? String(body.accountant_reference)
+        : null,
+      codes: {
+        c_trib_nac: body.c_trib_nac,
+        c_trib_mun: body.c_trib_mun,
+        nbs: body.nbs,
+        ncm: body.ncm,
+        cest: body.cest,
+        cfop: body.cfop,
+        csosn: body.csosn,
+      },
+    });
+    return res.status(201).json({
+      clinic_id: ctx.clinicId,
+      fatia_5_operational_integration: false,
+      version,
+    });
+  } catch (e) {
+    return res.status(422).json({
+      error: e instanceof Error ? e.message : 'Falha ao criar versão.',
+      code: 'FISCAL_TAX_PROFILE_VERSION_CREATE_FAILED',
+    });
+  }
+};
+
+export const postHubFiscalTaxProfileVersionApprove = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const profileId = String(req.params.profileId ?? '').trim();
+    const versionId = String(req.params.versionId ?? '').trim();
+    const body = req.body ?? {};
+    if (!profileId || !versionId) {
+      return res.status(400).json({
+        error: 'Informe perfil e versão.',
+        code: 'FISCAL_TAX_PROFILE_VERSION_REQUIRED',
+      });
+    }
+    const version = await approveFiscalTaxProfileVersion({
+      clinicId: ctx.clinicId,
+      profileId,
+      versionId,
+      approvedByUserId: ctx.userId,
+      accountantReference: body.accountant_reference
+        ? String(body.accountant_reference)
+        : null,
+    });
+    return res.json({
+      clinic_id: ctx.clinicId,
+      fatia_5_operational_integration: false,
+      production_ready: false,
+      note:
+        'Aprovação em homologação não substitui o parecer contábil exigido para produção.',
+      version,
+    });
+  } catch (e) {
+    return res.status(422).json({
+      error: e instanceof Error ? e.message : 'Falha ao aprovar versão.',
+      code: 'FISCAL_TAX_PROFILE_VERSION_APPROVE_FAILED',
+    });
+  }
+};
+
+export const getHubFiscalTaxCatalogStatus = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const emitterId = String(req.query.emitter_id ?? req.query.fiscal_emitter_id ?? '').trim();
+    if (!emitterId) {
+      return res.status(400).json({
+        error: 'Informe emitter_id.',
+        code: 'FISCAL_TAX_CATALOG_STATUS_EMITTER_REQUIRED',
+      });
+    }
+    const kindRaw = String(req.query.kind ?? 'all').trim();
+    const kind =
+      kindRaw === 'service' || kindRaw === 'product' || kindRaw === 'all' ? kindRaw : 'all';
+    const result = await listFiscalTaxCatalogStatus({
+      clinicId: ctx.clinicId,
+      fiscalEmitterId: emitterId,
+      kind,
+      groupSlug: req.query.group_slug ? String(req.query.group_slug) : null,
+      outcome: req.query.outcome ? String(req.query.outcome) : null,
+      q: req.query.q ? String(req.query.q) : null,
+    });
+    return res.json({
+      clinic_id: ctx.clinicId,
+      emitter_id: emitterId,
+      ...result,
+    });
+  } catch (e) {
+    return res.status(500).json({
+      error: e instanceof Error ? e.message : 'Erro ao listar status tributário.',
+      code: 'FISCAL_TAX_CATALOG_STATUS_FAILED',
+    });
+  }
+};
+
+export const listHubFiscalCatalogTaxLinks = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const emitterId = String(req.query.emitter_id ?? req.query.fiscal_emitter_id ?? '').trim();
+    if (!emitterId) {
+      return res.status(400).json({
+        error: 'Informe emitter_id.',
+        code: 'FISCAL_CATALOG_LINKS_EMITTER_REQUIRED',
+      });
+    }
+    const links = await listCatalogTaxLinks({
+      clinicId: ctx.clinicId,
+      fiscalEmitterId: emitterId,
+      hubServiceGroupId: req.query.hub_service_group_id
+        ? String(req.query.hub_service_group_id)
+        : null,
+    });
+    return res.json({
+      clinic_id: ctx.clinicId,
+      emitter_id: emitterId,
+      links,
+      fatia_5_operational_integration: false,
+    });
+  } catch (e) {
+    return res.status(500).json({
+      error: e instanceof Error ? e.message : 'Erro ao listar vínculos.',
+      code: 'FISCAL_CATALOG_LINKS_LIST_FAILED',
+    });
+  }
+};
+
+export const postHubFiscalCatalogTaxLinksBatch = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const body = req.body ?? {};
+    const emitterId = String(body.emitter_id ?? body.fiscal_emitter_id ?? '').trim();
+    const profileId = String(body.fiscal_tax_profile_id ?? '').trim();
+    if (!emitterId || !profileId) {
+      return res.status(400).json({
+        error: 'Informe emitter_id e fiscal_tax_profile_id.',
+        code: 'FISCAL_CATALOG_LINK_BATCH_REQUIRED',
+      });
+    }
+    const serviceIds = Array.isArray(body.hub_service_type_ids)
+      ? body.hub_service_type_ids.map((id: unknown) => String(id))
+      : [];
+    const productIds = Array.isArray(body.hub_inventory_item_ids)
+      ? body.hub_inventory_item_ids.map((id: unknown) => String(id))
+      : [];
+    const result = await batchUpsertCatalogTaxLinks({
+      clinicId: ctx.clinicId,
+      fiscalEmitterId: emitterId,
+      fiscalTaxProfileId: profileId,
+      hubServiceTypeIds: serviceIds,
+      hubInventoryItemIds: productIds,
+      createdByUserId: ctx.userId ?? null,
+    });
+    return res.status(201).json({
+      clinic_id: ctx.clinicId,
+      fatia_5_operational_integration: false,
+      ...result,
+    });
+  } catch (e) {
+    return res.status(422).json({
+      error: e instanceof Error ? e.message : 'Falha na associação em lote.',
+      code: 'FISCAL_CATALOG_LINK_BATCH_FAILED',
+    });
+  }
+};
+
+/** Prévia multi-item: resolve + planeja documentos (sem emitir, sem Fatia 5). */
+export const postHubFiscalDocumentPlan = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const body = req.body ?? {};
+    const emitterId = String(body.emitter_id ?? body.fiscal_emitter_id ?? '').trim();
+    const emitterCmun = String(body.emitter_cmun ?? body.c_mun ?? '').trim();
+    const tomadorTaxId = String(body.tomador_tax_id ?? body.tomador_cpf ?? body.tomador_cnpj ?? '')
+      .replace(/\D/g, '');
+    const tomadorNome = String(body.tomador_nome ?? '').trim();
+    const itemsIn = Array.isArray(body.items) ? body.items : [];
+    if (!emitterId) {
+      return res.status(400).json({
+        error: 'Informe emitter_id.',
+        code: 'FISCAL_PLAN_EMITTER_REQUIRED',
+      });
+    }
+    if (itemsIn.length === 0) {
+      return res.status(400).json({
+        error: 'Informe ao menos um item para o planejamento.',
+        code: 'FISCAL_PLAN_ITEMS_REQUIRED',
+      });
+    }
+
+    const asOf = new Date();
+    const plannedItems = [];
+    for (const raw of itemsIn) {
+      const key = String(raw.key ?? raw.id ?? '').trim();
+      const kind = String(raw.kind ?? '').trim() as 'service' | 'product';
+      const netCents = Number(raw.net_cents ?? raw.netCents);
+      const description = String(raw.description ?? raw.x_desc ?? '').trim() || key;
+      if (!key || (kind !== 'service' && kind !== 'product')) {
+        return res.status(400).json({
+          error: 'Cada item precisa de key e kind (service|product).',
+          code: 'FISCAL_PLAN_ITEM_INVALID',
+        });
+      }
+      const resolve = await resolveCatalogTaxProfile({
+        clinicId: ctx.clinicId,
+        fiscalEmitterId: emitterId,
+        asOf,
+        target:
+          kind === 'service'
+            ? { kind: 'service', hubServiceTypeId: String(raw.hub_service_type_id ?? key) }
+            : { kind: 'product', hubInventoryItemId: String(raw.hub_inventory_item_id ?? key) },
+      });
+      plannedItems.push({
+        key,
+        kind,
+        description,
+        netCents: Number.isFinite(netCents) ? Math.trunc(netCents) : NaN,
+        tomadorTaxIdDigits: tomadorTaxId,
+        tomadorNome,
+        emitterCmun,
+        resolve,
+      });
+    }
+
+    const plan = planFiscalDocuments(plannedItems);
+    const conservation_ok = assertPlanConservation(plannedItems, plan);
+    return res.json({
+      clinic_id: ctx.clinicId,
+      emitter_id: emitterId,
+      as_of: asOf.toISOString(),
+      conservation_ok,
+      item_resolutions: plannedItems.map((i) => ({
+        key: i.key,
+        kind: i.kind,
+        outcome: i.resolve.outcome,
+        resolution_origin: i.resolve.resolution_origin,
+        binding_mode: i.resolve.binding_mode,
+        guidance: i.resolve.guidance,
+        profile_id: i.resolve.profile?.id ?? null,
+        version_id: i.resolve.version?.id ?? null,
+      })),
+      ...plan,
+    });
+  } catch (e) {
+    return res.status(500).json({
+      error: e instanceof Error ? e.message : 'Erro no planejamento fiscal.',
+      code: 'FISCAL_DOCUMENT_PLAN_FAILED',
     });
   }
 };
@@ -571,15 +1113,50 @@ export const postHubFiscalNfseHomologLive = async (req: Request, res: Response) 
         code: 'FISCAL_UNIT_ID_REQUIRED',
       });
     }
+    const fiscalEmitterId = String(req.body?.fiscal_emitter_id ?? req.body?.emitter_id ?? '');
+    const hubServiceTypeId = String(req.body?.hub_service_type_id ?? '').trim();
+    let cTribNac = String(req.body?.c_trib_nac ?? '');
+    let taxSnapshot: Record<string, unknown> | null = null;
+
+    // Revalidação G-02 no backend (não confia só no client)
+    if (hubServiceTypeId && fiscalEmitterId) {
+      const tax = await resolveCatalogTaxProfile({
+        clinicId: ctx.clinicId,
+        fiscalEmitterId,
+        asOf: new Date(),
+        target: { kind: 'service', hubServiceTypeId },
+      });
+      if (tax.outcome !== 'ready' || !tax.version?.c_trib_nac) {
+        return res.status(422).json({
+          error: tax.guidance || 'Perfil tributário indisponível na revalidação da emissão.',
+          code: 'FISCAL_CATALOG_TAX_REVALIDATION_FAILED',
+          outcome: tax.outcome,
+          resolution_origin: tax.resolution_origin,
+          binding_mode: tax.binding_mode,
+        });
+      }
+      cTribNac = tax.version.c_trib_nac;
+      taxSnapshot = {
+        resolution_origin: tax.resolution_origin,
+        binding_mode: tax.binding_mode,
+        hub_service_group_id: tax.hub_service_group_id,
+        fiscal_tax_profile_id: tax.profile?.id ?? null,
+        fiscal_tax_profile_version_id: tax.version.id,
+        c_trib_nac: tax.version.c_trib_nac,
+        c_trib_mun: tax.version.c_trib_mun,
+        nbs: tax.version.nbs,
+      };
+    }
+
     const result = await issueNfseHomologationLiveEphemeral({
       clinicId: ctx.clinicId,
       unitId,
-      fiscalEmitterId: String(req.body?.fiscal_emitter_id ?? req.body?.emitter_id ?? ''),
+      fiscalEmitterId,
       cnpj: String(req.body?.cnpj ?? ''),
       im: req.body?.im,
       xNome: String(req.body?.x_nome ?? ''),
       cMun: String(req.body?.c_mun ?? ''),
-      cTribNac: String(req.body?.c_trib_nac ?? ''),
+      cTribNac,
       xDescServ: String(req.body?.x_desc_serv ?? ''),
       vServ: String(req.body?.v_serv ?? ''),
       tomador: {
@@ -595,6 +1172,7 @@ export const postHubFiscalNfseHomologLive = async (req: Request, res: Response) 
       authorization: 'DEV-FISCAL-001',
       fatia_5_operational_integration: false,
       finance_caixa_estoque_touched: false,
+      tax_revalidation: taxSnapshot,
       ...result,
     });
   } catch (e) {

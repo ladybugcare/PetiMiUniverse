@@ -7,17 +7,26 @@ import {
 } from './fiscalMiddleware';
 import {
   getHubFiscalCapabilities,
+  getHubFiscalCatalogTaxResolve,
   getHubFiscalDocument,
   getHubFiscalDocumentArtifact,
   getHubFiscalEligibilityPreview,
   getHubFiscalHomologExportZip,
   getHubFiscalStatus,
+  getHubFiscalTaxCatalogStatus,
+  getHubFiscalTaxCoverage,
+  listHubFiscalCatalogTaxLinks,
   listHubFiscalDocuments,
   listHubFiscalEmitters,
   listHubFiscalEvents,
   listHubFiscalOperationalPendings,
+  listHubFiscalTaxProfiles,
+  listHubFiscalTaxProfileVersions,
   listHubFiscalUnitEmitterLinks,
   patchHubFiscalEmitterOnboarding,
+  postHubFiscalCatalogTaxLink,
+  postHubFiscalCatalogTaxLinksBatch,
+  postHubFiscalDocumentPlan,
   postHubFiscalEmitter,
   postHubFiscalHomologConfig,
   postHubFiscalNfceHomologSim,
@@ -27,6 +36,9 @@ import {
   postHubFiscalNfseHomologRecover,
   postHubFiscalNfseHomologSim,
   postHubFiscalNfseHomologSubstitute,
+  postHubFiscalTaxProfile,
+  postHubFiscalTaxProfileVersion,
+  postHubFiscalTaxProfileVersionApprove,
   postHubFiscalUnitEmitterLink,
 } from './fiscalController';
 
@@ -142,6 +154,49 @@ router.post(
   postHubFiscalHomologConfig,
 );
 
+/** G-02: perfis / vínculos / lote / planejamento (antes do bloqueio genérico). */
+router.post(
+  '/tax-profiles',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CONFIG }),
+  postHubFiscalTaxProfile,
+);
+
+router.post(
+  '/tax-profiles/:profileId/versions',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CONFIG }),
+  postHubFiscalTaxProfileVersion,
+);
+
+router.post(
+  '/tax-profiles/:profileId/versions/:versionId/approve',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CONFIG }),
+  postHubFiscalTaxProfileVersionApprove,
+);
+
+router.post(
+  '/catalog-tax-links',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CONFIG }),
+  postHubFiscalCatalogTaxLink,
+);
+
+router.post(
+  '/catalog-tax-links/batch',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CONFIG }),
+  postHubFiscalCatalogTaxLinksBatch,
+);
+
+router.post(
+  '/document-plan',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.ISSUE }),
+  postHubFiscalDocumentPlan,
+);
+
 router.use(rejectFiscalMutationsInFoundation);
 
 router.get(
@@ -170,6 +225,49 @@ router.get(
   auth,
   requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.READ }),
   listHubFiscalEmitters,
+);
+
+router.get(
+  '/tax-profiles',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.READ }),
+  listHubFiscalTaxProfiles,
+);
+
+router.get(
+  '/tax-profiles/:profileId/versions',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.READ }),
+  listHubFiscalTaxProfileVersions,
+);
+
+/** Perfil tributário do catálogo — somente leitura (Fatia 5 bloqueada). */
+router.get(
+  '/catalog-tax-resolve',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.READ }),
+  getHubFiscalCatalogTaxResolve,
+);
+
+router.get(
+  '/tax-coverage',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.READ }),
+  getHubFiscalTaxCoverage,
+);
+
+router.get(
+  '/tax-catalog-status',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.READ }),
+  getHubFiscalTaxCatalogStatus,
+);
+
+router.get(
+  '/catalog-tax-links',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.READ }),
+  listHubFiscalCatalogTaxLinks,
 );
 
 router.get(

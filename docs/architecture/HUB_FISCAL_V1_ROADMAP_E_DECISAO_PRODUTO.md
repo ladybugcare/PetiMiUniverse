@@ -1,8 +1,9 @@
 # PetMi Hub Fiscal V1 — Decisão de Produto (DP-FISCAL-001) e Roadmap
 
-> **STATUS: DECISÃO APROVADA COM REFINAMENTOS (03/12/2026) + add-on preliminar (05/12/2026). GATE 0 PERMANECE FECHADO.**
+> **STATUS: DECISÃO APROVADA COM REFINAMENTOS (03/12/2026) + add-on preliminar (05/12/2026) + backlog pós-MVP Portal do Contador (06/12/2026). GATE 0 PERMANECE FECHADO.**
 > - **Aprovação:** `DP-FISCAL-001` formalmente aprovada com travamento de `DA-01` e refinamentos de pagamentos/rateio, devoluções/POPs, indicadores de priorização da NF-e 55, onboarding fiscal por emitente e auditoria somente leitura do Hub atual.
 > - **Comercialização (decisão preliminar 05/12/2026):** o módulo Fiscal será comercializado como **add-on** do PetMi Hub, podendo estar incluso em planos superiores. Contratos de entitlement/franquia/consumo são preparados na fundação; **sem** preços, limites definitivos ou cobrança nesta fase. Quatro controles independentes (feature flag · entitlement comercial · RBAC · autorização governamental); contratação do add-on **jamais** libera `tpAmb=1` sozinha. Ver `ADR-F06` em [`ADR_HUB_FISCAL_FUNDACAO.md`](ADR_HUB_FISCAL_FUNDACAO.md).
+> - **Backlog pós-MVP (06/12/2026):** **Portal do Contador** registrado na §14 — documentação apenas; **fora** do escopo V1/V2 e **sem** implementação nesta fase. Deve permanecer compatível com perfis tributários versionados (`draft` → aprovação → publicação).
 > - **Restrições preservadas:** este documento **não** é o `ADR_HUB_FISCAL.md` (que só será aberto após o Gate 0 `GO`), **não** altera `PRODUCT_BOUNDARIES.md` nem `HUB_FINANCIAL_MODEL.md`, e **não** autoriza emissão em produção nem alterações no Financeiro, Caixa ou Estoque. Zero contratações de fornecedores (inclui KMS).
 > - **Autorização específica de desenvolvimento da fundação (`DEV-FISCAL-001`):** autoriza exclusivamente o desenvolvimento da fundação isolada em `development`/`staging` sob feature flag *fail-closed* e sem alterar o status `FECHADO` do Gate 0; ver [`HUB_FISCAL_DEV_AUTHORIZATION.md`](HUB_FISCAL_DEV_AUTHORIZATION.md), [`ADR_HUB_FISCAL_FUNDACAO.md`](ADR_HUB_FISCAL_FUNDACAO.md) e [`HUB_FINANCEIRO_G03_PLANO_CORRECAO_INDEPENDENTE.md`](HUB_FINANCEIRO_G03_PLANO_CORRECAO_INDEPENDENTE.md).
 > - **Documentos relacionados:** [`HUB_FISCAL_POC_ETAPA0_REPORT.md`](HUB_FISCAL_POC_ETAPA0_REPORT.md), [`HUB_FISCAL_ETAPA0_PLAYBOOK_E_GOVERNANCA.md`](HUB_FISCAL_ETAPA0_PLAYBOOK_E_GOVERNANCA.md) e [`HUB_FISCAL_AUDITORIA_HUB_ATUAL.md`](HUB_FISCAL_AUDITORIA_HUB_ATUAL.md).
@@ -90,6 +91,7 @@ Etapa 0 (PoCs 1, 2, 3 + Contábil + mTLS Linux) ──► [GATE 0 — FECHADO] �
 | **4 — Piloto fechado SP** | Operação real + coleta dos 6 indicadores de priorização da NF-e 55 (§8) | `GP` | Relatório + métricas do piloto | Não iniciada |
 | **Gate de Lançamento V1 (`GL1`)** | Disponibilidade comercial do Fiscal V1 (NFS-e + NFC-e) | Critérios N4 (§10) | GA Fiscal V1 | Não iniciado |
 | **Fiscal V2 / `GL2`** | Disponibilidade comercial da NF-e 55 (devolução `finNFe=4`, B2B, CC-e, etc.) | `GL1` + priorização por indicadores + critérios N5 | GA Fiscal V2 | Planejada |
+| **Pós-MVP / pós-V1+** | Capacidades fora do lançamento comercial inicial (ex.: **Portal do Contador**, §14) | `GL1` (mínimo) + decisão de produto explícita | Documentado; **não** implementado | Backlog |
 
 ---
 
@@ -477,3 +479,75 @@ A investigação completa com referências exatas de arquivo e linha está em [`
 | **Q-V1-08** | Perda, quebra, vencimento e consumo interno de produto: exige documento fiscal ou apenas controle de estoque? |
 | **Q-V1-09** | Cuidados de conferência para validar NF-e externa (`finNFe`, `CFOP`, `CSOSN`, `<NFref><refNFe>`, itens e valores) e evitar duplicidade fiscal. |
 | **Q-V1-10** | Quais movimentações de estoque exigem NF-e **previamente ao trânsito físico** (transferência entre CNPJs, devolução a fornecedor, remessas) e orientação operacional correspondente. |
+
+---
+
+## 14. Roadmap pós-MVP do Fiscal — Portal do Contador
+
+> **STATUS (06/12/2026):** backlog de produto — **somente documentação**. Não altera escopo V1/V2, Gate 0, migrations, RBAC de produção nem UI do Hub.  
+> **Objetivo desta seção:** registrar a capacidade e travar a **compatibilidade arquitetural** com os perfis tributários versionados em desenvolvimento (`fiscal_tax_profiles` / `fiscal_tax_profile_versions`), para que a fundação atual não feche o caminho do portal.
+
+### 14.1 Problema e proposta
+
+Hoje (e na V1), a parametrização tributária (`RL-O04`, `RL-C08`) ocorre **dentro do Hub**, por papéis internos (`hub.fiscal.config` e aprovação pelo responsável/contador). Muitos estabelecimentos dependem de um **contador externo**, que não deve receber acesso pleno ao Hub.
+
+**Portal do Contador** é uma superfície **externa, isolada e de escopo mínimo**, na qual o contador configura e valida informações fiscais de um emitente convidado, sem navegar o restante do produto.
+
+### 14.2 Escopo da primeira entrega do portal (quando priorizado)
+
+| Capacidade | Descrição |
+|---|---|
+| **Convite externo** | Administrador do estabelecimento gera convite **protegido**, **temporário** e **revogável**, vinculado a um **`fiscal_emitter_id` específico** (e ao `clinic_id` do tenant). |
+| **Autenticação leve** | Acesso via token/magic-link (ou equivalente) do convite — **sem** conta completa de staff do Hub e **sem** SSO amplo do tenant. |
+| **Permissões granulares do portal** | Escopo estrito ao emitente do convite: ler catálogo fiscal necessário; criar/editar **rascunhos** de perfis, grupos de serviços, vínculos de produtos e demais parâmetros tributários previstos em `RL-O04`. |
+| **Rascunho → aprovação → publicação** | Contador trabalha em versões `draft`; publicação de versão tributária exige **fluxo de aprovação** (admin/responsável do estabelecimento e/ou política explícita), alinhado a `approval_status` já modelado. |
+| **Auditoria de alterações** | Toda mutação (convite, aceite, edição de rascunho, submissão, aprovação, rejeição, revogação) gera trilha imutável com ator, emitente, timestamp e diff resumido (sem segredos). |
+
+### 14.3 Fora do escopo do portal (invariantes de isolamento)
+
+O contador **não** terá acesso, via portal ou via reuso indevido de sessão Hub, a:
+
+- restante do Hub (agenda, CRM, operação, settings gerais);
+- **certificados digitais** / cofre A1 / CSC (`RL-O03`, `ADR-F03`);
+- **prontuários** e documentos clínicos;
+- **Financeiro**, **Caixa** e ledger;
+- **emissão**, cancelamento, inutilização, contingência ou qualquer ação de documento fiscal (`hub.fiscal.issue` / `cancel` / etc.).
+
+O portal é canal de **parametrização e validação tributária**, nunca de operação fiscal ou clínica.
+
+### 14.4 Compatibilidade arquitetural com perfis versionados (obrigatória desde agora)
+
+A fundação atual **já** prevê o ciclo que o portal consumirá. Qualquer evolução de schema/API de perfis deve preservar:
+
+1. **Identidade por emitente:** `fiscal_tax_profiles` escopados a `(clinic_id, fiscal_emitter_id)` — o convite amarra exatamente esse escopo.
+2. **Versionamento com estados:** `fiscal_tax_profile_versions.approval_status ∈ {'draft','approved','superseded'}` + vigência (`effective_from` / `effective_until` / `validity_period`) + anti-sobreposição de versões aprovadas.
+3. **Publicação ≠ rascunho:** códigos tributários válidos e uso em emissão só após versão `approved` com `has_valid_tax_codes = true` (gate já esboçado na migration `196`).
+4. **Rastreio contábil:** campos como `accountant_reference` / `approved_by_user_id` (e, no portal, identidade do convidado) permanecem extensíveis — **não** colapsar aprovação em um único boolean sem histórico.
+5. **Links tipados ao catálogo:** `fiscal_catalog_links` (serviço/produto/`fee`) continuam a fonte de vínculo; o portal edita vínculos em rascunho sem inventar FK polimórfica frouxa.
+6. **Separação de papéis:** configuração tributária ≠ emissão ≠ custódia de certificado ≠ autorização de produção (`RL-O06`, `RL-O09`). O portal só toca o eixo de configuração/aprovação.
+
+> **Regra para a Etapa 1+ em andamento:** ao implementar UI/API interna de perfis no Hub, preferir as mesmas entidades e o mesmo ciclo `draft → approved`, para que o Portal do Contador seja **outro cliente** do mesmo modelo — não um segundo modelo de parametrização.
+
+### 14.5 Evolução futura (após a primeira entrega do portal)
+
+Fora da primeira entrega e **não** comprometidos:
+
+- acesso **recorrente** do contador (conta estável, sem depender só de convite pontual);
+- **exportação contábil** pelo portal (subset de `RL-D04`, somente leitura);
+- gestão de **múltiplos estabelecimentos/emitentes** pelo mesmo contador (multi-convite / multi-tenant contábil).
+
+### 14.6 O que **não** fazer agora
+
+- Não criar rotas, UI, migrations ou permissões `hub.fiscal.accountant_portal.*`.
+- Não emitir convites, tokens ou e-mails de contador.
+- Não relaxar isolamento do cofre, do Financeiro/Caixa ou da emissão “para facilitar o contador”.
+- Não substituir o parecer contábil formal do Gate 0 / `GP` por este portal.
+
+### 14.7 Critérios de aceite (rascunho — só quando a fatia for priorizada)
+
+- [ ] Admin gera convite temporário/revogável amarrado a um emitente; contador acessa só aquele escopo.
+- [ ] Contador cria/edita versões `draft` de perfis/grupos/vínculos; não publica sozinho sem o fluxo de aprovação definido.
+- [ ] Aprovação promove versão `approved` com vigência válida; emissão continua a consumir apenas versões aprovadas.
+- [ ] Revogação do convite encerra acesso imediato; rascunhos existentes permanecem auditáveis no Hub.
+- [ ] Zero acesso a certificado, prontuário, Financeiro, Caixa ou emissão (testes de contrato/RBAC *fail-closed*).
+- [ ] Auditoria completa de convite + mutações + aprovação.

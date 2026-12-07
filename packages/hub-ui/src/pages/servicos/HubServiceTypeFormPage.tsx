@@ -57,9 +57,10 @@ import ServiceAddonAvailabilityPanel, {
 import { hubServiceAddonsApi, type AddonAvailabilityItem } from '../../api/hubServiceAddonsApi';
 import AddonGroupDeploymentsPanel from './AddonGroupDeploymentsPanel';
 import type { HubServiceCatalog } from '../HubServiceTypesPage';
+import HubFiscalCatalogBindingBlock from '../fiscal/HubFiscalCatalogBindingBlock';
 import './servicos-page.css';
 
-const SERVICE_STEPS = ['Informações gerais', 'Precificação', 'Adicionais', 'Revisão'] as const;
+const SERVICE_STEPS = ['Informações gerais', 'Precificação', 'Fiscal', 'Adicionais', 'Revisão'] as const;
 const ADDON_STEPS = ['Informações gerais', 'Precificação', 'Revisão'] as const;
 
 function looksLikeUuid(s: string): boolean {
@@ -103,8 +104,9 @@ const HubServiceTypeFormPage: React.FC<HubServiceTypeFormPageProps> = ({ catalog
 
   const steps = isAddon ? ADDON_STEPS : SERVICE_STEPS;
   const reviewStepIndex = steps.length - 1;
-  const addonsStepIndex = isAddon ? -1 : 2;
   const pricingStepIndex = 1;
+  const fiscalStepIndex = isAddon ? -1 : 2;
+  const addonsStepIndex = isAddon ? -1 : 3;
 
   const accessAllowed = hasPermission('hub.service_types.write');
 
@@ -248,9 +250,10 @@ const HubServiceTypeFormPage: React.FC<HubServiceTypeFormPageProps> = ({ catalog
   const StepIcon = useMemo(() => {
     if (activeStep === 0) return Layers;
     if (activeStep === pricingStepIndex) return Receipt;
+    if (!isAddon && activeStep === fiscalStepIndex) return Receipt;
     if (!isAddon && activeStep === addonsStepIndex) return Puzzle;
     return ListChecks;
-  }, [activeStep, isAddon, addonsStepIndex, pricingStepIndex]);
+  }, [activeStep, isAddon, addonsStepIndex, pricingStepIndex, fiscalStepIndex]);
 
   const pricingPreview = useMemo(() => {
     if (form.pricing_mode === 'matrix' && form.pricing_matrix) {
@@ -821,6 +824,28 @@ const HubServiceTypeFormPage: React.FC<HubServiceTypeFormPageProps> = ({ catalog
                   {isEdit && isAddon && id && clinicId ? (
                     <AddonGroupDeploymentsPanel addonId={id} clinicId={clinicId} canWrite={canWrite} />
                   ) : null}
+                </div>
+              ) : null}
+
+              {!isAddon && activeStep === fiscalStepIndex ? (
+                <div className="pet-wizard__fields">
+                  <div className="pet-wizard__field--full">
+                    <p className="hub-servicos__margin-info">
+                      Defina se este serviço herda o padrão do grupo, usa um perfil próprio ou fica
+                      para configurar depois. Só disponível após salvar o serviço.
+                    </p>
+                    {isEdit && id && clinicId ? (
+                      <HubFiscalCatalogBindingBlock
+                        clinicId={clinicId}
+                        kind="service"
+                        targetId={id}
+                      />
+                    ) : (
+                      <p className="hub-fiscal__config-hint" role="status">
+                        Salve o serviço primeiro para configurar a tributação.
+                      </p>
+                    )}
+                  </div>
                 </div>
               ) : null}
 

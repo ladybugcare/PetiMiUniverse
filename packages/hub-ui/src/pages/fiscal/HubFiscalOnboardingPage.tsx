@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Building2, CheckCircle2, ClipboardCheck, Link2, Loader2, Plus } from 'lucide-react';
 import { getStoredClinicId } from '@petimi/web-core';
 import {
@@ -7,6 +8,10 @@ import {
   type HubFiscalEligibilityPreviewResponse,
   type HubFiscalEmitter,
 } from '../../api/hubFiscalApi';
+import { HubSidePanel } from '../../components/HubSidePanel';
+import { HubBrTaxIdInput } from '../../components/HubBrTaxIdInput';
+import { useAlert } from '../../components/AlertProvider';
+import { digitsOnly, formatFiscalCnpj } from './fiscalUiLabels';
 
 type EmitterForm = {
   cnpj: string;
@@ -36,57 +41,22 @@ const EMPTY_EMITTER_FORM: EmitterForm = {
   uf: 'SP',
 };
 
-const digits = (v: string) => v.replace(/\D/g, '');
+const errMsg = (err: unknown, fallback: string) =>
+  err instanceof Error && err.message ? err.message : fallback;
 
-function formatCnpj(raw: string): string {
-  const d = digits(raw);
-  if (d.length !== 14) return raw;
-  return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
-}
-
-const errMsg = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
-
-type StaticStep = {
-  code: string;
+type GuidedStep = {
+  id: string;
   title: string;
   desc: string;
-  status: string;
-  tone: 'pending' | 'blocked';
+  done: boolean;
+  label: string;
+  blocked?: boolean;
+  to?: string;
 };
-
-const STATIC_STEPS: readonly StaticStep[] = [
-  {
-    code: 'RL-O03',
-    title: 'Certificado A1 e CSC de homologação isolados por ambiente',
-    desc: 'Sem upload na UI e sem secret store. Prepare IE SP e lembrete de CSC como texto de checklist; A1 efêmero só via env do servidor. Custódia real aguarda GO ADR-F03/KMS.',
-    status: 'Bloqueado até KMS / ADR-F03',
-    tone: 'blocked',
-  },
-  {
-    code: 'RL-O-SERIES',
-    title: 'Séries e numeração de homologação',
-    desc: 'Configure série/nDPS na emissão manual (Documentos). Configs versionadas de série NFC-e/NFS-e aguardam perfil contábil; produção nunca é liberada pelo onboarding.',
-    status: 'Homologação via painel Documentos',
-    tone: 'pending',
-  },
-  {
-    code: 'RL-O04',
-    title: 'Perfis fiscais versionados aprovados pelo contador',
-    desc: 'Regras de serviços, produtos SP, consumo clínico, taxas e pacotes formalmente validadas.',
-    status: 'Pendente parecer contábil',
-    tone: 'pending',
-  },
-  {
-    code: 'RL-O08 / RL-O09',
-    title: 'Validação em homologação (tpAmb=2) e autorização explícita de produção',
-    desc: 'Nenhum emitente entra em produção automaticamente; requer Gate 0 GO, Gate GP e dupla confirmação.',
-    status: 'Produção bloqueada',
-    tone: 'blocked',
-  },
-];
 
 const HubFiscalOnboardingPage: React.FC = () => {
   const clinicId = getStoredClinicId();
+  const { showSuccess, showError } = useAlert();
 
   const [loading, setLoading] = useState(true);
   const [emitters, setEmitters] = useState<HubFiscalEmitter[]>([]);
@@ -94,6 +64,8 @@ const HubFiscalOnboardingPage: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [preview, setPreview] = useState<HubFiscalEligibilityPreviewResponse | null>(null);
 
+  const [emitterPanelOpen, setEmitterPanelOpen] = useState(false);
+  const [linkPanelOpen, setLinkPanelOpen] = useState(false);
   const [form, setForm] = useState<EmitterForm>(EMPTY_EMITTER_FORM);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -102,10 +74,7 @@ const HubFiscalOnboardingPage: React.FC = () => {
   const [linkEmitterId, setLinkEmitterId] = useState('');
   const [linking, setLinking] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
-
   const [readyBusyId, setReadyBusyId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!clinicId) {
@@ -126,7 +95,7 @@ const HubFiscalOnboardingPage: React.FC = () => {
       setEmittersUnavailable(true);
     } else {
       setEmitters([]);
-      setLoadError(errMsg(emittersRes.reason, 'Falha ao carregar emitentes.'));
+      setLoadError(errMsg(emittersRes.reason, 'Não foi possível carregar os emitentes.'));
     }
     setPreview(previewRes.status === 'fulfilled' ? previewRes.value : null);
     setLoading(false);
@@ -143,6 +112,70 @@ const HubFiscalOnboardingPage: React.FC = () => {
     [emitters],
   );
 
+  const steps: GuidedStep[] = [
+    {
+      id: 'emitter',
+      title: 'Cadastrar emitente',
+      desc: 'Informe CNPJ, razão social, inscrição municipal, município e endereço do estabelecimento fiscal.',
+      done: emitters.length > 0,
+      label: emittersUnavailable
+        ? 'Cadastro indisponível neste ambiente'
+        : emitters.length > 0
+          ? `${emitters.length} cadastrado(s)`
+          : 'Pendente',
+    },
+    {
+      id: 'link',
+      title: 'Vincular unidade ao emitente',
+      desc: 'Cada unidade precisa de um vínculo explícito. O sistema não usa a unidade principal automaticamente.',
+      done: linkedCount > 0,
+      label: emittersUnavailable
+        ? 'Indisponível'
+        : linkedCount > 0
+          ? `${linkedCount} vínculo(s)`
+          : 'Pendente',
+    },
+    {
+      id: 'ready',
+      title: 'Liberar para homologação',
+      desc: 'Marque o emitente como pronto para emitir em homologação. Isso não libera produção.',
+      done: readyCount > 0,
+      label: emittersUnavailable
+        ? 'Indisponível'
+        : readyCount > 0
+          ? `${readyCount} pronto(s)`
+          : 'Pendente',
+    },
+    {
+      id: 'certificate',
+      title: 'Certificado digital',
+      desc: 'O armazenamento definitivo de certificados ainda não está disponível na clínica. Em homologação, a equipe PetMi configura o certificado no servidor.',
+      done: false,
+      blocked: true,
+      label: 'Indisponível por enquanto',
+    },
+    {
+      id: 'profiles',
+      title: 'Perfis tributários',
+      desc: 'Configure perfis, revise versões e vincule grupos/serviços em Perfis e vínculos. Homologação não substitui o parecer contábil de produção.',
+      done: false,
+      blocked: false,
+      label: 'Configurar em Perfis e vínculos',
+      to: '/hub/fiscal/perfis',
+    },
+    {
+      id: 'production',
+      title: 'Emissão em produção',
+      desc: 'A produção permanece desabilitada até as liberações de segurança e homologação estarem concluídas.',
+      done: false,
+      blocked: true,
+      label: 'Desabilitada',
+    },
+  ];
+
+  const doneCount = steps.filter((s) => s.done).length;
+  const progressPct = Math.round((doneCount / steps.length) * 100);
+
   const onChange =
     (key: keyof EmitterForm) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
       setForm((prev) => ({ ...prev, [key]: e.target.value }));
@@ -151,44 +184,44 @@ const HubFiscalOnboardingPage: React.FC = () => {
   const onCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clinicId) {
-      setCreateError('Clínica não selecionada.');
+      setCreateError('Selecione uma clínica para continuar.');
       return;
     }
-    if (digits(form.cnpj).length !== 14) {
-      setCreateError('CNPJ deve ter 14 dígitos.');
+    if (digitsOnly(form.cnpj).length !== 14) {
+      setCreateError('Informe um CNPJ válido com 14 dígitos.');
       return;
     }
-    if (!/^\d{7}$/.test(digits(form.c_mun))) {
-      setCreateError('cMun (IBGE) deve ter 7 dígitos.');
+    if (!/^\d{7}$/.test(digitsOnly(form.c_mun))) {
+      setCreateError('O código IBGE do município deve ter 7 dígitos.');
       return;
     }
     setCreating(true);
     setCreateError(null);
-    setNotice(null);
     try {
       await hubFiscalApi.createEmitter(clinicId, {
-        cnpj: digits(form.cnpj),
+        cnpj: digitsOnly(form.cnpj),
         legal_name: form.legal_name.trim(),
         im: form.im.trim() || undefined,
-        c_mun: digits(form.c_mun),
+        c_mun: digitsOnly(form.c_mun),
         x_mun: form.x_mun.trim() || undefined,
         address: {
           logradouro: form.logradouro.trim(),
           numero: form.numero.trim(),
           complemento: form.complemento.trim() || undefined,
           bairro: form.bairro.trim(),
-          cep: digits(form.cep),
+          cep: digitsOnly(form.cep),
           uf: form.uf.trim().toUpperCase(),
         },
       });
       setForm(EMPTY_EMITTER_FORM);
-      setNotice('Emitente cadastrado. Vincule uma unidade e marque como pronto para homologação.');
+      setEmitterPanelOpen(false);
+      showSuccess('Emitente cadastrado. Vincule uma unidade e libere para homologação.');
       await load();
     } catch (err) {
       setCreateError(
         isHubFiscalApiUnavailable(err)
-          ? 'API de emitentes ainda não está disponível neste ambiente.'
-          : errMsg(err, 'Falha ao cadastrar emitente.'),
+          ? 'O cadastro de emitentes ainda não está disponível neste ambiente.'
+          : errMsg(err, 'Não foi possível cadastrar o emitente.'),
       );
     } finally {
       setCreating(false);
@@ -200,17 +233,20 @@ const HubFiscalOnboardingPage: React.FC = () => {
     if (!clinicId || !linkUnitId || !linkEmitterId) return;
     setLinking(true);
     setLinkError(null);
-    setNotice(null);
     try {
-      await hubFiscalApi.createUnitLink(clinicId, { unit_id: linkUnitId, emitter_id: linkEmitterId });
+      await hubFiscalApi.createUnitLink(clinicId, {
+        unit_id: linkUnitId,
+        emitter_id: linkEmitterId,
+      });
       setLinkUnitId('');
-      setNotice('Unidade vinculada ao emitente (sem fallback para a unidade principal).');
+      setLinkPanelOpen(false);
+      showSuccess('Unidade vinculada ao emitente.');
       await load();
     } catch (err) {
       setLinkError(
         isHubFiscalApiUnavailable(err)
-          ? 'API de vínculo unidade → emitente ainda não está disponível neste ambiente.'
-          : errMsg(err, 'Falha ao vincular unidade.'),
+          ? 'O vínculo unidade ↔ emitente ainda não está disponível neste ambiente.'
+          : errMsg(err, 'Não foi possível vincular a unidade.'),
       );
     } finally {
       setLinking(false);
@@ -220,60 +256,29 @@ const HubFiscalOnboardingPage: React.FC = () => {
   const onMarkReady = async (emitterId: string) => {
     if (!clinicId) return;
     setReadyBusyId(emitterId);
-    setActionError(null);
-    setNotice(null);
     try {
       await hubFiscalApi.markEmitterHomologationReady(clinicId, emitterId);
-      setNotice('Emitente marcado como pronto para homologação (tpAmb=2). Produção continua bloqueada.');
+      showSuccess('Emitente liberado para homologação. A produção continua desabilitada.');
       await load();
     } catch (err) {
-      setActionError(
+      showError(
         isHubFiscalApiUnavailable(err)
-          ? 'API para marcar homologation_ready ainda não está disponível neste ambiente.'
-          : errMsg(err, 'Falha ao marcar emitente como pronto.'),
+          ? 'Esta ação ainda não está disponível neste ambiente.'
+          : errMsg(err, 'Não foi possível liberar o emitente.'),
       );
     } finally {
       setReadyBusyId(null);
     }
   };
 
-  const unitName = (unitId: string) => units.find((u) => u.unit_id === unitId)?.unit_name ?? unitId;
-
-  const dynamicSteps: Array<{
-    code: string;
-    title: string;
-    desc: string;
-    done: boolean;
-    label: string;
-  }> = [
-    {
-      code: 'RL-O01 / G-04',
-      title: 'Estabelecimento fiscal, unidade e segregação de estoque',
-      desc: 'Associação temporal unidade → emitente sem fallback e validação de elegibilidade NFC-e.',
-      done: linkedCount > 0,
-      label: emittersUnavailable ? 'API indisponível' : linkedCount > 0 ? `${linkedCount} vínculo(s)` : 'Sem vínculo',
-    },
-    {
-      code: 'RL-O02',
-      title: 'Cadastro fiscal completo e conferência IBGE / ADN',
-      desc: 'Razão social, CNPJ, IM, endereço estruturado e cMun.',
-      done: emitters.length > 0,
-      label: emittersUnavailable ? 'API indisponível' : emitters.length > 0 ? `${emitters.length} emitente(s)` : 'Sem emitente',
-    },
-    {
-      code: 'RL-O08 (homolog)',
-      title: 'Emitente pronto para homologação (homologation_ready)',
-      desc: 'Habilita emissão live em tpAmb=2. Não habilita produção.',
-      done: readyCount > 0,
-      label: emittersUnavailable ? 'API indisponível' : readyCount > 0 ? `${readyCount} pronto(s)` : 'Nenhum pronto',
-    },
-  ];
+  const unitName = (unitId: string) =>
+    units.find((u) => u.unit_id === unitId)?.unit_name ?? unitId;
 
   if (!clinicId) {
     return (
       <div className="hub-fiscal__page">
         <div className="hub-fiscal__error-box" role="alert">
-          Clínica não selecionada. Selecione uma clínica para configurar o onboarding fiscal.
+          Selecione uma clínica para configurar o Fiscal.
         </div>
       </div>
     );
@@ -282,56 +287,64 @@ const HubFiscalOnboardingPage: React.FC = () => {
   return (
     <div className="hub-fiscal__page">
       <div className="hub-fiscal__header">
-        <div>
-          <h1 className="hub-fiscal__title">Onboarding Fiscal por Emitente</h1>
-          <p className="hub-fiscal__subtitle">
-            Fluxo obrigatório antes de qualquer emissão em homologação. Nenhum estabelecimento é
-            ativado automaticamente e não há caminho para produção nesta tela.
-          </p>
+        <p className="hub-fiscal__subtitle hub-fiscal__subtitle--lead">
+          Guia por estabelecimento: cadastre o emitente, vincule as unidades e libere a homologação
+          quando estiver pronto.
+        </p>
+        <div className="hub-fiscal__header-actions">
+          <button
+            type="button"
+            className="hub-fiscal__btn-secondary"
+            onClick={() => setLinkPanelOpen(true)}
+            disabled={emittersUnavailable || emitters.length === 0}
+          >
+            <Link2 size={16} aria-hidden />
+            Vincular unidade
+          </button>
+          <button
+            type="button"
+            className="hub-fiscal__btn-primary"
+            onClick={() => setEmitterPanelOpen(true)}
+            disabled={emittersUnavailable}
+          >
+            <Plus size={16} aria-hidden />
+            Novo emitente
+          </button>
         </div>
       </div>
 
-      {notice ? (
-        <div className="hub-fiscal__homolog-result" role="status">
-          {notice}
-        </div>
-      ) : null}
-      {actionError ? (
-        <p className="hub-fiscal__form-error" role="alert">
-          {actionError}
-        </p>
-      ) : null}
-
       <section className="hub-fiscal__card">
-        <h2 className="hub-fiscal__card-title">
-          <ClipboardCheck size={18} strokeWidth={1.8} aria-hidden />
-          Etapas Obrigatórias (`RL-O01` a `RL-O10`)
-        </h2>
+        <div className="hub-fiscal__card-head">
+          <h2 className="hub-fiscal__card-title">
+            <ClipboardCheck size={18} strokeWidth={1.8} aria-hidden />
+            Progresso da configuração
+          </h2>
+          <span className="hub-fiscal__badge hub-fiscal__badge--neutral">
+            {doneCount}/{steps.length} etapas
+          </span>
+        </div>
+        <div className="hub-fiscal__progress" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
+          <div className="hub-fiscal__progress-bar" style={{ width: `${progressPct}%` }} />
+        </div>
         <ul className="hub-fiscal__list">
-          {dynamicSteps.map((step) => (
-            <li key={step.code} className="hub-fiscal__list-item">
+          {steps.map((step) => (
+            <li key={step.id} className="hub-fiscal__list-item">
               <div>
-                <p className="hub-fiscal__list-item-title">
-                  {step.code} — {step.title}
-                </p>
+                <p className="hub-fiscal__list-item-title">{step.title}</p>
                 <p className="hub-fiscal__list-item-sub">{step.desc}</p>
+                {step.to ? (
+                  <Link to={step.to} className="hub-fiscal__link">
+                    Abrir tela
+                  </Link>
+                ) : null}
               </div>
               <span
-                className={`hub-fiscal__badge ${step.done ? 'hub-fiscal__badge--ok' : 'hub-fiscal__badge--pending'}`}
+                className={`hub-fiscal__badge hub-fiscal__badge--${
+                  step.done ? 'ok' : step.blocked ? 'blocked' : 'pending'
+                }`}
               >
-                {loading ? 'Carregando…' : step.label}
+                {loading ? '…' : step.label}
               </span>
-            </li>
-          ))}
-          {STATIC_STEPS.map((step) => (
-            <li key={step.code} className="hub-fiscal__list-item">
-              <div>
-                <p className="hub-fiscal__list-item-title">
-                  {step.code} — {step.title}
-                </p>
-                <p className="hub-fiscal__list-item-sub">{step.desc}</p>
-              </div>
-              <span className={`hub-fiscal__badge hub-fiscal__badge--${step.tone}`}>{step.status}</span>
             </li>
           ))}
         </ul>
@@ -340,12 +353,12 @@ const HubFiscalOnboardingPage: React.FC = () => {
       <section className="hub-fiscal__card">
         <h2 className="hub-fiscal__card-title">
           <Building2 size={18} strokeWidth={1.8} aria-hidden />
-          Emitentes cadastrados
+          Emitentes do estabelecimento
         </h2>
 
         {loading ? (
           <p className="hub-fiscal__card-desc">
-            <Loader2 size={14} className="hub-fiscal__spin" aria-hidden /> Carregando emitentes…
+            <Loader2 size={14} className="hub-fiscal__spin" aria-hidden /> Carregando…
           </p>
         ) : loadError ? (
           <div className="hub-fiscal__error-box" role="alert">
@@ -356,10 +369,10 @@ const HubFiscalOnboardingPage: React.FC = () => {
             <div className="hub-fiscal__empty-icon">
               <Building2 size={28} strokeWidth={1.7} aria-hidden />
             </div>
-            <h3 className="hub-fiscal__empty-title">API de emitentes ainda não disponível</h3>
+            <h3 className="hub-fiscal__empty-title">Cadastro indisponível neste ambiente</h3>
             <p className="hub-fiscal__empty-text">
-              O backend ainda não publicou <code>/api/hub/fiscal/emitters</code> neste ambiente. O
-              cadastro abaixo será habilitado assim que a rota responder.
+              O serviço de emitentes ainda não respondeu. Assim que estiver disponível, você poderá
+              cadastrar e vincular unidades por aqui.
             </p>
           </div>
         ) : emitters.length === 0 ? (
@@ -369,9 +382,12 @@ const HubFiscalOnboardingPage: React.FC = () => {
             </div>
             <h3 className="hub-fiscal__empty-title">Nenhum emitente cadastrado</h3>
             <p className="hub-fiscal__empty-text">
-              Cadastre o primeiro emitente (CNPJ, razão social, IM, cMun e endereço) no formulário
-              abaixo.
+              Comece pelo cadastro do CNPJ e da razão social do estabelecimento fiscal.
             </p>
+            <button type="button" className="hub-fiscal__btn-primary" onClick={() => setEmitterPanelOpen(true)}>
+              <Plus size={16} aria-hidden />
+              Cadastrar emitente
+            </button>
           </div>
         ) : (
           <ul className="hub-fiscal__list">
@@ -380,34 +396,36 @@ const HubFiscalOnboardingPage: React.FC = () => {
                 <div>
                   <p className="hub-fiscal__list-item-title">{em.legal_name}</p>
                   <p className="hub-fiscal__list-item-sub">
-                    CNPJ {formatCnpj(em.cnpj)} · IM {em.im || '—'} · cMun {em.c_mun}
-                    {em.x_mun ? ` (${em.x_mun})` : ''}
+                    CNPJ {formatFiscalCnpj(em.cnpj)}
+                    {em.im ? ` · IM ${em.im}` : ''}
+                    {em.x_mun ? ` · ${em.x_mun}` : ''}
                   </p>
                   <p className="hub-fiscal__list-item-sub">
-                    Unidades vinculadas:{' '}
+                    Unidades:{' '}
                     {em.unit_links && em.unit_links.length > 0
                       ? em.unit_links.map((l) => l.unit_name || unitName(l.unit_id)).join(', ')
-                      : 'nenhuma'}
+                      : 'nenhuma vinculada'}
                   </p>
                 </div>
                 <div className="hub-fiscal__row-actions">
                   {em.homologation_ready ? (
                     <span className="hub-fiscal__badge hub-fiscal__badge--ok">
-                      <CheckCircle2 size={12} aria-hidden /> Pronto p/ homologação
+                      <CheckCircle2 size={12} aria-hidden /> Pronto para homologação
                     </span>
                   ) : (
                     <>
-                      <span className="hub-fiscal__badge hub-fiscal__badge--pending">Não pronto</span>
+                      <span className="hub-fiscal__badge hub-fiscal__badge--pending">Em configuração</span>
                       <button
                         type="button"
                         className="hub-fiscal__btn-secondary"
                         disabled={readyBusyId === em.id}
                         onClick={() => void onMarkReady(em.id)}
+                        title="Libera emissão em homologação. Não libera produção."
                       >
                         {readyBusyId === em.id ? (
                           <Loader2 size={14} className="hub-fiscal__spin" aria-hidden />
                         ) : null}
-                        Marcar homologation_ready
+                        Liberar para homologação
                       </button>
                     </>
                   )}
@@ -418,154 +436,181 @@ const HubFiscalOnboardingPage: React.FC = () => {
         )}
       </section>
 
-      <div className="hub-fiscal__grid">
-        <section className="hub-fiscal__card">
-          <h2 className="hub-fiscal__card-title">
-            <Plus size={18} strokeWidth={1.8} aria-hidden />
-            Novo emitente
-          </h2>
-          <p className="hub-fiscal__card-desc">
-            Somente dados cadastrais. Certificado A1 não é enviado por aqui.
-          </p>
-          <form className="hub-fiscal__homolog-form" onSubmit={onCreate}>
-            <div className="hub-fiscal__homolog-grid">
-              <label>
-                CNPJ
-                <input value={form.cnpj} onChange={onChange('cnpj')} required autoComplete="off" />
-              </label>
-              <label>
-                Inscrição municipal (IM)
-                <input value={form.im} onChange={onChange('im')} autoComplete="off" />
-              </label>
-              <label className="hub-fiscal__homolog-span2">
-                Razão social
-                <input value={form.legal_name} onChange={onChange('legal_name')} required autoComplete="off" />
-              </label>
-              <label>
-                cMun (IBGE, 7 dígitos)
-                <input value={form.c_mun} onChange={onChange('c_mun')} required inputMode="numeric" autoComplete="off" />
-              </label>
-              <label>
-                Município
-                <input value={form.x_mun} onChange={onChange('x_mun')} autoComplete="off" />
-              </label>
-              <label className="hub-fiscal__homolog-span2">
-                Logradouro
-                <input value={form.logradouro} onChange={onChange('logradouro')} required autoComplete="off" />
-              </label>
-              <label>
-                Número
-                <input value={form.numero} onChange={onChange('numero')} required autoComplete="off" />
-              </label>
-              <label>
-                Complemento
-                <input value={form.complemento} onChange={onChange('complemento')} autoComplete="off" />
-              </label>
-              <label>
-                Bairro
-                <input value={form.bairro} onChange={onChange('bairro')} required autoComplete="off" />
-              </label>
-              <label>
-                CEP
-                <input value={form.cep} onChange={onChange('cep')} required inputMode="numeric" autoComplete="off" />
-              </label>
-              <label>
-                UF
-                <input value={form.uf} onChange={onChange('uf')} required maxLength={2} autoComplete="off" />
-              </label>
-            </div>
-
-            {createError ? (
-              <p className="hub-fiscal__form-error" role="alert">
-                {createError}
-              </p>
-            ) : null}
-
-            <div className="hub-fiscal__homolog-actions">
-              <button
-                type="submit"
-                className="hub-fiscal__btn-primary"
-                disabled={creating || emittersUnavailable}
-              >
-                {creating ? (
-                  <>
-                    <Loader2 size={16} className="hub-fiscal__spin" aria-hidden />
-                    Salvando…
-                  </>
-                ) : (
-                  'Cadastrar emitente'
-                )}
-              </button>
-            </div>
-          </form>
-        </section>
-
-        <section className="hub-fiscal__card">
-          <h2 className="hub-fiscal__card-title">
-            <Link2 size={18} strokeWidth={1.8} aria-hidden />
-            Vincular unidade → emitente
-          </h2>
-          <p className="hub-fiscal__card-desc">
-            Vínculo explícito e temporal. Não existe fallback para a unidade principal.
-          </p>
-          {units.length === 0 ? (
-            <p className="hub-fiscal__list-item-sub">
-              Nenhuma unidade retornada pelo preview de elegibilidade (rota indisponível ou clínica
-              sem unidades).
+      <HubSidePanel
+        open={emitterPanelOpen}
+        onClose={() => setEmitterPanelOpen(false)}
+        title="Novo emitente"
+        subtitle="Somente dados cadastrais. O certificado digital não é enviado por esta tela."
+        size="wide"
+        footer={
+          <div className="hub-fiscal__modal-footer">
+            <button
+              type="button"
+              className="hub-fiscal__btn-secondary"
+              onClick={() => setEmitterPanelOpen(false)}
+              disabled={creating}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              form="hub-fiscal-emitter-form"
+              className="hub-fiscal__btn-primary"
+              disabled={creating}
+            >
+              {creating ? (
+                <>
+                  <Loader2 size={16} className="hub-fiscal__spin" aria-hidden />
+                  Salvando…
+                </>
+              ) : (
+                'Salvar emitente'
+              )}
+            </button>
+          </div>
+        }
+      >
+        <form id="hub-fiscal-emitter-form" className="hub-fiscal__homolog-form" onSubmit={onCreate}>
+          <div className="hub-fiscal__homolog-grid">
+            <label>
+              CNPJ
+              <HubBrTaxIdInput
+                mode="cnpj"
+                value={form.cnpj}
+                onChange={(v) => setForm((f) => ({ ...f, cnpj: v }))}
+                required
+              />
+            </label>
+            <label>
+              Inscrição municipal
+              <input value={form.im} onChange={onChange('im')} autoComplete="off" />
+            </label>
+            <label className="hub-fiscal__homolog-span2">
+              Razão social
+              <input value={form.legal_name} onChange={onChange('legal_name')} required autoComplete="off" />
+            </label>
+            <label title="Código IBGE do município (7 dígitos)">
+              Município (código IBGE)
+              <input
+                value={form.c_mun}
+                onChange={onChange('c_mun')}
+                required
+                inputMode="numeric"
+                autoComplete="off"
+              />
+            </label>
+            <label>
+              Nome do município
+              <input value={form.x_mun} onChange={onChange('x_mun')} autoComplete="off" />
+            </label>
+            <label className="hub-fiscal__homolog-span2">
+              Logradouro
+              <input value={form.logradouro} onChange={onChange('logradouro')} required autoComplete="off" />
+            </label>
+            <label>
+              Número
+              <input value={form.numero} onChange={onChange('numero')} required autoComplete="off" />
+            </label>
+            <label>
+              Complemento
+              <input value={form.complemento} onChange={onChange('complemento')} autoComplete="off" />
+            </label>
+            <label>
+              Bairro
+              <input value={form.bairro} onChange={onChange('bairro')} required autoComplete="off" />
+            </label>
+            <label>
+              CEP
+              <input value={form.cep} onChange={onChange('cep')} required inputMode="numeric" autoComplete="off" />
+            </label>
+            <label>
+              UF
+              <input value={form.uf} onChange={onChange('uf')} required maxLength={2} autoComplete="off" />
+            </label>
+          </div>
+          {createError ? (
+            <p className="hub-fiscal__form-error" role="alert">
+              {createError}
             </p>
           ) : null}
-          <form className="hub-fiscal__homolog-form" onSubmit={onLink}>
-            <div className="hub-fiscal__homolog-grid">
-              <label className="hub-fiscal__homolog-span2">
-                Unidade
-                <select value={linkUnitId} onChange={(e) => setLinkUnitId(e.target.value)} required>
-                  <option value="">Selecione…</option>
-                  {units.map((u) => (
-                    <option key={u.unit_id} value={u.unit_id}>
-                      {u.unit_name}
-                      {u.uf ? ` (${u.uf})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="hub-fiscal__homolog-span2">
-                Emitente
-                <select value={linkEmitterId} onChange={(e) => setLinkEmitterId(e.target.value)} required>
-                  <option value="">Selecione…</option>
-                  {emitters.map((em) => (
-                    <option key={em.id} value={em.id}>
-                      {em.legal_name} — {formatCnpj(em.cnpj)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+        </form>
+      </HubSidePanel>
 
-            {linkError ? (
-              <p className="hub-fiscal__form-error" role="alert">
-                {linkError}
-              </p>
-            ) : null}
-
-            <div className="hub-fiscal__homolog-actions">
-              <button
-                type="submit"
-                className="hub-fiscal__btn-primary"
-                disabled={linking || !linkUnitId || !linkEmitterId || emittersUnavailable}
+      <HubSidePanel
+        open={linkPanelOpen}
+        onClose={() => setLinkPanelOpen(false)}
+        title="Vincular unidade"
+        subtitle="Associe uma unidade da clínica ao emitente fiscal. Sem vínculo, a emissão fica bloqueada."
+        footer={
+          <div className="hub-fiscal__modal-footer">
+            <button
+              type="button"
+              className="hub-fiscal__btn-secondary"
+              onClick={() => setLinkPanelOpen(false)}
+              disabled={linking}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              form="hub-fiscal-link-form"
+              className="hub-fiscal__btn-primary"
+              disabled={linking || !linkUnitId || !linkEmitterId}
+            >
+              {linking ? (
+                <>
+                  <Loader2 size={16} className="hub-fiscal__spin" aria-hidden />
+                  Vinculando…
+                </>
+              ) : (
+                'Vincular'
+              )}
+            </button>
+          </div>
+        }
+      >
+        <form id="hub-fiscal-link-form" className="hub-fiscal__homolog-form" onSubmit={onLink}>
+          <div className="hub-fiscal__homolog-grid">
+            <label className="hub-fiscal__homolog-span2">
+              Unidade
+              <select value={linkUnitId} onChange={(e) => setLinkUnitId(e.target.value)} required>
+                <option value="">Selecione…</option>
+                {units.map((u) => (
+                  <option key={u.unit_id} value={u.unit_id}>
+                    {u.unit_name}
+                    {u.uf ? ` (${u.uf})` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="hub-fiscal__homolog-span2">
+              Emitente
+              <select
+                value={linkEmitterId}
+                onChange={(e) => setLinkEmitterId(e.target.value)}
+                required
               >
-                {linking ? (
-                  <>
-                    <Loader2 size={16} className="hub-fiscal__spin" aria-hidden />
-                    Vinculando…
-                  </>
-                ) : (
-                  'Vincular unidade'
-                )}
-              </button>
-            </div>
-          </form>
-        </section>
-      </div>
+                <option value="">Selecione…</option>
+                {emitters.map((em) => (
+                  <option key={em.id} value={em.id}>
+                    {em.legal_name} — {formatFiscalCnpj(em.cnpj)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {units.length === 0 ? (
+            <p className="hub-fiscal__list-item-sub">
+              Nenhuma unidade encontrada para esta clínica. Cadastre unidades em Configurações do Hub.
+            </p>
+          ) : null}
+          {linkError ? (
+            <p className="hub-fiscal__form-error" role="alert">
+              {linkError}
+            </p>
+          ) : null}
+        </form>
+      </HubSidePanel>
     </div>
   );
 };

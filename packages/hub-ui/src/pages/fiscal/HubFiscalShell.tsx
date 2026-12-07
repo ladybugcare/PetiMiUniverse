@@ -13,17 +13,16 @@ const HubFiscalShell: React.FC = () => {
         <div className="hub-fiscal__env-banner-main">
           <span className="hub-fiscal__env-pill">
             <ShieldAlert size={13} strokeWidth={2.2} aria-hidden />
-            Homologação · Motor sim
+            Homologação
           </span>
           <p className="hub-fiscal__env-text">
-            <strong>Sem valor fiscal e sem emissão em produção (tpAmb=1 bloqueado).</strong>{' '}
-            NFS-e sim pela UI autorizada; migrations `195–198` pendentes; Gate 0 fechado; Fatia 5
-            bloqueada.
+            Você está no ambiente de <strong>homologação</strong>. Documentos emitidos aqui não têm
+            valor fiscal e a emissão em <strong>produção</strong> permanece desabilitada.
           </p>
         </div>
         <div className="hub-fiscal__env-meta">
-          <span className="hub-fiscal__meta-chip">Escopo V1: NFS-e + NFC-e (SP)</span>
-          <span className="hub-fiscal__meta-chip">NF-e 55 fora da V1</span>
+          <span className="hub-fiscal__meta-chip">NFS-e e NFC-e (SP)</span>
+          <span className="hub-fiscal__meta-chip">Simulação ≠ homologação ≠ produção</span>
         </div>
       </div>
 

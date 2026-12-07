@@ -3,7 +3,9 @@
  *
  * Não usa credenciais governamentais (A1/CSC reais).
  * PoC 2 `--live` permanece BLOCKED (Gate 0).
- * Enquadramentos tributários = placeholders pending_accountant_approval.
+ *
+ * Códigos tributários: sem fallback silencioso. Placeholders só com
+ * `allowAccountingPlaceholders: true` (área de teste avulso).
  */
 
 import {
@@ -22,6 +24,14 @@ export type NfceHomologSimIssueInput = {
   /** Centavos do item único de teste. */
   vItemCents?: number;
   xProd?: string;
+  cProd?: string;
+  ncm?: string;
+  cfop?: string;
+  csosn?: string;
+  /**
+   * Só na área de teste avulso. Sem isto, NCM/CFOP/CSOSN devem vir do perfil aprovado.
+   */
+  allowAccountingPlaceholders?: boolean;
   tPag?: '01' | '03' | '04' | '17' | '18' | '99';
   /** Inclui segundo rascunho em contingência tpEmis=9. */
   includeContingencyDraft?: boolean;
@@ -37,7 +47,7 @@ export type NfceHomologSimIssueResult = {
   contingencyDraft: NfceDocumentDraft | null;
   eventCodes: typeof NFCE_EVENT_CODES;
   governmentLive: false;
-  accountingPlaceholders: true;
+  accountingPlaceholders: boolean;
   poc2LiveStatus: 'blocked';
   gate0Status: 'closed';
   realCertificateUsed: false;
@@ -59,10 +69,29 @@ export function issueNfceHomologationSim(input: NfceHomologSimIssueInput): NfceH
   if (!emitIe) throw new Error('IE SP do emitente é obrigatória no rascunho NFC-e.');
   if (cMun.length !== 7) throw new Error('cMun (IBGE) deve ter 7 dígitos.');
 
-  const vItemCents = input.vItemCents ?? 8990;
-  if (!Number.isSafeInteger(vItemCents) || vItemCents <= 0) {
-    throw new Error('vItemCents inválido.');
+  const vItemCents = input.vItemCents;
+  if (vItemCents == null || !Number.isSafeInteger(vItemCents) || vItemCents <= 0) {
+    throw new Error('Informe o valor do item (vItemCents) a partir do catálogo ou do teste avulso.');
   }
+
+  const allowPlaceholders = input.allowAccountingPlaceholders === true;
+  const ncm = (input.ncm ?? '').replace(/\D+/g, '');
+  const cfop = (input.cfop ?? '').replace(/\D+/g, '');
+  const csosn = (input.csosn ?? '').replace(/\D+/g, '');
+  const xProd = (input.xProd ?? '').trim();
+
+  if (!allowPlaceholders) {
+    if (!xProd) {
+      throw new Error('Descrição do produto ausente. Selecione um item do catálogo.');
+    }
+    if (!ncm || !cfop || !csosn) {
+      throw new Error(
+        'Enquadramento tributário incompleto (NCM/CFOP/CSOSN). Configure um perfil aprovado no catálogo — sem códigos provisórios.',
+      );
+    }
+  }
+
+  const usedPlaceholders = allowPlaceholders && (!ncm || !cfop || !csosn || !xProd);
 
   const base: NfceBuildInput = {
     serie: input.serie ?? 1,
@@ -72,15 +101,15 @@ export function issueNfceHomologationSim(input: NfceHomologSimIssueInput): NfceH
     cMun,
     items: [
       {
-        cProd: 'PET-SKU-001',
-        xProd: input.xProd ?? 'Produto pet homologacao (placeholder NCM)',
-        ncm: '23091000',
-        cfop: '5102',
-        csosn: '102',
+        cProd: (input.cProd ?? '').trim() || (allowPlaceholders ? 'PET-SKU-AVULSO' : 'PET-SKU'),
+        xProd: xProd || (allowPlaceholders ? 'Produto avulso (teste técnico)' : xProd),
+        ncm: ncm || (allowPlaceholders ? '00000000' : ncm),
+        cfop: cfop || (allowPlaceholders ? '5102' : cfop),
+        csosn: csosn || (allowPlaceholders ? '102' : csosn),
         uCom: 'UN',
         qCom: '1.0000',
         vUnCom: (vItemCents / 100).toFixed(2),
-        taxPlaceholderStatus: 'pending_accountant_approval',
+        taxPlaceholderStatus: usedPlaceholders ? 'pending_accountant_approval' : undefined,
       },
     ],
     payments: [
@@ -111,7 +140,7 @@ export function issueNfceHomologationSim(input: NfceHomologSimIssueInput): NfceH
     contingencyDraft,
     eventCodes: NFCE_EVENT_CODES,
     governmentLive: false,
-    accountingPlaceholders: true,
+    accountingPlaceholders: usedPlaceholders,
     poc2LiveStatus: 'blocked',
     gate0Status: 'closed',
     realCertificateUsed: false,
