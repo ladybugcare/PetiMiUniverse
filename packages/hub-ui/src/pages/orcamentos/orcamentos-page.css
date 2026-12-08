@@ -1402,12 +1402,24 @@
   margin-top: 16px;
 }
 
+/* Página pública não define --hub-brand; sem isso o primary fica texto branco sem fundo. */
 .hub-public-quote__pay-cta .hub-orcamento-novo__btn {
   display: inline-flex;
   width: 100%;
   justify-content: center;
   text-decoration: none;
   box-sizing: border-box;
+}
+
+.hub-public-quote__pay-cta .hub-orcamento-novo__btn--primary {
+  background: var(--pub-brand);
+  border-color: var(--pub-brand);
+  color: #fff;
+}
+
+.hub-public-quote__pay-cta .hub-orcamento-novo__btn--primary:hover:not(:disabled) {
+  background: #d95520;
+  border-color: #d95520;
 }
 
 /* Estados: carregamento / erro (PublicQuotePage) */
