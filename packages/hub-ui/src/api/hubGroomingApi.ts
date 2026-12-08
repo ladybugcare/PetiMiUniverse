@@ -117,6 +117,7 @@ export type GroomingDrawerAddonOption = {
   id: string;
   name: string;
   sale_amount: number | null;
+  pricing_matrix?: unknown;
 };
 
 export type GroomingRequestableService = {
@@ -124,6 +125,14 @@ export type GroomingRequestableService = {
   name: string;
   is_addon: boolean;
   sale_amount: number | null;
+  pricing_matrix?: unknown;
+};
+
+export type GroomingExtraPricingVariant = {
+  custom_tier_index?: number;
+  km_tier_index?: number;
+  period?: 'full_day' | 'half_day';
+  consult_type?: 'padrao' | 'retorno';
 };
 
 export type GroomingSessionDrawerResponse = {
@@ -242,7 +251,12 @@ export const hubGroomingApi = {
   /** Produto: «Adicionais». Rota mantém `/extras` por compatibilidade. */
   postSessionExtra(
     sessionId: string,
-    payload: { clinic_id: string; hub_service_type_id: string; created_by_staff_id?: string | null },
+    payload: {
+      clinic_id: string;
+      hub_service_type_id: string;
+      created_by_staff_id?: string | null;
+      pricing_variant?: GroomingExtraPricingVariant | null;
+    },
   ) {
     return apiRequest(`${groomingBase}/sessions/${encodeURIComponent(sessionId)}/extras`, {
       method: 'POST',
@@ -275,6 +289,7 @@ export const hubGroomingApi = {
       extra_name: string;
       hub_service_type_id?: string | null;
       created_by_staff_id?: string | null;
+      pricing_variant?: GroomingExtraPricingVariant | null;
     },
   ) {
     return apiRequest(`${groomingBase}/sessions/${encodeURIComponent(sessionId)}/events`, {
@@ -286,6 +301,7 @@ export const hubGroomingApi = {
         payload: {
           name: payload.extra_name,
           hub_service_type_id: payload.hub_service_type_id ?? null,
+          pricing_variant: payload.pricing_variant ?? null,
         },
         created_by_staff_id: payload.created_by_staff_id ?? null,
       }),

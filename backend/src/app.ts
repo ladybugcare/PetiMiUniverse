@@ -89,11 +89,15 @@ const getAllowedOrigins = (): string[] => {
   const origins: string[] = [];
 
   // Origens padrão para desenvolvimento
-  // HUB_DEV_ONLY=true — não aceita PetMi Shift (3001); só Hub (3002) e API local (3000)
+  // HUB_DEV_ONLY=true — não aceita PetMi Shift (3001); só Hub (3002), PetMi Web (3003) e API local (3000)
+  // Inclui localhost e 127.0.0.1: Vite do petmi-web usa host 127.0.0.1 (Origin ≠ hostname "localhost").
   if (process.env.NODE_ENV === 'development') {
-    origins.push('http://localhost:3000', 'http://localhost:3002');
-    if (process.env.HUB_DEV_ONLY !== 'true') {
-      origins.push('http://localhost:3001');
+    const loopbacks = ['localhost', '127.0.0.1'] as const;
+    const hubPorts = process.env.HUB_DEV_ONLY === 'true' ? [3000, 3002, 3003] : [3000, 3001, 3002, 3003];
+    for (const host of loopbacks) {
+      for (const port of hubPorts) {
+        origins.push(`http://${host}:${port}`);
+      }
     }
   }
 
@@ -124,6 +128,11 @@ const getAllowedOrigins = (): string[] => {
       'http://localhost:3000',
       'http://localhost:3001',
       'http://localhost:3002',
+      'http://localhost:3003',
+      'http://127.0.0.1:3000',
+      'http://127.0.0.1:3001',
+      'http://127.0.0.1:3002',
+      'http://127.0.0.1:3003',
       'https://peti-vet-git-staging-petivet.vercel.app',
       'https://staging.petivet.com.br',
       'https://peti-vet-petivet.vercel.app',
@@ -153,7 +162,8 @@ app.use(
       const normalizedOrigin = origin.replace(/\/$/, '');
 
       // Dev: acesso pelo IP da rede local (ex.: http://192.168.x.x:3001 no celular)
-      const lanPorts = process.env.HUB_DEV_ONLY === 'true' ? '3000|3002' : '3000|3001|3002';
+      const lanPorts =
+        process.env.HUB_DEV_ONLY === 'true' ? '3000|3002|3003' : '3000|3001|3002|3003';
       const isLanDevOrigin =
         process.env.NODE_ENV === 'development' &&
         new RegExp(`^http:\\/\\/192\\.168\\.\\d{1,3}\\.\\d{1,3}:(${lanPorts})$`).test(

@@ -76,6 +76,20 @@ describe('buildBalcaoCustodySections', () => {
     expect(sections.acompanhar.map((i) => i.id)).toEqual(['5', '6']);
     expect(sections.feitos.map((i) => i.id)).toEqual(['7']);
   });
+
+  it('prioriza autorizar_extra acima de encaminhar na Atenção', () => {
+    const sections = buildBalcaoCustodySections([
+      handoff({ id: 'enc', kind: 'encaminhar', status: 'open', opened_at: '2026-11-28T11:00:00.000Z' }),
+      handoff({
+        id: 'extra',
+        kind: 'autorizar_extra',
+        status: 'open',
+        opened_at: '2026-11-28T12:00:00.000Z',
+      }),
+      handoff({ id: 'falha', kind: 'lt_falha', status: 'open', opened_at: '2026-11-28T13:00:00.000Z' }),
+    ]);
+    expect(sections.atencao.map((i) => i.id)).toEqual(['falha', 'extra', 'enc']);
+  });
 });
 
 describe('buildBalcaoDeskColumns', () => {

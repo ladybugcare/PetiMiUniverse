@@ -28,7 +28,7 @@ export function kindLabel(item: ReceptionBoardItem): string {
   if (item.status === 'done') return 'Concluída';
   if (item.kind === 'chegada') return 'Chegada';
   if (item.kind === 'no_consultorio') return 'No setor';
-  if (item.kind === 'autorizar_extra') return 'Extra';
+  if (item.kind === 'autorizar_extra') return 'Autorizar extra';
   if (item.kind === 'encaminhar') return 'Encaminhar';
   if (item.kind === 'embarque') return 'Embarque';
   if (item.kind === 'lt_falha') return 'Falha L&T';
@@ -47,11 +47,13 @@ export function serviceLabel(item: ReceptionBoardItem): string {
 export function pillClass(item: ReceptionBoardItem): string {
   if (item.status === 'done') return 'hub-clientes__pill hub-clinic-queue__pill--done';
   if (item.status === 'cancelled') return 'hub-clientes__pill hub-clinic-queue__pill--waiting';
-  if (item.kind === 'lt_falha') return 'hub-clientes__pill hub-reception__pill--failure';
+  if (item.kind === 'lt_falha' || item.kind === 'autorizar_extra') {
+    return 'hub-clientes__pill hub-reception__pill--failure';
+  }
   if (item.kind === 'no_consultorio') {
     return 'hub-clientes__pill hub-clinic-queue__pill--progress';
   }
-  if (item.kind === 'autorizar_extra' || item.kind === 'encaminhar' || item.kind === 'saida_prevista') {
+  if (item.kind === 'encaminhar' || item.kind === 'saida_prevista') {
     return 'hub-clientes__pill hub-clinic-queue__pill--waiting';
   }
   if (item.kind === 'retirada_balcao' || item.kind === 'embarque') {
@@ -73,7 +75,7 @@ export function primaryAction(item: ReceptionBoardItem): { action: ReceptionReso
 }
 
 export function isAttentionBlocking(item: ReceptionBoardItem): boolean {
-  return item.kind === 'lt_falha';
+  return item.kind === 'lt_falha' || item.kind === 'autorizar_extra';
 }
 
 export function custodyMetaParts(item: ReceptionBoardItem): string[] {

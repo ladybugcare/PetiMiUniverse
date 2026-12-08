@@ -27,7 +27,12 @@ export function defaultPricingVariantForMatrix(matrix: HubServicePricingMatrix):
   return {};
 }
 
-export function variantComboboxOptionsForMatrix(matrix: HubServicePricingMatrix): HubComboboxOption[] {
+export function variantComboboxOptionsForMatrix(
+  matrix: HubServicePricingMatrix,
+  opts?: { includePrices?: boolean },
+): HubComboboxOption[] {
+  const withPrice = opts?.includePrices !== false;
+  const priceSuffix = (sale: number) => (withPrice ? ` — R$ ${fmtBrlShort(sale)}` : '');
   if (matrix.kind === 'periodo') {
     const PERIOD_LABEL: Record<'full_day' | 'half_day', string> = {
       full_day: 'Dia completo',
@@ -35,7 +40,7 @@ export function variantComboboxOptionsForMatrix(matrix: HubServicePricingMatrix)
     };
     return matrix.tiers.map((t) => ({
       value: `period:${t.period}`,
-      label: `${PERIOD_LABEL[t.period]} — R$ ${fmtBrlShort(t.sale_amount)}`,
+      label: `${PERIOD_LABEL[t.period]}${priceSuffix(t.sale_amount)}`,
     }));
   }
   if (matrix.kind === 'consulta') {
@@ -45,19 +50,19 @@ export function variantComboboxOptionsForMatrix(matrix: HubServicePricingMatrix)
     };
     return matrix.tiers.map((t) => ({
       value: `consult:${t.consult_type}`,
-      label: `${CONSULT_LABEL[t.consult_type]} — R$ ${fmtBrlShort(t.sale_amount)}`,
+      label: `${CONSULT_LABEL[t.consult_type]}${priceSuffix(t.sale_amount)}`,
     }));
   }
   if (matrix.kind === 'km_banda') {
     return matrix.tiers.map((t, i) => ({
       value: `km:${i}`,
-      label: `${(t.label || `Faixa ${i + 1}`).trim()} — R$ ${fmtBrlShort(t.sale_amount)}`,
+      label: `${(t.label || `Faixa ${i + 1}`).trim()}${priceSuffix(t.sale_amount)}`,
     }));
   }
   if (matrix.kind === 'personalizado') {
     return matrix.tiers.map((t, i) => ({
       value: `custom:${i}`,
-      label: `${(t.label || `Opção ${i + 1}`).trim()} — R$ ${fmtBrlShort(t.sale_amount)}`,
+      label: `${(t.label || `Opção ${i + 1}`).trim()}${priceSuffix(t.sale_amount)}`,
     }));
   }
   return [];

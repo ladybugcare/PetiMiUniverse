@@ -19,6 +19,7 @@ import {
   type ReceptionResolveAction,
   type ReceptionResolvePayload,
 } from '../../api/hubReceptionApi';
+import { pillClass } from './balcaoUi';
 import '../clientes/clientes.css';
 import '../clientes/clientes-drawer.css';
 import '../clinica/clinica-page.css';
@@ -486,7 +487,7 @@ const ReceptionHandoffPanel: React.FC<ReceptionHandoffPanelProps> = ({
                 <div className="hub-reception-panel__pet-identity">
                   <p className="hub-reception-panel__pet-name">{displayPetName}</p>
                   <div className="hub-reception-panel__pet-badges">
-                    <span className="hub-clientes__pill hub-clinic-queue__pill--waiting">{kindLabel(view)}</span>
+                    <span className={pillClass(view)}>{kindLabel(view)}</span>
                     {view.delivery_boarding?.exit_ux_status ? (
                       <span className="hub-clientes__pill hub-clinic-queue__pill--waiting">
                         {view.delivery_boarding.exit_ux_status}

@@ -37,7 +37,7 @@ const HubGroomingFloorPage: React.FC = () => {
   const canViewFinancial = hasPermission('hub.financial.read');
   const canPauseQueue = hasPermission('grooming.queue.manage');
   const { myStaffMember, linked } = useMyStaffMember();
-  const { chooseForStart, dialog: resourceDialog } = useGroomingResourcePrompt();
+  const { chooseForStart, dialog: resourceDialog, resourceGateOpen } = useGroomingResourcePrompt();
 
   const loadSeqRef = useRef(0);
   const [items, setItems] = useState<GroomingDayBoardItem[]>([]);
@@ -112,7 +112,15 @@ const HubGroomingFloorPage: React.FC = () => {
   }, [items, filterMineOnly, myStaffMember?.id]);
 
   const handleQuickAction = async (item: GroomingDayBoardItem, action: GroomingQuickAction) => {
-    if (!clinicId || !canWrite || actionBusy) return;
+    if (!clinicId || !canWrite || actionBusy || resourceGateOpen) return;
+
+    // Escolher banheira/recurso antes do busy — senão o drawer fica em "carregando" e o modal some atrás.
+    let resourceChoice: Awaited<ReturnType<typeof chooseForStart>> = 'skip-gate';
+    if (action.type === 'advance' && item.session_id) {
+      resourceChoice = await chooseForStart(item, clinicId);
+      if (resourceChoice === null) return;
+    }
+
     setActionBusy(true);
     setBusyItemKey(itemBoardKey(item));
     try {
@@ -125,12 +133,12 @@ const HubGroomingFloorPage: React.FC = () => {
           groomingOpenSessionStage(item),
         );
       } else if (action.type === 'advance' && item.session_id) {
-        const choice = await chooseForStart(item, clinicId);
-        if (choice === null) return;
         await hubGroomingApi.advanceSession(
           item.session_id,
           clinicId,
-          choice === 'skip-gate' ? undefined : { hubResourceId: choice.hubResourceId, skipResource: choice.skipResource },
+          resourceChoice === 'skip-gate'
+            ? undefined
+            : { hubResourceId: resourceChoice.hubResourceId, skipResource: resourceChoice.skipResource },
         );
       }
       await load();
@@ -190,14 +198,14 @@ const HubGroomingFloorPage: React.FC = () => {
         items={itemsFiltered}
         dateLabel={dateLabel}
         loading={loading}
-        busy={actionBusy}
+        busy={actionBusy || resourceGateOpen}
         busyItemKey={busyItemKey}
         canWrite={canWrite}
         canPauseQueue={canPauseQueue}
         filterMineOnly={filterMineOnly}
         onFilterMineOnlyChange={setFilterMineOnly}
         showMineFilter={linked}
-        canRequestServices={canWrite && !canAddExtras}
+        canRequestServices={canWrite}
         onRefresh={() => void load()}
         onSelect={setSelected}
         onQuickAction={(item, action) => void handleQuickAction(item, action)}
@@ -221,7 +229,7 @@ const HubGroomingFloorPage: React.FC = () => {
         checkoutEnabled={false}
         canViewFinancial={canViewFinancial}
         canAddExtras={canAddExtras}
-        canRequestServices={canWrite && !canAddExtras}
+        canRequestServices={canWrite}
       />
     </div>
   );

@@ -86,6 +86,32 @@ describe('resolveComandaCheckoutCTA', () => {
     ).toEqual({ kind: 'receivable_drawer', label: 'Registrar pagamento' });
   });
 
+  it('financeiro com recebível ativo + itens abertos prioriza Faturar itens', () => {
+    expect(
+      resolveComandaCheckoutCTA(
+        'financeiro',
+        comandaInput({
+          open_item_ids: ['extra-desembolo'],
+          active_receivable_ids: ['recv-banho'],
+          balance_due: 270,
+        }),
+      ),
+    ).toEqual({ kind: 'checkout_drawer', label: 'Faturar itens' });
+  });
+
+  it('financeiro com recebível + itens abertos e saldo zero encerra cobertura', () => {
+    expect(
+      resolveComandaCheckoutCTA(
+        'financeiro',
+        comandaInput({
+          open_item_ids: ['extra-pacote'],
+          active_receivable_ids: ['recv-banho'],
+          balance_due: 0,
+        }),
+      ),
+    ).toEqual({ kind: 'checkout_drawer', label: 'Encerrar (cobertura)' });
+  });
+
   it('financeiro com recebível quitado abre drawer Ver cobrança', () => {
     expect(
       resolveComandaCheckoutCTA(

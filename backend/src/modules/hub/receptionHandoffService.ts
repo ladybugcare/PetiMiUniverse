@@ -369,7 +369,13 @@ async function loadSnapshot(clinicId: string, petId: string, dayYmd: string): Pr
       (launched ?? []).map((row) => `${row.hub_grooming_session_id}:${row.hub_service_type_id}`),
     );
     for (const ev of events ?? []) {
-      const payload = (ev.payload ?? {}) as { hub_service_type_id?: string; name?: string };
+      const payload = (ev.payload ?? {}) as {
+        hub_service_type_id?: string;
+        name?: string;
+        pricing_variant?: { custom_tier_index?: number; km_tier_index?: number } | null;
+        resolution?: string | null;
+      };
+      if (isExtraRequestResolved(payload.resolution)) continue;
       const typeId = typeof payload.hub_service_type_id === 'string' ? payload.hub_service_type_id : null;
       if (typeId && launchedKey.has(`${ev.hub_grooming_session_id}:${typeId}`)) continue;
       const session = (sessions ?? []).find((s) => s.id === ev.hub_grooming_session_id);
@@ -381,6 +387,7 @@ async function loadSnapshot(clinicId: string, petId: string, dayYmd: string): Pr
         created_at: (ev.created_at as string) || new Date().toISOString(),
         hub_service_type_id: typeId,
         extra_name: (typeof ev.body === 'string' && ev.body.trim()) || payload.name || null,
+        pricing_variant: payload.pricing_variant ?? null,
       });
     }
   }
@@ -839,7 +846,13 @@ export async function syncReceptionUnit(clinicId: string, unitId: string, dayYmd
     const sessionId = ev.hub_grooming_session_id as string;
     const session = sessionsById.get(sessionId);
     if (!session) continue;
-    const payload = (ev.payload ?? {}) as { hub_service_type_id?: string; name?: string };
+    const payload = (ev.payload ?? {}) as {
+      hub_service_type_id?: string;
+      name?: string;
+      pricing_variant?: { custom_tier_index?: number; km_tier_index?: number } | null;
+      resolution?: string | null;
+    };
+    if (isExtraRequestResolved(payload.resolution)) continue;
     const typeId = typeof payload.hub_service_type_id === 'string' ? payload.hub_service_type_id : null;
     if (typeId && launchedKey.has(`${sessionId}:${typeId}`)) continue;
     const list = extrasByPet.get(session.pet_id) ?? [];
@@ -851,6 +864,7 @@ export async function syncReceptionUnit(clinicId: string, unitId: string, dayYmd
       created_at: (ev.created_at as string) || new Date().toISOString(),
       hub_service_type_id: typeId,
       extra_name: (typeof ev.body === 'string' && (ev.body as string).trim()) || payload.name || null,
+      pricing_variant: payload.pricing_variant ?? null,
     });
     extrasByPet.set(session.pet_id, list);
   }
@@ -1087,6 +1101,43 @@ type HandoffClaim = {
   context: ReceptionContext | null;
 };
 
+function isExtraRequestResolved(resolution: unknown): boolean {
+  return resolution === 'dispensado' || resolution === 'autorizado';
+}
+
+async function markExtraRequestResolution(
+  clinicId: string,
+  row: HandoffClaim,
+  resolution: 'dispensado' | 'autorizado',
+  staffId: string | null,
+): Promise<void> {
+  if (row.source_type !== 'grooming_event' || !row.source_id) return;
+  const { data: ev, error } = await supabaseAdmin
+    .from('hub_grooming_events')
+    .select('id, payload')
+    .eq('id', row.source_id)
+    .eq('clinic_id', clinicId)
+    .eq('event_type', 'extra_request')
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!ev) return;
+  const prev = (ev.payload ?? {}) as Record<string, unknown>;
+  if (isExtraRequestResolved(prev.resolution)) return;
+  const { error: upErr } = await supabaseAdmin
+    .from('hub_grooming_events')
+    .update({
+      payload: {
+        ...prev,
+        resolution,
+        resolved_at: new Date().toISOString(),
+        resolved_by_staff_id: staffId,
+      },
+    })
+    .eq('id', ev.id)
+    .eq('clinic_id', clinicId);
+  if (upErr) throw new Error(upErr.message);
+}
+
 async function applyResolution(
   clinicId: string,
   row: HandoffClaim,
@@ -1095,7 +1146,13 @@ async function applyResolution(
   payload?: ReceptionResolvePayload,
 ): Promise<void> {
   const ctx = row.context ?? { label: '' };
-  if (action === 'dispensar' || action === 'recebi') return;
+  if (action === 'dispensar') {
+    if (row.kind === 'autorizar_extra') {
+      await markExtraRequestResolution(clinicId, row, 'dispensado', staffId);
+    }
+    return;
+  }
+  if (action === 'recebi') return;
 
   if (action === 'tutor_busca' || action === 'novo_lt') {
     if (row.source_type !== 'pickup_stop') throw new Error('Tarefa sem parada de Leva e Traz.');
@@ -1226,8 +1283,10 @@ async function applyResolution(
       sessionId,
       hubServiceTypeId: typeId,
       staffId,
+      pricingVariant: (ctx.pricing_variant as { custom_tier_index?: number } | null) ?? null,
     });
     if (!result.ok) throw new Error(result.error);
+    await markExtraRequestResolution(clinicId, row, 'autorizado', staffId);
   }
 }
 

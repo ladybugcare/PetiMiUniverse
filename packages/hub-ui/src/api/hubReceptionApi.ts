@@ -37,6 +37,7 @@ export type ReceptionContext = {
   session_id?: string | null;
   appointment_id?: string | null;
   extra_name?: string | null;
+  pricing_variant?: { custom_tier_index?: number; km_tier_index?: number } | null;
   failure_reason?: string | null;
   failed_stop_id?: string | null;
   failed_direction?: 'pickup' | 'delivery' | null;

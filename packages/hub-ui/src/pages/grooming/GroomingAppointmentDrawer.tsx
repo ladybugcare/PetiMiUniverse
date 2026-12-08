@@ -20,7 +20,19 @@ import {
 import { getStoredClinicId } from '@petimi/web-core';
 import { useAlert } from '../../components/AlertProvider';
 import { petAgeDetailedLabel } from '../pets/petAge';
-import { PORTE_LABELS, type PetBodyPorteValue } from '../../utils/hubServiceTypesPricingMatrix';
+import {
+  coercePricingMatrixFromApi,
+  PORTE_LABELS,
+  type PetBodyPorteValue,
+} from '../../utils/hubServiceTypesPricingMatrix';
+import {
+  comboValueToVariant,
+  defaultPricingVariantForMatrix,
+  matrixNeedsVariantChoice,
+  variantComboboxOptionsForMatrix,
+  variantToComboValue,
+} from '../../utils/hubPricingVariantUi';
+import type { HubQuotePricingVariant } from '../../api/hubQuotesApi';
 import {
   GROOMING_STAGE_LABELS,
   getItemBoardStage,
@@ -142,7 +154,9 @@ const GroomingAppointmentDrawer: React.FC<GroomingAppointmentDrawerProps> = ({
   const [checklistBusyKey, setChecklistBusyKey] = useState<string | null>(null);
   const [lineBusyId, setLineBusyId] = useState<string | null>(null);
   const [extraAddonId, setExtraAddonId] = useState('');
+  const [extraAddonVariant, setExtraAddonVariant] = useState<HubQuotePricingVariant | null>(null);
   const [requestServiceId, setRequestServiceId] = useState('');
+  const [requestServiceVariant, setRequestServiceVariant] = useState<HubQuotePricingVariant | null>(null);
   const [extraBusy, setExtraBusy] = useState(false);
 
   const stage = item ? getItemBoardStage(item) : 'scheduled';
@@ -173,11 +187,19 @@ const GroomingAppointmentDrawer: React.FC<GroomingAppointmentDrawerProps> = ({
       setDrawer(null);
       return;
     }
-    void hubGroomingApi
-      .listEvents(item.session_id, clinicId)
-      .then((r) => setEvents(r.events ?? []))
-      .catch(() => setEvents([]));
+    const sessionId = item.session_id;
+    const loadEvents = () =>
+      hubGroomingApi
+        .listEvents(sessionId, clinicId)
+        .then((r) => setEvents(r.events ?? []))
+        .catch(() => setEvents([]));
+    void loadEvents();
     void refreshDrawer();
+    // Pedidos à recepção podem ser autorizados/dispensados com o drawer aberto.
+    const poll = window.setInterval(() => {
+      void loadEvents();
+    }, 12_000);
+    return () => window.clearInterval(poll);
   }, [open, item?.session_id, clinicId, item?.grooming_stage, item?.paused_at, refreshDrawer]);
 
   const primaryLabel = useMemo(() => {
@@ -240,16 +262,66 @@ const GroomingAppointmentDrawer: React.FC<GroomingAppointmentDrawerProps> = ({
     }
   };
 
+  const selectedAddonMatrix = useMemo(() => {
+    const row = (drawer?.available_addons ?? []).find((a) => a.id === extraAddonId);
+    return coercePricingMatrixFromApi(row?.pricing_matrix);
+  }, [drawer?.available_addons, extraAddonId]);
+
+  const selectedRequestMatrix = useMemo(() => {
+    const row = (drawer?.requestable_services ?? []).find((s) => s.id === requestServiceId);
+    return coercePricingMatrixFromApi(row?.pricing_matrix);
+  }, [drawer?.requestable_services, requestServiceId]);
+
+  const extraAddonVariantOptions = useMemo(
+    () =>
+      selectedAddonMatrix && matrixNeedsVariantChoice(selectedAddonMatrix)
+        ? variantComboboxOptionsForMatrix(selectedAddonMatrix, { includePrices: false })
+        : [],
+    [selectedAddonMatrix],
+  );
+
+  const requestVariantOptions = useMemo(
+    () =>
+      selectedRequestMatrix && matrixNeedsVariantChoice(selectedRequestMatrix)
+        ? variantComboboxOptionsForMatrix(selectedRequestMatrix, { includePrices: false })
+        : [],
+    [selectedRequestMatrix],
+  );
+
+  const onPickExtraAddon = (id: string) => {
+    setExtraAddonId(id);
+    const row = (drawer?.available_addons ?? []).find((a) => a.id === id);
+    const matrix = coercePricingMatrixFromApi(row?.pricing_matrix);
+    setExtraAddonVariant(
+      matrix && matrixNeedsVariantChoice(matrix) ? defaultPricingVariantForMatrix(matrix) : null,
+    );
+  };
+
+  const onPickRequestService = (id: string) => {
+    setRequestServiceId(id);
+    const row = (drawer?.requestable_services ?? []).find((s) => s.id === id);
+    const matrix = coercePricingMatrixFromApi(row?.pricing_matrix);
+    setRequestServiceVariant(
+      matrix && matrixNeedsVariantChoice(matrix) ? defaultPricingVariantForMatrix(matrix) : null,
+    );
+  };
+
   const addExtra = async () => {
     if (!clinicId || !item?.session_id || !extraAddonId) return;
+    if (extraAddonVariantOptions.length > 0 && !extraAddonVariant) {
+      showError('Escolha o tipo do adicional (ex.: simples ou completo).');
+      return;
+    }
     setExtraBusy(true);
     try {
       await hubGroomingApi.postSessionExtra(item.session_id, {
         clinic_id: clinicId,
         hub_service_type_id: extraAddonId,
         created_by_staff_id: auditStaffId,
+        pricing_variant: extraAddonVariant,
       });
       setExtraAddonId('');
+      setExtraAddonVariant(null);
       await refreshDrawer();
       onSessionUpdated?.();
     } catch (e: unknown) {
@@ -263,15 +335,28 @@ const GroomingAppointmentDrawer: React.FC<GroomingAppointmentDrawerProps> = ({
     if (!clinicId || !item?.session_id || !requestServiceId) return;
     const service = (drawer?.requestable_services ?? []).find((s) => s.id === requestServiceId);
     if (!service) return;
+    if (requestVariantOptions.length > 0 && !requestServiceVariant) {
+      showError('Escolha o tipo do serviço (ex.: simples ou completo).');
+      return;
+    }
+    const matrix = coercePricingMatrixFromApi(service.pricing_matrix);
+    let extraName = service.name;
+    if (matrix?.kind === 'personalizado' && typeof requestServiceVariant?.custom_tier_index === 'number') {
+      const tier = matrix.tiers[requestServiceVariant.custom_tier_index];
+      const label = tier?.label?.trim();
+      if (label) extraName = `${service.name} · ${label}`;
+    }
     setExtraBusy(true);
     try {
       await hubGroomingApi.requestSessionExtra(item.session_id, {
         clinic_id: clinicId,
-        extra_name: service.name,
+        extra_name: extraName,
         hub_service_type_id: requestServiceId,
         created_by_staff_id: auditStaffId,
+        pricing_variant: requestServiceVariant,
       });
       setRequestServiceId('');
+      setRequestServiceVariant(null);
       const res = await hubGroomingApi.listEvents(item.session_id, clinicId);
       setEvents(res.events ?? []);
       showSuccess('Recepção avisada. Ela pede autorização ao tutor e inclui o serviço.');
@@ -290,17 +375,27 @@ const GroomingAppointmentDrawer: React.FC<GroomingAppointmentDrawerProps> = ({
       showError('Este pedido não tem serviço vinculado. Lance o adicional manualmente.');
       return;
     }
-    const already = (drawer?.extras ?? []).some((ex) => ex.hub_service_type_id === typeId);
+    const bodyName = (ev.body?.trim() || '').toLowerCase();
+    const already = (drawer?.extras ?? []).some(
+      (ex) =>
+        ex.hub_service_type_id === typeId &&
+        (!bodyName || ex.name_snapshot.trim().toLowerCase() === bodyName),
+    );
     if (already) {
       showSuccess('Este serviço já está lançado como adicional.');
       return;
     }
+    const pricing_variant =
+      ev.payload?.pricing_variant && typeof ev.payload.pricing_variant === 'object'
+        ? (ev.payload.pricing_variant as HubQuotePricingVariant)
+        : null;
     setExtraBusy(true);
     try {
       await hubGroomingApi.postSessionExtra(item.session_id, {
         clinic_id: clinicId,
         hub_service_type_id: typeId,
         created_by_staff_id: auditStaffId,
+        pricing_variant,
       });
       await refreshDrawer();
       onSessionUpdated?.();
@@ -323,26 +418,6 @@ const GroomingAppointmentDrawer: React.FC<GroomingAppointmentDrawerProps> = ({
     [events],
   );
 
-  const extrasTotal = useMemo(() => {
-    if (!showOperationalPricing) return null;
-    const rows = drawer?.extras ?? [];
-    let sum = 0;
-    let any = false;
-    for (const e of rows) {
-      if (e.sale_amount_snapshot != null) {
-        sum += Number(e.sale_amount_snapshot);
-        any = true;
-      }
-    }
-    for (const ln of drawer?.appointment_lines ?? []) {
-      if (ln.sale_amount_applied != null) {
-        sum += Number(ln.sale_amount_applied);
-        any = true;
-      }
-    }
-    return any ? sum : null;
-  }, [drawer?.extras, drawer?.appointment_lines, showOperationalPricing]);
-
   const requestServiceOptions = useMemo<HubComboboxOption[]>(
     () =>
       (drawer?.requestable_services ?? []).map((s) => ({
@@ -353,15 +428,8 @@ const GroomingAppointmentDrawer: React.FC<GroomingAppointmentDrawerProps> = ({
   );
 
   const extraAddonOptions = useMemo<HubComboboxOption[]>(
-    () =>
-      (drawer?.available_addons ?? []).map((a) => ({
-        value: a.id,
-        label:
-          showOperationalPricing && a.sale_amount != null
-            ? `${a.name} (${formatBrl(a.sale_amount)})`
-            : a.name,
-      })),
-    [drawer?.available_addons, showOperationalPricing],
+    () => (drawer?.available_addons ?? []).map((a) => ({ value: a.id, label: a.name })),
+    [drawer?.available_addons],
   );
 
   if (!item) return null;
@@ -770,14 +838,36 @@ const GroomingAppointmentDrawer: React.FC<GroomingAppointmentDrawerProps> = ({
                     typeof ev.payload?.hub_service_type_id === 'string'
                       ? ev.payload.hub_service_type_id
                       : null;
+                  const payloadResolution =
+                    typeof ev.payload?.resolution === 'string' ? ev.payload.resolution : null;
                   const alreadyConverted =
                     Boolean(typeId) &&
                     (drawer?.extras ?? []).some((ex) => ex.hub_service_type_id === typeId);
+                  const status: 'pending' | 'autorizado' | 'dispensado' =
+                    payloadResolution === 'dispensado'
+                      ? 'dispensado'
+                      : payloadResolution === 'autorizado' || alreadyConverted
+                        ? 'autorizado'
+                        : 'pending';
+                  const statusLabel =
+                    status === 'dispensado'
+                      ? 'Não autorizado'
+                      : status === 'autorizado'
+                        ? 'Autorizado'
+                        : 'Aguardando recepção';
                   return (
                     <li key={ev.id}>
-                      <span className="hub-grooming-drawer__request-dot" aria-hidden />
+                      <span
+                        className={`hub-grooming-drawer__request-dot hub-grooming-drawer__request-dot--${status}`}
+                        aria-hidden
+                      />
                       <span style={{ flex: 1 }}>{ev.body?.trim() || ev.title}</span>
-                      {canAddExtras && typeId && !alreadyConverted ? (
+                      <span
+                        className={`hub-grooming-drawer__request-status hub-grooming-drawer__request-status--${status}`}
+                      >
+                        {statusLabel}
+                      </span>
+                      {canAddExtras && typeId && status === 'pending' ? (
                         <button
                           type="button"
                           className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
@@ -787,43 +877,70 @@ const GroomingAppointmentDrawer: React.FC<GroomingAppointmentDrawerProps> = ({
                           Converter em adicional
                         </button>
                       ) : null}
-                      {canAddExtras && alreadyConverted ? (
-                        <span className="hub-grooming-drawer__hint" style={{ margin: 0 }}>
-                          Já lançado
-                        </span>
-                      ) : null}
                     </li>
                   );
                 })}
               </ul>
             ) : null}
             {canRequestServices && requestServiceOptions.length > 0 ? (
-              <div className="hub-grooming-drawer__extra-row">
-                <HubSearchableCombobox
-                  id="grooming-drawer-request-service"
-                  className="hub-combobox--clientes"
-                  options={requestServiceOptions}
-                  value={requestServiceId}
-                  onChange={setRequestServiceId}
-                  placeholder="Selecione o serviço…"
-                  searchPlaceholder="Buscar serviço…"
-                  ariaLabel="Selecionar serviço"
-                  disabled={extraBusy}
-                />
-                <button
-                  type="button"
-                  className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
-                  disabled={extraBusy || !requestServiceId}
-                  onClick={() => void requestService()}
-                >
-                  {extraBusy ? '…' : 'Avisar recepção'}
-                </button>
+              <div className="hub-grooming-drawer__extra-stack">
+                <div className="hub-grooming-drawer__extra-row">
+                  <HubSearchableCombobox
+                    id="grooming-drawer-request-service"
+                    className="hub-combobox--clientes"
+                    options={requestServiceOptions}
+                    value={requestServiceId}
+                    onChange={onPickRequestService}
+                    placeholder="Selecione o serviço…"
+                    searchPlaceholder="Buscar serviço…"
+                    ariaLabel="Selecionar serviço"
+                    disabled={extraBusy}
+                  />
+                  <button
+                    type="button"
+                    className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                    disabled={
+                      extraBusy ||
+                      !requestServiceId ||
+                      (requestVariantOptions.length > 0 && !requestServiceVariant)
+                    }
+                    onClick={() => void requestService()}
+                  >
+                    {extraBusy ? '…' : 'Avisar recepção'}
+                  </button>
+                </div>
+                {requestVariantOptions.length > 0 ? (
+                  <HubSearchableCombobox
+                    id="grooming-drawer-request-variant"
+                    className="hub-combobox--clientes"
+                    options={requestVariantOptions}
+                    value={
+                      selectedRequestMatrix
+                        ? variantToComboValue(selectedRequestMatrix, requestServiceVariant)
+                        : ''
+                    }
+                    onChange={(raw) => {
+                      if (!selectedRequestMatrix) return;
+                      setRequestServiceVariant(comboValueToVariant(selectedRequestMatrix, raw));
+                    }}
+                    placeholder="Tipo (ex.: simples ou completo)…"
+                    searchPlaceholder="Buscar tipo…"
+                    ariaLabel="Selecionar tipo do serviço"
+                    disabled={extraBusy}
+                  />
+                ) : null}
               </div>
+            ) : null}
+            {canRequestServices && requestServiceOptions.length === 0 ? (
+              <p className="hub-grooming-drawer__hint">
+                Nenhum serviço de Banho &amp; Tosa disponível para pedir. Confira o catálogo da clínica ou se o
+                serviço já está nesta sessão.
+              </p>
             ) : null}
           </section>
         ) : null}
 
-        {item.session_id && drawer && canAddExtras && drawer.available_addons.length > 0 ? (
+        {item.session_id && drawer && canAddExtras ? (
           <section className="hub-grooming-drawer__section">
             <h4 className="hub-grooming-drawer__heading">Adicionais</h4>
             {drawer.extras.length > 0 ? (
@@ -831,41 +948,66 @@ const GroomingAppointmentDrawer: React.FC<GroomingAppointmentDrawerProps> = ({
                 {drawer.extras.map((ex) => (
                   <li key={ex.id} className="hub-grooming-drawer__chip">
                     {ex.name_snapshot}
-                    {showOperationalPricing && ex.sale_amount_snapshot != null
-                      ? ` · ${formatBrl(ex.sale_amount_snapshot)}`
-                      : ''}
                   </li>
                 ))}
               </ul>
             ) : (
               <p className="hub-grooming-drawer__hint">Nenhum adicional lançado ainda.</p>
             )}
-            <div className="hub-grooming-drawer__extra-row">
-              <HubSearchableCombobox
-                id="grooming-drawer-extra-addon"
-                className="hub-combobox--clientes"
-                options={extraAddonOptions}
-                value={extraAddonId}
-                onChange={setExtraAddonId}
-                placeholder="Selecione o adicional…"
-                searchPlaceholder="Buscar adicional…"
-                ariaLabel="Selecionar adicional"
-                disabled={extraBusy}
-              />
-              <button
-                type="button"
-                className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
-                disabled={extraBusy || !extraAddonId}
-                onClick={() => void addExtra()}
-              >
-                {extraBusy ? '…' : 'Adicionar'}
-              </button>
-            </div>
-            {showOperationalPricing && extrasTotal != null ? (
-              <p className="hub-grooming-drawer__subtotal">
-                Referência (linhas + adicionais): <strong>{formatBrl(extrasTotal)}</strong>
+            {drawer.available_addons.length > 0 ? (
+              <div className="hub-grooming-drawer__extra-stack">
+                <div className="hub-grooming-drawer__extra-row">
+                  <HubSearchableCombobox
+                    id="grooming-drawer-extra-addon"
+                    className="hub-combobox--clientes"
+                    options={extraAddonOptions}
+                    value={extraAddonId}
+                    onChange={onPickExtraAddon}
+                    placeholder="Selecione o adicional…"
+                    searchPlaceholder="Buscar adicional…"
+                    ariaLabel="Selecionar adicional"
+                    disabled={extraBusy}
+                  />
+                  <button
+                    type="button"
+                    className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+                    disabled={
+                      extraBusy ||
+                      !extraAddonId ||
+                      (extraAddonVariantOptions.length > 0 && !extraAddonVariant)
+                    }
+                    onClick={() => void addExtra()}
+                  >
+                    {extraBusy ? '…' : 'Adicionar'}
+                  </button>
+                </div>
+                {extraAddonVariantOptions.length > 0 ? (
+                  <HubSearchableCombobox
+                    id="grooming-drawer-extra-variant"
+                    className="hub-combobox--clientes"
+                    options={extraAddonVariantOptions}
+                    value={
+                      selectedAddonMatrix
+                        ? variantToComboValue(selectedAddonMatrix, extraAddonVariant)
+                        : ''
+                    }
+                    onChange={(raw) => {
+                      if (!selectedAddonMatrix) return;
+                      setExtraAddonVariant(comboValueToVariant(selectedAddonMatrix, raw));
+                    }}
+                    placeholder="Tipo (ex.: simples ou completo)…"
+                    searchPlaceholder="Buscar tipo…"
+                    ariaLabel="Selecionar tipo do adicional"
+                    disabled={extraBusy}
+                  />
+                ) : null}
+              </div>
+            ) : (
+              <p className="hub-grooming-drawer__hint">
+                Nenhum adicional disponível no catálogo para este atendimento. Cadastre addons do grupo Banho
+                &amp; Tosa e a disponibilidade por serviço.
               </p>
-            ) : null}
+            )}
           </section>
         ) : item.session_id && drawer && drawer.extras.length > 0 && !canAddExtras ? (
           <section className="hub-grooming-drawer__section">

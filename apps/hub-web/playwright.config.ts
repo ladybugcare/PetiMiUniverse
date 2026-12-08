@@ -39,7 +39,7 @@ export default defineConfig({
     },
     {
       name: 'authenticated',
-      testMatch: /(?:auth\.login|pickup|equipe|clientes|pets|agenda|modulos|veiculos|acessos|caixa|balcao-smoke)\.spec\.ts/,
+      testMatch: /(?:auth\.login|pickup|equipe|clientes|pets|agenda|modulos|veiculos|acessos|caixa|balcao-smoke|grooming-extra-request)\.spec\.ts/,
       dependencies: ['setup'],
       use: { ...devices['Desktop Chrome'] },
     },

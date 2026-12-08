@@ -818,8 +818,9 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
       return (
         <>
           Comanda quitada. Você pode <strong>lançar adicionais</strong> (ex.: hidratação) — os itens já cobrados
-          ficam bloqueados e só o valor do adicional fica a receber. Ajustes nos valores já cobrados via estorno no{' '}
-          <Link to={`/hub/financeiro/comanda/${comandaId}`}>Financeiro</Link>.
+          ficam bloqueados. Depois use <strong>Faturar itens</strong> para incluir o adicional na cobrança (não
+          abra só «Registrar pagamento», que mostra o título antigo). Ajustes nos valores já cobrados via estorno
+          no <Link to={`/hub/financeiro/comanda/${comandaId}`}>Financeiro</Link>.
         </>
       );
     }
@@ -1037,7 +1038,7 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
         onCheckout={
           checkoutCta.kind === 'receivable_drawer'
             ? handleCheckout
-            : canEdit && checkoutCta.kind === 'checkout_drawer'
+            : (canEdit || canAddExtras) && checkoutCta.kind === 'checkout_drawer'
               ? handleCheckout
               : undefined
         }

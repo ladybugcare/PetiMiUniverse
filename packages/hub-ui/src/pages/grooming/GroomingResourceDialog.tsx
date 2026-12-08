@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ResourceAvailability } from '../../api/hubResourcesApi';
 import { HubSearchableCombobox, type HubComboboxOption } from '../../components/HubSearchableCombobox';
 import './grooming-resource-dialog.css';
@@ -36,7 +37,15 @@ export const GroomingResourceDialog: React.FC<GroomingResourceDialogProps> = ({
 
   const skip = () => onConfirm({ hubResourceId: null, skipResource: true });
 
-  return (
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, []);
+
+  return createPortal(
     <div
       className="grooming-resource-dialog"
       role="presentation"
@@ -119,6 +128,7 @@ export const GroomingResourceDialog: React.FC<GroomingResourceDialogProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

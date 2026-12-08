@@ -58,6 +58,17 @@ export function resolveComandaCheckoutCTA(
     return { kind: 'checkout_drawer', label: 'Cobrar' };
   }
 
+  // Itens ainda não faturados (ex.: adicional B&T após o banho já ter virado recebível)
+  // precisam ir ao checkout complementar antes do "Registrar pagamento" — senão o
+  // painel de cobrança só mostra o título antigo (sem o extra).
+  if (openItemIds.length > 0) {
+    if (scopes && !scopes.financeiro && !scopes.extras) return { kind: 'none' };
+    if (balanceDue <= BALANCE_EPSILON) {
+      return { kind: 'checkout_drawer', label: 'Encerrar (cobertura)' };
+    }
+    return { kind: 'checkout_drawer', label: 'Faturar itens' };
+  }
+
   // Mesmo com comanda quitada/bloqueada para edição, o financeiro precisa abrir a
   // cobrança para devolução/estorno (Etapa A — devoluções sucessivas).
   if (activeReceivableIds.length > 0) {
@@ -68,10 +79,6 @@ export function resolveComandaCheckoutCTA(
   }
 
   if (scopes && !scopes.financeiro) return { kind: 'none' };
-
-  if (openItemIds.length > 0) {
-    return { kind: 'checkout_drawer', label: 'Faturar itens' };
-  }
 
   return { kind: 'none' };
 }

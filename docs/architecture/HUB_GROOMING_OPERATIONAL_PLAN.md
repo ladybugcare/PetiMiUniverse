@@ -2,7 +2,7 @@
 
 Plano de implementação da **fila operacional diária** de Banho & Tosa (`/hub/banho-tosa`), alinhado ao [modelo de domínio](./HUB_DOMAIN_MODEL.md), à fila clínica existente (`ClinicQueueBoard` + `GET /api/hub/encounters/day-board`) e ao requisito de produto (lista do dia + drawer, poucos cliques).
 
-> **Atualização (dia a dia):** a UI operacional é **lista do dia** + **Minha fila** (abas), não Kanban com DnD. O avanço rápido pula `finishing` e `delivered` (`in_service` → `ready` → `closed`). Check-in / chegada L&T entram em `queued`. `closed` espelha agenda `done` (não `paid`); `paid` na agenda só após quitação no caixa. Checklist: padrão por grupo da clínica + override opcional por tipo de serviço (`hub_service_types.checklist_items`). Badge/filtro L&T usa `has_pickup_legs` (filhos `pickup_route`), não o `appointment_kind` do pai. Pedido de serviço (`extra_request`) pode ser convertido em adicional na recepção.
+> **Atualização (dia a dia):** a UI operacional é **lista do dia** + **Minha fila** (abas), não Kanban com DnD. O avanço rápido pula `finishing` e `delivered` (`in_service` → `ready` → `closed`). Check-in / chegada L&T entram em `queued`. `closed` espelha agenda `done` (não `paid`); `paid` na agenda só após quitação no caixa. Checklist: padrão por grupo da clínica + override opcional por tipo de serviço (`hub_service_types.checklist_items`). Badge/filtro L&T usa `has_pickup_legs` (filhos `pickup_route`), não o `appointment_kind` do pai. Pedido de serviço (`extra_request`) → notificação `hub_grooming_extra_request` (área recepção) + handoff `autorizar_extra` na faixa **Atenção** do balcão (tratamento urgente) → Autorizar → adicional na sessão.
 
 > **Atendimentos simultâneos:** a mesma banhista pode ter vários pets em `in_service` ao mesmo tempo (ex.: um secando enquanto outro toma banho). Não há trava por profissional. Na Minha fila, cada item da lista tem a própria ação («Iniciar» / «Pronto») e o cabeçalho mostra quantos estão em atendimento. Se todas as banheiras do catálogo estiverem ocupadas, o diálogo oferece «Iniciar sem alocar» (exceto na política `required_on_start`).
 
@@ -29,9 +29,11 @@ Plano de implementação da **fila operacional diária** de Banho & Tosa (`/hub/
 4. **MVP sem realtime**: polling 20–30s na fila; Supabase Realtime na Fase 5.
 5. **Permissões** conforme [PERMISSIONS_ROADMAP](./PERMISSIONS_ROADMAP.md): `grooming.queue.read`, `grooming.queue.manage`, `grooming.media.upload`.
 6. **Agenda → operacional**: agendamento entra na fila se o tipo principal **ou** qualquer linha em `hub_appointment_services` for do grupo `banho_tosa` (implementado em `GET /api/hub/grooming/day-board`).
-7. **Edição na página Banho & Tosa** (check-in de sessão, checklist, adicionais, executado, avulso, notas operacionais): na UI do Hub exige **`grooming.queue.manage` e `hub.appointments.write`** (gate duplo documentado na própria página).
-8. **Valores monetários (R$)** no drawer operacional: só para perfis com **`hub.service_types.write`** (gestão de catálogo/preços). Equipa de chão sem essa permissão vê nomes de serviços e adicionais, sem preços nem subtotal.
-9. **Produto «Adicionais»** — persistência em `hub_grooming_session_extras`; rota HTTP mantém segmento `/extras` por compatibilidade técnica.
+7. **Edição na Lista do dia** (check-in avançado, prioridade, etc.): na UI do Hub a lista completa exige **`grooming.queue.manage` e `hub.appointments.write`** (gate duplo). A **Minha fila** opera com `grooming.queue.manage` (chão).
+8. **Pedir serviço à recepção** (`canRequestServices`): `grooming.queue.manage` — Lista do dia e Minha fila usam o mesmo drawer; podem coexistir com lançamento de adicionais.
+9. **Lançar adicionais na sessão** (`canAddExtras`): `hub.appointments.write`. Persistência em `hub_grooming_session_extras`; rota HTTP mantém segmento `/extras` por compatibilidade técnica.
+10. **Valores monetários (R$)** no drawer operacional: só para perfis com **`hub.service_types.write`** (gestão de catálogo/preços). Equipa de chão sem essa permissão vê nomes de serviços e adicionais, sem preços nem subtotal.
+11. **Handoff urgente no balcão:** `extra_request` gera notificação in-app e card `autorizar_extra` em Atenção (bloqueante, junto de falha L&T); Autorizar inclui o serviço na sessão; Dispensar grava `payload.resolution=dispensado` no evento para o salão ver «Não autorizado» (sem reabrir o card).
 
 ## Visão das fases
 

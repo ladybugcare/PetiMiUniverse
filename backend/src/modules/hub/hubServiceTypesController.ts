@@ -17,6 +17,7 @@ import {
 } from './hubServiceTypesPricingMatrix';
 import { ensureDefaultGroupJobFunctions } from './hubServiceGroupsController';
 import {
+  linkAddonToGroup,
   resyncAddonAvailabilityOnGroupChange,
   seedAddonAvailabilityForNewService,
 } from './hubServiceAddonsController';
@@ -667,8 +668,13 @@ export const createHubServiceType = async (req: Request, res: Response) => {
       colorMap,
     )[0];
 
-    if (!is_addon && data?.id) {
-      await seedAddonAvailabilityForNewService(clinic_id, data.id as string, group);
+    if (data?.id) {
+      if (is_addon) {
+        // Novo adicional: entra no grupo e fica disponível nos serviços principais (opt-out).
+        await linkAddonToGroup(clinic_id, group, data.id as string);
+      } else {
+        await seedAddonAvailabilityForNewService(clinic_id, data.id as string, group);
+      }
     }
 
     return res.status(201).json({ service_type });
@@ -971,6 +977,11 @@ export const updateHubServiceType = async (req: Request, res: Response) => {
       data?.id
     ) {
       await resyncAddonAvailabilityOnGroupChange(clinic_id, id, service_group);
+    }
+
+    // Adicional novo ou recém marcado: liga ao grupo e disponibiliza nos serviços principais.
+    if (nextIsAddon && data?.id && (!existingIsAddon || is_addon_patch === true)) {
+      await linkAddonToGroup(clinic_id, nextGroup, id);
     }
 
     const prevCatalogSale = roundMoney2(Number((existing as { sale_amount?: number }).sale_amount) || 0);

@@ -26,6 +26,8 @@ export type ReceptionContext = {
   session_id?: string | null;
   appointment_id?: string | null;
   extra_name?: string | null;
+  /** Variante de preço do pedido (ex.: desembolo simples/completo). */
+  pricing_variant?: { custom_tier_index?: number; km_tier_index?: number } | null;
   failure_reason?: string | null;
   failed_stop_id?: string | null;
   failed_direction?: 'pickup' | 'delivery' | null;
@@ -82,6 +84,7 @@ export type CustodyExtra = {
   created_at: string;
   hub_service_type_id: string | null;
   extra_name: string | null;
+  pricing_variant?: { custom_tier_index?: number; km_tier_index?: number } | null;
 };
 
 export type CustodyEncounter = {
@@ -583,6 +586,7 @@ export function planCustody(snap: CustodySnapshot): CustodyPlan {
         extra_name: extra.extra_name,
         hub_service_type_id: extra.hub_service_type_id,
         session_id: extra.session_id,
+        pricing_variant: extra.pricing_variant ?? null,
       },
     });
   }

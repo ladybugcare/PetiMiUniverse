@@ -65,7 +65,7 @@ function useIsNarrowViewport(): boolean {
 }
 
 const HubGroomingQueuePage: React.FC = () => {
-  const { chooseForStart, dialog: resourceDialog } = useGroomingResourcePrompt();
+  const { chooseForStart, dialog: resourceDialog, resourceGateOpen } = useGroomingResourcePrompt();
   const { showError } = useAlert();
   const { role: authRole } = useAuth();
   const { hasPermission, loading: permLoading } = usePermissions();
@@ -75,6 +75,10 @@ const HubGroomingQueuePage: React.FC = () => {
   const accessAllowed = hasPermission('grooming.queue.read');
   const canWrite =
     hasPermission('grooming.queue.manage') && hasPermission('hub.appointments.write');
+  /** Pedir serviço à recepção: quem opera a fila (mesmo contrato da Minha fila). */
+  const canRequestServices = hasPermission('grooming.queue.manage');
+  /** Lançar adicionais na sessão: quem tem Agenda write. */
+  const canAddExtras = hasPermission('hub.appointments.write');
   /** Valores (R$) no drawer operacional: só quem gere catálogo/preços (`hub.service_types.write`). */
   const showOperationalPricing = hasPermission('hub.service_types.write');
   const showWriteGateHint =
@@ -219,7 +223,15 @@ const HubGroomingQueuePage: React.FC = () => {
   };
 
   const handleQuickAction = async (item: GroomingDayBoardItem, action: GroomingQuickAction) => {
-    if (!clinicId || !canWrite || actionBusy) return;
+    if (!clinicId || !canWrite || actionBusy || resourceGateOpen) return;
+
+    // Escolher banheira/recurso antes do busy — senão o drawer fica em "carregando" e o modal some atrás.
+    let resourceChoice: Awaited<ReturnType<typeof chooseForStart>> = 'skip-gate';
+    if (action.type === 'advance' && item.session_id) {
+      resourceChoice = await chooseForStart(item, clinicId);
+      if (resourceChoice === null) return;
+    }
+
     setActionBusy(true);
     setBusyItemKey(itemBoardKey(item));
     try {
@@ -232,12 +244,12 @@ const HubGroomingQueuePage: React.FC = () => {
           groomingOpenSessionStage(item),
         );
       } else if (action.type === 'advance' && item.session_id) {
-        const choice = await chooseForStart(item, clinicId);
-        if (choice === null) return;
         await hubGroomingApi.advanceSession(
           item.session_id,
           clinicId,
-          choice === 'skip-gate' ? undefined : { hubResourceId: choice.hubResourceId, skipResource: choice.skipResource },
+          resourceChoice === 'skip-gate'
+            ? undefined
+            : { hubResourceId: resourceChoice.hubResourceId, skipResource: resourceChoice.skipResource },
         );
       }
       await load();
@@ -589,7 +601,7 @@ const HubGroomingQueuePage: React.FC = () => {
           items={itemsFiltered}
           canWrite={canWrite}
           searchQ={searchQ}
-          busy={actionBusy}
+          busy={actionBusy || resourceGateOpen}
           busyItemKey={busyItemKey}
           onSelect={setSelected}
           onQuickAction={(item, action) => void handleQuickAction(item, action)}
@@ -611,7 +623,8 @@ const HubGroomingQueuePage: React.FC = () => {
         checkoutEnabled={false}
         canViewFinancial={canViewFinancial}
         onTogglePriority={canWrite ? (item) => void handleTogglePriority(item) : undefined}
-        canAddExtras={canWrite}
+        canAddExtras={canAddExtras}
+        canRequestServices={canRequestServices}
       />
 
     </div>

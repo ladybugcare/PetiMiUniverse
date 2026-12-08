@@ -82,12 +82,18 @@ function sortByStartsOrOpened(a: ReceptionBoardItem, b: ReceptionBoardItem): num
   return String(a.context?.starts_at || a.opened_at).localeCompare(String(b.context?.starts_at || b.opened_at));
 }
 
+function attentionRank(kind: ReceptionHandoffKind): number {
+  if (kind === 'lt_falha') return 0;
+  if (kind === 'autorizar_extra') return 1;
+  return 2;
+}
+
 /** Seções de custódia do balcão (ordem operacional; Cobrar fica à parte). */
 export function buildBalcaoCustodySections(items: ReceptionBoardItem[]): BalcaoCustodySections {
   const open = items.filter((i) => i.status === 'open');
   const atencao = open
     .filter((i) => ATTENTION_KINDS.has(i.kind))
-    .sort((a, b) => Number(b.kind === 'lt_falha') - Number(a.kind === 'lt_falha') || sortByOpened(a, b));
+    .sort((a, b) => attentionRank(a.kind) - attentionRank(b.kind) || sortByOpened(a, b));
   const saidas = open.filter((i) => EXIT_KINDS.has(i.kind)).sort(sortByOpened);
   const chegadas = open.filter((i) => i.kind === 'chegada').sort(sortByStartsOrOpened);
   const acompanhar = open.filter((i) => MONITOR_KINDS.has(i.kind)).sort(sortByStartsOrOpened);
