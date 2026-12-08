@@ -58,7 +58,10 @@ export async function openFinanceComandaReceivable(
 
   const drawer = receivableDrawer(page);
   if (!(await drawer.isVisible({ timeout: 8_000 }).catch(() => false))) {
-    const cta = page.getByRole('button', { name: /^(Registrar pagamento|Ver cobrança)$/i }).last();
+    // Com settle v1 o CTA primário pode ser «Receber saldo»; «Ver cobrança» abre o painel do título.
+    const cta = page
+      .getByRole('button', { name: /^(Registrar pagamento|Ver cobrança)$/i })
+      .last();
     await expect(cta).toBeVisible({ timeout: 45_000 });
     await cta.click();
   }

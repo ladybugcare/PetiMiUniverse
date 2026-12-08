@@ -87,6 +87,9 @@ export interface HubComandaDetailLayoutProps {
   onSave?: () => void;
   onCheckout?: () => void;
   checkoutLabel?: string;
+  /** Secundário: abre o painel do título (devolução/estorno) quando o CTA principal é settle. */
+  onOpenReceivable?: () => void;
+  openReceivableLabel?: string;
   onSendToFinancial?: () => void;
   /** Petmi Recebe — gera checkout InfinitePay. */
   onGenerateRecebeLink?: () => void;
@@ -135,6 +138,8 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
   onSave,
   onCheckout,
   checkoutLabel = 'Cobrar',
+  onOpenReceivable,
+  openReceivableLabel = 'Ver cobrança',
   onSendToFinancial,
   onGenerateRecebeLink,
   onOpenPdf,
@@ -185,7 +190,9 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
       ? `/hub/financeiro/comanda/${comandaId}/pronto-para-envio`
       : `/hub/caixa/comanda/${comandaId}/pronto-para-envio`;
 
-  const showStickyActions = Boolean(onCheckout || (canEdit && onSave) || (canEdit && onSendToFinancial));
+  const showStickyActions = Boolean(
+    onCheckout || onOpenReceivable || (canEdit && onSave) || (canEdit && onSendToFinancial),
+  );
 
   return (
     <div
@@ -271,6 +278,16 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
               >
                 <Coins size={18} strokeWidth={2} aria-hidden />
                 {checkoutLabel}
+              </button>
+            ) : null}
+            {onOpenReceivable ? (
+              <button
+                type="button"
+                className="hub-quote-detail__btn hub-quote-detail__btn--outline hub-comanda-hero__receivable"
+                disabled={saving}
+                onClick={onOpenReceivable}
+              >
+                {openReceivableLabel}
               </button>
             ) : null}
             {mode === 'caixa' && canEdit && onSendToFinancial ? (
@@ -628,6 +645,16 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
               >
                 <Send size={18} strokeWidth={2} aria-hidden />
                 <span className="hub-comanda-sticky-actions__send-label">Financeiro</span>
+              </button>
+            ) : null}
+            {onOpenReceivable ? (
+              <button
+                type="button"
+                className="hub-quote-detail__btn hub-quote-detail__btn--outline"
+                disabled={saving}
+                onClick={onOpenReceivable}
+              >
+                {openReceivableLabel}
               </button>
             ) : null}
             {onCheckout ? (

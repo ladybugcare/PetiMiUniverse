@@ -799,10 +799,17 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
     }
   }, [checkoutCta.kind]);
 
+  const showReceivableSecondary =
+    mode === 'financeiro' &&
+    checkoutCta.kind === 'checkout_drawer' &&
+    (payload?.active_receivable_ids?.length ?? 0) > 0;
+
   const highlightReceivablePayment =
     showReceivableDrawer &&
-    checkoutCta.kind === 'receivable_drawer' &&
-    checkoutCta.label === 'Registrar pagamento';
+    (checkoutCta.kind === 'receivable_drawer' || showReceivableSecondary) &&
+    (checkoutCta.kind === 'receivable_drawer'
+      ? checkoutCta.label === 'Registrar pagamento'
+      : true);
 
   const readOnlyBanner = useMemo(() => {
     if (canEdit || !lockedReason) return null;
@@ -1044,6 +1051,10 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
               : undefined
         }
         checkoutLabel={checkoutLabel}
+        onOpenReceivable={
+          showReceivableSecondary ? () => setShowReceivableDrawer(true) : undefined
+        }
+        openReceivableLabel="Ver cobrança"
         onSendToFinancial={showSendToFinanceiro ? handleSendToFinancial : undefined}
         onGenerateRecebeLink={
           canRecebeCreate && recebeConfigured ? () => void openRecebePanel() : undefined

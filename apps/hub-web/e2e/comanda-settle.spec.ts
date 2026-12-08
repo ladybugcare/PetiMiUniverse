@@ -5,7 +5,7 @@
  *
  *   E2E_API_URL=https://backend-staging-334260f3.up.railway.app \
  *   E2E_ALLOW_REMOTE_API=1 \
- *   npx playwright test e2e/comanda-settle.spec.ts --config=playwright.etapa-a.config.ts
+ *   npx playwright test --config=playwright.settle.config.ts
  */
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
@@ -32,10 +32,7 @@ test.describe('settle staging — Banho Premium 170 + Desembolo 100', () => {
         unit_id: QA_UNIT_ID,
         origin_type: 'manual',
         origin_id: randomUUID(),
-        manual_lines: [
-          { description: 'Banho Premium', quantity: 1, unit_amount: 170 },
-          { description: 'Desembolo', quantity: 1, unit_amount: 100 },
-        ],
+        manual_lines: [{ description: 'Banho Premium', quantity: 1, unit_amount: 170 }],
       },
     });
     const comandaId = String(opened.comanda?.id ?? '');
@@ -45,13 +42,9 @@ test.describe('settle staging — Banho Premium 170 + Desembolo 100', () => {
       token,
       `/api/hub/comandas/${comandaId}?clinic_id=${QA_CLINIC_ID}`,
     );
-    const items = detail.items ?? [];
-    const banho = items.find((it) => /banho premium/i.test(it.description));
-    const desembolo = items.find((it) => /desembolo/i.test(it.description));
+    const banho = (detail.items ?? []).find((it) => /banho premium/i.test(it.description));
     expect(banho?.id).toBeTruthy();
-    expect(desembolo?.id).toBeTruthy();
     expect(Number(banho?.line_total)).toBeCloseTo(170, 2);
-    expect(Number(desembolo?.line_total)).toBeCloseTo(100, 2);
 
     const billed = await hubApi<{ receivable_ids?: string[] }>(
       token,
@@ -60,8 +53,7 @@ test.describe('settle staging — Banho Premium 170 + Desembolo 100', () => {
         method: 'POST',
         body: {
           clinic_id: QA_CLINIC_ID,
-          grouping: 'manual',
-          manual_groups: [{ item_ids: [banho!.id] }],
+          grouping: 'all',
           action: 'leave_pending',
           due_date: new Date().toISOString().slice(0, 10),
         },
@@ -79,6 +71,29 @@ test.describe('settle staging — Banho Premium 170 + Desembolo 100', () => {
         idempotency_key: randomUUID(),
       },
     });
+
+    await hubApi(token, `/api/hub/comandas/${comandaId}/items`, {
+      method: 'POST',
+      body: {
+        clinic_id: QA_CLINIC_ID,
+        edit_context: 'financeiro',
+        items: [
+          {
+            description: 'Desembolo',
+            quantity: 1,
+            unit_amount: 100,
+            item_kind: 'service',
+          },
+        ],
+      },
+    });
+    const withExtra = await hubApi<Detail>(
+      token,
+      `/api/hub/comandas/${comandaId}?clinic_id=${QA_CLINIC_ID}`,
+    );
+    const desembolo = (withExtra.items ?? []).find((it) => /desembolo/i.test(it.description));
+    expect(desembolo?.id).toBeTruthy();
+    expect(Number(desembolo?.line_total)).toBeCloseTo(100, 2);
 
     const preview = await hubApi<{
       balance_due: number;
@@ -132,9 +147,25 @@ test.describe('settle staging — Banho Premium 170 + Desembolo 100', () => {
     const received = pays.reduce((s, p) => s + Number(p.amount), 0);
     // 70 (parcial do Banho) + 200 (settle do residual + Desembolo) = 270
     expect(received).toBeCloseTo(270, 2);
-    const shared = pays.filter((p) => p.payment_transaction_id === payTx);
-    expect(shared.length).toBeGreaterThanOrEqual(1);
-    const sharedSum = shared.reduce((s, p) => s + Number(p.amount), 0);
-    expect(sharedSum).toBeCloseTo(200, 2);
+
+    const today = new Date().toISOString().slice(0, 10);
+    const listed = await hubApi<{
+      payments: Array<{
+        amount: number;
+        status: string;
+        payment_transaction_id: string | null;
+        receivable: { comanda_id: string | null } | null;
+      }>;
+    }>(
+      token,
+      `/api/hub/finance/payments?clinic_id=${QA_CLINIC_ID}&unit_id=${QA_UNIT_ID}&from=${today}&to=${today}`,
+    );
+    const mine = listed.payments.filter((p) => p.receivable?.comanda_id === comandaId);
+    expect(mine.reduce((s, p) => s + Number(p.amount), 0)).toBeCloseTo(270, 2);
+    const shared = mine.filter((p) => p.payment_transaction_id === payTx);
+    expect(shared.length).toBeGreaterThanOrEqual(2);
+    expect(shared.reduce((s, p) => s + Number(p.amount), 0)).toBeCloseTo(200, 2);
+    const legacy = mine.filter((p) => p.payment_transaction_id == null);
+    expect(legacy.reduce((s, p) => s + Number(p.amount), 0)).toBeCloseTo(70, 2);
   });
 });
