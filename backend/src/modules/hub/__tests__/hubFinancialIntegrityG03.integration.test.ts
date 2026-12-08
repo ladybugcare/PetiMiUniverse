@@ -681,6 +681,88 @@ describe('P0 G-03 — Integridade Financeira, Consumo Clínico, Permissões e Id
       expect(Number(rec?.final_amount)).toBe(170);
       expect(Number(rec?.header_discount_applied)).toBe(30);
     });
+
+    function reopenedComandaTables(receivable: Record<string, unknown>) {
+      return baseTables({
+        hub_comandas: [
+          {
+            id: COMANDA_ID,
+            clinic_id: CLINIC_ID,
+            unit_id: UNIT_ID,
+            guardian_id: GUARDIAN_ID,
+            pet_id: PET_ID,
+            origin_type: 'manual',
+            origin_id: null,
+            status: 'aberta',
+            subtotal_amount: 100,
+            discount_amount: 0,
+            total_amount: 100,
+            finance_handoff_at: null,
+            deleted_at: null,
+          },
+        ],
+        hub_comanda_items: [
+          {
+            id: COMANDA_ITEM_ID,
+            clinic_id: CLINIC_ID,
+            comanda_id: COMANDA_ID,
+            pet_id: PET_ID,
+            description: 'Banho',
+            quantity: 1,
+            unit_amount: 100,
+            discount_amount: 0,
+            line_total: 100,
+            item_kind: 'service',
+            origin_type: 'manual',
+            origin_id: null,
+            sort_order: 0,
+          },
+        ],
+        hub_receivables: [
+          {
+            id: RECEIVABLE_ID,
+            clinic_id: CLINIC_ID,
+            comanda_id: COMANDA_ID,
+            original_amount: 100,
+            final_amount: 100,
+            net_amount_at_sale: 100,
+            returned_amount: 0,
+            deleted_at: null,
+            ...receivable,
+          },
+        ],
+        hub_receivable_lines: [
+          {
+            id: LINE_ID,
+            clinic_id: CLINIC_ID,
+            receivable_id: RECEIVABLE_ID,
+            comanda_id: COMANDA_ID,
+            comanda_item_id: COMANDA_ITEM_ID,
+            covers_comanda_item: receivable.status !== 'cancelled',
+            line_kind: 'service',
+          },
+        ],
+      });
+    }
+
+    it('permite editar desconto de item após cancelamento com reissue_billing (Corrigir cobrança)', async () => {
+      configureSupabaseMock({ tables: reopenedComandaTables({ status: 'cancelled', cancel_rebill: true }) });
+
+      const res = await request(app)
+        .patch(`/api/hub/comandas/${COMANDA_ID}/items/${COMANDA_ITEM_ID}`)
+        .send({ clinic_id: CLINIC_ID, edit_context: 'caixa', discount_amount: 10 });
+      expect(res.status).toBe(200);
+    });
+
+    it('mantém bloqueio (409) de edição de item coberto por recebível ativo', async () => {
+      configureSupabaseMock({ tables: reopenedComandaTables({ status: 'pending', cancel_rebill: null }) });
+
+      const res = await request(app)
+        .patch(`/api/hub/comandas/${COMANDA_ID}/items/${COMANDA_ITEM_ID}`)
+        .send({ clinic_id: CLINIC_ID, edit_context: 'caixa', discount_amount: 10 });
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatch(/já faturado/);
+    });
   });
 
   describe('5) resolve-cancellation idempotente + extras pós-fechamento sincronizando agendamento', () => {

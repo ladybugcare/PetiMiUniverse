@@ -7993,6 +7993,23 @@ const patchComandaItemBodySchema = z
   })
   .strict();
 
+/** Item ainda coberto por recebível (reissue reabre; void_sale/devolução mantêm faturado). */
+async function comandaItemIsInvoiced(itemId: string): Promise<boolean> {
+  const { data: lines, error: lineErr } = await supabaseAdmin
+    .from('hub_receivable_lines')
+    .select('receivable_id')
+    .eq('comanda_item_id', itemId);
+  if (lineErr) throw new Error(lineErr.message);
+  const recIds = [...new Set((lines ?? []).map((l) => l.receivable_id as string).filter(Boolean))];
+  if (recIds.length === 0) return false;
+  const { data: recs, error: recErr } = await supabaseAdmin
+    .from('hub_receivables')
+    .select('id, status, returned_amount, cancel_rebill')
+    .in('id', recIds);
+  if (recErr) throw new Error(recErr.message);
+  return (recs ?? []).some((r) => receivableBillsComandaItem(r));
+}
+
 export const patchHubComandaItem = async (req: Request, res: Response) => {
   try {
     const idParsed = uuidStr.safeParse(req.params.id);
@@ -8079,13 +8096,9 @@ export const patchHubComandaItem = async (req: Request, res: Response) => {
       }
     }
 
-    const { data: invoicedLine } = await supabaseAdmin
-      .from('hub_receivable_lines')
-      .select('id')
-      .eq('comanda_item_id', itemId)
-      .limit(1)
-      .maybeSingle();
-    if (invoicedLine) return res.status(409).json({ error: 'Item já faturado e não pode ser editado' });
+    if (await comandaItemIsInvoiced(itemId)) {
+      return res.status(409).json({ error: 'Item já faturado e não pode ser editado' });
+    }
 
     const qty = updates.quantity ?? Number(item.quantity ?? 1);
     const unit = updates.unit_amount ?? Number(item.unit_amount ?? 0);
@@ -8334,13 +8347,9 @@ export const deleteHubComandaItem = async (req: Request, res: Response) => {
       return res.status(409).json({ error: 'Apenas itens adicionados manualmente podem ser removidos' });
     }
 
-    const { data: invoicedLine } = await supabaseAdmin
-      .from('hub_receivable_lines')
-      .select('id')
-      .eq('comanda_item_id', itemId)
-      .limit(1)
-      .maybeSingle();
-    if (invoicedLine) return res.status(409).json({ error: 'Item já faturado e não pode ser removido' });
+    if (await comandaItemIsInvoiced(itemId)) {
+      return res.status(409).json({ error: 'Item já faturado e não pode ser removido' });
+    }
 
     const itemSnap = itemSnapshotFromRow(item as Record<string, unknown>);
 
