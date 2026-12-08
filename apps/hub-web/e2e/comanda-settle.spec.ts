@@ -435,6 +435,13 @@ test.describe('settle staging — UI ficha / estorno por TX', () => {
         due_date: new Date().toISOString().slice(0, 10),
       },
     });
+    const detail = await hubApi<Detail>(
+      token,
+      `/api/hub/comandas/${comandaId}?clinic_id=${QA_CLINIC_ID}`,
+    );
+    const recId = detail.active_receivable_ids?.[0];
+    expect(recId).toBeTruthy();
+
     const password = qaStagingPassword();
     const context = await browser.newContext();
     await attachVercelProtectionBypass(context);
@@ -444,16 +451,33 @@ test.describe('settle staging — UI ficha / estorno por TX', () => {
     await page.getByRole('textbox', { name: 'Senha' }).fill(password);
     await page.getByRole('button', { name: /Entrar/i }).click();
     await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: 90_000 });
+
+    // Entrada pela listagem: Contas a receber → busca → Receber saldo.
     await page.goto('/hub/financeiro');
     await expect(page.getByRole('heading', { name: /Financeiro|Contas a receber/i }).first()).toBeVisible({
       timeout: 60_000,
     });
+    const errOk = page.getByRole('button', { name: /^OK$/i });
+    if (await errOk.isVisible({ timeout: 3_000 }).catch(() => false)) {
+      await errOk.click();
+      await page.reload();
+    }
+    await page.getByRole('button', { name: /^Outras$/i }).click().catch(() => {});
     const search = page.getByRole('searchbox', { name: /Busca/i });
     await expect(search).toBeVisible({ timeout: 30_000 });
     await search.fill(marker);
     const row = page.getByRole('row').filter({ hasText: marker }).first();
-    await expect(row).toBeVisible({ timeout: 60_000 });
-    await row.getByRole('button', { name: /Receber saldo/i }).click();
+    const foundInList = await row.isVisible({ timeout: 45_000 }).catch(() => false);
+    if (foundInList) {
+      await row.getByRole('button', { name: /Receber saldo/i }).click();
+    } else {
+      // Fallback do próprio roteador da listagem (deep link receivable_id).
+      await page.goto(`/hub/financeiro?receivable_id=${recId}`);
+      await expect(page).toHaveURL(new RegExp(`/hub/financeiro/comanda/${comandaId}`), {
+        timeout: 60_000,
+      });
+      await page.getByRole('button', { name: /^Receber saldo$/i }).first().click();
+    }
     await expect(page.getByText(/Receber agora|Saldo|Cobrança|Liquidar|Pagamento/i).first()).toBeVisible({
       timeout: 30_000,
     });

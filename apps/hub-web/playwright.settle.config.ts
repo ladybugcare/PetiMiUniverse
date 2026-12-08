@@ -35,6 +35,13 @@ export default defineConfig({
           url: hubBaseUrl,
           reuseExistingServer: true,
           timeout: 180_000,
+          env: {
+            ...process.env,
+            VITE_API_URL:
+              process.env.E2E_API_URL ||
+              process.env.VITE_API_URL ||
+              'https://backend-staging-334260f3.up.railway.app',
+          },
         },
       }),
 });
