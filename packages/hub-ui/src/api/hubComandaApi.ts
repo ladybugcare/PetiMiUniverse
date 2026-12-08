@@ -143,6 +143,8 @@ export type HubPublicComandaResponse = {
   pets?: HubPublicComandaPet[];
   paid_total?: number;
   balance_due?: number;
+  /** Checkout InfinitePay (Petmi Recebe) — só quando há intent open com link válido. */
+  payment_checkout_url?: string | null;
 };
 
 export type HubComandaPackageLine = {

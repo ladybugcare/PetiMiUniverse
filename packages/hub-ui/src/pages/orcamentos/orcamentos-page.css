@@ -1398,6 +1398,18 @@
   font-weight: 600;
 }
 
+.hub-public-quote__pay-cta {
+  margin-top: 16px;
+}
+
+.hub-public-quote__pay-cta .hub-orcamento-novo__btn {
+  display: inline-flex;
+  width: 100%;
+  justify-content: center;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
 /* Estados: carregamento / erro (PublicQuotePage) */
 .hub-public-quote__state {
   max-width: 440px;

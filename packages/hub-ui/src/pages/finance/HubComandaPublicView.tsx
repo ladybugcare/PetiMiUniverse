@@ -10,6 +10,7 @@ import {
   PublicDocHeaderLogo,
   PublicDocMetaRow,
 } from '../orcamentos/hubPublicDocumentUi';
+import { shouldShowPublicPayCta } from './publicPayCta';
 
 export type HubComandaPublicPayload = {
   comanda: Record<string, unknown> & {
@@ -76,6 +77,7 @@ export const HubComandaPublicView: React.FC<HubComandaPublicViewProps> = ({ payl
   const balanceDue = Number(payload.balance_due ?? 0);
   const paidTotal = Number(payload.paid_total ?? 0);
   const hasPending = balanceDue > 0.009;
+  const showPayCta = shouldShowPublicPayCta(balanceDue, payload.payment_checkout_url);
 
   return (
     <div className="hub-public-quote">
@@ -234,11 +236,11 @@ export const HubComandaPublicView: React.FC<HubComandaPublicViewProps> = ({ payl
               <span>{brl(balanceDue)}</span>
             </div>
           ) : null}
-          {hasPending && payload.payment_checkout_url ? (
-            <div style={{ marginTop: 16 }}>
+          {showPayCta ? (
+            <div className="hub-public-quote__pay-cta">
               <a
                 className="hub-orcamento-novo__btn hub-orcamento-novo__btn--primary"
-                href={payload.payment_checkout_url}
+                href={payload.payment_checkout_url!}
                 target="_blank"
                 rel="noopener noreferrer"
               >

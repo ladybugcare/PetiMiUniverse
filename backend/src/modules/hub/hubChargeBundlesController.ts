@@ -7,6 +7,7 @@ import {
   generateChargeBundlePublicToken,
   receivableBalanceAmount,
 } from './hubChargeBundlesService';
+import { resolvePublicCheckoutUrl } from './recebe/resolvePublicCheckoutUrl.js';
 
 const uuidStr = z.string().uuid();
 
@@ -281,13 +282,7 @@ export const getPublicChargeBundle = async (req: Request, res: Response) => {
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (
-        intent?.checkout_url &&
-        intent.valid_until &&
-        new Date(String(intent.valid_until)).getTime() > Date.now()
-      ) {
-        payment_checkout_url = String(intent.checkout_url);
-      }
+      payment_checkout_url = resolvePublicCheckoutUrl(intent);
     } catch {
       /* migration Recebe pode ainda não existir */
     }

@@ -44,6 +44,7 @@ import {
 } from './comandaFinanceHandoff';
 import { recoverCheckoutAfterPartialFailure } from './hubCheckoutRollback.js';
 import { assertFinancialWritesEnabled } from './hubFinancialWritePause.js';
+import { resolvePublicCheckoutUrl } from './recebe/resolvePublicCheckoutUrl.js';
 export {
   isSkippableLeavePendingHandoffError,
   isSkippableLeavePendingHandoffCode,
@@ -4101,13 +4102,7 @@ export const getPublicComanda = async (req: Request, res: Response) => {
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (
-        intent?.checkout_url &&
-        intent.valid_until &&
-        new Date(String(intent.valid_until)).getTime() > Date.now()
-      ) {
-        payment_checkout_url = String(intent.checkout_url);
-      }
+      payment_checkout_url = resolvePublicCheckoutUrl(intent);
     } catch {
       /* tabela pode não existir ainda */
     }
