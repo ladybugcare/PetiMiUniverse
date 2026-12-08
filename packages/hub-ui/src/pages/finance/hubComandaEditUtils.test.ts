@@ -73,7 +73,7 @@ describe('resolveComandaCheckoutCTA', () => {
     ).toEqual({ kind: 'checkout_drawer', label: 'Faturar itens' });
   });
 
-  it('financeiro só com recebível pendente abre drawer de cobrança', () => {
+  it('financeiro só com recebível pendente abre drawer de settle (Receber saldo)', () => {
     expect(
       resolveComandaCheckoutCTA(
         'financeiro',
@@ -83,10 +83,10 @@ describe('resolveComandaCheckoutCTA', () => {
           balance_due: 80,
         }),
       ),
-    ).toEqual({ kind: 'receivable_drawer', label: 'Registrar pagamento' });
+    ).toEqual({ kind: 'checkout_drawer', label: 'Receber saldo' });
   });
 
-  it('financeiro com recebível ativo + itens abertos prioriza Faturar itens', () => {
+  it('financeiro com recebível ativo + itens abertos usa Receber saldo', () => {
     expect(
       resolveComandaCheckoutCTA(
         'financeiro',
@@ -96,7 +96,7 @@ describe('resolveComandaCheckoutCTA', () => {
           balance_due: 270,
         }),
       ),
-    ).toEqual({ kind: 'checkout_drawer', label: 'Faturar itens' });
+    ).toEqual({ kind: 'checkout_drawer', label: 'Receber saldo' });
   });
 
   it('financeiro com recebível + itens abertos e saldo zero encerra cobertura', () => {
@@ -185,7 +185,7 @@ describe('resolveComandaCheckoutCTA', () => {
 });
 
 describe('resolveDayBoardCheckoutLabel', () => {
-  it('financeiro com recebível pendente usa Registrar pagamento', () => {
+  it('financeiro com comanda + recebível pendente usa Receber saldo (settle)', () => {
     expect(
       resolveDayBoardCheckoutLabel(
         'financeiro',
@@ -195,7 +195,22 @@ describe('resolveDayBoardCheckoutLabel', () => {
           active_receivable_id: 'recv-1',
         }),
       ),
-    ).toBe('Registrar pagamento');
+    ).toBe('Receber saldo');
+  });
+
+  it('financeiro com recebível pago mas comanda_balance_due > 0 usa Receber saldo', () => {
+    expect(
+      resolveDayBoardCheckoutLabel(
+        'financeiro',
+        dayBoardItem({
+          has_receivable: true,
+          receivable_status: 'paid',
+          active_receivable_id: 'recv-1',
+          unbilled_amount: 30,
+          comanda_balance_due: 30,
+        }),
+      ),
+    ).toBe('Receber saldo');
   });
 
   it('financeiro com recebível direto (sem comanda) permite Registrar pagamento', () => {

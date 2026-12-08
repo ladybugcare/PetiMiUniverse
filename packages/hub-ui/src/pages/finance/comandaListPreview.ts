@@ -158,15 +158,18 @@ export function resolveComandaProfileChargeAction(
   const comandaId = String(comanda.id ?? '');
   if (!comandaId || !opts.canCreateReceivable) return { kind: 'none' };
 
+  // Quitação unificada no nível da comanda (settle) — Caixa e Financeiro.
   if (canCaixaEditOpenComanda(comanda)) {
     return { kind: 'checkout_drawer', comandaId };
   }
 
+  const balanceDue = Number(comanda.balance_due ?? 0);
   const linked = receivables.find(
     (r) => r.comanda_id === comandaId && isReceivablePayable(r.status),
   );
-  if (linked) {
-    return { kind: 'receivable_drawer', comandaId, receivableId: linked.id };
+  // Com saldo (ou título pendente na comanda): drawer de settle, não painel de um título.
+  if (linked || balanceDue > 0.009) {
+    return { kind: 'checkout_drawer', comandaId };
   }
 
   if (opts.canFinancialRead) {

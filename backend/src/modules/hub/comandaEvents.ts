@@ -1,6 +1,11 @@
 import { supabaseAdmin } from '../../config/supabase';
 
-export type HubComandaEventType = 'item_added' | 'item_removed' | 'item_updated' | 'items_synced';
+export type HubComandaEventType =
+  | 'item_added'
+  | 'item_removed'
+  | 'item_updated'
+  | 'items_synced'
+  | 'reopened_late_additional';
 
 export type HubComandaEventRow = {
   id: string;

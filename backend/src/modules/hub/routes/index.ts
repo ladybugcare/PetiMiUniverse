@@ -476,6 +476,7 @@ import {
   postHubFinanceReceivableServiceLine,
   deleteHubFinanceReceivableServiceLine,
   postHubFinancePaymentReverse,
+  postHubFinancePaymentTransactionReverse,
   postHubFinanceReceivableHistoricalCash,
   postHubFinanceReceivableCancel,
   postHubFinanceReceivableProductReturn,
@@ -515,6 +516,11 @@ import {
   ensureComandaPublicToken,
   getPublicComanda,
 } from '../hubComandasController';
+import {
+  getHubComandaSettlementPreview,
+  postHubComandaSettle,
+  postHubComandaSettlementEffectsReconcile,
+} from '../comandaSettlementController';
 import { postHubCustomerCreditMovement, getHubCustomerCreditBalance } from '../hubCustomerCreditController';
 import fiscalRoutes from '../fiscal/fiscalRoutes';
 import {
@@ -2131,6 +2137,24 @@ router.post(
   requireFinancialWritesEnabled,
   postHubComandaCheckout
 );
+router.get(
+  '/comandas/:id/settlement-preview',
+  authenticateUser,
+  requirePermission('hub.receivables.create'),
+  getHubComandaSettlementPreview
+);
+router.post(
+  '/comandas/:id/settle',
+  authenticateUser,
+  requirePermission('hub.receivables.create'),
+  requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
+  postHubComandaSettle
+);
+router.post(
+  '/comandas/settlement-effects/reconcile',
+  postHubComandaSettlementEffectsReconcile
+);
 router.post(
   '/comandas/:id/resolve-cancellation',
   authenticateUser,
@@ -2381,6 +2405,14 @@ router.post(
   requirePermission('hub.payments.reverse'),
   requireFinancialWritesEnabled,
   postHubFinancePaymentReverse
+);
+/** Estorno atômico de todas as alocações de uma transação real (settle / Recebe). */
+router.post(
+  '/finance/payment-transactions/:paymentTransactionId/reverse',
+  authenticateUser,
+  requirePermission('hub.payments.reverse'),
+  requireFinancialWritesEnabled,
+  postHubFinancePaymentTransactionReverse
 );
 router.get(
   '/finance/payments/:id/receipt',

@@ -202,6 +202,108 @@ export function isExistingOpenComandaError(error: unknown): boolean {
   );
 }
 
+// ── Settle v1 (G-04) — tipos do preview e do POST /settle ─────────────────
+
+export type SettlementReceivableLine = {
+  id: string;
+  description: string;
+  quantity: number;
+  unit_amount: number;
+  line_total: number;
+  pet_id: string | null;
+  comanda_item_id: string | null;
+};
+
+export type SettlementReceivablePreview = {
+  receivable_id: string;
+  created_at: string | null;
+  due_date: string | null;
+  status: string;
+  original_amount: number;
+  final_amount: number;
+  paid_amount: number;
+  balance_amount: number;
+  lines: SettlementReceivableLine[];
+};
+
+export type SettlementOpenItemPreview = {
+  id: string;
+  description: string;
+  quantity: number;
+  unit_amount: number;
+  line_total: number;
+  pet_id: string | null;
+  origin_type: string | null;
+  origin_id: string | null;
+  item_kind: string | null;
+};
+
+export type SettlementActivePaymentLink = {
+  intent_id: string;
+  checkout_url: string | null;
+  amount_cents: number;
+  valid_until: string | null;
+  status: string;
+};
+
+export type SettlementPreview = {
+  comanda_id: string;
+  clinic_id: string;
+  balance_due: number;
+  open_net: number;
+  header_discount_on_open: number;
+  receivables: SettlementReceivablePreview[];
+  open_items: SettlementOpenItemPreview[];
+  open_item_ids: string[];
+  active_receivable_ids: string[];
+  preview_token: string;
+  allow_by_pet: boolean;
+  origin_in_sync: boolean;
+  /** Aviso não bloqueante: item faturado cuja origem ainda existe com qtd/valor diferente. */
+  origin_divergence?: Array<{ origin_key: string; message: string }>;
+  settle_available: boolean;
+  active_payment_link: SettlementActivePaymentLink | null;
+  paid_total: number;
+  total_amount: number;
+  net_total: number;
+};
+
+export type SettleComandaPaymentInput = {
+  amount: number;
+  payment_method: string;
+  cash_session_id?: string | null;
+  installments?: number;
+  tendered_amount?: number | null;
+  payment_transaction_id?: string;
+  notes?: string | null;
+  card_fee_rate_percent?: number | null;
+  card_fee_amount?: number | null;
+  net_amount?: number | null;
+};
+
+export type SettleComandaBody = {
+  clinic_id: string;
+  idempotency_key: string;
+  mode: 'receive' | 'bill_only';
+  preview_token: string;
+  expected_balance_due: number;
+  acknowledge_active_payment_link?: boolean;
+  grouping?: 'all' | 'by_pet' | 'manual';
+  manual_groups?: { item_ids: string[] }[];
+  tutor_items_group_index?: number | null;
+  due_date?: string | null;
+  payments?: SettleComandaPaymentInput[];
+};
+
+export type SettleComandaResponse = {
+  replayed: boolean;
+  settlement_id: string;
+  receivable_ids: string[];
+  payment_ids: string[];
+  comanda: Record<string, unknown>;
+  detail?: HubComandaDetailResponse | null;
+};
+
 async function postOpenComanda(body: HubComandaOpenBody): Promise<HubComandaDetailResponse> {
   return apiRequest(`${base}/open`, { method: 'POST', body: JSON.stringify(body) }) as Promise<HubComandaDetailResponse>;
 }
@@ -280,6 +382,28 @@ export const hubComandaApi = {
     })) as { detail?: HubComandaDetailResponse } & HubComandaDetailResponse;
     // API responde `{ detail: ... }`; aceita também o payload direto por compatibilidade.
     return (res?.detail ?? res) as HubComandaDetailResponse;
+  },
+
+  // ── Settle v1 (G-04): liquidação atômica da comanda (saldo = itens abertos + recebíveis) ─
+
+  async getSettlementPreview(
+    comandaId: string,
+    clinicId: string,
+  ): Promise<SettlementPreview> {
+    const q = new URLSearchParams({ clinic_id: clinicId });
+    return apiRequest(
+      `${base}/${encodeURIComponent(comandaId)}/settlement-preview?${q}`,
+    ) as Promise<SettlementPreview>;
+  },
+
+  async settleComanda(
+    comandaId: string,
+    body: SettleComandaBody,
+  ): Promise<SettleComandaResponse> {
+    return apiRequest(`${base}/${encodeURIComponent(comandaId)}/settle`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }) as Promise<SettleComandaResponse>;
   },
 
   async checkout(

@@ -63,6 +63,12 @@ export type HubFinanceDayBoardBilling = {
   due_date?: string | null;
   /** Saldo a receber do recebível ativo (final − pago líquido), não o bruto da venda. */
   receivable_amount?: number | null;
+  /** Saldo a cobrar da comanda (itens abertos + residual de títulos). */
+  comanda_balance_due?: number | null;
+  /** Itens da comanda ainda não faturados. */
+  unbilled_amount?: number | null;
+  /** Soma dos saldos de todos os títulos da comanda. */
+  receivables_outstanding?: number | null;
   stock_return_status?: HubStockReturnStatus;
 };
 
@@ -198,6 +204,9 @@ export type HubFinancePaymentListItem = {
   settlement?: 'full' | 'partial';
   /** Soma de refunds de linha já liquidados no recebível. */
   line_refunds_amount?: number;
+  /** G-04: mesma transação real (cartão/Recebe) pode cobrir N alocações. */
+  payment_transaction_id?: string | null;
+  settlement_id?: string | null;
   receivable: {
     id: string;
     status: string;
@@ -1386,6 +1395,20 @@ export const hubFinancialApi = {
     )) as { payment?: HubFinancePaymentListItem };
     if (!res.payment) throw new Error('Pagamento não encontrado');
     return res.payment;
+  },
+
+  /** Estorno atômico de todas as alocações de uma transação real (G-04). */
+  async reversePaymentTransaction(
+    paymentTransactionId: string,
+    body: { clinic_id: string; reason: string; idempotency_key?: string | null },
+  ): Promise<{ ok: boolean; [key: string]: unknown }> {
+    return apiRequest(
+      `${base}/payment-transactions/${encodeURIComponent(paymentTransactionId)}/reverse`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ) as Promise<{ ok: boolean; [key: string]: unknown }>;
   },
 
   async reversePayment(

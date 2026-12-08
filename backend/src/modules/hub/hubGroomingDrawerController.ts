@@ -422,6 +422,15 @@ export const postHubGroomingSessionExtra = async (req: Request, res: Response) =
       pricingVariant: (parsed.data.pricing_variant as HubQuotePricingVariantInput | null | undefined) ?? null,
     });
     if (!result.ok) return res.status(result.status).json({ error: result.error });
+    // Sincroniza comanda aberta (se existir) para refletir o novo adicional —
+    // seguro mesmo com sessão ainda aberta, pois buildDesiredComandaSnapshot ignora
+    // extras quando a sessão não está fechada.
+    try {
+      const { syncOpenComandasAfterGroomingClosed } = await import('./hubComandasController.js');
+      await syncOpenComandasAfterGroomingClosed(parsed.data.clinic_id, id.data);
+    } catch (err) {
+      console.warn('postHubGroomingSessionExtra sync', (err as Error)?.message);
+    }
     return res.status(201).json({ extra: result.extra });
   } catch (e: unknown) {
     console.error('postHubGroomingSessionExtra', e);

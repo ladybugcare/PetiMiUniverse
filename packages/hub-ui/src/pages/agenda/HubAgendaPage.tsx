@@ -95,7 +95,6 @@ import {
   findLocalScheduleConflict,
   isScheduleConflictMessage,
 } from './scheduleConflict';
-import { ComandaCheckoutDrawer } from '../finance/ComandaCheckoutDrawer';
 import { hubComandaApi as hubComandaApiAgenda } from '../../api/hubComandaApi';
 import StartEncounterModal from '../clinica/StartEncounterModal';
 import { getSelectedUnitId } from '../../utils/useSelectedUnitId';
@@ -261,8 +260,6 @@ const HubAgendaPage: React.FC = () => {
   const [createInitial, setCreateInitial] = useState<NewAppointmentInitial | null>(null);
   const [createModalLayout, setCreateModalLayout] = useState<'default' | 'clinical_routine' | 'walk_in'>('default');
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
-  const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [checkoutAppointmentId, setCheckoutAppointmentId] = useState<string | null>(null);
   const [agendaStartModalItem, setAgendaStartModalItem] = useState<DayBoardItem | null>(null);
   const [agendaStarting, setAgendaStarting] = useState(false);
   const consumedQuoteRef = useRef<string | null>(null);
@@ -1734,22 +1731,6 @@ const HubAgendaPage: React.FC = () => {
     [clinicId, canBoardingWrite, navigate, showSuccess, showError],
   );
 
-  const handleOpenCheckout = useCallback(
-    (appointmentId: string) => {
-      if (!clinicId || !canCreateReceivable) return;
-      const appt =
-        filtered.find((x) => x.id === appointmentId) ?? allAppointments.find((x) => x.id === appointmentId) ?? null;
-      const unitResolved = appt?.unitId ?? (isUuid(unitFilter) ? unitFilter : null) ?? getSelectedUnitId();
-      if (!unitResolved) {
-        showError('Selecione uma unidade no filtro da agenda ou no cabeçalho para abrir o checkout.');
-        return;
-      }
-      setCheckoutAppointmentId(appointmentId);
-      setCheckoutOpen(true);
-    },
-    [clinicId, canCreateReceivable, filtered, allAppointments, unitFilter, showError],
-  );
-
   /** Abre (ou cria) a comanda para um agendamento — pagamento antecipado — e vai à ficha para cobrar. */
   const handleOpenComanda = useCallback(
     async (appointmentId: string) => {
@@ -1815,15 +1796,6 @@ const HubAgendaPage: React.FC = () => {
     },
     [navigate],
   );
-
-  const checkoutUnitId = useMemo(() => {
-    if (!checkoutAppointmentId) return null;
-    const appt =
-      filtered.find((x) => x.id === checkoutAppointmentId) ??
-      allAppointments.find((x) => x.id === checkoutAppointmentId) ??
-      null;
-    return appt?.unitId ?? (isUuid(unitFilter) ? unitFilter : null) ?? getSelectedUnitId();
-  }, [checkoutAppointmentId, filtered, allAppointments, unitFilter]);
 
   const duplicateSelectedAppointment = useCallback(() => {
     if (!selected) return;
@@ -2809,30 +2781,6 @@ const HubAgendaPage: React.FC = () => {
         serviceTypes={fullSvcTypes}
         existingAppointments={allAppointments}
       />
-
-      {clinicId && checkoutOpen && checkoutAppointmentId && checkoutUnitId ? (
-        <ComandaCheckoutDrawer
-          open={checkoutOpen}
-          onClose={() => {
-            setCheckoutOpen(false);
-            setCheckoutAppointmentId(null);
-          }}
-          clinicId={clinicId}
-          unitId={checkoutUnitId}
-          originType="appointment"
-          originId={checkoutAppointmentId}
-          onSuccess={({ kind }) => {
-            bumpReload();
-            showSuccess(
-              kind === 'leave_pending'
-                ? 'Comanda enviada ao financeiro.'
-                : kind === 'cancel'
-                  ? 'Comanda cancelada.'
-                  : 'Cobrança concluída.',
-            );
-          }}
-        />
-      ) : null}
 
       <StartEncounterModal
         open={agendaStartModalItem !== null}

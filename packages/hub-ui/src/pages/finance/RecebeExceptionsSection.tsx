@@ -108,6 +108,104 @@ export const RecebeExceptionsSection: React.FC = () => {
                       Registrar estorno externo
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="hub-btn hub-btn--ghost"
+                    onClick={() => {
+                      const payload = (ex.payload ?? {}) as Record<string, unknown>;
+                      const suggestedGuardian =
+                        typeof payload.guardian_id === 'string' ? (payload.guardian_id as string) : '';
+                      const suggestedAmount = (() => {
+                        const cents = Number(payload.amount_cents ?? payload.amount ?? 0);
+                        if (!Number.isFinite(cents) || cents <= 0) return '';
+                        // Heurística: se parecer centavos (inteiro > 1000), divide; senão usa como real.
+                        return cents > 500 ? String(cents / 100) : String(cents);
+                      })();
+                      const guardianId = window.prompt(
+                        'ID do tutor (UUID) para conceder crédito:',
+                        suggestedGuardian,
+                      );
+                      if (!guardianId || guardianId.trim().length < 10) {
+                        showError('guardian_id (UUID) obrigatório');
+                        return;
+                      }
+                      const amountRaw = window.prompt(
+                        'Valor do crédito em reais (ex: 120.50):',
+                        suggestedAmount,
+                      );
+                      const amount = Number(String(amountRaw ?? '').replace(',', '.'));
+                      if (!Number.isFinite(amount) || amount <= 0) {
+                        showError('Valor inválido');
+                        return;
+                      }
+                      const notes = window.prompt(
+                        'Observação (motivo do crédito) — obrigatório (≥5 caracteres):',
+                      );
+                      if (!notes || notes.trim().length < 5) {
+                        showError('Notas obrigatórias (≥5 caracteres)');
+                        return;
+                      }
+                      if (
+                        !window.confirm(
+                          `Conceder R$ ${amount.toFixed(2)} de crédito ao tutor ${guardianId.trim()}? Esta ação não pode ser desfeita automaticamente.`,
+                        )
+                      ) {
+                        return;
+                      }
+                      void (async () => {
+                        try {
+                          await hubRecebeApi.resolveException(ex.id, {
+                            clinic_id: clinicId!,
+                            action: 'grant_customer_credit',
+                            guardian_id: guardianId.trim(),
+                            credit_amount: amount,
+                            notes: notes.trim(),
+                          });
+                          showSuccess('Crédito concedido ao tutor');
+                          await load();
+                        } catch (e: unknown) {
+                          showError((e as Error)?.message || 'Falha ao conceder crédito');
+                        }
+                      })();
+                    }}
+                  >
+                    Conceder crédito ao tutor
+                  </button>
+                  <button
+                    type="button"
+                    className="hub-btn hub-btn--ghost"
+                    onClick={() => {
+                      const notes = window.prompt(
+                        'Confirme o estorno externo e descreva evidência (obrigatório ≥5):',
+                      );
+                      if (!notes || notes.trim().length < 5) {
+                        showError('Notas obrigatórias (≥5 caracteres)');
+                        return;
+                      }
+                      if (
+                        !window.confirm(
+                          'Dar baixa (write-off) após reembolso externo? Esta ação registra a resolução da divergência.',
+                        )
+                      ) {
+                        return;
+                      }
+                      void (async () => {
+                        try {
+                          await hubRecebeApi.resolveException(ex.id, {
+                            clinic_id: clinicId!,
+                            action: 'writeoff_after_refund',
+                            notes: notes.trim(),
+                          });
+                          showSuccess('Baixa registrada');
+                          await load();
+                        } catch (e: unknown) {
+                          showError((e as Error)?.message || 'Falha ao dar baixa');
+                        }
+                      })();
+                    }}
+                  >
+                    Dar baixa após reembolso
+                  </button>
                 </div>
               )}
             </li>

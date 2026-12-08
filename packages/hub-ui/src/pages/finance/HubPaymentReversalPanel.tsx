@@ -255,6 +255,7 @@ export const HubPaymentReversalPanel: React.FC<HubPaymentReversalPanelProps> = (
         installments: target.installments,
         payment_date: target.payment_date,
         cash_session_status: target.cash_session_status,
+        payment_transaction_id: target.payment_transaction_id ?? null,
       }
     : null;
 
@@ -567,7 +568,7 @@ export const HubPaymentReversalPanel: React.FC<HubPaymentReversalPanelProps> = (
                   const comandaHref = row.receivable?.comanda_id
                     ? `/hub/financeiro/comanda/${row.receivable.comanda_id}`
                     : row.receivable?.id
-                      ? `/hub/financeiro?tab=receivables&receivable=${row.receivable.id}`
+                      ? `/hub/financeiro?tab=receivables&receivable_id=${row.receivable.id}`
                       : null;
                   return (
                     <tr key={row.id} className={active ? 'hub-payables__row--active' : undefined}>

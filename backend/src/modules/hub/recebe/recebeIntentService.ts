@@ -6,6 +6,7 @@ import {
   loadApiKeyForVersion,
 } from './recebeConfigService.js';
 import { getTutorPaymentProvider } from './providers/infinitePayProvider.js';
+import { fetchPostedAndLineRefundByReceivableIds } from '../hubFinanceLedger.js';
 
 function backendPublicUrl(): string {
   return String(process.env.BACKEND_PUBLIC_URL || process.env.API_PUBLIC_URL || '').replace(/\/$/, '');
@@ -147,7 +148,7 @@ async function loadCheckoutLines(opts: {
   return lines;
 }
 
-async function supersedeOpenIntentsForSource(opts: {
+export async function supersedeOpenIntentsForSource(opts: {
   clinicId: string;
   sourceType: 'comanda' | 'charge_bundle';
   sourceId: string;
@@ -266,6 +267,8 @@ export async function createOrReusePaymentIntent(opts: {
   forceNew?: boolean;
 }) {
   await assertRecebeCreateAccess(opts.clinicId);
+  // Expira links vencidos antes de reutilizar/criar.
+  await expireOpenIntentsLazy(opts.clinicId).catch(() => undefined);
 
   if (!opts.receivableIds.length) {
     throw Object.assign(new Error('Nenhum recebível para cobrar'), { status: 400 });
@@ -273,7 +276,7 @@ export async function createOrReusePaymentIntent(opts: {
 
   const { data: receivables, error: recErr } = await supabaseAdmin
     .from('hub_receivables')
-    .select('id, clinic_id, final_amount, status, guardian_id, unit_id, comanda_id')
+    .select('id, clinic_id, final_amount, status, guardian_id, unit_id, comanda_id, created_at')
     .eq('clinic_id', opts.clinicId)
     .in('id', opts.receivableIds);
   if (recErr) throw recErr;
@@ -286,20 +289,30 @@ export async function createOrReusePaymentIntent(opts: {
     throw Object.assign(new Error('Não há saldo em aberto para gerar link'), { status: 409 });
   }
 
-  // Saldos efetivos
+  // FIFO estável: mais antigo primeiro (created_at ASC), id ASC como desempate.
+  const sortedOpenRecs = [...openRecs].sort((a, b) => {
+    const ca = String(a.created_at ?? '');
+    const cb = String(b.created_at ?? '');
+    if (ca !== cb) return ca < cb ? -1 : 1;
+    return String(a.id).localeCompare(String(b.id));
+  });
+
+  // Saldos efetivos — usa pago líquido (posted − refunds de linha) alinhado ao ledger.
+  const { postedByRec, lineRefundByRec } = await fetchPostedAndLineRefundByReceivableIds(
+    sortedOpenRecs.map((r) => String(r.id)),
+  );
+
   const allocations: Array<{ receivable_id: string; allocated_amount: number; sort_order: number }> = [];
   let total = 0;
   let sort = 0;
-  for (const rec of openRecs.sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
-    const { data: paidRows } = await supabaseAdmin
-      .from('hub_payments')
-      .select('amount, status')
-      .eq('receivable_id', rec.id)
-      .eq('status', 'posted');
-    const paid = (paidRows || []).reduce((s, p) => s + Number(p.amount || 0), 0);
-    const due = Math.round((Number(rec.final_amount) - paid) * 100) / 100;
+  for (const rec of sortedOpenRecs) {
+    const id = String(rec.id);
+    const posted = postedByRec.get(id) ?? 0;
+    const lineRefunds = lineRefundByRec.get(id) ?? 0;
+    const netPaid = Math.max(0, Math.round((posted - lineRefunds) * 100) / 100);
+    const due = Math.round((Number(rec.final_amount) - netPaid) * 100) / 100;
     if (due <= 0.009) continue;
-    allocations.push({ receivable_id: rec.id, allocated_amount: due, sort_order: sort++ });
+    allocations.push({ receivable_id: id, allocated_amount: due, sort_order: sort++ });
     total = Math.round((total + due) * 100) / 100;
   }
   if (total <= 0.009 || !allocations.length) {
@@ -598,20 +611,14 @@ async function recoverCreationUnknown(intent: Record<string, unknown>) {
   }
 }
 
-export async function expireOpenIntentsLazy(clinicId: string, intentId: string) {
-  const { data } = await supabaseAdmin
+/** Expira intents open cujo valid_until já passou (lazy, sob demanda). */
+export async function expireOpenIntentsLazy(clinicId: string, intentId?: string) {
+  let q = supabaseAdmin
     .from('hub_payment_intents')
-    .select('id, status, valid_until')
-    .eq('id', intentId)
+    .update({ status: 'expired', updated_at: new Date().toISOString() })
     .eq('clinic_id', clinicId)
-    .maybeSingle();
-  if (!data || data.status !== 'open') return data;
-  if (new Date(data.valid_until).getTime() <= Date.now()) {
-    await supabaseAdmin
-      .from('hub_payment_intents')
-      .update({ status: 'expired', updated_at: new Date().toISOString() })
-      .eq('id', intentId);
-    return { ...data, status: 'expired' };
-  }
-  return data;
+    .eq('status', 'open')
+    .lt('valid_until', new Date().toISOString());
+  if (intentId) q = q.eq('id', intentId);
+  await q;
 }

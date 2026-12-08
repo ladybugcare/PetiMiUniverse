@@ -285,14 +285,9 @@ export function FinanceDayBoardSection({
 
     const comandaId = billing.comanda_id;
     if (!comandaId) return;
-    if (payable && rid) {
-      setReceivableDrawer({
-        comandaId,
-        receivableIds: [rid],
-        selectedReceivableId: rid,
-      });
-      return;
-    }
+    // G-04 (settle v1): intenção de cobrar o saldo da comanda — abre o drawer de checkout/settle
+    // (não o painel do recebível), que agora lida com saldo misto (recebível pendente + itens abertos).
+    // O painel do recebível continua disponível via "gerenciar cobrança" (onManageReceivable).
     setCheckoutComandaId(comandaId);
   };
 

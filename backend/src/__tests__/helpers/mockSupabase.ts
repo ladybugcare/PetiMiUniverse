@@ -359,6 +359,14 @@ export function createMockSupabaseClient(initial: MockSupabaseState) {
 
   return {
     from: (table: string) => new MockQueryBuilder(table, state),
+    // RPCs não são simuladas: responde como "função ausente" para exercitar o fallback legado.
+    rpc: async (fn: string) => ({
+      data: null,
+      error: {
+        code: 'PGRST202',
+        message: `Could not find the function public.${fn} in the schema cache`,
+      },
+    }),
     auth: {
       getUser: async () => ({
         data: { user: { id: 'test-user', email: 'test@test.com', user_metadata: { role: 'CADMIN' } } },

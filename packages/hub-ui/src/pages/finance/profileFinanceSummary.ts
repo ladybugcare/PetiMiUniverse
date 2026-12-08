@@ -57,13 +57,14 @@ export function buildProfileFinanceSummary(
   const comandasById = new Map(comandas.map((c) => [String(c.id), c]));
 
   const openComandas = comandas.filter((c) => String(c.status ?? '') === 'aberta');
-  const openWithoutReceivable = openComandas.filter((c) => {
-    const id = String(c.id);
-    if (receivables.some((rv) => rv.comanda_id === id && isReceivablePayable(rv.status))) return false;
-    // Já quitada mas ainda aberta operacionalmente: não conta no “o que deve”.
-    return openComandaOutstanding(c) > 0.009;
-  });
-  const openComandasTotal = openWithoutReceivable.reduce(
+  // Comanda aberta já contabiliza, via balance_due (enrich), tanto itens em aberto
+  // quanto recebíveis vinculados. Para evitar double-count, usamos balance_due uma vez
+  // por comanda aberta e NÃO somamos seus recebíveis novamente abaixo.
+  const openComandaIds = new Set(openComandas.map((c) => String(c.id)));
+  const openComandasWithOutstanding = openComandas.filter(
+    (c) => openComandaOutstanding(c) > 0.009,
+  );
+  const openComandasTotal = openComandasWithOutstanding.reduce(
     (sum, c) => sum + openComandaOutstanding(c),
     0,
   );
@@ -80,7 +81,9 @@ export function buildProfileFinanceSummary(
 
   for (const rv of payable) {
     const amount = receivableOutstanding(rv);
-    receivableTotal += amount;
+    // Recebível de comanda aberta: saldo já entrou via balance_due da comanda.
+    const linkedToOpenComanda = rv.comanda_id ? openComandaIds.has(rv.comanda_id) : false;
+    if (!linkedToOpenComanda) receivableTotal += amount;
     const info = resolveDueDateTone(rv.due_date, { status: rv.status, asOf });
     if (info.tone === 'overdue') overdueCount += 1;
     else if (info.tone === 'soon') soonCount += 1;

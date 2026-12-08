@@ -393,6 +393,8 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 
 204. **`204_hub_allocate_provider_transaction.sql`** — RPC `hub_allocate_provider_transaction` reutiliza `hub_post_payment` (fees null). Executar depois de 194 e 203.
 
+205. **`205_hub_comanda_settlement.sql`** — Settle atômico da comanda: `settlement_id`/`payment_transaction_id` em `hub_payments`, `settlement_effects_pending_at` em `hub_comandas`, `hub_comanda_settlement_state_hash`, `hub_settle_comanda`, `hub_apply_comanda_items_change`, `hub_set_comanda_status`, `hub_reverse_payment_transaction`, locks de comanda no allocate Recebe, UNIQUE de saldos de pacote por comanda. Executar depois de 194 e 204.
+
 ### Fiscal — rascunhos aguardando aprovação (`pending_approval_fiscal/`)
 
 > **NÃO APLICAR** até GO formal de `ADR-F02` / `ADR-F03`. Numeração reservada **195–198** para não colidir com G-03 (194/199).

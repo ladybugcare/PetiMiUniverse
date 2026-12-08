@@ -1408,13 +1408,34 @@ export async function tryAutoCloseComanda(comandaId: string, clinicId: string): 
   }
 
   const now = new Date().toISOString();
-  const { error: closeErr } = await supabaseAdmin
-    .from('hub_comandas')
-    .update({ status: 'fechada', closed_at: now })
-    .eq('id', comandaId)
-    .eq('clinic_id', clinicId)
-    .eq('status', 'aberta');
-  if (closeErr) throw new Error(closeErr.message);
+  // Transição controlada via RPC (G-04): lock + CAS from_status='aberta'. Fallback direto se RPC ausente.
+  const rpcClose = await supabaseAdmin.rpc('hub_set_comanda_status', {
+    p_clinic_id: clinicId,
+    p_comanda_id: comandaId,
+    p_from_status: 'aberta',
+    p_to_status: 'fechada',
+    p_reason: 'auto_close_after_settlement',
+    p_actor_user_id: null,
+  });
+  if (rpcClose.error) {
+    const msg = String(rpcClose.error.message || '');
+    const rpcMissing =
+      /does not exist|schema cache|42883|PGRST202/i.test(msg) ||
+      /could not find/i.test(msg);
+    const casMismatch = /COMANDA_STATUS_CONFLICT/.test(msg);
+    if (casMismatch) {
+      // Outro caller mudou o status; re-verifica estado real (não força update aqui).
+      return false;
+    }
+    if (!rpcMissing) throw new Error(rpcClose.error.message);
+    const { error: closeErr } = await supabaseAdmin
+      .from('hub_comandas')
+      .update({ status: 'fechada', closed_at: now })
+      .eq('id', comandaId)
+      .eq('clinic_id', clinicId)
+      .eq('status', 'aberta');
+    if (closeErr) throw new Error(closeErr.message);
+  }
 
   const { data: comandaFresh } = await supabaseAdmin.from('hub_comandas').select('*').eq('id', comandaId).single();
   if (comandaFresh) {
@@ -3558,7 +3579,7 @@ async function getHubComandaHandoffSnapshot(
   };
 }
 
-async function getHubComandaDetailPayload(comandaId: string, clinicId: string) {
+export async function getHubComandaDetailPayload(comandaId: string, clinicId: string) {
   const { data: comanda, error: cErr } = await supabaseAdmin
     .from('hub_comandas')
     .select('*')
@@ -4324,6 +4345,182 @@ export const postHubComandaApplyPackage = async (req: Request, res: Response) =>
   }
 };
 
+/**
+ * Monta CheckoutBillGroup[] + stockOuts a partir do detalhe da comanda e do plano de agrupamento.
+ * Usado pelo settle (hub_settle_comanda) e por consumidores que precisem gerar grupos
+ * no mesmo formato do /checkout. Não aplica side effects.
+ */
+export async function buildSettlementBillGroups(opts: {
+  clinicId: string;
+  comandaId: string;
+  detail: Awaited<ReturnType<typeof getHubComandaDetailPayload>>;
+  grouping: 'all' | 'by_pet' | 'manual';
+  manualGroups?: Array<{ item_ids: string[] }> | null;
+  tutorItemsGroupIndex?: number | null;
+  dueDate?: string | null;
+  userId: string | null;
+}): Promise<
+  | { ok: true; groups: CheckoutBillGroup[]; stockOuts: ReturnType<typeof buildCheckoutStockOuts>['stockOuts']; nonEmptyGroupIndices: number[] }
+  | { ok: false; status: number; error: string; code?: string }
+> {
+  const { clinicId, comandaId, detail, grouping, manualGroups, tutorItemsGroupIndex, dueDate, userId } = opts;
+  const comanda = detail.comanda as Record<string, unknown>;
+  const openItemIds = detail.open_item_ids as string[];
+  const allComandaItems = detail.items as Record<string, unknown>[];
+  const items = allComandaItems.filter((it) => openItemIds.includes(it.id as string));
+  if (!items.length) {
+    return { ok: true, groups: [], stockOuts: [], nonEmptyGroupIndices: [] };
+  }
+
+  const itemById = new Map(items.map((it) => [it.id as string, it]));
+  let groups: string[][] = [];
+  if (grouping === 'all') {
+    groups = [items.map((it) => it.id as string)];
+  } else if (grouping === 'by_pet') {
+    const byPet = new Map<string | null, string[]>();
+    for (const it of items) {
+      const pid = (it.pet_id as string | null) ?? null;
+      if (!byPet.has(pid)) byPet.set(pid, []);
+      byPet.get(pid)!.push(it.id as string);
+    }
+    const nullItems = byPet.get(null) ?? [];
+    byPet.delete(null);
+    for (const [, ids] of byPet) groups.push(ids);
+    if (nullItems.length > 0) {
+      const ti = tutorItemsGroupIndex ?? 0;
+      if (groups.length === 0) groups.push([]);
+      while (groups.length <= ti) groups.push([]);
+      groups[ti] = [...(groups[ti] ?? []), ...nullItems];
+    }
+  } else {
+    if (!manualGroups?.length) {
+      return { ok: false, status: 400, error: 'manual_groups obrigatório para agrupamento manual' };
+    }
+    groups = manualGroups.map((g) => g.item_ids);
+  }
+
+  const allGrouped = new Set<string>();
+  for (const g of groups) {
+    for (const id of g) {
+      if (allGrouped.has(id)) return { ok: false, status: 400, error: 'Item repetido entre grupos' };
+      allGrouped.add(id);
+      if (!itemById.has(id)) return { ok: false, status: 400, error: `Item inválido: ${id}` };
+    }
+  }
+  for (const it of items) {
+    if (!allGrouped.has(it.id as string)) {
+      return { ok: false, status: 400, error: 'Todos os itens em aberto devem estar em algum grupo' };
+    }
+  }
+
+  let unitId = (comanda.unit_id as string | null) ?? null;
+  if (!unitId) unitId = await resolveClinicDefaultUnitId(clinicId);
+  const guardianId = (comanda.guardian_id as string | null) ?? null;
+
+  const openLinesGross = round2(items.reduce((s, it) => s + Number(it.line_total ?? 0), 0));
+  const allLinesGross = round2(allComandaItems.reduce((s, it) => s + Number(it.line_total ?? 0), 0));
+  const headerDiscount = Number(comanda.discount_amount ?? 0);
+  const consumedHeaderDiscount = await loadConsumedHeaderDiscountForComanda(comandaId, clinicId, null, {
+    headerDiscount,
+    invoicedLinesTotal: round2(Math.max(0, allLinesGross - openLinesGross)),
+  });
+  const checkoutDiscountPool = openLinesHeaderDiscount({
+    openLinesTotal: openLinesGross,
+    allLinesTotal: allLinesGross,
+    headerDiscount,
+    openItemsCount: items.length,
+    allItemsCount: allComandaItems.length,
+    consumedHeaderDiscount,
+  });
+  let discountRemaining = checkoutDiscountPool;
+
+  const billableGroupSubtotals = groups.map((gids) =>
+    round2(gids.map((id) => itemById.get(id)!).reduce((s, it) => s + Number(it.line_total ?? 0), 0))
+  );
+  const billableGross = round2(billableGroupSubtotals.reduce((s, v) => s + Math.max(0, v), 0));
+
+  const checkoutBillGroups: CheckoutBillGroup[] = [];
+  const nonEmptyGroupIndices: number[] = [];
+  for (let gi = 0; gi < groups.length; gi++) {
+    const gids = groups[gi];
+    const groupItems = gids.map((id) => itemById.get(id)!);
+    const subtotal = billableGroupSubtotals[gi] ?? 0;
+    if (subtotal <= 0.009) continue;
+
+    let groupDiscount = 0;
+    if (discountRemaining > 0 && billableGross > 0) {
+      const isLastBillable =
+        groups.slice(gi + 1).every((ids, idx) => (billableGroupSubtotals[gi + 1 + idx] ?? 0) <= 0.009);
+      groupDiscount = isLastBillable
+        ? discountRemaining
+        : round2(Math.min(discountRemaining, (checkoutDiscountPool * subtotal) / billableGross));
+      discountRemaining = round2(Math.max(0, discountRemaining - groupDiscount));
+    }
+    const finalAmount = round2(Math.max(0, subtotal - groupDiscount));
+
+    const costByItem = await loadInventoryCostByItemId(clinicId, groupItems as Record<string, unknown>[]);
+    const commissionByItem = await buildCommissionInsertFieldsForItems({
+      clinicId,
+      items: groupItems as Record<string, unknown>[],
+      originalAmount: subtotal,
+      netAmountAtSale: finalAmount,
+      actingUserId: userId,
+      allowActingUserAsSaleAuthor: false,
+    });
+    const lines: CheckoutBillLine[] = groupItems.map((it, sort) => {
+      const lineKind =
+        String(it.item_kind ?? '') === 'product'
+          ? 'product'
+          : mapItemToReceivableLineKind((it.origin_type as string | null) ?? null);
+      const snap = commissionByItem.get(String(it.id));
+      return {
+        comanda_item_id: it.id as string,
+        pet_id: (it.pet_id as string | null) ?? null,
+        line_kind: lineKind,
+        source_line_id: (it.origin_id as string | null) ?? null,
+        hub_service_type_id: (it.hub_service_type_id as string | null) ?? null,
+        hub_inventory_item_id: (it.hub_inventory_item_id as string | null) ?? null,
+        hub_inventory_lot_id: (it.hub_inventory_lot_id as string | null) ?? null,
+        description: String(it.description),
+        quantity: Number(it.quantity ?? 1),
+        unit_sale_amount: Number(it.unit_amount ?? 0),
+        unit_cost_amount: productUnitCostSnapshot(costByItem, it as Record<string, unknown>),
+        line_total: Number(it.line_total ?? 0),
+        sort_order: sort,
+        ...snapshotToInsertFields(snap),
+      };
+    });
+
+    checkoutBillGroups.push({
+      source_id: randomUUID(),
+      unit_id: unitId,
+      guardian_id: guardianId,
+      original_amount: subtotal,
+      final_amount: finalAmount,
+      header_discount_applied: groupDiscount,
+      due_date: dueDate ?? null,
+      lines,
+    });
+    nonEmptyGroupIndices.push(gi);
+  }
+
+  const checkoutCostByItem = await loadInventoryCostByItemId(clinicId, items as Record<string, unknown>[]);
+  const stockPlan = buildCheckoutStockOuts({
+    comandaId,
+    items: items as Record<string, unknown>[],
+    costByItem: checkoutCostByItem,
+    createdByUserId: userId,
+  });
+  if (stockPlan.error) return { ok: false, status: 400, error: stockPlan.error };
+
+  return {
+    ok: true,
+    groups: checkoutBillGroups,
+    stockOuts: stockPlan.stockOuts,
+    nonEmptyGroupIndices,
+  };
+}
+
 const checkoutBodySchema = z
   .object({
     clinic_id: uuidStr,
@@ -4383,6 +4580,32 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
     let comanda = detail.comanda;
     if (String(comanda.status) !== 'aberta') {
       return res.status(409).json({ error: 'Comanda não está aberta' });
+    }
+
+    // G-04 (settle v1): se há recebíveis ativos com saldo (residual puro ou misto),
+    // o /checkout não consegue combinar pagamento de recebível existente com novos recebíveis.
+    // Nesse caso, redireciona a UI ao endpoint /settle, que roda tudo em UMA transação.
+    if (action === 'receive_now') {
+      const activeIds = (detail.active_receivable_ids as string[]) ?? [];
+      const curBal = Number((detail as { balance_due?: number }).balance_due ?? 0);
+      if (activeIds.length > 0 && curBal > 0.02) {
+        try {
+          const { isComandaSettleV1Enabled } = await import('./comandaSettlementTypes.js');
+          if (isComandaSettleV1Enabled()) {
+            return res.status(409).json({
+              error: 'Use o endpoint /settle para receber o saldo da comanda.',
+              code: 'MIXED_BALANCE_REQUIRES_SETTLE',
+            });
+          }
+        } catch {
+          // flag indisponível: segue fluxo legado
+        }
+        return res.status(409).json({
+          error:
+            'Recebimento unificado temporariamente indisponível para saldo misto. Fature os itens (deixar pendente) ou cobre o título individualmente.',
+          code: 'MIXED_BALANCE_REQUIRES_SETTLE',
+        });
+      }
     }
 
     if (action === 'leave_pending') {
@@ -5349,6 +5572,44 @@ export async function leavePendingHandoffOpenComandasForUnit(
   return { handoff_count: handoffCount, skipped_count: skippedCount, results, errors };
 }
 
+/**
+ * Linhas desejadas da origem (snapshot) para o sinal de divergência do settle preview.
+ * Best-effort e somente leitura: retorna null se a comanda não estiver aberta, for manual
+ * ou se a origem não estiver pronta (nunca bloqueia o preview).
+ */
+export async function loadComandaDesiredOriginLines(
+  comandaId: string,
+  clinicId: string,
+): Promise<Array<{
+  origin_type: string | null;
+  origin_id: string | null;
+  quantity: number;
+  unit_amount: number;
+}> | null> {
+  try {
+    const { data: comanda } = await supabaseAdmin
+      .from('hub_comandas')
+      .select('*')
+      .eq('id', comandaId)
+      .eq('clinic_id', clinicId)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (!comanda) return null;
+    const row = comanda as Record<string, unknown>;
+    if (String(row.status) !== 'aberta') return null;
+    if (!row.origin_type || String(row.origin_type) === 'manual') return null;
+    const built = await buildDesiredComandaSnapshot(clinicId, row);
+    return built.items.map((it) => ({
+      origin_type: (it.origin_type as string | null) ?? null,
+      origin_id: (it.origin_id as string | null) ?? null,
+      quantity: Number(it.quantity ?? 0),
+      unit_amount: Number(it.unit_amount ?? 0),
+    }));
+  } catch {
+    return null;
+  }
+}
+
 async function applySyncComandaFromOrigin(
   clinicId: string,
   comandaId: string,
@@ -5425,6 +5686,42 @@ async function applySyncComandaFromOrigin(
     if (adj) desiredFiltered.push(adj);
   }
 
+  // Hospitalização: diárias já faturadas + quantity maior (alta atrasada) geram linha aberta de ajuste.
+  const hospDesiredById = new Map<string, (typeof built.items)[number]>();
+  for (const row of built.items) {
+    if (row.origin_type === 'hospitalization_daily' && row.origin_id) {
+      hospDesiredById.set(String(row.origin_id), row);
+    }
+  }
+  for (const [hospId, desiredLine] of hospDesiredById) {
+    const mainKey = `hospitalization_daily:${hospId}`;
+    if (!invoicedOriginKeys.has(mainKey)) continue;
+    let invoicedQty = 0;
+    let invoicedUnit = Number(desiredLine.unit_amount);
+    for (const it of allItems) {
+      if (!invoiced.has(it.id as string)) continue;
+      const ot = String(it.origin_type ?? '');
+      const oid = String(it.origin_id ?? '');
+      if (oid !== hospId) continue;
+      if (ot !== 'hospitalization_daily' && ot !== 'hospitalization_daily_adjustment') continue;
+      invoicedQty = round2(invoicedQty + Number(it.quantity ?? 0));
+      if (ot === 'hospitalization_daily') invoicedUnit = Number(it.unit_amount ?? invoicedUnit);
+    }
+    const delta = round2(Number(desiredLine.quantity) - invoicedQty);
+    if (delta <= 0) continue;
+    const { buildHospitalizationQuantityAdjustmentLine } = await import('./hubHospitalizationBilling.js');
+    const adj = buildHospitalizationQuantityAdjustmentLine({
+      hospitalizationId: hospId,
+      petId: (desiredLine.pet_id as string | null) ?? null,
+      hubServiceTypeId: (desiredLine.hub_service_type_id as string | null) ?? null,
+      deltaQuantity: delta,
+      unitAmount: invoicedUnit,
+      serviceDate: (desiredLine.service_date as string | null) ?? null,
+      sortOrder: desiredFiltered.length,
+    });
+    if (adj) desiredFiltered.push(adj);
+  }
+
   // Preserva itens adicionados manualmente pelo Caixa — só deleta os que vieram da origem operacional
   const openIdsSet = new Set(detail.open_item_ids as string[]);
   const manualOpenIds = new Set(
@@ -5488,11 +5785,6 @@ async function applySyncComandaFromOrigin(
     return detail;
   }
 
-  if (openIds.length) {
-    const { error: delErr } = await supabaseAdmin.from('hub_comanda_items').delete().in('id', openIds);
-    if (delErr) throw new Error(delErr.message);
-  }
-
   const { data: maxSortRow } = await supabaseAdmin
     .from('hub_comanda_items')
     .select('sort_order')
@@ -5510,10 +5802,83 @@ async function applySyncComandaFromOrigin(
     ...it,
     sort_order: sortBase++,
   }));
-  if (insertRows.length) {
-    const { error: insErr } = await supabaseAdmin.from('hub_comanda_items').insert(insertRows);
-    if (insErr) throw new Error(insErr.message);
+
+  // Atualiza cabeçalho (discount/unit) ANTES do RPC para que o recálculo do total use o discount vigente.
+  const nextUnitId = built.unit_id ?? (comanda.unit_id as string | null);
+  const headerUpdate: Record<string, unknown> = {};
+  if (round2(Number(comanda.discount_amount ?? 0)) !== discount) headerUpdate.discount_amount = discount;
+  if ((comanda.unit_id as string | null) !== nextUnitId) headerUpdate.unit_id = nextUnitId;
+  if (Object.keys(headerUpdate).length > 0) {
+    await supabaseAdmin
+      .from('hub_comandas')
+      .update(headerUpdate)
+      .eq('id', comandaId)
+      .eq('clinic_id', clinicId);
   }
+
+  // RPC atômica (G-04): delete + upsert + recálculo de totais sob lock. Fallback direto se RPC ausente.
+  let usedRpc = false;
+  const needsWrite = openIds.length > 0 || insertRows.length > 0;
+  if (needsWrite) {
+    const upsertPayload = insertRows.map((row) => {
+      const r = row as Record<string, unknown>;
+      // Remove chaves controladas pelo RPC/args; mantém colunas da tabela.
+      const { clinic_id: _c, comanda_id: _co, ...rest } = r as {
+        clinic_id?: unknown;
+        comanda_id?: unknown;
+        [k: string]: unknown;
+      };
+      void _c;
+      void _co;
+      return rest;
+    });
+    const syncIdemKey = randomUUID();
+    const syncPayloadHash = computeCanonicalPayloadHash({
+      op: 'sync_comanda_from_origin',
+      comanda_id: comandaId,
+      delete_ids: [...openIds].sort(),
+      upserts: upsertPayload,
+    });
+    const rpcSync = await supabaseAdmin.rpc('hub_apply_comanda_items_change', {
+      p_clinic_id: clinicId,
+      p_comanda_id: comandaId,
+      p_idempotency_key: syncIdemKey,
+      p_payload_hash: syncPayloadHash,
+      p_delete_ids: openIds,
+      p_upserts: upsertPayload,
+      p_expected_state_hash: null,
+      p_actor_user_id: opts?.actor_user_id ?? null,
+    });
+    if (rpcSync.error) {
+      const msg = String(rpcSync.error.message || '');
+      const rpcMissing =
+        /does not exist|schema cache|42883|PGRST202/i.test(msg) ||
+        /could not find/i.test(msg);
+      if (/COMANDA_ITEM_INVOICED/.test(msg)) throw new Error('COMANDA_ITEM_INVOICED');
+      if (/COMANDA_NOT_OPEN/.test(msg)) throw new Error('COMANDA_NOT_OPEN');
+      if (!rpcMissing) throw new Error(msg);
+      // Fallback legado: delete+insert direto + recompute totals.
+      if (openIds.length) {
+        const { error: delErr } = await supabaseAdmin.from('hub_comanda_items').delete().in('id', openIds);
+        if (delErr) throw new Error(delErr.message);
+      }
+      if (insertRows.length) {
+        const { error: insErr } = await supabaseAdmin.from('hub_comanda_items').insert(insertRows);
+        if (insErr) throw new Error(insErr.message);
+      }
+      const { data: remaining } = await supabaseAdmin.from('hub_comanda_items').select('line_total').eq('comanda_id', comandaId);
+      const sumAll = round2((remaining ?? []).reduce((s, r) => s + Number(r.line_total ?? 0), 0));
+      const total = round2(Math.max(0, sumAll - discount));
+      await supabaseAdmin
+        .from('hub_comandas')
+        .update({ subtotal_amount: sumAll, total_amount: total })
+        .eq('id', comandaId)
+        .eq('clinic_id', clinicId);
+    } else {
+      usedRpc = true;
+    }
+  }
+  void usedRpc;
 
   // Sync rebuilda linhas de origem: um único evento de resumo (sem N× removido/adicionado).
   if (removedItems.length > 0 || insertRows.length > 0) {
@@ -5532,20 +5897,6 @@ async function applySyncComandaFromOrigin(
       },
     });
   }
-
-  const { data: remaining } = await supabaseAdmin.from('hub_comanda_items').select('line_total').eq('comanda_id', comandaId);
-  const sumAll = round2((remaining ?? []).reduce((s, r) => s + Number(r.line_total ?? 0), 0));
-  const total = round2(Math.max(0, sumAll - discount));
-  await supabaseAdmin
-    .from('hub_comandas')
-    .update({
-      subtotal_amount: sumAll,
-      discount_amount: discount,
-      total_amount: total,
-      unit_id: built.unit_id ?? (comanda.unit_id as string | null),
-    })
-    .eq('id', comandaId)
-    .eq('clinic_id', clinicId);
 
   const { data: updatedComanda } = await supabaseAdmin.from('hub_comandas').select('*').eq('id', comandaId).single();
   if (updatedComanda) {
@@ -5683,7 +6034,25 @@ async function reopenClosedComandaIfNewChargeable(clinicId: string, comandaId: s
     .is('deleted_at', null)
     .maybeSingle();
   if (error || !comanda) return false;
+  if (String(comanda.status) === 'cancelada') return false;
   if (String(comanda.origin_type) === 'manual') return false;
+
+  // Janela de 7 dias só para operação já encerrada (adicional tardio).
+  // Se a origem ainda está ativa (internação, hotel antes do checkout, etc.),
+  // aceita novos itens independentemente da duração — a comanda não deveria
+  // ter fechado, mas se fechou por engano, reabre sem o limite.
+  const { LATE_ADDITIONAL_REOPEN_WINDOW_DAYS } = await import('./comandaSettlementTypes.js');
+  const originStillActive = !(await isOperationalCompleteForComanda(comanda as Record<string, unknown>));
+  if (!originStillActive) {
+    const closedAtRaw = (comanda as { closed_at?: string | null }).closed_at;
+    if (closedAtRaw) {
+      const closedTs = Date.parse(closedAtRaw);
+      if (Number.isFinite(closedTs)) {
+        const ageMs = Date.now() - closedTs;
+        if (ageMs > LATE_ADDITIONAL_REOPEN_WINDOW_DAYS * 86400 * 1000) return false;
+      }
+    }
+  }
 
   let built: Awaited<ReturnType<typeof buildDesiredComandaSnapshot>>;
   try {
@@ -5717,6 +6086,16 @@ async function reopenClosedComandaIfNewChargeable(clinicId: string, comandaId: s
     .eq('status', 'fechada');
   if (reopenErr) throw new Error(reopenErr.message);
   void syncHubAppointmentPaidFromComanda({ clinicId, comandaId });
+  void recordComandaEvent({
+    clinic_id: clinicId,
+    comanda_id: comandaId,
+    event_type: 'reopened_late_additional',
+    title: 'Comanda reaberta para adicional tardio',
+    body: 'Novo item cobrável da origem exigiu reabertura da comanda já fechada.',
+    actor_user_id: null,
+    edit_context: null,
+    metadata: { source: 'reopen_late_additional' },
+  });
   return true;
 }
 
@@ -6354,12 +6733,14 @@ async function batchLightComandaConference(
     comandaIds.length
       ? supabaseAdmin
           .from('hub_receivables')
-          .select('id, comanda_id, status')
+          .select('id, comanda_id, status, final_amount')
           .eq('clinic_id', clinicId)
           .in('comanda_id', comandaIds)
           .neq('status', 'cancelled')
           .is('deleted_at', null)
-      : Promise.resolve({ data: [] as Array<{ id: string; comanda_id: string; status: string }> }),
+      : Promise.resolve({
+          data: [] as Array<{ id: string; comanda_id: string; status: string; final_amount: number }>,
+        }),
   ]);
 
   const apptRows = (apptRes.data ?? []) as Array<Record<string, unknown>>;
@@ -6392,24 +6773,73 @@ async function batchLightComandaConference(
 
   const recIds = (recvRes.data ?? []).map((r) => r.id as string);
   const paidByComanda = new Map<string, number>();
+  // Saldo canônico por comanda: open_items_total (não faturados) + residual dos recebíveis ativos.
+  const receivableResidualByComanda = new Map<string, number>();
+  const invoicedItemIds = new Set<string>();
   if (recIds.length > 0) {
-    const { data: pays } = await supabaseAdmin
-      .from('hub_payments')
-      .select('receivable_id, amount')
-      .in('receivable_id', recIds)
-      .eq('status', 'posted');
+    const [{ data: pays }, { data: adjs }, { data: linesCov }] = await Promise.all([
+      supabaseAdmin
+        .from('hub_payments')
+        .select('receivable_id, amount')
+        .in('receivable_id', recIds)
+        .eq('status', 'posted'),
+      supabaseAdmin
+        .from('hub_financial_adjustments')
+        .select('receivable_id, amount, payment_id')
+        .in('receivable_id', recIds)
+        .eq('adjustment_type', 'refund')
+        .is('payment_id', null),
+      supabaseAdmin
+        .from('hub_receivable_lines')
+        .select('receivable_id, comanda_item_id, covers_comanda_item')
+        .in('receivable_id', recIds)
+        .not('comanda_item_id', 'is', null),
+    ]);
     const paidByRec = new Map<string, number>();
     for (const p of pays ?? []) {
       const rid = String(p.receivable_id);
       paidByRec.set(rid, round2((paidByRec.get(rid) ?? 0) + Number(p.amount ?? 0)));
     }
-    for (const r of recvRes.data ?? []) {
-      const cid = String(r.comanda_id);
-      paidByComanda.set(
-        cid,
-        round2((paidByComanda.get(cid) ?? 0) + (paidByRec.get(String(r.id)) ?? 0)),
-      );
+    const lineRefundByRec = new Map<string, number>();
+    for (const a of adjs ?? []) {
+      const rid = String(a.receivable_id);
+      lineRefundByRec.set(rid, round2((lineRefundByRec.get(rid) ?? 0) + Number(a.amount ?? 0)));
     }
+    for (const r of recvRes.data ?? []) {
+      const rid = String(r.id);
+      const cid = String(r.comanda_id);
+      const posted = paidByRec.get(rid) ?? 0;
+      const refunds = lineRefundByRec.get(rid) ?? 0;
+      const netPaid = Math.max(0, round2(posted - refunds));
+      const finalAmt = Number((r as { final_amount?: number }).final_amount ?? 0);
+      const residual = Math.max(0, round2(finalAmt - netPaid));
+      receivableResidualByComanda.set(
+        cid,
+        round2((receivableResidualByComanda.get(cid) ?? 0) + residual),
+      );
+      // Pago bruto por comanda (mantido para paid_total exibido).
+      paidByComanda.set(cid, round2((paidByComanda.get(cid) ?? 0) + posted));
+    }
+    for (const row of linesCov ?? []) {
+      const cid = (row as { comanda_item_id: string | null }).comanda_item_id;
+      const covers = (row as { covers_comanda_item?: boolean | null }).covers_comanda_item;
+      if (cid && covers !== false) invoicedItemIds.add(String(cid));
+    }
+  }
+
+  // Sum itens em aberto (não faturados) por comanda.
+  const openItemsTotalByComanda = new Map<string, number>();
+  for (const it of itemRows) {
+    const cid = String(it.comanda_id ?? '');
+    if (!cid) continue;
+    const itemId = String((it as { id?: string }).id ?? '');
+    if (itemId && invoicedItemIds.has(itemId)) continue;
+    const lineTotal = Number((it as { line_total?: number | string }).line_total ?? 0);
+    if (!Number.isFinite(lineTotal) || lineTotal <= 0) continue;
+    openItemsTotalByComanda.set(
+      cid,
+      round2((openItemsTotalByComanda.get(cid) ?? 0) + lineTotal),
+    );
   }
 
   // Executor em lote (mesma regra do assertServiceLinesHaveExecutor).
@@ -6460,7 +6890,16 @@ async function batchLightComandaConference(
     const origin_cancelled = isComandaOriginCancelled(originSnapshot);
     const paid_total = paidByComanda.get(cid) ?? 0;
     const total_amount = Number(r.total_amount ?? 0);
-    const balance_due = round2(Math.max(0, total_amount - paid_total));
+    // Saldo canônico (aproximado, batch): itens abertos + residual dos recebíveis ativos
+    // (líquido = posted − refunds de linha). Alinha com computeComandaBalancePayload sem N+1.
+    const openItemsTotal = openItemsTotalByComanda.get(cid) ?? 0;
+    const receivableResidual = receivableResidualByComanda.get(cid) ?? 0;
+    const hasReceivable = receivableResidualByComanda.has(cid);
+    // Fallback conservador quando a comanda ainda não tem recebível ativo:
+    // mantém total_amount − pago bruto para não quebrar valores de listagem.
+    const balance_due = hasReceivable
+      ? round2(Math.max(0, openItemsTotal + receivableResidual))
+      : round2(Math.max(0, total_amount - paid_total));
     const handoff_block_code = origin_cancelled
       ? 'ORIGIN_CANCELLED'
       : operational_complete && executorBlocked.has(cid)
@@ -6507,7 +6946,7 @@ async function enrichCancellationQueueRows(
     comandaIds.length
       ? supabaseAdmin
           .from('hub_comanda_items')
-          .select('comanda_id, pet_id, description, sort_order, origin_type, origin_id, item_kind')
+          .select('id, comanda_id, pet_id, description, sort_order, origin_type, origin_id, item_kind, line_total')
           .in('comanda_id', comandaIds)
           .order('sort_order', { ascending: true })
       : Promise.resolve({ data: [] as Record<string, unknown>[] }),
@@ -7149,6 +7588,47 @@ async function syncSeriesInvoiceTotalsAfterDiscount(
   return { ok: true };
 }
 
+type ComandaItemsRpcOutcome =
+  | { status: 'ok'; replayed: boolean }
+  | { status: 'fallback' }
+  | { status: 'error'; code: 'COMANDA_ITEM_INVOICED' | 'COMANDA_NOT_OPEN' | 'OTHER'; message: string };
+
+/**
+ * Chama hub_apply_comanda_items_change (G-04: delete/upsert + recálculo de totais sob lock).
+ * `fallback` = RPC ausente no banco (migration 205 não aplicada) → caller usa caminho legado.
+ */
+async function callApplyComandaItemsChange(args: {
+  clinicId: string;
+  comandaId: string;
+  idempotencyKey: string;
+  payloadHash: string;
+  deleteIds: string[];
+  upserts: Array<Record<string, unknown>>;
+  actorUserId: string | null;
+}): Promise<ComandaItemsRpcOutcome> {
+  const rpc = await supabaseAdmin.rpc('hub_apply_comanda_items_change', {
+    p_clinic_id: args.clinicId,
+    p_comanda_id: args.comandaId,
+    p_idempotency_key: args.idempotencyKey,
+    p_payload_hash: args.payloadHash,
+    p_delete_ids: args.deleteIds,
+    p_upserts: args.upserts,
+    p_expected_state_hash: null,
+    p_actor_user_id: args.actorUserId,
+  });
+  if (!rpc.error) {
+    const replayed = Boolean((rpc.data as { replayed?: boolean } | null)?.replayed);
+    return { status: 'ok', replayed };
+  }
+  const msg = String(rpc.error.message || '');
+  if (/COMANDA_ITEM_INVOICED/.test(msg)) return { status: 'error', code: 'COMANDA_ITEM_INVOICED', message: msg };
+  if (/COMANDA_NOT_OPEN/.test(msg)) return { status: 'error', code: 'COMANDA_NOT_OPEN', message: msg };
+  const rpcMissing =
+    /does not exist|schema cache|42883|PGRST202/i.test(msg) || /could not find/i.test(msg);
+  if (rpcMissing) return { status: 'fallback' };
+  return { status: 'error', code: 'OTHER', message: msg };
+}
+
 const addComandaItemsBodySchema = z
   .object({
     clinic_id: uuidStr,
@@ -7343,6 +7823,8 @@ export const postHubComandaAddItems = async (req: Request, res: Response) => {
         : null;
 
     const insertRows = items.map((it) => ({
+      // id gerado aqui para o RPC (upsert por id) e para o pós-update de sold_by_staff_id.
+      id: randomUUID(),
       clinic_id,
       comanda_id: comandaId,
       pet_id: it.pet_id ?? defaultPetId,
@@ -7361,10 +7843,67 @@ export const postHubComandaAddItems = async (req: Request, res: Response) => {
       ...(it.item_kind === 'product' && sellerStaffId ? { sold_by_staff_id: sellerStaffId } : {}),
     }));
 
-    const { error: insErr } = await supabaseAdmin.from('hub_comanda_items').insert(insertRows);
-    if (insErr) return res.status(500).json({ error: insErr.message });
+    // RPC atômica (G-04): insert + recálculo de totais sob lock da comanda (exige status 'aberta').
+    // Comanda fechada (adicional pós-quitação) e RPC ausente seguem o caminho legado.
+    let usedRpc = false;
+    if (String(comanda.status) === 'aberta') {
+      const upserts = insertRows.map((row) => {
+        const { clinic_id: _c, comanda_id: _co, sold_by_staff_id: _s, ...rest } = row as typeof row & {
+          sold_by_staff_id?: string;
+        };
+        void _c;
+        void _co;
+        void _s;
+        return rest as Record<string, unknown>;
+      });
+      const outcome = await callApplyComandaItemsChange({
+        clinicId: clinic_id,
+        comandaId,
+        idempotencyKey: idempotencyKey ?? randomUUID(),
+        payloadHash: computeCanonicalPayloadHash({
+          op: 'add_comanda_items',
+          comanda_id: comandaId,
+          edit_context,
+          items,
+        }),
+        deleteIds: [],
+        upserts,
+        actorUserId: userId,
+      });
+      if (outcome.status === 'error') {
+        if (outcome.code === 'COMANDA_NOT_OPEN') return res.status(409).json({ error: 'Comanda não está aberta' });
+        if (outcome.code === 'COMANDA_ITEM_INVOICED') {
+          return res.status(409).json({ error: 'Item já faturado e não pode ser alterado' });
+        }
+        return res.status(500).json({ error: outcome.message });
+      }
+      if (outcome.status === 'ok') {
+        usedRpc = true;
+        if (outcome.replayed) {
+          // Mesma idempotency_key já aplicada: sem novos itens/eventos.
+          const replayDetail = await getHubComandaDetailPayload(comandaId, clinic_id);
+          return res.status(200).json({ ...replayDetail, replayed: true });
+        }
+        // O RPC não grava sold_by_staff_id (comissão do vendedor): complementa por id.
+        const soldByRows = insertRows.filter(
+          (r) => (r as { sold_by_staff_id?: string }).sold_by_staff_id,
+        );
+        for (const r of soldByRows) {
+          const { error: soldErr } = await supabaseAdmin
+            .from('hub_comanda_items')
+            .update({ sold_by_staff_id: (r as { sold_by_staff_id?: string }).sold_by_staff_id })
+            .eq('id', r.id)
+            .eq('comanda_id', comandaId);
+          if (soldErr) return res.status(500).json({ error: soldErr.message });
+        }
+      }
+    }
+    if (!usedRpc) {
+      const { error: insErr } = await supabaseAdmin.from('hub_comanda_items').insert(insertRows);
+      if (insErr) return res.status(500).json({ error: insErr.message });
 
-    await recomputeComandaTotals(comandaId, clinic_id);
+      await recomputeComandaTotals(comandaId, clinic_id);
+    }
 
     // Adicional em comanda quitada/fechada: reabre para cobrar só o saldo do adicional.
     if (extrasOnly && String(comanda.status) === 'fechada') {
@@ -7593,11 +8132,40 @@ export const patchHubComandaItem = async (req: Request, res: Response) => {
 
     const line_total = round2(qty * unit - disc);
 
-    const { error: upErr } = await supabaseAdmin
-      .from('hub_comanda_items')
-      .update({ ...updates, line_total })
-      .eq('id', itemId);
-    if (upErr) return res.status(500).json({ error: upErr.message });
+    // RPC atômica (G-04): o upsert por id faz UPDATE parcial (COALESCE) + recálculo de totais sob lock.
+    // Fallback direto se RPC ausente.
+    const patchUpsert: Record<string, unknown> = { id: itemId, ...updates, line_total };
+    const patchOutcome = await callApplyComandaItemsChange({
+      clinicId: clinic_id,
+      comandaId,
+      idempotencyKey: randomUUID(),
+      payloadHash: computeCanonicalPayloadHash({
+        op: 'patch_comanda_item',
+        comanda_id: comandaId,
+        item_id: itemId,
+        upsert: patchUpsert,
+      }),
+      deleteIds: [],
+      upserts: [patchUpsert],
+      actorUserId: req.user?.id ?? null,
+    });
+    let patchUsedRpc = false;
+    if (patchOutcome.status === 'error') {
+      if (patchOutcome.code === 'COMANDA_NOT_OPEN') return res.status(409).json({ error: 'Comanda não está aberta' });
+      if (patchOutcome.code === 'COMANDA_ITEM_INVOICED') {
+        return res.status(409).json({ error: 'Item já faturado e não pode ser editado' });
+      }
+      return res.status(500).json({ error: patchOutcome.message });
+    }
+    if (patchOutcome.status === 'ok') {
+      patchUsedRpc = true;
+    } else {
+      const { error: upErr } = await supabaseAdmin
+        .from('hub_comanda_items')
+        .update({ ...updates, line_total })
+        .eq('id', itemId);
+      if (upErr) return res.status(500).json({ error: upErr.message });
+    }
 
     // Legado: vacina/vermífugo na comanda sem lote — ao atribuir lote, baixa estoque no registro clínico se ainda faltar.
     if (
@@ -7723,7 +8291,7 @@ export const patchHubComandaItem = async (req: Request, res: Response) => {
       });
     }
 
-    await recomputeComandaTotals(comandaId, clinic_id);
+    if (!patchUsedRpc) await recomputeComandaTotals(comandaId, clinic_id);
     const detail = await getHubComandaDetailPayload(comandaId, clinic_id);
     return res.json(detail);
   } catch (e: unknown) {
@@ -7776,10 +8344,39 @@ export const deleteHubComandaItem = async (req: Request, res: Response) => {
 
     const itemSnap = itemSnapshotFromRow(item as Record<string, unknown>);
 
-    const { error: delErr } = await supabaseAdmin.from('hub_comanda_items').delete().eq('id', itemId);
-    if (delErr) return res.status(500).json({ error: delErr.message });
-
-    await recomputeComandaTotals(comandaId, clinic_id);
+    // RPC atômica (G-04): delete+recalculo de totais sob lock da comanda. Fallback direto se RPC ausente.
+    const delIdemKey = randomUUID();
+    const delPayloadHash = computeCanonicalPayloadHash({
+      op: 'delete_comanda_item',
+      comanda_id: comandaId,
+      item_id: itemId,
+    });
+    const rpcDel = await supabaseAdmin.rpc('hub_apply_comanda_items_change', {
+      p_clinic_id: clinic_id,
+      p_comanda_id: comandaId,
+      p_idempotency_key: delIdemKey,
+      p_payload_hash: delPayloadHash,
+      p_delete_ids: [itemId],
+      p_upserts: [],
+      p_expected_state_hash: null,
+      p_actor_user_id: userId,
+    });
+    if (rpcDel.error) {
+      const msg = String(rpcDel.error.message || '');
+      const rpcMissing =
+        /does not exist|schema cache|42883|PGRST202/i.test(msg) ||
+        /could not find/i.test(msg);
+      if (/COMANDA_ITEM_INVOICED/.test(msg)) {
+        return res.status(409).json({ error: 'Item já faturado e não pode ser removido' });
+      }
+      if (/COMANDA_NOT_OPEN/.test(msg)) {
+        return res.status(409).json({ error: 'Comanda não está aberta' });
+      }
+      if (!rpcMissing) return res.status(500).json({ error: msg });
+      const { error: delErr } = await supabaseAdmin.from('hub_comanda_items').delete().eq('id', itemId);
+      if (delErr) return res.status(500).json({ error: delErr.message });
+      await recomputeComandaTotals(comandaId, clinic_id);
+    }
 
     void recordComandaItemRemovedEvent({
       clinic_id,
@@ -8001,7 +8598,56 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
       return res.status(hasErrors ? 207 : 201).json({ results, partial_errors: hasErrors });
     }
 
+    // receive_now: cada comanda via settle atômico (uma transação / comanda).
+    // Sem bill+pay com compensação — alinhado ao plano G-04.
+    {
+      const { isComandaSettleV1Enabled } = await import('./comandaSettlementTypes.js');
+      if (action === 'receive_now' && isComandaSettleV1Enabled()) {
+        const { settleOneComandaForBulk } = await import('./comandaSettlementBulk.js');
+        const results: {
+          comanda_id: string;
+          receivable_ids: string[];
+          settlement_id?: string;
+          error?: string;
+          code?: string;
+        }[] = [];
+        for (const comanda of comandas ?? []) {
+          const comandaId = comanda.id as string;
+          const row = await settleOneComandaForBulk({
+            clinicId: clinic_id,
+            comandaId,
+            mode: 'receive',
+            paymentMethod: payment_method ?? null,
+            cashSessionId: cash_session_id ?? null,
+            dueDate: due_date ?? null,
+            userId,
+            idempotencyKey: bulkIdempotencyKeys?.[comandaId] ?? null,
+          });
+          results.push(row);
+        }
+        const meta = extractRequestMetadata(req);
+        void createAuditLog({
+          user_id: userId ?? '',
+          clinic_id,
+          action: 'comanda_checkout_bulk',
+          entity_type: 'hub_comandas',
+          new_values: { comanda_ids, action: 'receive_now', settle: true, results },
+          ...meta,
+        });
+        const hasErrors = results.some((r) => r.error);
+        return res.status(hasErrors ? 207 : 201).json({ results, partial_errors: hasErrors });
+      }
+      if (action === 'receive_now' && !isComandaSettleV1Enabled()) {
+        return res.status(503).json({
+          error:
+            'Recebimento em lote exige settle v1. Ative HUB_COMANDA_SETTLE_V1 ou cobre as comandas individualmente.',
+          code: 'SETTLE_DISABLED',
+        });
+      }
+    }
+
     // Processa cada comanda individualmente reaproveitando o checkout existente
+    // (caminhos legados: cancel / fallback sem settle — receive_now já retornou acima).
     const results: { comanda_id: string; receivable_ids: string[]; error?: string }[] = [];
     const rolledBack: string[] = [];
 
@@ -8222,12 +8868,20 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
         const receivableId = billed.receivableIds[0]!;
         const bulkMovementIds = billed.movementIds;
 
+        // Pós-194/205: nunca hard-delete linhas/recebível (trigger anti-hard-delete).
+        // Compensa com estorno + cancel atômico.
         const rollbackBulkBill = async () => {
-          for (const mid of bulkMovementIds) {
-            await supabaseAdmin.from('hub_stock_movements').delete().eq('id', mid);
+          const { recoverCheckoutAfterPartialFailure } = await import('./hubCheckoutRollback.js');
+          const recovery = await recoverCheckoutAfterPartialFailure({
+            clinicId: clinic_id,
+            userId,
+            receivableIds: [receivableId],
+            postedPaymentIds: [],
+            reason: 'Rollback de checkout em lote — falha intermediária',
+          });
+          if (recovery.errors.length) {
+            console.error('rollbackBulkBill recovery errors', recovery.errors);
           }
-          await supabaseAdmin.from('hub_receivable_lines').delete().eq('receivable_id', receivableId);
-          await supabaseAdmin.from('hub_receivables').delete().eq('id', receivableId);
         };
 
         if (action === 'receive_now' && payment_method) {

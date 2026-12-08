@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Calendar, Download, MessageCircle, Printer } from 'lucide-react';
 import { usePermissions } from '@petimi/web-core';
 import { HubSidePanel } from '../../components/HubSidePanel';
@@ -11,6 +11,9 @@ import {
   openHubComandaCupomPdf,
   type HubComandaDetailResponse,
   type HubComandaOriginType,
+  type SettlementPreview,
+  type SettleComandaBody,
+  type SettleComandaPaymentInput,
 } from '../../api/hubComandaApi';
 import {
   hubFinancialApi,
@@ -147,6 +150,14 @@ export function ComandaCheckoutDrawer({
   /** Uma chave por linha de pagamento nesta abertura do drawer (retry ≠ nova intenção). */
   const paymentIdempotencyKeysRef = useRef<Record<string, string>>({});
 
+  // ── Settle v1 (G-04) ────────────────────────────────────────────────
+  const [preview, setPreview] = useState<SettlementPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [ackPaymentLink, setAckPaymentLink] = useState(false);
+  const [settleRetrying, setSettleRetrying] = useState(false);
+  /** Chave de idempotência do POST /settle + fingerprint do payload (muda → descarta). */
+  const settleIdemRef = useRef<{ key: string; fingerprint: string } | null>(null);
+
   const loadComanda = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -226,6 +237,12 @@ export function ComandaCheckoutDrawer({
       setReceivableDetail(null);
       setPaymentLines([]);
       paymentIdempotencyKeysRef.current = {};
+      setPreview(null);
+      setPreviewLoading(false);
+      setAckPaymentLink(false);
+      setSettleRetrying(false);
+      // settleIdemRef é intencionalmente preservado ao fechar; só limpamos em sucesso
+      // ou em erro irrecuperável. Reabrindo o drawer com storage pendente, reusamos a chave.
       return;
     }
     void loadComanda();
@@ -269,6 +286,47 @@ export function ComandaCheckoutDrawer({
       cancelled = true;
     };
   }, [open, clinicId]);
+
+  // Preview de settle (G-04). 404/503 → cai para o fluxo legado (checkout).
+  const comandaIdForPreview = detail?.comanda?.id as string | undefined;
+  useEffect(() => {
+    if (!open || !comandaIdForPreview) {
+      return;
+    }
+    let cancelled = false;
+    setPreviewLoading(true);
+    void (async () => {
+      try {
+        const p = await hubComandaApi.getSettlementPreview(comandaIdForPreview, clinicId);
+        if (!cancelled) setPreview(p);
+      } catch (e: unknown) {
+        const status = (e as { status?: number }).status ?? 0;
+        const code = (e as { code?: string }).code;
+        if (!cancelled) {
+          if (status === 404 || status === 503 || code === 'SETTLE_DISABLED') {
+            setPreview(null);
+          } else {
+            setPreview(null);
+          }
+        }
+      } finally {
+        if (!cancelled) setPreviewLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, clinicId, comandaIdForPreview]);
+
+  const settleAvailable = Boolean(preview?.settle_available);
+  const settleBalanceDue = Number(preview?.balance_due ?? 0);
+
+  // Força agrupamento «tudo junto» quando allow_by_pet=false.
+  useEffect(() => {
+    if (settleAvailable && preview && preview.allow_by_pet === false && grouping === 'by_pet') {
+      setGrouping('all');
+    }
+  }, [settleAvailable, preview, grouping]);
 
   const openItems = useMemo(() => {
     if (!detail) return [];
@@ -396,6 +454,9 @@ export function ComandaCheckoutDrawer({
   }, [openItems, grouping, tutorGroupIdx]);
 
   const chargeableTotal = useMemo(() => {
+    // Settle v1: o cobrável é o saldo total da comanda (itens abertos líquidos + residual dos recebíveis),
+    // não só os itens em aberto. Isso garante que a soma mostrada ao caixa = balance_due.
+    if (settleAvailable) return round2(Math.max(0, settleBalanceDue));
     if (isReceivableOnlyMode) return receivableBalance;
     const openGross = round2(groupTotals.reduce((s, g) => s + g.total, 0));
     if (grouping !== 'all' || !detail) return openGross;
@@ -406,10 +467,17 @@ export function ComandaCheckoutDrawer({
       return round2(Math.max(0, openGross - headerDisc));
     }
     return openGross;
-  }, [isReceivableOnlyMode, receivableBalance, groupTotals, grouping, detail, openItems.length]);
+  }, [settleAvailable, settleBalanceDue, isReceivableOnlyMode, receivableBalance, groupTotals, grouping, detail, openItems.length]);
 
-  const canPartialPay = isReceivableOnlyMode || (grouping === 'all' && groupTotals.length <= 1);
+  const canPartialPay =
+    settleAvailable || isReceivableOnlyMode || (grouping === 'all' && groupTotals.length <= 1);
   const allowMixedPayments = canPartialPay;
+  const allowByPet = !settleAvailable || preview?.allow_by_pet !== false;
+  const legacyMixedBalanceBlocked =
+    !settleAvailable &&
+    !previewLoading &&
+    openItems.length > 0 &&
+    Number(detail?.balance_due ?? 0) - round2(openItems.reduce((s, it) => s + Number(it.line_total ?? 0), 0)) > 0.02;
 
   useEffect(() => {
     if (!open || action !== 'receive_now' || chargeableTotal <= 0) return;
@@ -442,12 +510,273 @@ export function ComandaCheckoutDrawer({
     onDataChanged?.();
   };
 
+  // Valida linhas de pagamento (reaproveitado por /settle e /checkout legado).
+  const buildValidatedLines = ():
+    | {
+        ok: true;
+        lines: Array<{
+          method: HubPaymentMethod;
+          amount: number;
+          tendered: number | null;
+          installments: number;
+          lineId: string;
+        }>;
+      }
+    | { ok: false; error: string } => {
+    if (!paymentLines.length) {
+      return { ok: false, error: 'Informe ao menos uma forma de pagamento.' };
+    }
+    const out: Array<{
+      method: HubPaymentMethod;
+      amount: number;
+      tendered: number | null;
+      installments: number;
+      lineId: string;
+    }> = [];
+    for (const line of paymentLines) {
+      const amount = parseAmount(line.amountStr);
+      if (Number.isNaN(amount) || amount <= 0) {
+        return { ok: false, error: 'Informe valores de pagamento válidos em todas as linhas.' };
+      }
+      if (line.method === 'cash' && !cashSessionId) {
+        return { ok: false, error: 'Abra o caixa nesta unidade para receber em dinheiro.' };
+      }
+      let tendered: number | null = null;
+      if (line.method === 'cash' && line.tenderedStr.trim()) {
+        tendered = parseAmount(line.tenderedStr);
+        if (Number.isNaN(tendered) || tendered <= 0) {
+          return { ok: false, error: 'Valor recebido em dinheiro inválido.' };
+        }
+        if (amount > tendered + 0.02) {
+          return {
+            ok: false,
+            error: 'O valor do pagamento não pode ser maior que o valor recebido (troco).',
+          };
+        }
+      }
+      const installments =
+        line.method === 'credit_card'
+          ? Math.max(1, Math.min(99, Math.floor(Number(line.installments) || 1)))
+          : 1;
+      out.push({
+        method: line.method,
+        amount: round2(amount),
+        tendered,
+        installments,
+        lineId: line.id,
+      });
+    }
+    const totalPay = round2(out.reduce((s, l) => s + l.amount, 0));
+    if (totalPay > chargeableTotal + 0.02) {
+      return { ok: false, error: `Valor não pode ser maior que ${formatBrl(chargeableTotal)}.` };
+    }
+    if (!allowMixedPayments && Math.abs(totalPay - chargeableTotal) > 0.02) {
+      return { ok: false, error: 'Com agrupamento por pet, receba o valor total de cada grupo.' };
+    }
+    if (!allowMixedPayments && out.length > 1) {
+      return { ok: false, error: 'Pagamento misto disponível apenas no agrupamento «tudo junto».' };
+    }
+    return { ok: true, lines: out };
+  };
+
+  // Settle v1: executa POST /settle com idempotência, retry e tratamento de 409.
+  const executeSettle = useCallback(
+    async (
+      comandaId: string,
+      body: SettleComandaBody,
+      opts: { changeAmount: number; paymentMethodHint?: HubPaymentMethod; amount: number; kind: 'receive_now' | 'leave_pending' },
+    ) => {
+      // Persiste chave+body: se o usuário fechar incerto, reabre e retentamos antes de qualquer coisa.
+      try {
+        sessionStorage.setItem(
+          `settle:pending:${comandaId}`,
+          JSON.stringify({ key: body.idempotency_key, body }),
+        );
+      } catch {
+        /* storage pode falhar em modo privado — segue sem persistência */
+      }
+
+      let attempts = 0;
+      while (true) {
+        attempts += 1;
+        try {
+          const result = await hubComandaApi.settleComanda(comandaId, body);
+          settleIdemRef.current = null;
+          try {
+            sessionStorage.removeItem(`settle:pending:${comandaId}`);
+          } catch {
+            /* ignore */
+          }
+          setSettleRetrying(false);
+          notifyDataChanged();
+          setSuccessState({
+            kind: opts.kind,
+            comandaId,
+            amount: opts.amount,
+            paymentMethod: opts.paymentMethodHint,
+            changeAmount: opts.changeAmount > 0.009 ? opts.changeAmount : undefined,
+            receivableIds: result.receivable_ids ?? [],
+          });
+          return;
+        } catch (e: unknown) {
+          const err = e as { status?: number; code?: string; message?: string };
+          const status = err.status ?? 0;
+          const code = err.code ?? '';
+          if (code === 'BALANCE_CHANGED' || code === 'ORIGIN_OUT_OF_SYNC' || code === 'PREVIEW_TOKEN_MISMATCH') {
+            settleIdemRef.current = null;
+            try {
+              sessionStorage.removeItem(`settle:pending:${comandaId}`);
+            } catch {
+              /* ignore */
+            }
+            setSettleRetrying(false);
+            setError('O saldo da comanda mudou. Atualizamos os dados — confira e confirme novamente.');
+            await loadComanda();
+            return;
+          }
+          if (code === 'ACTIVE_PAYMENT_LINK') {
+            setSettleRetrying(false);
+            setError('Há um link de pagamento ativo. Marque a confirmação para prosseguir.');
+            return;
+          }
+          if (code === 'IDEMPOTENCY_PAYLOAD_MISMATCH') {
+            settleIdemRef.current = null;
+            try {
+              sessionStorage.removeItem(`settle:pending:${comandaId}`);
+            } catch {
+              /* ignore */
+            }
+            setSettleRetrying(false);
+            setError('Divergência na tentativa anterior. Confirme novamente para refazer com nova chave.');
+            return;
+          }
+          const retryable = code === 'RETRY' || status === 0 || status >= 500;
+          if (retryable && attempts < 3) {
+            setSettleRetrying(true);
+            await new Promise((r) => setTimeout(r, 700 * attempts));
+            continue;
+          }
+          setSettleRetrying(false);
+          setError(err.message || 'Erro ao finalizar comanda');
+          return;
+        }
+      }
+    },
+    [loadComanda],
+  );
+
+  // Ao reabrir com uma operação pendente, tenta concluir primeiro usando a mesma chave/body.
+  useEffect(() => {
+    if (!open || !preview || !settleAvailable) return;
+    const cid = detail?.comanda?.id as string | undefined;
+    if (!cid) return;
+    let stored: { key: string; body: SettleComandaBody } | null = null;
+    try {
+      const raw = sessionStorage.getItem(`settle:pending:${cid}`);
+      if (raw) stored = JSON.parse(raw) as { key: string; body: SettleComandaBody };
+    } catch {
+      stored = null;
+    }
+    if (!stored || !stored.body?.idempotency_key) return;
+    setLoading(true);
+    setSettleRetrying(true);
+    setError(null);
+    void executeSettle(cid, stored.body, {
+      changeAmount: 0,
+      amount: Number(stored.body.expected_balance_due ?? 0),
+      kind: stored.body.mode === 'receive' ? 'receive_now' : 'leave_pending',
+    }).finally(() => setLoading(false));
+    // Executa só uma vez por abertura/preview.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, settleAvailable, preview?.comanda_id]);
+
   const submit = async () => {
     if (!detail?.comanda?.id) return;
     const comandaId = detail.comanda.id as string;
+
+    // Fluxo legado bloqueado quando há saldo misto e settle v1 indisponível.
+    if (!settleAvailable && legacyMixedBalanceBlocked && action === 'receive_now') {
+      setError(
+        'Recebimento unificado temporariamente indisponível. Deixe pendente ou cobre o título pela cobrança do recebível.',
+      );
+      return;
+    }
+
     setLoading(true);
     setError(null);
     try {
+      // ── Caminho settle v1 ────────────────────────────────────────────
+      if (settleAvailable && preview && action !== 'cancel') {
+        const mode: 'receive' | 'bill_only' = action === 'receive_now' ? 'receive' : 'bill_only';
+        let payments: SettleComandaPaymentInput[] | undefined;
+        let amountPaid = 0;
+        let changeAmount = 0;
+        let paymentMethodHint: HubPaymentMethod | undefined;
+        if (mode === 'receive' && chargeableTotal > 0.02) {
+          const validated = buildValidatedLines();
+          if (!validated.ok) {
+            setError(validated.error);
+            setLoading(false);
+            return;
+          }
+          const total = round2(validated.lines.reduce((s, l) => s + l.amount, 0));
+          if (total > chargeableTotal + 0.02) {
+            setError(`Valor não pode ser maior que ${formatBrl(chargeableTotal)}.`);
+            setLoading(false);
+            return;
+          }
+          if (Math.abs(total - chargeableTotal) > 0.02) {
+            setError(
+              `Soma dos pagamentos (${formatBrl(total)}) deve ser igual ao saldo a receber (${formatBrl(chargeableTotal)}).`,
+            );
+            setLoading(false);
+            return;
+          }
+          payments = validated.lines.map((l) => ({
+            amount: l.amount,
+            payment_method: l.method,
+            cash_session_id: l.method === 'cash' ? cashSessionId : null,
+            installments: l.installments,
+            tendered_amount: l.tendered,
+          }));
+          amountPaid = total;
+          changeAmount = totalChangeDue(paymentLines);
+          if (validated.lines.length === 1) paymentMethodHint = validated.lines[0].method;
+        }
+
+        const effectiveGrouping: 'all' | 'by_pet' | 'manual' | undefined =
+          openItems.length > 0 ? grouping : undefined;
+        const bodyBase: Omit<SettleComandaBody, 'idempotency_key'> = {
+          clinic_id: clinicId,
+          mode,
+          preview_token: preview.preview_token,
+          expected_balance_due: Number(preview.balance_due ?? 0),
+          acknowledge_active_payment_link: preview.active_payment_link ? ackPaymentLink : undefined,
+          grouping: effectiveGrouping,
+          tutor_items_group_index:
+            openItems.length > 0 && grouping === 'by_pet' ? tutorGroupIdx : undefined,
+          due_date: mode === 'bill_only' ? dueDate : undefined,
+          payments,
+        };
+        const fingerprint = JSON.stringify(bodyBase);
+        if (!settleIdemRef.current || settleIdemRef.current.fingerprint !== fingerprint) {
+          settleIdemRef.current = { key: newIdempotencyKey(), fingerprint };
+        }
+        const body: SettleComandaBody = {
+          ...bodyBase,
+          idempotency_key: settleIdemRef.current.key,
+        };
+        await executeSettle(comandaId, body, {
+          amount: mode === 'receive' ? amountPaid : Number(preview.open_net ?? 0),
+          changeAmount,
+          paymentMethodHint,
+          kind: mode === 'receive' ? 'receive_now' : 'leave_pending',
+        });
+        setLoading(false);
+        return;
+      }
+
+      // ── Caminho legado ───────────────────────────────────────────────
       if (action === 'cancel') {
         if (waiveReason.trim().length < 3) {
           setError('Informe o motivo do cancelamento (mín. 3 caracteres).');
@@ -492,71 +821,6 @@ export function ComandaCheckoutDrawer({
           paymentIdempotencyKeysRef.current[lineId] = newIdempotencyKey();
         }
         return paymentIdempotencyKeysRef.current[lineId];
-      };
-
-      const buildValidatedLines = ():
-        | { ok: true; lines: Array<{
-            method: HubPaymentMethod;
-            amount: number;
-            tendered: number | null;
-            installments: number;
-            lineId: string;
-          }> }
-        | { ok: false; error: string } => {
-        if (!paymentLines.length) {
-          return { ok: false, error: 'Informe ao menos uma forma de pagamento.' };
-        }
-        const out: Array<{
-          method: HubPaymentMethod;
-          amount: number;
-          tendered: number | null;
-          installments: number;
-          lineId: string;
-        }> = [];
-        for (const line of paymentLines) {
-          const amount = parseAmount(line.amountStr);
-          if (Number.isNaN(amount) || amount <= 0) {
-            return { ok: false, error: 'Informe valores de pagamento válidos em todas as linhas.' };
-          }
-          if (line.method === 'cash' && !cashSessionId) {
-            return { ok: false, error: 'Abra o caixa nesta unidade para receber em dinheiro.' };
-          }
-          let tendered: number | null = null;
-          if (line.method === 'cash' && line.tenderedStr.trim()) {
-            tendered = parseAmount(line.tenderedStr);
-            if (Number.isNaN(tendered) || tendered <= 0) {
-              return { ok: false, error: 'Valor recebido em dinheiro inválido.' };
-            }
-            if (amount > tendered + 0.02) {
-              return {
-                ok: false,
-                error: 'O valor do pagamento não pode ser maior que o valor recebido (troco).',
-              };
-            }
-          }
-          const installments =
-            line.method === 'credit_card'
-              ? Math.max(1, Math.min(99, Math.floor(Number(line.installments) || 1)))
-              : 1;
-          out.push({
-            method: line.method,
-            amount: round2(amount),
-            tendered,
-            installments,
-            lineId: line.id,
-          });
-        }
-        const totalPay = round2(out.reduce((s, l) => s + l.amount, 0));
-        if (totalPay > chargeableTotal + 0.02) {
-          return { ok: false, error: `Valor não pode ser maior que ${formatBrl(chargeableTotal)}.` };
-        }
-        if (!allowMixedPayments && Math.abs(totalPay - chargeableTotal) > 0.02) {
-          return { ok: false, error: 'Com agrupamento por pet, receba o valor total de cada grupo.' };
-        }
-        if (!allowMixedPayments && out.length > 1) {
-          return { ok: false, error: 'Pagamento misto disponível apenas no agrupamento «tudo junto».' };
-        }
-        return { ok: true, lines: out };
       };
 
       // Cobertura total (pacote/desconto): encerra sem linhas de pagamento.
@@ -677,7 +941,14 @@ export function ComandaCheckoutDrawer({
         receivableIds: res.receivable_ids,
       });
     } catch (e: unknown) {
-      setError((e as Error)?.message || 'Erro no checkout');
+      const err = e as { status?: number; code?: string; message?: string };
+      if (err.code === 'MIXED_BALANCE_REQUIRES_SETTLE') {
+        setError('Saldo misto — recarregando para usar liquidação atômica. Confirme novamente.');
+        // Recarrega detail + preview para habilitar o caminho /settle.
+        await loadComanda();
+      } else {
+        setError(err.message || 'Erro no checkout');
+      }
     } finally {
       setLoading(false);
     }
@@ -822,10 +1093,19 @@ export function ComandaCheckoutDrawer({
               type="button"
               className="hub-clientes__btn hub-clientes__btn--primary"
               onClick={() => void submit()}
-              disabled={loading || !detail || checkoutLocked || financeReceivableOnlyBlocked}
+              disabled={
+                loading ||
+                !detail ||
+                checkoutLocked ||
+                financeReceivableOnlyBlocked ||
+                (settleAvailable && !!preview?.active_payment_link && !ackPaymentLink) ||
+                (!settleAvailable && legacyMixedBalanceBlocked && action === 'receive_now')
+              }
             >
               {loading
-                ? 'Processando…'
+                ? settleRetrying
+                  ? 'Verificando recebimento…'
+                  : 'Processando…'
                 : action === 'receive_now' && chargeableTotal <= 0.02 && openItems.length > 0
                   ? 'Encerrar (cobertura)'
                   : 'Confirmar'}
@@ -895,6 +1175,12 @@ export function ComandaCheckoutDrawer({
             {error && (
               <p className="hub-clientes__error" role="alert">
                 {error}
+              </p>
+            )}
+
+            {settleRetrying && (
+              <p className="hub-clientes__muted" role="status">
+                Verificando recebimento… tentando novamente com a mesma chave.
               </p>
             )}
 
@@ -983,11 +1269,111 @@ export function ComandaCheckoutDrawer({
                     </button>
                   )}
 
+                {settleAvailable && preview?.origin_divergence && preview.origin_divergence.length > 0 && (
+                  <p
+                    className="hub-clientes__muted hub-checkout-drawer__origin-divergence"
+                    role="status"
+                    data-testid="checkout-origin-divergence"
+                  >
+                    ⚠ Atenção: {preview.origin_divergence.length === 1
+                      ? preview.origin_divergence[0].message
+                      : `${preview.origin_divergence.length} itens já faturados diferem do serviço de origem.`}{' '}
+                    Isso não bloqueia o recebimento; revise antes de confirmar.
+                  </p>
+                )}
+
+                {settleAvailable && preview && preview.active_payment_link && (
+                  <section
+                    className="hub-checkout-drawer__section hub-checkout-drawer__prior-balance"
+                    role="alert"
+                  >
+                    <h3 className="hub-checkout-drawer__section-title">Link de pagamento ativo</h3>
+                    <p className="hub-clientes__muted">
+                      Há um link de pagamento ativo ({preview.active_payment_link.status}) no valor de{' '}
+                      <strong>{formatBrl((preview.active_payment_link.amount_cents ?? 0) / 100)}</strong>
+                      {preview.active_payment_link.checkout_url ? (
+                        <>
+                          {' '}
+                          —{' '}
+                          <a
+                            href={preview.active_payment_link.checkout_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            abrir checkout
+                          </a>
+                        </>
+                      ) : null}
+                      . Confirme que o tutor não está pagando pelo link antes de registrar aqui, para
+                      não duplicar a cobrança.
+                    </p>
+                    <label className="hub-checkout-drawer__choice">
+                      <input
+                        type="checkbox"
+                        checked={ackPaymentLink}
+                        onChange={(e) => setAckPaymentLink(e.target.checked)}
+                      />
+                      <span className="hub-checkout-drawer__choice-label">
+                        Reconheço o link ativo e quero prosseguir com a liquidação.
+                      </span>
+                    </label>
+                  </section>
+                )}
+
+                {settleAvailable && preview && preview.receivables.length > 0 && (
+                  <section className="hub-checkout-drawer__section">
+                    <h3 className="hub-checkout-drawer__section-title">
+                      Já faturado ({preview.receivables.length})
+                    </h3>
+                    <ul className="hub-finance-page__item-list">
+                      {preview.receivables.map((r) => (
+                        <li
+                          key={r.receivable_id}
+                          className="hub-finance-page__item-list-row"
+                          style={{ flexDirection: 'column', alignItems: 'stretch' }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <span className="hub-clientes__muted">
+                              Vencimento: {r.due_date ?? '—'} · Original {formatBrl(Number(r.final_amount ?? r.original_amount ?? 0))}
+                              {' · '}Pago {formatBrl(Number(r.paid_amount ?? 0))}
+                            </span>
+                            <strong>Saldo {formatBrl(Number(r.balance_amount ?? 0))}</strong>
+                          </div>
+                          {r.lines.length > 0 && (
+                            <ul className="hub-clientes__muted" style={{ margin: '4px 0 0 16px' }}>
+                              {r.lines.map((l) => (
+                                <li key={l.id}>
+                                  {l.description}
+                                  {l.quantity && l.quantity !== 1 ? ` · ${l.quantity}×` : ''}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
                 {openItems.length > 0 && (
                   <section className="hub-checkout-drawer__section">
                     <h3 className="hub-checkout-drawer__section-title">
-                      Itens em aberto ({openItems.length})
+                      {settleAvailable ? `A faturar agora (${openItems.length})` : `Itens em aberto (${openItems.length})`}
                     </h3>
+                    {settleAvailable && preview && preview.header_discount_on_open > 0 ? (
+                      <p className="hub-clientes__muted">
+                        Líquido em aberto: <strong>{formatBrl(Number(preview.open_net ?? 0))}</strong> — já
+                        considerando desconto de cabeçalho de{' '}
+                        {formatBrl(Number(preview.header_discount_on_open ?? 0))}.
+                      </p>
+                    ) : null}
                     <div className="hub-checkout-drawer__items-table-wrap">
                       <table className="hub-checkout-drawer__items-table">
                         <thead>
@@ -1019,7 +1405,31 @@ export function ComandaCheckoutDrawer({
                   </section>
                 )}
 
-                {priorBalance > 0.02 && openItems.length > 0 && (
+                {!settleAvailable && legacyMixedBalanceBlocked && (
+                  <section
+                    className="hub-checkout-drawer__section hub-checkout-drawer__prior-balance"
+                    role="alert"
+                  >
+                    <h3 className="hub-checkout-drawer__section-title">Saldo misto</h3>
+                    <p className="hub-clientes__muted">
+                      Recebimento unificado temporariamente indisponível. Você pode{' '}
+                      <strong>deixar pendente</strong> (gera cobrança só dos itens em aberto) ou abrir o
+                      recebível existente em{' '}
+                      {activeReceivableId ? (
+                        <Link
+                          to={`/hub/financeiro/receivables/${activeReceivableId}`}
+                        >
+                          Pagamento do título — não quita a comanda
+                        </Link>
+                      ) : (
+                        <span>Financeiro → cobranças</span>
+                      )}
+                      .
+                    </p>
+                  </section>
+                )}
+
+                {!settleAvailable && priorBalance > 0.02 && openItems.length > 0 && !legacyMixedBalanceBlocked && (
                   <section className="hub-checkout-drawer__section hub-checkout-drawer__prior-balance">
                     <h3 className="hub-checkout-drawer__section-title">Saldo de cobranças anteriores</h3>
                     <p className="hub-clientes__muted">
@@ -1110,14 +1520,22 @@ export function ComandaCheckoutDrawer({
                 )}
 
                 {action === 'leave_pending' && (
-                  <div className="hub-clientes__field">
-                    <HubDateField
-                      id="checkout-due-date"
-                      label="Vencimento"
-                      valueIso={dueDate}
-                      onChangeIso={setDueDate}
-                    />
-                  </div>
+                  <>
+                    <div className="hub-clientes__field">
+                      <HubDateField
+                        id="checkout-due-date"
+                        label="Vencimento"
+                        valueIso={dueDate}
+                        onChangeIso={setDueDate}
+                      />
+                    </div>
+                    {settleAvailable && preview && preview.receivables.length > 0 ? (
+                      <p className="hub-clientes__muted hub-checkout-drawer__hint">
+                        «Deixar pendente» só gera cobrança dos itens em aberto — não liquida os recebíveis já
+                        faturados acima. Para quitar o saldo total, use «Receber agora».
+                      </p>
+                    ) : null}
+                  </>
                 )}
 
                 {action === 'cancel' && (
@@ -1146,19 +1564,21 @@ export function ComandaCheckoutDrawer({
                           <span className="hub-checkout-drawer__choice-radio" aria-hidden />
                           <span className="hub-checkout-drawer__choice-label">Tudo em uma cobrança</span>
                         </label>
-                        <label
-                          className={`hub-checkout-drawer__choice${grouping === 'by_pet' ? ' hub-checkout-drawer__choice--selected' : ''}`}
-                        >
-                          <input
-                            type="radio"
-                            name="checkout-grp"
-                            checked={grouping === 'by_pet'}
-                            onChange={() => setGrouping('by_pet')}
-                          />
-                          <span className="hub-checkout-drawer__choice-radio" aria-hidden />
-                          <span className="hub-checkout-drawer__choice-label">Separar por pet</span>
-                        </label>
-                        {grouping === 'by_pet' && (
+                        {allowByPet && (
+                          <label
+                            className={`hub-checkout-drawer__choice${grouping === 'by_pet' ? ' hub-checkout-drawer__choice--selected' : ''}`}
+                          >
+                            <input
+                              type="radio"
+                              name="checkout-grp"
+                              checked={grouping === 'by_pet'}
+                              onChange={() => setGrouping('by_pet')}
+                            />
+                            <span className="hub-checkout-drawer__choice-radio" aria-hidden />
+                            <span className="hub-checkout-drawer__choice-label">Separar por pet</span>
+                          </label>
+                        )}
+                        {allowByPet && grouping === 'by_pet' && (
                           <div className="hub-clientes__field">
                             <label className="hub-clientes__label" htmlFor="tutor-group-idx">
                               Itens do tutor — anexar ao grupo índice

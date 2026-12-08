@@ -2260,6 +2260,14 @@ export const patchHubHospitalization = async (req: Request, res: Response) => {
           .update({ status: 'completed', completed_at: new Date().toISOString() })
           .eq('id', linkedEncounterId)
           .eq('clinic_id', clinic_id);
+        // Alta: sincroniza comanda do encounter para refletir diárias/cargos adicionados
+        // após o atendimento ter sido "paused" sem comanda aberta.
+        try {
+          const { syncOpenComandasAfterEncounterCompleted } = await import('./hubComandasController.js');
+          await syncOpenComandasAfterEncounterCompleted(clinic_id, linkedEncounterId);
+        } catch (err) {
+          console.warn('syncOpenComandasAfterEncounterCompleted (hospitalization)', (err as Error)?.message);
+        }
       }
     }
   } else if (patch.status === 'cancelled') {

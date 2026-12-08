@@ -5,7 +5,10 @@ const BALANCE_EPSILON = 0.009;
 
 export type ComandaCheckoutCTA =
   | { kind: 'none' }
-  | { kind: 'checkout_drawer'; label: 'Cobrar' | 'Faturar itens' | 'Encerrar (cobertura)' }
+  | {
+      kind: 'checkout_drawer';
+      label: 'Cobrar' | 'Faturar itens' | 'Encerrar (cobertura)' | 'Receber saldo';
+    }
   | { kind: 'receivable_drawer'; label: 'Registrar pagamento' | 'Ver cobrança' };
 
 export type ComandaCheckoutCTAInput = Pick<
@@ -59,22 +62,24 @@ export function resolveComandaCheckoutCTA(
   }
 
   // Itens ainda não faturados (ex.: adicional B&T após o banho já ter virado recebível)
-  // precisam ir ao checkout complementar antes do "Registrar pagamento" — senão o
-  // painel de cobrança só mostra o título antigo (sem o extra).
+  // ou saldo misto (abertos + títulos) → drawer de settle unificado («Receber saldo»).
   if (openItemIds.length > 0) {
     if (scopes && !scopes.financeiro && !scopes.extras) return { kind: 'none' };
     if (balanceDue <= BALANCE_EPSILON) {
       return { kind: 'checkout_drawer', label: 'Encerrar (cobertura)' };
     }
+    if (activeReceivableIds.length > 0) {
+      return { kind: 'checkout_drawer', label: 'Receber saldo' };
+    }
     return { kind: 'checkout_drawer', label: 'Faturar itens' };
   }
 
-  // Mesmo com comanda quitada/bloqueada para edição, o financeiro precisa abrir a
-  // cobrança para devolução/estorno (Etapa A — devoluções sucessivas).
+  // Só residual de títulos: também usa o drawer de settle (não o painel de um título).
   if (activeReceivableIds.length > 0) {
     if (balanceDue > BALANCE_EPSILON && scopes?.financeiro !== false) {
-      return { kind: 'receivable_drawer', label: 'Registrar pagamento' };
+      return { kind: 'checkout_drawer', label: 'Receber saldo' };
     }
+    // Sem saldo: abrir painel do recebível para consulta/estorno.
     return { kind: 'receivable_drawer', label: 'Ver cobrança' };
   }
 
@@ -95,7 +100,26 @@ export function resolveDayBoardCheckoutLabel(
   if (mode === 'caixa') return 'Receber';
 
   const { billing } = item;
+  // Saldo da comanda (abertos + residual) com recebível já existente — inclusive recebível `paid`
+  // com itens adicionais ainda não faturados — usa o settle unificado.
   if (
+    billing.comanda_id &&
+    billing.has_receivable &&
+    Number(billing.comanda_balance_due ?? 0) > 0.009
+  ) {
+    return 'Receber saldo';
+  }
+  // Com comanda + recebível pendente/parcial: cobrar saldo (settle = recebe + fatura itens abertos juntos).
+  if (
+    billing.comanda_id &&
+    billing.has_receivable &&
+    (billing.receivable_status === 'pending' || billing.receivable_status === 'partially_paid')
+  ) {
+    return 'Receber saldo';
+  }
+  // Recebível direto (sem comanda) continua sendo "Registrar pagamento".
+  if (
+    !billing.comanda_id &&
     billing.has_receivable &&
     (billing.receivable_status === 'pending' || billing.receivable_status === 'partially_paid')
   ) {
@@ -111,7 +135,8 @@ export function resolveDayBoardCheckoutLabel(
 export function isOriginOperationallyComplete(originType: string, operationalStatus: string): boolean {
   switch (originType) {
     case 'appointment':
-      return operationalStatus === 'done' || operationalStatus === 'paid';
+      // `paid` é financeiro — operação só conclui em `done`.
+      return operationalStatus === 'done';
     case 'grooming_session':
       return operationalStatus === 'closed';
     case 'encounter':
@@ -297,7 +322,13 @@ export function canFinanceiroEditDayBoardItem(item: HubFinanceDayBoardItem): boo
 
 export function canFinanceiroCheckoutDayBoardItem(item: HubFinanceDayBoardItem): boolean {
   const { billing } = item;
-  if (billing.receivable_status === 'paid') return false;
+  if (billing.receivable_status === 'paid' && Number(billing.unbilled_amount ?? 0) <= 0.009) {
+    return false;
+  }
+  // Saldo da comanda (abertos + residual) habilita «Receber saldo».
+  if (billing.comanda_id && Number(billing.comanda_balance_due ?? 0) > 0.009) {
+    return true;
+  }
   // Recebível direto (ex.: grooming_session com comanda_id null) — cobrança sem editar comanda.
   if (
     billing.active_receivable_id &&

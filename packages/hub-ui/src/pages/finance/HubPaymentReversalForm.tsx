@@ -82,6 +82,8 @@ export type PaymentReversalSummary = {
   installments?: number;
   payment_date: string;
   cash_session_status?: 'open' | 'closed' | null;
+  /** Se presente, anulação estorna a transação inteira (todas as alocações). */
+  payment_transaction_id?: string | null;
 };
 
 /** Snapshot financeiro do recebível (após devoluções parciais). */
@@ -276,6 +278,24 @@ export const HubPaymentReversalForm: React.FC<HubPaymentReversalFormProps> = ({
 
     setSaving(true);
     try {
+      const txId = payment?.payment_transaction_id?.trim() || null;
+      // Anulação de lançamento distribuído: estorna a transação real inteira (G-04).
+      if (reversalMode === 'payment_reversal' && txId) {
+        await hubFinancialApi.reversePaymentTransaction(txId, {
+          clinic_id: clinicId,
+          reason: reason.trim(),
+        });
+        showSuccess(
+          'Transação estornada por completo (todas as alocações do mesmo pagamento).',
+        );
+        onSuccess?.({
+          mode: reversalMode,
+          receivable_status: 'updated',
+          warning: null,
+        });
+        return;
+      }
+
       const stockFields =
         reversalMode === 'refund' && pendingMerchandise
           ? merchandiseReturnApiFields(merchandiseReturn)
@@ -306,6 +326,12 @@ export const HubPaymentReversalForm: React.FC<HubPaymentReversalFormProps> = ({
   return (
     <div className="hub-pay-rev-form hub-adjustments hub-payables hub-expenses">
       {subtitle ? <p className="hub-pay-rev-form__lead">{subtitle}</p> : null}
+      {payment?.payment_transaction_id ? (
+        <p className="hub-pay-rev-form__lead" role="note">
+          Este lançamento faz parte de uma transação compartilhada. Ao anular, todas as
+          alocações do mesmo pagamento serão estornadas juntas.
+        </p>
+      ) : null}
 
       {payment ? (
         <div className="hub-pay-rev-form__facts" aria-label="Pagamento selecionado">

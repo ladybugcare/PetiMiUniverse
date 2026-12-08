@@ -70,12 +70,17 @@ export function hasFinanceiroChargeableAmount(opts: {
   estimated_amount: number;
   billing: DayBoardBilling;
 }): boolean {
+  // Preferir saldo da comanda (abertos + residual) quando disponível.
+  const comandaBal = Number(opts.billing.comanda_balance_due ?? NaN);
+  if (Number.isFinite(comandaBal) && opts.billing.comanda_id) {
+    return comandaBal > 0.009;
+  }
   const recvAmt = Number(opts.billing.receivable_amount ?? 0);
   if (
     opts.billing.receivable_status === 'pending' ||
     opts.billing.receivable_status === 'partially_paid'
   ) {
-    return recvAmt > 0.009;
+    return recvAmt > 0.009 || Number(opts.billing.unbilled_amount ?? 0) > 0.009;
   }
   return Number(opts.estimated_amount ?? 0) > 0.009;
 }

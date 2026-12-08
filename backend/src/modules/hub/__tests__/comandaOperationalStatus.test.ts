@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import { classifyComandaOperationalComplete, isComandaOriginCancelled } from '../comandaOperationalStatus';
 
 describe('isComandaOriginCancelled', () => {
@@ -39,7 +40,7 @@ describe('classifyComandaOperationalComplete', () => {
     expect(classifyComandaOperationalComplete({ originType: 'quote', originId: 'q1' })).toBe(true);
   });
 
-  it('appointment: exige done/paid e sem encounter aberto', () => {
+  it('appointment: exige done (não paid) e sem encounter aberto', () => {
     expect(
       classifyComandaOperationalComplete({
         originType: 'appointment',
@@ -64,6 +65,23 @@ describe('classifyComandaOperationalComplete', () => {
         hasOpenEncounter: false,
       }),
     ).toBe(true);
+    expect(
+      classifyComandaOperationalComplete({
+        originType: 'appointment',
+        originId: 'a1',
+        appointmentStatus: 'paid',
+        hasOpenEncounter: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('origem desconhecida não conta como concluída', () => {
+    expect(
+      classifyComandaOperationalComplete({
+        originType: 'unknown_module',
+        originId: 'x1',
+      }),
+    ).toBe(false);
   });
 
   it('grooming: ready/delivered/closed contam como prontos', () => {

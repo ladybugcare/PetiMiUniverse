@@ -40,8 +40,10 @@ export function classifyComandaOperationalComplete(
 
   if (ot === 'appointment') {
     if (input.hasOpenEncounter) return false;
+    // `paid` é status financeiro — não encerra a operação (banho/leva-e-traz podem
+    // continuar em andamento após quitação antecipada).
     const st = String(input.appointmentStatus ?? '');
-    return st === 'done' || st === 'paid';
+    return st === 'done';
   }
   if (ot === 'grooming_session') {
     return isGroomingServiceOperationallyDone(String(input.groomingStage ?? ''));
@@ -52,5 +54,7 @@ export function classifyComandaOperationalComplete(
   if (ot === 'boarding_reservation') {
     return String(input.boardingStatus ?? '') === 'checked_out';
   }
-  return true;
+  // Origem desconhecida: não considerar concluída (evita fechar comanda indevidamente).
+  console.warn('[comandaOperationalStatus] origem operacional desconhecida', { originType: ot, originId: oid });
+  return false;
 }

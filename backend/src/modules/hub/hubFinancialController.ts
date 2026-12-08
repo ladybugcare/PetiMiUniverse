@@ -2358,6 +2358,64 @@ export const postHubFinancePaymentReverse = async (req: Request, res: Response) 
   }
 };
 
+/**
+ * Estorno atômico de todas as alocações de uma transação real (payment_transaction_id).
+ * Padrão do settle: cartão dividido em N recebíveis → um estorno.
+ */
+const reversePaymentTransactionBodySchema = z
+  .object({
+    clinic_id: uuidStr,
+    reason: z.string().trim().min(3).max(2000),
+    idempotency_key: uuidStr.optional().nullable(),
+  })
+  .strict();
+
+export const postHubFinancePaymentTransactionReverse = async (req: Request, res: Response) => {
+  try {
+    const txParsed = uuidStr.safeParse(req.params.paymentTransactionId);
+    const parsed = reversePaymentTransactionBodySchema.safeParse(req.body);
+    if (!txParsed.success || !parsed.success) {
+      return res.status(400).json({ error: 'Dados inválidos', details: parsed.success ? undefined : parsed.error.flatten() });
+    }
+    const { clinic_id, reason } = parsed.data;
+    const userId = req.user?.id ?? null;
+    const idempotencyKey =
+      resolveIdempotencyKey({
+        bodyKey: parsed.data.idempotency_key,
+        headerKey: req.headers['idempotency-key'] ?? req.headers['x-idempotency-key'],
+      }) ?? randomUUID();
+    const payloadHash = computeCanonicalPayloadHash({
+      payment_transaction_id: txParsed.data,
+      clinic_id,
+      reason,
+    });
+
+    const { data, error } = await supabaseAdmin.rpc('hub_reverse_payment_transaction', {
+      p_clinic_id: clinic_id,
+      p_payment_transaction_id: txParsed.data,
+      p_reason: reason,
+      p_idempotency_key: idempotencyKey,
+      p_payload_hash: payloadHash,
+      p_actor_user_id: userId,
+      p_mode: 'full',
+    });
+    if (error) {
+      const msg = String(error.message || '');
+      if (msg.includes('IDEMPOTENCY_PAYLOAD_MISMATCH')) {
+        return res.status(409).json({ error: 'Chave de idempotência reutilizada com payload diferente', code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
+      }
+      if (msg.includes('P0002') || /não encontrad/i.test(msg)) {
+        return res.status(404).json({ error: 'Transação de pagamento não encontrada' });
+      }
+      return res.status(400).json({ error: msg || 'Falha ao estornar transação' });
+    }
+    return res.json({ ok: true, ...(typeof data === 'object' && data ? data : { result: data }) });
+  } catch (e: unknown) {
+    console.error('postHubFinancePaymentTransactionReverse', e);
+    return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
+  }
+};
+
 const historicalCashBodySchema = z
   .object({
     clinic_id: uuidStr,
@@ -2447,6 +2505,9 @@ type PaymentListRow = {
   /** partial = há devolução de mercadoria/valor sem estorno integral do lançamento. */
   settlement: 'full' | 'partial';
   line_refunds_amount: number;
+  /** G-04: agrupa alocações da mesma transação real (cartão/Recebe). */
+  payment_transaction_id: string | null;
+  settlement_id: string | null;
   receivable: {
     id: unknown;
     status: unknown;
@@ -2485,6 +2546,9 @@ function mapPaymentListRow(
     list_kind: 'payment',
     settlement: isPartial ? 'partial' : 'full',
     line_refunds_amount: lineRefundsAmount,
+    payment_transaction_id:
+      row.payment_transaction_id == null ? null : String(row.payment_transaction_id),
+    settlement_id: row.settlement_id == null ? null : String(row.settlement_id),
     receivable: receivable
       ? {
           id: receivable.id,
@@ -2521,6 +2585,8 @@ function mapLineRefundListRow(adj: Record<string, unknown>): PaymentListRow | nu
     list_kind: 'line_refund',
     settlement: 'partial',
     line_refunds_amount: amount,
+    payment_transaction_id: null,
+    settlement_id: null,
     receivable: {
       id: receivable.id,
       status: receivable.status,
@@ -2641,6 +2707,7 @@ export const listHubFinancePayments = async (req: Request, res: Response) => {
     const { clinic_id, unit_id, from, to, status: paymentStatus } = parsed.data;
     const select = `
       id, amount, payment_method, installments, payment_date, notes, status,
+      payment_transaction_id, settlement_id,
       cash_session:hub_cash_sessions(status),
       receivable:hub_receivables!inner(
         id, unit_id, status, final_amount, returned_amount, source_type, comanda_id, deleted_at,
@@ -4776,6 +4843,9 @@ async function fetchBillingStatusBatch(
       due_date: activeRow?.due_date ?? null,
       // Placeholder: saldo real (final − pago) preenchido abaixo em lote.
       receivable_amount: activeRow != null ? Number(activeRow.final_amount ?? 0) : null,
+      comanda_balance_due: null,
+      unbilled_amount: null,
+      receivables_outstanding: null,
       stock_return_status: null,
     });
   }
@@ -4867,6 +4937,113 @@ async function fetchBillingStatusBatch(
         returns: returnsByRec.get(rid) ?? [],
         receivableStatus: billing.receivable_status,
       });
+    }
+  }
+
+  // Saldo da comanda / não faturado / outstanding de todos os títulos (semântica settle).
+  const comandaIdsForBalance = [
+    ...new Set(
+      [...result.values()]
+        .map((b) => b.comanda_id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  if (comandaIdsForBalance.length > 0) {
+    try {
+      const [{ data: cItems }, { data: coverLines }, { data: allRecs }] = await Promise.all([
+        supabaseAdmin
+          .from('hub_comanda_items')
+          .select('id, comanda_id, line_total')
+          .in('comanda_id', comandaIdsForBalance),
+        supabaseAdmin
+          .from('hub_receivable_lines')
+          .select('comanda_id, comanda_item_id, receivable_id, covers_comanda_item')
+          .in('comanda_id', comandaIdsForBalance)
+          .not('comanda_item_id', 'is', null),
+        supabaseAdmin
+          .from('hub_receivables')
+          .select('id, comanda_id, final_amount, status, returned_amount, cancel_rebill')
+          .eq('clinic_id', clinicId)
+          .in('comanda_id', comandaIdsForBalance)
+          .is('deleted_at', null),
+      ]);
+      const allRecIds = (allRecs ?? []).map((r) => String(r.id));
+      const [{ data: allPays }, { data: allRefunds }] = allRecIds.length
+        ? await Promise.all([
+            supabaseAdmin
+              .from('hub_payments')
+              .select('receivable_id, amount')
+              .in('receivable_id', allRecIds)
+              .eq('status', 'posted'),
+            supabaseAdmin
+              .from('hub_financial_adjustments')
+              .select('receivable_id, amount, payment_id')
+              .in('receivable_id', allRecIds)
+              .eq('adjustment_type', 'refund'),
+          ])
+        : [{ data: [] as Array<Record<string, unknown>> }, { data: [] as Array<Record<string, unknown>> }];
+
+      const postedByRecAll = new Map<string, number>();
+      for (const p of allPays ?? []) {
+        const rid = String((p as { receivable_id: string }).receivable_id);
+        postedByRecAll.set(rid, round2((postedByRecAll.get(rid) ?? 0) + Number((p as { amount: number }).amount ?? 0)));
+      }
+      const refundByRecAll = new Map<string, number>();
+      for (const adj of allRefunds ?? []) {
+        if ((adj as { payment_id?: string | null }).payment_id != null) continue;
+        const rid = String((adj as { receivable_id: string }).receivable_id);
+        refundByRecAll.set(
+          rid,
+          round2((refundByRecAll.get(rid) ?? 0) + Number((adj as { amount: number }).amount ?? 0)),
+        );
+      }
+
+      const invoicedByComanda = new Map<string, Set<string>>();
+      for (const ln of coverLines ?? []) {
+        if ((ln as { covers_comanda_item?: boolean }).covers_comanda_item === false) continue;
+        const cid = String((ln as { comanda_id: string }).comanda_id);
+        const itemId = String((ln as { comanda_item_id: string }).comanda_item_id);
+        if (!invoicedByComanda.has(cid)) invoicedByComanda.set(cid, new Set());
+        invoicedByComanda.get(cid)!.add(itemId);
+      }
+
+      const unbilledByComanda = new Map<string, number>();
+      for (const it of cItems ?? []) {
+        const cid = String((it as { comanda_id: string }).comanda_id);
+        const itemId = String((it as { id: string }).id);
+        if (invoicedByComanda.get(cid)?.has(itemId)) continue;
+        unbilledByComanda.set(
+          cid,
+          round2((unbilledByComanda.get(cid) ?? 0) + Number((it as { line_total: number }).line_total ?? 0)),
+        );
+      }
+
+      const outstandingByComanda = new Map<string, number>();
+      for (const r of allRecs ?? []) {
+        const status = String((r as { status: string }).status ?? '');
+        if (status === 'cancelled' || status === 'refunded') continue;
+        const cid = String((r as { comanda_id: string }).comanda_id);
+        const rid = String((r as { id: string }).id);
+        const finalAmt = Number((r as { final_amount: number }).final_amount ?? 0);
+        const netPaid = round2(
+          Math.max(0, (postedByRecAll.get(rid) ?? 0) - (refundByRecAll.get(rid) ?? 0)),
+        );
+        const bal = round2(Math.max(0, finalAmt - netPaid));
+        if (bal <= 0.009) continue;
+        outstandingByComanda.set(cid, round2((outstandingByComanda.get(cid) ?? 0) + bal));
+      }
+
+      for (const billing of result.values()) {
+        const cid = billing.comanda_id;
+        if (!cid) continue;
+        const unbilled = unbilledByComanda.get(cid) ?? 0;
+        const outstanding = outstandingByComanda.get(cid) ?? 0;
+        billing.unbilled_amount = unbilled;
+        billing.receivables_outstanding = outstanding;
+        billing.comanda_balance_due = round2(unbilled + outstanding);
+      }
+    } catch (e) {
+      console.warn('[day-board] comanda balance enrichment skipped', (e as Error).message);
     }
   }
 
@@ -7590,7 +7767,7 @@ export const getHubFinanceTopClientsReport = async (req: Request, res: Response)
 
     const { data: payments, error } = await supabaseAdmin
       .from('hub_payments')
-      .select('amount, payment_date, receivable_id')
+      .select('id, amount, payment_date, receivable_id, payment_transaction_id')
       .eq('clinic_id', clinic_id)
       .eq('status', 'posted')
       .gte('payment_date', fromIso)
@@ -7618,7 +7795,11 @@ export const getHubFinanceTopClientsReport = async (req: Request, res: Response)
       }
     }
 
-    const byGuardian = new Map<string, { total: number; payments_count: number }>();
+    // payments_count = transações reais (payment_transaction_id), não alocações.
+    const byGuardian = new Map<
+      string,
+      { total: number; payments_count: number; seenTx: Set<string> }
+    >();
     let grandTotal = 0;
     for (const p of payments ?? []) {
       const meta = recMeta.get(p.receivable_id as string);
@@ -7626,15 +7807,25 @@ export const getHubFinanceTopClientsReport = async (req: Request, res: Response)
       const gid = meta.guardian_id;
       if (!gid) continue;
       const amount = Number(p.amount ?? 0);
-      const cur = byGuardian.get(gid) ?? { total: 0, payments_count: 0 };
+      const cur = byGuardian.get(gid) ?? { total: 0, payments_count: 0, seenTx: new Set<string>() };
       cur.total = round2(cur.total + amount);
-      cur.payments_count += 1;
+      const txKey = p.payment_transaction_id
+        ? `tx:${String(p.payment_transaction_id)}`
+        : `pay:${String(p.id)}`;
+      if (!cur.seenTx.has(txKey)) {
+        cur.seenTx.add(txKey);
+        cur.payments_count += 1;
+      }
       byGuardian.set(gid, cur);
       grandTotal = round2(grandTotal + amount);
     }
 
     const ranked = [...byGuardian.entries()]
-      .map(([guardian_id, v]) => ({ guardian_id, ...v }))
+      .map(([guardian_id, v]) => ({
+        guardian_id,
+        total: v.total,
+        payments_count: v.payments_count,
+      }))
       .sort((a, b) => b.total - a.total);
     const top = ranked.slice(0, limit);
 

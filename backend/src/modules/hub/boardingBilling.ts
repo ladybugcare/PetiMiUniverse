@@ -323,6 +323,12 @@ export type DayBoardBilling = {
   due_date: string | null;
   /** Saldo a receber do recebível ativo (final − pago líquido). Não é o bruto da venda. */
   receivable_amount?: number | null;
+  /** Saldo a cobrar da comanda (abertos + residual de títulos). Fonte: computeComandaBalance. */
+  comanda_balance_due?: number | null;
+  /** Soma dos itens da comanda ainda não faturados. */
+  unbilled_amount?: number | null;
+  /** Soma dos saldos de todos os títulos da comanda (não só o ativo). */
+  receivables_outstanding?: number | null;
   /** Devolução física de produtos do recebível ativo (quando aplicável). */
   stock_return_status?: 'pending' | 'partial' | 'returned' | 'unsellable' | 'mixed' | null;
 };

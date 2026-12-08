@@ -124,7 +124,7 @@ export type HospitalizationDailyComandaLine = {
   discount_amount: number;
   line_total: number;
   service_date: string | null;
-  origin_type: 'hospitalization_daily';
+  origin_type: 'hospitalization_daily' | 'hospitalization_daily_adjustment';
   origin_id: string;
   sort_order: number;
 };
@@ -214,6 +214,41 @@ export function buildHospitalizationDailyItems(
   };
 
   return { line, subtotal: lineTotal };
+}
+
+/**
+ * Linha aberta de ajuste de diárias de internação (origem já faturada com quantidade menor
+ * do que a desejada — ex.: late discharge). Espelha `buildBoardingQuantityAdjustmentLine`.
+ */
+export function buildHospitalizationQuantityAdjustmentLine(input: {
+  hospitalizationId: string;
+  petId: string | null;
+  hubServiceTypeId?: string | null;
+  deltaQuantity: number;
+  unitAmount: number;
+  serviceDate?: string | null;
+  sortOrder?: number;
+}): HospitalizationDailyComandaLine | null {
+  const delta = Math.max(0, round2(Number(input.deltaQuantity) || 0));
+  if (delta <= 0) return null;
+  const unitAmount = round2(Number(input.unitAmount) || 0);
+  const lineTotal = round2(delta * unitAmount);
+  return {
+    pet_id: input.petId,
+    item_kind: 'service',
+    hub_service_type_id: input.hubServiceTypeId ?? null,
+    hub_inventory_item_id: null,
+    hub_inventory_lot_id: null,
+    description: `Diária (internação) — ajuste (+${delta} ${delta === 1 ? 'diária' : 'diárias'})`,
+    quantity: delta,
+    unit_amount: unitAmount,
+    discount_amount: 0,
+    line_total: lineTotal,
+    service_date: input.serviceDate ?? null,
+    origin_type: 'hospitalization_daily_adjustment',
+    origin_id: input.hospitalizationId,
+    sort_order: input.sortOrder ?? 0,
+  };
 }
 
 export type HospitalizationChargeInput = {

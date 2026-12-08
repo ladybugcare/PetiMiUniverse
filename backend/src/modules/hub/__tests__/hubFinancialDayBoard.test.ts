@@ -153,6 +153,37 @@ describe('hubFinancialDayBoard', () => {
     });
   });
 
+  describe('hasFinanceiroChargeableAmount com comanda_balance_due', () => {
+    const base = {
+      comanda_id: 'c1',
+      comanda_status: 'aberta',
+      has_receivable: true,
+      receivable_status: 'paid' as const,
+      finance_handoff_at: null,
+      active_receivable_id: 'r1',
+      due_date: null,
+      receivable_amount: 0,
+    };
+
+    it('inclui quando comanda_balance_due > 0 mesmo com recebível pago/zerado', () => {
+      expect(
+        hasFinanceiroChargeableAmount({
+          estimated_amount: 0,
+          billing: { ...base, comanda_balance_due: 25 },
+        }),
+      ).toBe(true);
+    });
+
+    it('exclui quando comanda_balance_due = 0 mesmo com estimativa > 0', () => {
+      expect(
+        hasFinanceiroChargeableAmount({
+          estimated_amount: 100,
+          billing: { ...base, comanda_balance_due: 0 },
+        }),
+      ).toBe(false);
+    });
+  });
+
   describe('aggregateReceivableStatus', () => {
     it('pending tem prioridade', () => {
       expect(aggregateReceivableStatus(['paid', 'pending'])).toBe('pending');
