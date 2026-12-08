@@ -135,10 +135,21 @@ export type HubPublicComandaPet = {
   breed: string | null;
   size_tier: string;
   sex?: string | null;
+  /** Foto cadastrada do pet; nunca usar stock genérico no frontend. */
+  avatar_url?: string | null;
+};
+
+export type HubPublicClinicEmbed = {
+  name: string | null;
+  photo_url?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
 };
 
 export type HubPublicComandaResponse = {
-  comanda: Record<string, unknown> & { clinic?: { name: string | null; photo_url?: string | null } | null };
+  comanda: Record<string, unknown> & { clinic?: HubPublicClinicEmbed | null };
   items: HubComandaItem[];
   pets?: HubPublicComandaPet[];
   paid_total?: number;

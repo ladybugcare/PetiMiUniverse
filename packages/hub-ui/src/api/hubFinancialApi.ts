@@ -289,7 +289,14 @@ export type HubPublicChargeBundleResponse = {
     balance_due: number;
     paid_amount?: number;
     notes?: string | null;
-    clinic?: { name: string | null; photo_url?: string | null } | null;
+    clinic?: {
+      name: string | null;
+      photo_url?: string | null;
+      phone?: string | null;
+      address?: string | null;
+      city?: string | null;
+      state?: string | null;
+    } | null;
     guardian?: { full_name?: string; phone?: string | null; email?: string | null } | null;
     items: HubChargeBundleItem[];
   };

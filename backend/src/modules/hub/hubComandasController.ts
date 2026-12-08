@@ -45,6 +45,8 @@ import {
 import { recoverCheckoutAfterPartialFailure } from './hubCheckoutRollback.js';
 import { assertFinancialWritesEnabled } from './hubFinancialWritePause.js';
 import { resolvePublicCheckoutUrl } from './recebe/resolvePublicCheckoutUrl.js';
+import { resolveClinicPublicBranding } from './resolveClinicPublicLogo.js';
+import { buildPublicComandaResponse } from './publicComandaResponse.js';
 export {
   isSkippableLeavePendingHandoffError,
   isSkippableLeavePendingHandoffCode,
@@ -3670,10 +3672,17 @@ async function getHubComandaDetailPayload(comandaId: string, clinicId: string) {
       ? supabaseAdmin.from('hub_guardians').select('id, full_name, phone, email, tax_id').eq('id', guardianId).maybeSingle()
       : Promise.resolve({ data: null }),
     petId
-      ? supabaseAdmin.from('hub_pets').select('id, name, species, breed, size_tier, sex').eq('id', petId).maybeSingle()
+      ? supabaseAdmin
+          .from('hub_pets')
+          .select('id, name, species, breed, size_tier, sex, avatar_url')
+          .eq('id', petId)
+          .maybeSingle()
       : Promise.resolve({ data: null }),
     petIds.length
-      ? supabaseAdmin.from('hub_pets').select('id, name, species, breed, size_tier, sex').in('id', petIds)
+      ? supabaseAdmin
+          .from('hub_pets')
+          .select('id, name, species, breed, size_tier, sex, avatar_url')
+          .in('id', petIds)
       : Promise.resolve({ data: [] as Record<string, unknown>[] }),
   ]);
   const guardian = guRes.data
@@ -3693,6 +3702,7 @@ async function getHubComandaDetailPayload(comandaId: string, clinicId: string) {
         breed: (petRes.data as Record<string, unknown>).breed ?? null,
         size_tier: (petRes.data as Record<string, unknown>).size_tier,
         sex: (petRes.data as Record<string, unknown>).sex ?? null,
+        avatar_url: (petRes.data as Record<string, unknown>).avatar_url ?? null,
       }
     : null;
   const petNameMap = new Map((itemPetsRes.data ?? []).map((p) => [p.id as string, p.name as string]));
@@ -3711,6 +3721,7 @@ async function getHubComandaDetailPayload(comandaId: string, clinicId: string) {
       breed: (p.breed as string | null) ?? null,
       size_tier: String(p.size_tier ?? ''),
       sex: (p.sex as string | null) ?? null,
+      avatar_url: (p.avatar_url as string | null) ?? null,
     }))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
@@ -4081,14 +4092,7 @@ export const getPublicComanda = async (req: Request, res: Response) => {
 
     const clinicId = comanda.clinic_id as string;
     const detail = await getHubComandaDetailPayload(comanda.id as string, clinicId);
-    const comandaRow = detail.comanda as Record<string, unknown>;
-    const { notes: _notes, finance_notes: _financeNotes, ...comandaPublic } = comandaRow;
-
-    const { data: clinicRow } = await supabaseAdmin
-      .from('clinics')
-      .select('name, photo_url')
-      .eq('id', clinicId)
-      .maybeSingle();
+    const clinicBranding = await resolveClinicPublicBranding(clinicId);
 
     let payment_checkout_url: string | null = null;
     try {
@@ -4107,22 +4111,17 @@ export const getPublicComanda = async (req: Request, res: Response) => {
       /* tabela pode não existir ainda */
     }
 
-    return res.json({
-      comanda: {
-        ...comandaPublic,
-        clinic: clinicRow
-          ? {
-              name: (clinicRow as { name: string | null }).name,
-              photo_url: (clinicRow as { photo_url: string | null }).photo_url ?? null,
-            }
-          : null,
-      },
-      items: detail.items,
-      pets: detail.pets,
-      paid_total: detail.paid_total,
-      balance_due: detail.balance_due,
-      payment_checkout_url,
-    });
+    return res.json(
+      buildPublicComandaResponse({
+        comanda: detail.comanda as Record<string, unknown>,
+        items: (detail.items ?? []) as Record<string, unknown>[],
+        pets: (detail.pets ?? []) as Record<string, unknown>[],
+        paid_total: detail.paid_total,
+        balance_due: detail.balance_due,
+        clinicBranding,
+        payment_checkout_url,
+      }),
+    );
   } catch (e: unknown) {
     console.error('getPublicComanda', e);
     return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });

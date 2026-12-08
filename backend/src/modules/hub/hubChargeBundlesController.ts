@@ -8,6 +8,7 @@ import {
   receivableBalanceAmount,
 } from './hubChargeBundlesService';
 import { resolvePublicCheckoutUrl } from './recebe/resolvePublicCheckoutUrl.js';
+import { resolveClinicPublicBranding } from './resolveClinicPublicLogo.js';
 
 const uuidStr = z.string().uuid();
 
@@ -259,11 +260,7 @@ export const getPublicChargeBundle = async (req: Request, res: Response) => {
     const detail = await buildChargeBundleDetail(bundle.id as string, bundle.clinic_id as string);
     if (!detail) return res.status(404).json({ error: 'Cobrança não encontrada' });
 
-    const { data: clinicRow } = await supabaseAdmin
-      .from('clinics')
-      .select('name, photo_url')
-      .eq('id', bundle.clinic_id as string)
-      .maybeSingle();
+    const clinicBranding = await resolveClinicPublicBranding(bundle.clinic_id as string);
 
     const { guardian, items, balance_due, paid_amount, due_date, total_amount, notes } = detail as Record<
       string,
@@ -295,12 +292,14 @@ export const getPublicChargeBundle = async (req: Request, res: Response) => {
         balance_due,
         paid_amount,
         notes,
-        clinic: clinicRow
-          ? {
-              name: (clinicRow as { name: string | null }).name,
-              photo_url: (clinicRow as { photo_url: string | null }).photo_url ?? null,
-            }
-          : null,
+        clinic: {
+          name: clinicBranding.name,
+          photo_url: clinicBranding.photo_url,
+          phone: clinicBranding.phone,
+          address: clinicBranding.address,
+          city: clinicBranding.city,
+          state: clinicBranding.state,
+        },
         guardian,
         items,
       },

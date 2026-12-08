@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Calendar, ClipboardList, CreditCard, FileText, Mail, Phone, User } from 'lucide-react';
+import { Calendar, ClipboardList, CreditCard, FileText, Mail, MapPin, Phone, User } from 'lucide-react';
 import type { HubPublicChargeBundleResponse } from '../../api/hubFinancialApi';
 import { formatBrPhoneDisplay } from '../../utils/formatBrPhone';
 import {
@@ -9,6 +9,8 @@ import {
   PublicDocMetaRow,
 } from '../orcamentos/hubPublicDocumentUi';
 import { shouldShowPublicPayCta } from './publicPayCta';
+import { HubPublicPayCta } from './HubPublicPayCta';
+import { formatPublicClinicAddress } from './hubPublicClinicContact';
 
 export type HubChargeBundlePublicPayload = HubPublicChargeBundleResponse;
 
@@ -28,6 +30,8 @@ export const HubChargeBundlePublicView: React.FC<HubChargeBundlePublicViewProps>
   const guardian = bundle.guardian;
   const clinicName = bundle.clinic?.name?.trim() || 'Clínica';
   const clinicLogoUrl = bundle.clinic?.photo_url?.trim() || null;
+  const clinicAddress = formatPublicClinicAddress(bundle.clinic);
+  const clinicPhone = bundle.clinic?.phone?.trim() || null;
   const items = useMemo(() => [...(bundle.items ?? [])], [bundle.items]);
 
   const brl = (n: number) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -35,9 +39,14 @@ export const HubChargeBundlePublicView: React.FC<HubChargeBundlePublicViewProps>
   const balanceDue = Number(bundle.balance_due ?? 0);
   const totalAmount = Number(bundle.total_amount ?? 0);
   const showPayCta = shouldShowPublicPayCta(balanceDue, payload.payment_checkout_url);
+  const amountLabel = brl(balanceDue);
+  const checkoutUrl = payload.payment_checkout_url ?? '';
+  const rootClass = ['hub-public-quote', showPayCta ? 'hub-public-quote--pay-ready' : '']
+    .filter(Boolean)
+    .join(' ');
 
   return (
-    <div className="hub-public-quote">
+    <div className={rootClass}>
       <div className="hub-public-quote__shell">
         <header className="hub-public-quote__header">
           <div className="hub-public-quote__header-main">
@@ -46,6 +55,22 @@ export const HubChargeBundlePublicView: React.FC<HubChargeBundlePublicViewProps>
               <p className="hub-public-quote__eyebrow">Cobrança agrupada</p>
               <h1 className="hub-public-quote__clinic">{clinicName}</h1>
               <p className="hub-public-quote__tagline">Resumo consolidado das cobranças em aberto.</p>
+              {(clinicAddress || clinicPhone) ? (
+                <div className="hub-public-quote__clinic-contact">
+                  {clinicAddress ? (
+                    <p className="hub-public-quote__clinic-contact-line">
+                      <MapPin size={14} strokeWidth={2} aria-hidden />
+                      <span>{clinicAddress}</span>
+                    </p>
+                  ) : null}
+                  {clinicPhone ? (
+                    <p className="hub-public-quote__clinic-contact-line">
+                      <Phone size={14} strokeWidth={2} aria-hidden />
+                      <a href={`tel:${clinicPhone.replace(/\D/g, '')}`}>{formatBrPhoneDisplay(clinicPhone)}</a>
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </div>
           <aside className="hub-public-quote__meta-card" aria-label="Resumo do documento">
@@ -60,6 +85,18 @@ export const HubChargeBundlePublicView: React.FC<HubChargeBundlePublicViewProps>
             </PublicDocMetaRow>
           </aside>
         </header>
+
+        {showPayCta ? (
+          <section className="hub-public-quote__pay-banner hub-public-quote__pay-banner--info" aria-label="Pagamento pendente">
+            <div className="hub-public-quote__pay-banner-copy">
+              <p className="hub-public-quote__pay-banner-kicker">Pagamento pendente</p>
+              <p className="hub-public-quote__pay-banner-amount">{amountLabel}</p>
+            </div>
+            <p className="hub-public-quote__pay-banner-note">
+              Você será direcionado ao ambiente de pagamento.
+            </p>
+          </section>
+        ) : null}
 
         {guardian ? (
           <section className="hub-public-quote__card">
@@ -128,7 +165,7 @@ export const HubChargeBundlePublicView: React.FC<HubChargeBundlePublicViewProps>
           </section>
         ) : null}
 
-        <footer className="hub-public-quote__totals">
+        <footer className={`hub-public-quote__totals${showPayCta ? ' hub-public-quote__totals--payment' : ''}`}>
           <div className="hub-public-quote__totals-row hub-public-quote__totals-row--grand">
             <span>Total do lote</span>
             <span>{brl(totalAmount)}</span>
@@ -140,19 +177,20 @@ export const HubChargeBundlePublicView: React.FC<HubChargeBundlePublicViewProps>
             </div>
           ) : null}
           {showPayCta ? (
-            <div className="hub-public-quote__pay-cta">
-              <a
-                className="hub-orcamento-novo__btn hub-orcamento-novo__btn--primary"
-                href={payload.payment_checkout_url!}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Pagar agora
-              </a>
-            </div>
+            <HubPublicPayCta checkoutUrl={checkoutUrl} amountLabel={amountLabel} providerLabel="InfinitePay" />
           ) : null}
         </footer>
+        {showPayCta ? <div className="hub-public-quote__pay-bar-spacer" aria-hidden /> : null}
       </div>
+
+      {showPayCta ? (
+        <HubPublicPayCta
+          checkoutUrl={checkoutUrl}
+          amountLabel={amountLabel}
+          providerLabel="InfinitePay"
+          variant="bar"
+        />
+      ) : null}
     </div>
   );
 };

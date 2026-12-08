@@ -30,13 +30,15 @@ describe('canais tutor — sem taxa da maquininha', () => {
   it('getPublicComanda não inclui card_* no JSON', () => {
     const fnStart = publicSrc.indexOf('export const getPublicComanda');
     expect(fnStart).toBeGreaterThanOrEqual(0);
-    const slice = publicSrc.slice(fnStart, fnStart + 2500);
+    const slice = publicSrc.slice(fnStart, fnStart + 3500);
+    expect(slice).toMatch(/buildPublicComandaResponse/);
     expect(slice).toMatch(/paid_total:\s*detail\.paid_total/);
     expect(slice).toMatch(/balance_due:\s*detail\.balance_due/);
     expect(slice).not.toMatch(/card_fee_total/);
     expect(slice).not.toMatch(/card_net_total/);
     expect(slice).not.toMatch(/card_gross_total/);
     expect(slice).not.toMatch(/card_without_fee/);
+    expect(slice).not.toMatch(/\.\.\.comandaPublic/);
   });
 
   it('cupom térmico não referencia taxa da maquininha', () => {

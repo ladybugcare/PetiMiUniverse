@@ -1,26 +1,29 @@
-import React, { useMemo } from 'react';
-import { Calendar, ClipboardList, CreditCard, Dog, FileText, Mail, MapPin, MessageSquare, Phone, User } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { HubComandaItem, HubPublicComandaPet } from '../../api/hubComandaApi';
-import { sizeTierLabelPt, clientNotesSectionTitle } from '../orcamentos/hubQuoteViewUtils';
-import { formatBrPhoneDisplay } from '../../utils/formatBrPhone';
-import { formatBrTaxIdDisplay } from '../../utils/formatBrTaxId';
-import {
-  PublicDocCardTitle,
-  PublicDocFieldLabel,
-  PublicDocHeaderLogo,
-  PublicDocMetaRow,
-} from '../orcamentos/hubPublicDocumentUi';
+import { clientNotesSectionTitle } from '../orcamentos/hubQuoteViewUtils';
+import { PublicDocHeaderLogo } from '../orcamentos/hubPublicDocumentUi';
 import { shouldShowPublicPayCta } from './publicPayCta';
+import { derivePublicPayUiState } from './publicPayUiState';
+import { HubPublicPayCta } from './HubPublicPayCta';
+import { PublicPayStatusCard } from './public/PublicPayStatusCard';
+import { PublicAttendanceGroups } from './public/PublicAttendanceGroups';
+import { PublicFinancialSummary } from './public/PublicFinancialSummary';
+import { PublicClinicHelp } from './public/PublicClinicHelp';
+import { PublicPetMiFooter } from './public/PublicPetMiFooter';
 
 export type HubComandaPublicPayload = {
   comanda: Record<string, unknown> & {
     client_notes?: string | null;
-    clinic?: { name: string | null; photo_url?: string | null } | null;
+    clinic?: {
+      name: string | null;
+      photo_url?: string | null;
+      phone?: string | null;
+      address?: string | null;
+      city?: string | null;
+      state?: string | null;
+    } | null;
     guardian?: {
       full_name?: string;
-      phone?: string | null;
-      email?: string | null;
-      tax_id?: string | null;
     } | null;
   };
   items: HubComandaItem[];
@@ -31,9 +34,15 @@ export type HubComandaPublicPayload = {
   payment_checkout_url?: string | null;
 };
 
-function statusLabelPt(status: string): string {
-  const m: Record<string, string> = { aberta: 'Aberta', fechada: 'Fechada', cancelada: 'Cancelada' };
-  return m[status] ?? status;
+function formatOpenedAtPt(iso: unknown): string {
+  if (!iso) return '—';
+  const d = new Date(String(iso));
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
 function derivePetsFromItems(items: HubComandaItem[]): HubPublicComandaPet[] {
@@ -47,6 +56,7 @@ function derivePetsFromItems(items: HubComandaItem[]): HubPublicComandaPet[] {
         species: '—',
         breed: null,
         size_tier: '',
+        avatar_url: null,
       });
     }
   }
@@ -59,9 +69,10 @@ export interface HubComandaPublicViewProps {
 
 export const HubComandaPublicView: React.FC<HubComandaPublicViewProps> = ({ payload }) => {
   const comanda = payload.comanda;
-  const guardian = comanda.guardian;
+  const guardianName = comanda.guardian?.full_name?.trim() || null;
   const clinicName = comanda.clinic?.name?.trim() || 'Clínica';
   const clinicLogoUrl = comanda.clinic?.photo_url?.trim() || null;
+  const clinicPhone = comanda.clinic?.phone?.trim() || null;
   const items = useMemo(
     () => [...(payload.items ?? [])].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)),
     [payload.items],
@@ -76,180 +87,159 @@ export const HubComandaPublicView: React.FC<HubComandaPublicViewProps> = ({ payl
   const refShort = String(comanda.id ?? '').slice(0, 8).toUpperCase();
   const balanceDue = Number(payload.balance_due ?? 0);
   const paidTotal = Number(payload.paid_total ?? 0);
-  const hasPending = balanceDue > 0.009;
-  const showPayCta = shouldShowPublicPayCta(balanceDue, payload.payment_checkout_url);
+  const status = String(comanda.status ?? '');
+  const checkoutUrl = payload.payment_checkout_url ?? '';
+  const payUi = derivePublicPayUiState({
+    status,
+    balanceDue,
+    paidTotal,
+    paymentCheckoutUrl: payload.payment_checkout_url,
+  });
+  /** Dupla guarda: regra Recebe + estado financeiro (ex.: cancelada nunca paga). */
+  const showPayCta =
+    shouldShowPublicPayCta(balanceDue, payload.payment_checkout_url) && payUi.showPayCta;
+  const amountLabel = brl(
+    payUi.kind === 'paid' ? paidTotal : payUi.kind === 'cancelled' ? Number(comanda.total_amount ?? 0) : balanceDue,
+  );
+  const amountCaption =
+    payUi.kind === 'paid'
+      ? 'Total pago'
+      : payUi.kind === 'partial_payment'
+        ? 'Saldo a pagar'
+        : payUi.kind === 'cancelled'
+          ? 'Total da comanda'
+          : 'Valor a pagar';
+
+  const payMessage =
+    payUi.kind === 'online_unavailable'
+      ? 'O pagamento online não está disponível no momento. Entre em contato com o estabelecimento.'
+      : payUi.kind === 'cancelled'
+        ? 'Esta comanda foi cancelada e não aceita pagamento.'
+        : payUi.kind === 'paid'
+          ? 'Obrigado. O pagamento desta comanda foi confirmado.'
+          : null;
+
+  const payCardRef = useRef<HTMLDivElement | null>(null);
+  const [stickyVisible, setStickyVisible] = useState(false);
+
+  useEffect(() => {
+    if (!showPayCta) {
+      setStickyVisible(false);
+      return;
+    }
+
+    const updateSticky = () => {
+      if (window.innerWidth > 720) {
+        setStickyVisible(false);
+        return;
+      }
+      // Mede o botão «Pagar agora» do card (não o card inteiro).
+      const node =
+        payCardRef.current?.querySelector<HTMLElement>('.hub-public-quote__pay-status-cta') ??
+        payCardRef.current;
+      if (!node) {
+        setStickyVisible(false);
+        return;
+      }
+      const rect = node.getBoundingClientRect();
+      const vh = window.innerHeight || 0;
+      const visiblePx = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
+      const ratio = visiblePx / Math.max(rect.height, 1);
+      setStickyVisible(ratio < 0.45);
+    };
+
+    updateSticky();
+    window.addEventListener('scroll', updateSticky, { passive: true });
+    window.addEventListener('resize', updateSticky);
+    return () => {
+      window.removeEventListener('scroll', updateSticky);
+      window.removeEventListener('resize', updateSticky);
+    };
+  }, [showPayCta, checkoutUrl]);
+
+  const rootClass = [
+    'hub-public-quote',
+    'hub-public-quote--comanda',
+    'hub-public-quote--comanda-v2',
+    showPayCta ? 'hub-public-quote--pay-ready' : '',
+    stickyVisible ? 'hub-public-quote--sticky-pay' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
-    <div className="hub-public-quote">
-      <div className="hub-public-quote__shell">
-        <header className="hub-public-quote__header">
+    <div className={rootClass}>
+      <div className="hub-public-quote__shell hub-public-quote__shell--comanda">
+        <header className="hub-public-quote__header hub-public-quote__header--compact">
           <div className="hub-public-quote__header-main">
             <PublicDocHeaderLogo logoUrl={clinicLogoUrl} clinicName={clinicName} />
-            <div>
-              <p className="hub-public-quote__eyebrow">Comanda</p>
+            <div className="hub-public-quote__header-copy">
               <h1 className="hub-public-quote__clinic">{clinicName}</h1>
-              <p className="hub-public-quote__tagline">Resumo de serviços e valores.</p>
+              <p className="hub-public-quote__header-meta">
+                Comanda {refShort}
+                <span aria-hidden> · </span>
+                {formatOpenedAtPt(comanda.opened_at)}
+              </p>
+              {guardianName ? (
+                <p className="hub-public-quote__header-tutor">Tutor: {guardianName}</p>
+              ) : null}
             </div>
           </div>
-          <aside className="hub-public-quote__meta-card" aria-label="Resumo do documento">
-            <PublicDocMetaRow icon={FileText} label="Referência">
-              <p className="hub-public-quote__meta-value hub-public-quote__meta-value--accent">{refShort}</p>
-            </PublicDocMetaRow>
-            <PublicDocMetaRow icon={Calendar} label="Aberta em">
-              <p className="hub-public-quote__meta-value">
-                {comanda.opened_at ? new Date(String(comanda.opened_at)).toLocaleString('pt-BR') : '—'}
-              </p>
-            </PublicDocMetaRow>
-            <PublicDocMetaRow icon={MapPin} label="Status">
-              <p className="hub-public-quote__meta-value">{statusLabelPt(String(comanda.status ?? ''))}</p>
-            </PublicDocMetaRow>
-          </aside>
         </header>
 
-        <div className="hub-public-quote__grid-2">
-          <section className="hub-public-quote__card">
-            <PublicDocCardTitle icon={User}>Dados do contato</PublicDocCardTitle>
-            {guardian?.full_name ? (
-              <dl className="hub-public-quote__dl">
-                <PublicDocFieldLabel icon={User}>Nome</PublicDocFieldLabel>
-                <dd>{guardian.full_name}</dd>
-                <PublicDocFieldLabel icon={Phone}>Telefone</PublicDocFieldLabel>
-                <dd>{formatBrPhoneDisplay(guardian.phone)}</dd>
-                {guardian.tax_id ? (
-                  <>
-                    <PublicDocFieldLabel icon={CreditCard}>CPF</PublicDocFieldLabel>
-                    <dd>{formatBrTaxIdDisplay(guardian.tax_id)}</dd>
-                  </>
-                ) : null}
-                {guardian.email ? (
-                  <>
-                    <PublicDocFieldLabel icon={Mail}>E-mail</PublicDocFieldLabel>
-                    <dd>{guardian.email}</dd>
-                  </>
-                ) : null}
-              </dl>
-            ) : (
-              <p className="hub-public-quote__muted">—</p>
-            )}
-          </section>
-
-          <section className="hub-public-quote__card">
-            <PublicDocCardTitle icon={Dog}>Pets</PublicDocCardTitle>
-            {pets.length === 0 ? (
-              <p className="hub-public-quote__muted">—</p>
-            ) : (
-              <div className="hub-public-quote__table-scroll">
-                <table className="hub-public-quote__data-table">
-                  <thead>
-                    <tr>
-                      <th>Nome</th>
-                      <th>Espécie</th>
-                      <th>Raça</th>
-                      <th>Porte</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pets.map((p) => (
-                      <tr key={p.id}>
-                        <td>{p.name}</td>
-                        <td>{p.species || '—'}</td>
-                        <td>{p.breed?.trim() ? p.breed : '—'}</td>
-                        <td>{p.size_tier ? sizeTierLabelPt(p.size_tier) : '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+        <div ref={payCardRef}>
+          <PublicPayStatusCard
+            kind={payUi.kind}
+            title={payUi.title}
+            amountLabel={
+              payUi.kind === 'online_unavailable' && balanceDue > 0.009
+                ? brl(balanceDue)
+                : amountLabel
+            }
+            amountCaption={amountCaption}
+            showPayCta={showPayCta}
+            checkoutUrl={checkoutUrl}
+            message={payMessage}
+          />
         </div>
 
-        <section className="hub-public-quote__card hub-public-quote__card--flush">
-          <PublicDocCardTitle icon={ClipboardList}>Serviços e valores</PublicDocCardTitle>
-          <div className="hub-public-quote__table-scroll">
-            <table className="hub-orcamento-novo__services-table hub-public-quote__services-table">
-              <thead>
-                <tr>
-                  <th>Serviço</th>
-                  <th>Pet</th>
-                  <th className="right">Qtd</th>
-                  <th className="right">Total linha</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="hub-public-quote__muted hub-public-quote__td-empty">
-                      Sem itens.
-                    </td>
-                  </tr>
-                ) : (
-                  items.map((it) => (
-                    <tr key={it.id}>
-                      <td>
-                        <span className="hub-public-quote__svc-title">{it.description}</span>
-                      </td>
-                      <td>{it.pet_name ?? '—'}</td>
-                      <td className="right">{it.quantity}</td>
-                      <td className="right">
-                        <strong>{brl(Number(it.line_total))}</strong>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
+        <PublicAttendanceGroups items={items} pets={pets} />
 
         {comanda.client_notes ? (
           <section className="hub-public-quote__card hub-public-quote__card--notes">
-            <PublicDocCardTitle icon={MessageSquare}>{clientNotesSectionTitle(clinicName)}</PublicDocCardTitle>
+            <h2 className="hub-public-quote__section-title">{clientNotesSectionTitle(clinicName)}</h2>
             <p className="hub-public-quote__notes-body">{String(comanda.client_notes)}</p>
           </section>
         ) : null}
 
-        <footer className="hub-public-quote__totals">
-          <div className="hub-public-quote__totals-row">
-            <span>Subtotal</span>
-            <span>{brl(Number(comanda.subtotal_amount ?? 0))}</span>
-          </div>
-          {Number(comanda.discount_amount ?? 0) > 0 ? (
-            <div className="hub-public-quote__totals-row hub-public-quote__totals-row--discount">
-              <span>Desconto</span>
-              <span>−{brl(Number(comanda.discount_amount))}</span>
-            </div>
-          ) : null}
-          <div className="hub-public-quote__totals-row hub-public-quote__totals-row--grand">
-            <span>Total</span>
-            <span>{brl(Number(comanda.total_amount ?? 0))}</span>
-          </div>
-          {paidTotal > 0.009 ? (
-            <div className="hub-public-quote__totals-row hub-public-quote__totals-row--muted">
-              <span>Pago</span>
-              <span>{brl(paidTotal)}</span>
-            </div>
-          ) : null}
-          {hasPending ? (
-            <div className="hub-public-quote__totals-row hub-public-quote__totals-row--warn">
-              <span>Pendente</span>
-              <span>{brl(balanceDue)}</span>
-            </div>
-          ) : null}
-          {showPayCta ? (
-            <div className="hub-public-quote__pay-cta">
-              <a
-                className="hub-orcamento-novo__btn hub-orcamento-novo__btn--primary"
-                href={payload.payment_checkout_url!}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Pagar agora
-              </a>
-            </div>
-          ) : null}
-        </footer>
+        <PublicFinancialSummary
+          subtotal={Number(comanda.subtotal_amount ?? 0)}
+          discount={Number(comanda.discount_amount ?? 0)}
+          total={Number(comanda.total_amount ?? 0)}
+          paidTotal={paidTotal}
+          balanceDue={balanceDue}
+          highlightBalance={payUi.highlightBalance}
+          isPartial={payUi.kind === 'partial_payment'}
+        />
+
+        <PublicClinicHelp
+          clinicName={clinicName}
+          phone={clinicPhone}
+          address={comanda.clinic?.address}
+          city={comanda.clinic?.city}
+          state={comanda.clinic?.state}
+        />
+
+        <PublicPetMiFooter />
+
+        {showPayCta && stickyVisible ? (
+          <div className="hub-public-quote__pay-bar-spacer" aria-hidden />
+        ) : null}
       </div>
+
+      {showPayCta && stickyVisible ? (
+        <HubPublicPayCta checkoutUrl={checkoutUrl} amountLabel={brl(balanceDue)} variant="bar" />
+      ) : null}
     </div>
   );
 };

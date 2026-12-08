@@ -952,8 +952,9 @@
 
 .hub-public-quote {
   --pub-brand: #f0642f;
-  --pub-text: #4a3b3a;
-  --pub-muted: #8e6e67;
+  --pub-brand-hover: #d95520;
+  --pub-text: #3d2f2e;
+  --pub-muted: #6f5650;
   --pub-border: #e5dcd6;
   --pub-beige: #faf3ee;
   --pub-shell: #faf7f4;
@@ -962,6 +963,12 @@
   padding: clamp(16px, 4vw, 32px);
   color: var(--pub-text);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, sans-serif;
+}
+
+@media (min-width: 721px) {
+  .hub-public-quote--pay-ready {
+    padding-bottom: clamp(16px, 4vw, 32px);
+  }
 }
 
 .hub-quote-staff-toolbar {
@@ -1058,8 +1065,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   background: rgba(240, 100, 47, 0.12);
   color: var(--pub-brand);
@@ -1067,16 +1074,20 @@
 }
 
 .hub-public-quote__header-logo--img {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
   background: #fff;
   border: 1px solid var(--pub-border, #e5dcd6);
-  padding: 0;
+  padding: 4px;
   overflow: hidden;
+  box-shadow: 0 1px 0 rgba(74, 59, 58, 0.04);
 }
 
 .hub-public-quote__header-logo-image {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
@@ -1167,6 +1178,40 @@
   max-width: 42ch;
 }
 
+.hub-public-quote__clinic-contact {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 46ch;
+}
+
+.hub-public-quote__clinic-contact-line {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--pub-text);
+}
+
+.hub-public-quote__clinic-contact-line svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--pub-brand);
+}
+
+.hub-public-quote__clinic-contact-line a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.hub-public-quote__clinic-contact-line a:hover {
+  color: var(--pub-brand);
+  text-decoration: underline;
+}
+
 .hub-public-quote__meta-card {
   background: var(--pub-beige);
   border: 1px solid var(--pub-border);
@@ -1177,10 +1222,10 @@
 .hub-public-quote__meta-label {
   margin: 10px 0 2px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--pub-muted);
+  color: #5c4540;
 }
 
 .hub-public-quote__meta-label:first-child {
@@ -1365,6 +1410,12 @@
   margin-left: auto;
 }
 
+.hub-public-quote__totals--payment {
+  max-width: 420px;
+  border-color: rgba(240, 100, 47, 0.28);
+  box-shadow: 0 8px 28px rgba(74, 59, 58, 0.06);
+}
+
 .hub-public-quote__totals-row {
   display: flex;
   justify-content: space-between;
@@ -1389,7 +1440,7 @@
 }
 
 .hub-public-quote__totals-row--warn {
-  color: #b45309;
+  color: #9a3412;
   font-weight: 700;
 }
 
@@ -1398,11 +1449,189 @@
   font-weight: 600;
 }
 
+.hub-public-quote__status {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  background: var(--pub-beige);
+  color: var(--pub-text);
+}
+
+.hub-public-quote__status--open {
+  background: rgba(240, 100, 47, 0.12);
+  color: #b45309;
+}
+
+.hub-public-quote__status--closed {
+  background: rgba(46, 125, 50, 0.12);
+  color: #1b5e20;
+}
+
+.hub-public-quote__status--cancelled {
+  background: rgba(183, 28, 28, 0.1);
+  color: #7f1a1a;
+}
+
+.hub-public-quote__pay-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  margin-bottom: 18px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--pub-border);
+}
+
+.hub-public-quote__pay-banner--info {
+  align-items: flex-start;
+}
+
+.hub-public-quote__pay-banner-kicker {
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9a3412;
+}
+
+.hub-public-quote__pay-banner-amount {
+  margin: 0;
+  font-size: clamp(1.25rem, 3vw, 1.55rem);
+  font-weight: 800;
+  color: var(--pub-text);
+  letter-spacing: -0.02em;
+}
+
+.hub-public-quote__pay-banner-note {
+  margin: 0;
+  max-width: 28ch;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__pet-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hub-public-quote__pet-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--pub-beige);
+  border: 1px solid var(--pub-border);
+}
+
+.hub-public-quote__pet-chip-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--pub-text);
+}
+
+.hub-public-quote__pet-chip-meta {
+  font-size: 13px;
+  color: var(--pub-muted);
+  line-height: 1.35;
+}
+
 .hub-public-quote__pay-cta {
   margin-top: 16px;
 }
 
-/* Página pública não define --hub-brand; sem isso o primary fica texto branco sem fundo. */
+.hub-public-quote__pay-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--pub-brand);
+  background: var(--pub-brand);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: none;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.hub-public-quote__pay-btn:hover {
+  background: var(--pub-brand-hover);
+  border-color: var(--pub-brand-hover);
+}
+
+.hub-public-quote__pay-btn:active {
+  transform: translateY(1px);
+}
+
+.hub-public-quote__pay-btn--banner {
+  width: auto;
+  min-width: 160px;
+  flex-shrink: 0;
+}
+
+.hub-public-quote__pay-trust {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hub-public-quote__pay-trust li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--pub-text);
+}
+
+.hub-public-quote__pay-trust li svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--pub-brand);
+}
+
+.hub-public-quote__pay-hint {
+  margin: 12px 0 0;
+  text-align: left;
+  font-size: 12px;
+  color: var(--pub-muted);
+  line-height: 1.45;
+}
+
+.hub-public-quote__pay-bar-secure {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: var(--pub-muted);
+  line-height: 1.3;
+}
+
+/* Compat: CTAs antigos que ainda usam classes de orçamento */
 .hub-public-quote__pay-cta .hub-orcamento-novo__btn {
   display: inline-flex;
   width: 100%;
@@ -1418,8 +1647,53 @@
 }
 
 .hub-public-quote__pay-cta .hub-orcamento-novo__btn--primary:hover:not(:disabled) {
-  background: #d95520;
-  border-color: #d95520;
+  background: var(--pub-brand-hover);
+  border-color: var(--pub-brand-hover);
+}
+
+.hub-public-quote__pay-bar {
+  display: none;
+}
+
+.hub-public-quote__pay-bar-spacer {
+  display: none;
+}
+
+.hub-public-quote__pay-bar-inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.hub-public-quote__pay-bar-amount {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hub-public-quote__pay-bar-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__pay-bar-value {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--pub-text);
+  line-height: 1.1;
+}
+
+.hub-public-quote__pay-bar .hub-public-quote__pay-btn {
+  width: auto;
+  min-width: 148px;
+  flex-shrink: 0;
 }
 
 /* Estados: carregamento / erro (PublicQuotePage) */
@@ -1449,17 +1723,507 @@
 }
 
 @media (max-width: 720px) {
+  .hub-public-quote {
+    padding: 14px 14px 24px;
+  }
+
+  /* Espaçador sob o conteúdo — evita o total ficar sob a barra sticky. */
+  .hub-public-quote__pay-bar-spacer {
+    display: block;
+    width: 100%;
+    height: 120px;
+    height: calc(120px + env(safe-area-inset-bottom, 0px));
+    pointer-events: none;
+  }
+
   .hub-public-quote__header {
     grid-template-columns: 1fr;
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+
+  .hub-public-quote__header-main {
+    gap: 12px;
+  }
+
+  .hub-public-quote__clinic {
+    font-size: 1.45rem;
+  }
+
+  .hub-public-quote__tagline {
+    font-size: 14px;
+  }
+
+  .hub-public-quote__meta-card {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px 12px;
+    padding: 14px;
+  }
+
+  .hub-public-quote__meta-card .hub-public-quote__meta-row:last-child {
+    grid-column: 1 / -1;
   }
 
   .hub-public-quote__grid-2 {
     grid-template-columns: 1fr;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .hub-public-quote__card {
+    padding: 16px;
+  }
+
+  .hub-public-quote__pay-banner {
+    padding: 14px;
+    margin-bottom: 14px;
+    flex-direction: column;
+  }
+
+  .hub-public-quote__pay-banner-note {
+    max-width: none;
+  }
+
+  .hub-public-quote__header-logo--img {
+    width: 56px;
+    height: 56px;
+  }
+
+  .hub-public-quote__services-table {
+    min-width: 0;
+  }
+
+  .hub-public-quote__services-table--comanda thead {
+    display: none;
+  }
+
+  .hub-public-quote__services-table--comanda tbody tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 12px;
+    padding: 12px 4px;
+    border-bottom: 1px solid var(--pub-border);
+  }
+
+  .hub-public-quote__services-table--comanda tbody td {
+    border: 0;
+    padding: 0;
+  }
+
+  .hub-public-quote__services-table--comanda tbody td:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .hub-public-quote__services-table--comanda tbody td[data-label='Pet'] {
+    color: var(--pub-muted);
+    font-size: 13px;
+  }
+
+  .hub-public-quote__services-table--comanda tbody td[data-label='Qtd']::before {
+    content: 'Qtd ';
+    font-weight: 600;
+    color: var(--pub-muted);
   }
 
   .hub-public-quote__totals {
     max-width: none;
     margin-left: 0;
+    margin-top: 16px;
+  }
+
+  /* No mobile o CTA principal é a barra sticky — evita duplicar ação no rodapé. */
+  .hub-public-quote--pay-ready .hub-public-quote__pay-cta {
+    display: none;
+  }
+
+  .hub-public-quote__pay-bar {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+    background: rgba(255, 255, 255, 0.96);
+    border-top: 1px solid var(--pub-border);
+    box-shadow: 0 -8px 28px rgba(74, 59, 58, 0.1);
+    backdrop-filter: blur(10px);
+  }
+}
+
+/* === Comanda pública v2 (cobrança tutor) — scoped para não afetar orçamento === */
+
+.hub-public-quote--comanda-v2 .hub-public-quote__shell--comanda {
+  max-width: 760px;
+}
+
+.hub-public-quote--comanda-v2 .hub-public-quote__header--compact {
+  display: block;
+  margin-bottom: 18px;
+}
+
+.hub-public-quote--comanda-v2 .hub-public-quote__header-copy {
+  min-width: 0;
+}
+
+.hub-public-quote--comanda-v2 .hub-public-quote__clinic {
+  margin: 0;
+  font-size: clamp(1.35rem, 3vw, 1.65rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.hub-public-quote--comanda-v2 .hub-public-quote__header-meta {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--pub-muted);
+  line-height: 1.4;
+}
+
+.hub-public-quote--comanda-v2 .hub-public-quote__header-tutor {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__section-title {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--pub-text);
+}
+
+.hub-public-quote__pay-status {
+  margin-bottom: 22px;
+  padding: 20px 20px 18px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid var(--pub-border);
+}
+
+.hub-public-quote__pay-status--awaiting_payment,
+.hub-public-quote__pay-status--partial_payment {
+  border-color: rgba(240, 100, 47, 0.35);
+}
+
+.hub-public-quote__pay-status--paid {
+  border-color: rgba(46, 125, 50, 0.3);
+}
+
+.hub-public-quote__pay-status--cancelled {
+  border-color: rgba(183, 28, 28, 0.25);
+}
+
+.hub-public-quote__pay-status-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__pay-status-caption {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__pay-status-amount {
+  margin: 4px 0 0;
+  font-size: clamp(1.85rem, 5vw, 2.35rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--pub-text);
+}
+
+.hub-public-quote__pay-status-amount--muted {
+  font-size: clamp(1.35rem, 3.5vw, 1.7rem);
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__pay-status-msg {
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__pay-status-cta {
+  margin-top: 16px;
+}
+
+.hub-public-quote__pay-provider {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--pub-muted);
+  text-align: center;
+}
+
+.hub-public-quote--comanda-v2 .hub-public-quote__pay-hint {
+  margin: 4px 0 0;
+  text-align: center;
+}
+
+.hub-public-quote--comanda-v2 .hub-public-quote__attendance {
+  margin-bottom: 20px;
+  padding: 18px 18px 8px;
+  background: #fff;
+  border: 1px solid var(--pub-border);
+  border-radius: 14px;
+}
+
+.hub-public-quote__att-group + .hub-public-quote__att-group {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--pub-border);
+}
+
+.hub-public-quote__att-pet {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.hub-public-quote__att-pet--none {
+  margin-bottom: 8px;
+}
+
+.hub-public-quote__pet-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--pub-beige);
+  border: 1px solid var(--pub-border);
+  color: var(--pub-muted);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.hub-public-quote__pet-avatar--img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.hub-public-quote__att-pet-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.hub-public-quote__att-pet-meta {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__att-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.hub-public-quote__att-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(229, 220, 214, 0.7);
+}
+
+.hub-public-quote__att-item:last-child {
+  border-bottom: 0;
+}
+
+.hub-public-quote__att-item-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hub-public-quote__att-item-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.hub-public-quote__att-item-meta {
+  font-size: 12px;
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__att-item-total {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.hub-public-quote--comanda-v2 .hub-public-quote__fin-summary {
+  margin-bottom: 20px;
+  padding: 18px;
+  background: #fff;
+  border: 1px solid var(--pub-border);
+  border-radius: 14px;
+}
+
+.hub-public-quote__fin-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hub-public-quote__fin-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--pub-text);
+}
+
+.hub-public-quote__fin-row--discount {
+  color: #1b5e20;
+}
+
+.hub-public-quote__fin-row--muted {
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__fin-row--total {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--pub-border);
+  font-weight: 700;
+}
+
+.hub-public-quote__fin-row--balance {
+  color: #9a3412;
+}
+
+.hub-public-quote__fin-row--emphasis {
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.hub-public-quote--comanda-v2 .hub-public-quote__help {
+  margin-bottom: 24px;
+  padding: 18px;
+  background: #fff;
+  border: 1px solid var(--pub-border);
+  border-radius: 14px;
+}
+
+.hub-public-quote__help-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__help-meta {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__help-cta {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 14px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--pub-border);
+  background: var(--pub-beige);
+  color: var(--pub-text);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.hub-public-quote__help-cta:hover {
+  border-color: var(--pub-brand);
+  color: var(--pub-brand);
+}
+
+.hub-public-quote__petmi-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 4px;
+  text-align: center;
+}
+
+.hub-public-quote__petmi-credit,
+.hub-public-quote__petmi-tagline {
+  margin: 0;
+  font-size: 12px;
+  color: var(--pub-muted);
+}
+
+.hub-public-quote__petmi-brand {
+  display: inline-flex;
+  opacity: 0.85;
+}
+
+.hub-public-quote__petmi-brand img {
+  display: block;
+  height: 28px;
+  width: auto;
+}
+
+@media (max-width: 720px) {
+  .hub-public-quote--comanda-v2 {
+    padding: 12px 12px 20px;
+  }
+
+  .hub-public-quote--comanda-v2 .hub-public-quote__header--compact {
+    margin-bottom: 14px;
+  }
+
+  .hub-public-quote--comanda-v2 .hub-public-quote__header-logo,
+  .hub-public-quote--comanda-v2 .hub-public-quote__header-logo--img {
+    width: 48px;
+    height: 48px;
+  }
+
+  .hub-public-quote--comanda-v2 .hub-public-quote__pay-status {
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+
+  /* Sticky só com --sticky-pay (IntersectionObserver); sem duplicar CTA. */
+  .hub-public-quote--comanda-v2.hub-public-quote--pay-ready .hub-public-quote__pay-cta {
+    display: block;
+  }
+
+  .hub-public-quote--comanda-v2 .hub-public-quote__pay-bar {
+    display: none;
+  }
+
+  .hub-public-quote--comanda-v2.hub-public-quote--sticky-pay .hub-public-quote__pay-bar {
+    display: block;
+  }
+
+  .hub-public-quote--comanda-v2.hub-public-quote--sticky-pay .hub-public-quote__pay-bar-spacer {
+    display: block;
+    height: 88px;
+    height: calc(88px + env(safe-area-inset-bottom, 0px));
   }
 }
 
