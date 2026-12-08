@@ -13,7 +13,8 @@ import { QA_CLINIC_ID, QA_UNIT_ID } from './helpers/etapaA/constants';
 import { qaStagingPassword } from './helpers/etapaA/config';
 import { attachVercelProtectionBypass } from './helpers/etapaA/vercelProtection';
 import { openFinanceComandaReceivable } from './helpers/etapaA/returnUi';
-import { uiReversePayment } from './helpers/etapaA/reverseUi';
+import { openPaymentReverseForm, uiReversePayment } from './helpers/etapaA/reverseUi';
+import { receivableDrawer } from './helpers/etapaA/returnUi';
 
 type Item = { id: string; description: string; line_total: number };
 type Detail = {
@@ -322,25 +323,38 @@ test.describe('settle staging — UI ficha / estorno por TX', () => {
     await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: 90_000 });
 
     await openFinanceComandaReceivable(page, fixture, { requireRegisterReturn: false });
-    await expect(page.getByText(/transação compartilhada|alocações do mesmo pagamento/i).first()).toBeVisible({
-      timeout: 20_000,
-    }).catch(() => {
-      // Aviso aparece ao abrir o formulário de estorno
-    });
+    await openPaymentReverseForm(page);
+    await expect(
+      receivableDrawer(page)
+        .getByText(/transação compartilhada|alocações do mesmo pagamento/i)
+        .first(),
+    ).toBeVisible({ timeout: 20_000 });
+    // Fecha o form aberto só para inspeção; o helper reabre e conclui o estorno.
+    const drawer = receivableDrawer(page);
+    const voltar = drawer.getByRole('button', { name: /^Voltar$/i });
+    if (await voltar.isVisible().catch(() => false)) await voltar.click();
     await uiReversePayment(page, {
       mode: 'payment_reversal',
       reason: 'QA settle E2E estorno TX distribuída',
     });
 
-    const afterPays = await hubApi<{
-      payments: Array<{ status: string; payment_transaction_id: string | null; amount: number }>;
-    }>(
-      token,
-      `/api/hub/finance/payments?clinic_id=${QA_CLINIC_ID}&unit_id=${QA_UNIT_ID}&status=reversed&from=${new Date().toISOString().slice(0, 10)}&to=${new Date().toISOString().slice(0, 10)}`,
-    );
-    const reversedShared = afterPays.payments.filter((p) => p.payment_transaction_id === payTx);
-    expect(reversedShared.length).toBeGreaterThanOrEqual(2);
-    expect(reversedShared.every((p) => p.status === 'reversed')).toBe(true);
+    await expect
+      .poll(
+        async () => {
+          const afterPays = await hubApi<{
+            payments: Array<{ status: string; payment_transaction_id: string | null; amount: number }>;
+          }>(
+            token,
+            `/api/hub/finance/payments?clinic_id=${QA_CLINIC_ID}&unit_id=${QA_UNIT_ID}&from=${new Date().toISOString().slice(0, 10)}&to=${new Date().toISOString().slice(0, 10)}`,
+          );
+          const reversedShared = afterPays.payments.filter(
+            (p) => p.payment_transaction_id === payTx && p.status === 'reversed',
+          );
+          return reversedShared.length;
+        },
+        { timeout: 45_000 },
+      )
+      .toBeGreaterThanOrEqual(2);
 
     const detail = await hubApi<Detail>(
       token,
@@ -392,6 +406,81 @@ test.describe('settle staging — UI ficha / estorno por TX', () => {
     await expect(receber).toBeVisible({ timeout: 45_000 });
     await receber.click();
     await expect(page.getByText(/Receber agora|Saldo|Cobrança|Liquidar/i).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await context.close();
+  });
+
+  test('cobrança pela listagem do Financeiro', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const token = await loginQaToken();
+    const comandaId = await openBanhoDesembolo(token);
+    await hubApi(token, `/api/hub/comandas/${comandaId}/checkout`, {
+      method: 'POST',
+      body: {
+        clinic_id: QA_CLINIC_ID,
+        grouping: 'all',
+        action: 'leave_pending',
+        due_date: new Date().toISOString().slice(0, 10),
+      },
+    });
+    const shortId = comandaId.slice(0, 8).toUpperCase();
+    const password = qaStagingPassword();
+    const context = await browser.newContext();
+    await attachVercelProtectionBypass(context);
+    const page = await context.newPage();
+    await page.goto('/login');
+    await page.getByLabel('Email', { exact: true }).fill('qa.staging.a.cfinance@petmi.test');
+    await page.getByRole('textbox', { name: 'Senha' }).fill(password);
+    await page.getByRole('button', { name: /Entrar/i }).click();
+    await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: 90_000 });
+    await page.goto('/hub/financeiro');
+    await expect(page.getByRole('heading', { name: /Financeiro/i }).first()).toBeVisible({
+      timeout: 60_000,
+    });
+    const search = page.getByRole('searchbox').or(page.getByPlaceholder(/Buscar|Pesquisar/i)).first();
+    if (await search.isVisible({ timeout: 8_000 }).catch(() => false)) {
+      await search.fill(shortId);
+    }
+    const rowLink = page
+      .getByRole('link', { name: new RegExp(shortId, 'i') })
+      .or(page.getByText(new RegExp(`#?${shortId}`, 'i')))
+      .first();
+    await expect(rowLink).toBeVisible({ timeout: 60_000 });
+    await rowLink.click();
+    await expect(page).toHaveURL(new RegExp(`/hub/financeiro/comanda/${comandaId}`), {
+      timeout: 60_000,
+    });
+    await expect(page.getByRole('button', { name: /^Receber saldo$/i }).first()).toBeVisible({
+      timeout: 45_000,
+    });
+    await context.close();
+  });
+
+  test('cobrança pelo Caixa (sem handoff)', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const token = await loginQaToken();
+    const comandaId = await openBanhoDesembolo(token);
+    const password = qaStagingPassword();
+    const context = await browser.newContext();
+    await attachVercelProtectionBypass(context);
+    const page = await context.newPage();
+    await page.goto('/login');
+    await page.getByLabel('Email', { exact: true }).fill('qa.staging.a.cfinance@petmi.test');
+    await page.getByRole('textbox', { name: 'Senha' }).fill(password);
+    await page.getByRole('button', { name: /Entrar/i }).click();
+    await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: 90_000 });
+    await page.goto(`/hub/caixa/comanda/${comandaId}`);
+    await expect(page.getByRole('heading', { name: /Comanda/i }).first()).toBeVisible({
+      timeout: 90_000,
+    });
+    // Sem handoff: Caixa pode liquidar (Receber / Fechar / Cobrar conforme CTA).
+    const cta = page
+      .getByRole('button', { name: /^(Receber saldo|Fechar e cobrar|Cobrar|Receber agora)$/i })
+      .first();
+    await expect(cta).toBeVisible({ timeout: 45_000 });
+    await cta.click();
+    await expect(page.getByText(/Receber agora|Saldo|Cobrança|Liquidar|Pagamento/i).first()).toBeVisible({
       timeout: 30_000,
     });
     await context.close();

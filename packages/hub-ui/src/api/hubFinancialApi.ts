@@ -187,6 +187,8 @@ export type HubFinancePayment = {
   card_fee_rate_percent?: number | null;
   card_fee_amount?: number | null;
   net_amount?: number | null;
+  /** G-04: mesma transação real pode cobrir N alocações. */
+  payment_transaction_id?: string | null;
 };
 
 export type HubFinancePaymentListItem = {

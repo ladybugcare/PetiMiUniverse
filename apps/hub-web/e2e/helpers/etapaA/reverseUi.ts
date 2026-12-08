@@ -95,28 +95,24 @@ export async function uiReversePayment(
 
   await expect(confirm).toBeEnabled({ timeout: 15_000 });
   await confirm.click();
-  const toastOk = await page
-    .getByText(/Lançamento anulado|Reembolso registrado|Devolução registrada|Salvando/i)
-    .first()
-    .isVisible({ timeout: 15_000 })
-    .catch(() => false);
-  // Toast pode sumir no remount — formulário de estorno fechando também indica sucesso.
+  // Não tratar "Salvando…" do botão como sucesso — só toast definitivo ou form fechado.
   await expect
     .poll(
       async () => {
-        if (toastOk) return true;
         if (
           await page
-            .getByText(/Lançamento anulado|Reembolso registrado|Devolução registrada/i)
+            .getByText(
+              /Lançamento anulado|Reembolso registrado|Devolução registrada|Transação estornada por completo/i,
+            )
             .first()
             .isVisible()
             .catch(() => false)
         ) {
           return true;
         }
-        // Form de estorno sumiu e drawer ainda mostra cobrança.
         const formGone = !(await drawer.locator('#recv-rev-reason').isVisible().catch(() => false));
-        return formGone;
+        const stillSaving = await drawer.getByRole('button', { name: /Salvando/i }).isVisible().catch(() => false);
+        return formGone && !stillSaving;
       },
       { timeout: 60_000 },
     )

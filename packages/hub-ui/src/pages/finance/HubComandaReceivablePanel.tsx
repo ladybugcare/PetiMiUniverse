@@ -1349,6 +1349,7 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
         installments: Number(reversePayment.installments ?? 1),
         payment_date: reversePayment.payment_date,
         cash_session_status: reversePayment.cash_session_status ?? null,
+        payment_transaction_id: reversePayment.payment_transaction_id ?? null,
       }
     : null;
 
