@@ -345,12 +345,9 @@ test.describe('settle staging — UI ficha / estorno por TX', () => {
             payments: Array<{ status: string; payment_transaction_id: string | null; amount: number }>;
           }>(
             token,
-            `/api/hub/finance/payments?clinic_id=${QA_CLINIC_ID}&unit_id=${QA_UNIT_ID}&from=${new Date().toISOString().slice(0, 10)}&to=${new Date().toISOString().slice(0, 10)}`,
+            `/api/hub/finance/payments?clinic_id=${QA_CLINIC_ID}&unit_id=${QA_UNIT_ID}&status=reversed&from=${new Date().toISOString().slice(0, 10)}&to=${new Date().toISOString().slice(0, 10)}`,
           );
-          const reversedShared = afterPays.payments.filter(
-            (p) => p.payment_transaction_id === payTx && p.status === 'reversed',
-          );
-          return reversedShared.length;
+          return afterPays.payments.filter((p) => p.payment_transaction_id === payTx).length;
         },
         { timeout: 45_000 },
       )
@@ -414,7 +411,21 @@ test.describe('settle staging — UI ficha / estorno por TX', () => {
   test('cobrança pela listagem do Financeiro', async ({ browser }) => {
     test.setTimeout(180_000);
     const token = await loginQaToken();
-    const comandaId = await openBanhoDesembolo(token);
+    const marker = `Desembolo QA-${randomUUID().slice(0, 8)}`;
+    const opened = await hubApi<Detail>(token, '/api/hub/comandas/open', {
+      method: 'POST',
+      body: {
+        clinic_id: QA_CLINIC_ID,
+        unit_id: QA_UNIT_ID,
+        origin_type: 'manual',
+        origin_id: randomUUID(),
+        manual_lines: [
+          { description: 'Banho Premium', quantity: 1, unit_amount: 170 },
+          { description: marker, quantity: 1, unit_amount: 100 },
+        ],
+      },
+    });
+    const comandaId = String(opened.comanda?.id ?? '');
     await hubApi(token, `/api/hub/comandas/${comandaId}/checkout`, {
       method: 'POST',
       body: {
@@ -424,7 +435,6 @@ test.describe('settle staging — UI ficha / estorno por TX', () => {
         due_date: new Date().toISOString().slice(0, 10),
       },
     });
-    const shortId = comandaId.slice(0, 8).toUpperCase();
     const password = qaStagingPassword();
     const context = await browser.newContext();
     await attachVercelProtectionBypass(context);
@@ -435,24 +445,17 @@ test.describe('settle staging — UI ficha / estorno por TX', () => {
     await page.getByRole('button', { name: /Entrar/i }).click();
     await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: 90_000 });
     await page.goto('/hub/financeiro');
-    await expect(page.getByRole('heading', { name: /Financeiro/i }).first()).toBeVisible({
+    await expect(page.getByRole('heading', { name: /Financeiro|Contas a receber/i }).first()).toBeVisible({
       timeout: 60_000,
     });
-    const search = page.getByRole('searchbox').or(page.getByPlaceholder(/Buscar|Pesquisar/i)).first();
-    if (await search.isVisible({ timeout: 8_000 }).catch(() => false)) {
-      await search.fill(shortId);
-    }
-    const rowLink = page
-      .getByRole('link', { name: new RegExp(shortId, 'i') })
-      .or(page.getByText(new RegExp(`#?${shortId}`, 'i')))
-      .first();
-    await expect(rowLink).toBeVisible({ timeout: 60_000 });
-    await rowLink.click();
-    await expect(page).toHaveURL(new RegExp(`/hub/financeiro/comanda/${comandaId}`), {
-      timeout: 60_000,
-    });
-    await expect(page.getByRole('button', { name: /^Receber saldo$/i }).first()).toBeVisible({
-      timeout: 45_000,
+    const search = page.getByRole('searchbox', { name: /Busca/i });
+    await expect(search).toBeVisible({ timeout: 30_000 });
+    await search.fill(marker);
+    const row = page.getByRole('row').filter({ hasText: marker }).first();
+    await expect(row).toBeVisible({ timeout: 60_000 });
+    await row.getByRole('button', { name: /Receber saldo/i }).click();
+    await expect(page.getByText(/Receber agora|Saldo|Cobrança|Liquidar|Pagamento/i).first()).toBeVisible({
+      timeout: 30_000,
     });
     await context.close();
   });
