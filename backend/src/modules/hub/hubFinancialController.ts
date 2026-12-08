@@ -7854,7 +7854,7 @@ export const getHubFinanceTopClientsReport = async (req: Request, res: Response)
       timezone: REPORT_TIMEZONE,
       competence: `payment_date (dia civil ${REPORT_TIMEZONE})`,
       notes:
-        'Ranking por recebido bruto (pagamentos posted). Não é cobrado comercial nem ticket histórico.',
+        'Ranking por recebido bruto (Σ alocações posted). payments_count = transações reais (payment_transaction_id; histórico NULL conta 1 por hub_payments.id). Não é cobrado comercial nem ticket histórico.',
       summary: {
         clients_with_payments: ranked.length,
         total_revenue: grandTotal,
@@ -7866,6 +7866,7 @@ export const getHubFinanceTopClientsReport = async (req: Request, res: Response)
           guardian_id: t.guardian_id,
           full_name: meta?.full_name ?? '—',
           phone: meta?.phone ?? null,
+          /** Transações reais (não alocações). */
           payments_count: t.payments_count,
           total: t.total,
           share_pct: grandTotal > 0 ? Math.round((t.total / grandTotal) * 1000) / 10 : 0,

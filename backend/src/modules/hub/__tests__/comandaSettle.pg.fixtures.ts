@@ -236,22 +236,148 @@ export async function callSettleRpc(
   });
 }
 
+export const QA_PACKAGE_ID = '7aef1a81-a1a3-4cfb-a941-2e41315cbab9'; // Pacote 4 Banhos (clínica QA)
+
+export async function callApplyItemsRpc(
+  sb: SupabaseClient,
+  args: {
+    clinicId: string;
+    comandaId: string;
+    idempotencyKey: string;
+    payloadHash: string;
+    deleteIds?: string[];
+    upserts?: Array<Record<string, unknown>>;
+  },
+) {
+  return sb.rpc('hub_apply_comanda_items_change', {
+    p_clinic_id: args.clinicId,
+    p_comanda_id: args.comandaId,
+    p_idempotency_key: args.idempotencyKey,
+    p_payload_hash: args.payloadHash,
+    p_delete_ids: args.deleteIds ?? [],
+    p_upserts: args.upserts ?? [],
+    p_expected_state_hash: null,
+    p_actor_user_id: null,
+  });
+}
+
+/** Saldo de pacote isolado (1 sessão) para anti double-spend. */
+export async function createPackageBalanceWithOneSession(
+  sb: SupabaseClient,
+  opts?: { packageId?: string },
+): Promise<{ balanceId: string; packageId: string }> {
+  const packageId = opts?.packageId ?? QA_PACKAGE_ID;
+  const balanceId = randomUUID();
+  const { error } = await sb.from('hub_customer_package_balances').insert({
+    id: balanceId,
+    clinic_id: QA_CLINIC_ID,
+    guardian_id: QA_GUARDIAN_ID,
+    pet_id: null,
+    package_id: packageId,
+    sessions_remaining: 1,
+    sessions_total: 1,
+    status: 'active',
+  });
+  if (error) throw new Error(`package balance: ${error.message}`);
+  return { balanceId, packageId };
+}
+
+export async function attachPackageBalanceToItem(
+  sb: SupabaseClient,
+  itemId: string,
+  balanceId: string,
+) {
+  const { error } = await sb
+    .from('hub_comanda_items')
+    .update({ package_balance_id: balanceId, unit_amount: 0, line_total: 0, discount_amount: 0 })
+    .eq('id', itemId);
+  if (error) throw new Error(`attach package: ${error.message}`);
+}
+
+/** Crédito tutor isolado (direction=in). Cleanup remove movements com notes marker. */
+export async function grantGuardianCredit(
+  sb: SupabaseClient,
+  amount: number,
+): Promise<{ movementId: string }> {
+  const movementId = randomUUID();
+  const { error } = await sb.from('hub_customer_credit_movements').insert({
+    id: movementId,
+    clinic_id: QA_CLINIC_ID,
+    guardian_id: QA_GUARDIAN_ID,
+    direction: 'in',
+    amount,
+    reason: `${SETTLE_QA_MARKER}:grant`,
+    notes: SETTLE_QA_MARKER,
+    payment_method: null,
+  });
+  if (error) throw new Error(`credit grant: ${error.message}`);
+  return { movementId };
+}
+
+export async function guardianCreditBalance(sb: SupabaseClient): Promise<number> {
+  const { data, error } = await sb
+    .from('hub_customer_credit_movements')
+    .select('direction, amount')
+    .eq('clinic_id', QA_CLINIC_ID)
+    .eq('guardian_id', QA_GUARDIAN_ID);
+  if (error) throw new Error(error.message);
+  return Math.round(
+    (data ?? []).reduce((s, row) => {
+      const amt = Number(row.amount ?? 0);
+      return s + (row.direction === 'in' ? amt : -amt);
+    }, 0) * 100,
+  ) / 100;
+}
+
 /** Remove artefatos da rodada (melhor esforço; não toca dados reais de produto). */
 export async function cleanupSettleQa(sb: SupabaseClient, comandaIds: string[]) {
   if (!comandaIds.length) return;
+  const { data: items } = await sb
+    .from('hub_comanda_items')
+    .select('id, package_balance_id')
+    .in('comanda_id', comandaIds);
+  const itemIds = (items ?? []).map((r) => r.id as string);
+  const balanceIds = [
+    ...new Set(
+      (items ?? [])
+        .map((r) => (r.package_balance_id == null ? null : String(r.package_balance_id)))
+        .filter((x): x is string => Boolean(x)),
+    ),
+  ];
+  if (itemIds.length) {
+    await sb.from('hub_package_redemptions').delete().in('comanda_item_id', itemIds);
+  }
   const { data: recs } = await sb
     .from('hub_receivables')
     .select('id')
     .in('comanda_id', comandaIds);
   const recIds = (recs ?? []).map((r) => r.id as string);
   if (recIds.length) {
+    await sb.from('hub_customer_credit_movements').delete().in('receivable_id', recIds);
     await sb.from('hub_payments').delete().in('receivable_id', recIds);
     await sb.from('hub_receivable_lines').delete().in('receivable_id', recIds);
     await sb.from('hub_financial_adjustments').delete().in('receivable_id', recIds);
     await sb.from('hub_receivables').delete().in('id', recIds);
   }
+  await sb.from('hub_customer_credit_movements').delete().in('comanda_id', comandaIds);
   await sb.from('hub_financial_idempotency_requests').delete().in('resource_id', comandaIds);
   await sb.from('hub_comanda_items').delete().in('comanda_id', comandaIds);
   await sb.from('hub_payment_intents').delete().eq('clinic_id', QA_CLINIC_ID).in('source_id', comandaIds);
   await sb.from('hub_comandas').delete().in('id', comandaIds);
+  if (balanceIds.length) {
+    await sb.from('hub_package_redemptions').delete().in('balance_id', balanceIds);
+    await sb.from('hub_customer_package_balances').delete().in('id', balanceIds);
+  }
+  await sb
+    .from('hub_customer_credit_movements')
+    .delete()
+    .eq('clinic_id', QA_CLINIC_ID)
+    .eq('guardian_id', QA_GUARDIAN_ID)
+    .ilike('notes', `%${SETTLE_QA_MARKER}%`);
+  await sb
+    .from('hub_customer_credit_movements')
+    .delete()
+    .eq('clinic_id', QA_CLINIC_ID)
+    .eq('guardian_id', QA_GUARDIAN_ID)
+    .ilike('reason', `%${SETTLE_QA_MARKER}%`);
 }

@@ -467,14 +467,19 @@ export function ensurePaymentTransactionIds(
 }
 
 /** Cron/heal: comandas com efeitos pendentes há >5 min. */
-export async function reconcileSettlementEffects(limit = 50): Promise<{ processed: number }> {
+export async function reconcileSettlementEffects(
+  limit = 50,
+  opts?: { clinicId?: string },
+): Promise<{ processed: number }> {
   const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-  const { data } = await supabaseAdmin
+  let q = supabaseAdmin
     .from('hub_comandas')
     .select('id, clinic_id, origin_type, origin_id, guardian_id')
     .not('settlement_effects_pending_at', 'is', null)
     .lte('settlement_effects_pending_at', cutoff)
     .limit(limit);
+  if (opts?.clinicId) q = q.eq('clinic_id', opts.clinicId);
+  const { data } = await q;
   let processed = 0;
   for (const row of data ?? []) {
     try {

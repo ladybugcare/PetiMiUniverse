@@ -124,7 +124,9 @@ export const HubRelatoriosTopClients: React.FC<Props> = ({ clinicId, unitId, per
             <div className="hub-servicos__metric-value">
               {formatBrl(data?.summary.total_revenue ?? 0)}
             </div>
-            <div className="hub-servicos__metric-sub">Ranking por pagamentos posted</div>
+            <div className="hub-servicos__metric-sub">
+              Ranking por recebido bruto · contagem = transações reais
+            </div>
           </div>
           <div className="hub-servicos__metric-icon" aria-hidden>
             <CircleDollarSign size={20} strokeWidth={2} />
@@ -215,7 +217,7 @@ export const HubRelatoriosTopClients: React.FC<Props> = ({ clinicId, unitId, per
                   <th>#</th>
                   <th>Cliente</th>
                   <th>Telefone</th>
-                  <th className="hub-finance-page__th-num">Pagamentos</th>
+                  <th className="hub-finance-page__th-num">Transações</th>
                   <th className="hub-finance-page__th-num">Total</th>
                   <th className="hub-finance-page__th-num">%</th>
                 </tr>
