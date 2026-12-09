@@ -7,7 +7,7 @@
 |-------|--------|
 | Branch | `staging` |
 | Último commit de código fiscal | `925cbbbc` (PostgREST/paridade; docs posteriores não mudam runtime) |
-| SHA publicado | `c6db2209da55050b01e3fb1cd20f669e8497daa7` — confirmar sempre em `GET /health/version` |
+| SHA publicado | `149e9ae7b15b148322b5d19023b225144c8bd47b` — **fonte autoritativa:** `GET /health/version` no momento da reauditoria |
 | Hub | `https://hub-staging.petmi.app` |
 | API | `https://backend-staging-334260f3.up.railway.app` |
 | Supabase | Preprod `afstcbhcbrkvbihtjbww` (PG 17.x) — migration `fiscal_reaudit_integrity_206` |
@@ -32,10 +32,10 @@ Ordem executada: (1) dry-run 206 → (2) `apply_migration` 206 → (3) push `sta
 
 | Camada | Esperado | Observado |
 |--------|----------|-----------|
-| Git `origin/staging` | HEAD remediação + docs | `a568ab12` (push `704da808..a568ab12`) |
-| Railway API `/health/version` | `commitHash` = SHA · env staging | `c6db2209da55050b01e3fb1cd20f669e8497daa7`, `deployment_env=staging`, Node `v22.23.5` |
-| Railway deploy | SUCCESS | `e093764c-ad14-4533-810b-a1402dccecc0` |
-| Vercel Hub `petmi-hub` | READY no mesmo SHA | `dpl_6ZrirCnc8Mi175XUB4Tv3DC592fW` READY; alias `hub-staging.petmi.app` |
+| Git `origin/staging` | HEAD remediação + docs | `149e9ae7` (push desde `704da808`) |
+| Railway API `/health/version` | `commitHash` = SHA · env staging | `149e9ae7b15b148322b5d19023b225144c8bd47b`, `deployment_env=staging`, Node `v22.23.5` |
+| Railway deploy | SUCCESS | `cc7394d8-f0c8-4f9f-978e-db2ebe11acde` |
+| Vercel Hub `petmi-hub` | READY no mesmo SHA | `dpl_Av4NpGSaotBowf6eVhSqp1wYGJae` READY; alias `hub-staging.petmi.app` |
 | Supabase preprod | `fiscal_reaudit_integrity_206` | version `20261209170829`; `fiscal_issue_requests` existe |
 | Grants §16 | 0 fn/rel fiscal para anon/authenticated | Confirmado pós-apply (`fn_exposed=[]`, `rel_exposed=[]`, RLS on) |
 | Dados históricos | Intactos | Mesmos 5 docs/status; `05938` e órfã `ec5edbf9` preservados; overview `rejected_unreconciled` nos 2 prepared+outbox failed |
@@ -140,8 +140,8 @@ A API staging **não** usa Deployment Protection da Vercel. Health e chamadas au
 
 ```
 Objetivo: disponibilizar staging+preprod para reauditoria Grok (não homologar).
-SHA: c6db2209da55050b01e3fb1cd20f669e8497daa7
-Alinhado: Git staging = Railway = Vercel petmi-hub READY = Supabase 206 (tip docs pode ser +1; código fiscal desde 925cbbbc).
+SHA: 149e9ae7b15b148322b5d19023b225144c8bd47b (reconfirmar /health/version)
+Alinhado: Git staging = Railway = Vercel petmi-hub READY = Supabase 206 (código fiscal desde 925cbbbc).
 206 preprod: dry-run OK + apply; grants §16; dados históricos intactos.
 Testes impl.: engine 39, node:test 149, Jest fiscal 68, vitest UI 5, tsc backend ok.
 Pendência Grok: E2E/UI, bugs P0/P1 da matriz, segurança, GO/NO-GO.
