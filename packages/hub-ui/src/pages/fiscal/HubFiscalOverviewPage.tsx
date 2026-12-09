@@ -13,7 +13,7 @@ import {
 import {
   hubFiscalApi,
   isHubFiscalApiUnavailable,
-  type HubFiscalDocument,
+  type HubFiscalListDocumentsResponse,
   type HubFiscalEligibilityPreviewResponse,
   type HubFiscalEmitter,
   type HubFiscalStatusResponse,
@@ -21,15 +21,6 @@ import {
 import { HubLoading } from '../../components/HubLoading';
 import HubFiscalDiagnosticPanel from './HubFiscalDiagnosticPanel';
 import { fiscalEligibilityLabel } from './fiscalUiLabels';
-
-function normalizeDoc(raw: HubFiscalDocument): HubFiscalDocument {
-  return {
-    ...raw,
-    status: raw.legal_status ?? raw.status ?? 'draft',
-    model: raw.model ?? 'nfse',
-    environment: raw.environment ?? 'homologation',
-  };
-}
 
 const HubFiscalOverviewPage: React.FC = () => {
   const clinicId = getStoredClinicId();
@@ -39,8 +30,8 @@ const HubFiscalOverviewPage: React.FC = () => {
   const [eligibility, setEligibility] =
     useState<HubFiscalEligibilityPreviewResponse | null>(null);
   const [emitters, setEmitters] = useState<HubFiscalEmitter[]>([]);
-  const [documents, setDocuments] = useState<HubFiscalDocument[]>([]);
   const [pendingOpsCount, setPendingOpsCount] = useState(0);
+  const [documentsTotal, setDocumentsTotal] = useState(0);
   const [accountingPendingCount, setAccountingPendingCount] = useState(0);
 
   useEffect(() => {
@@ -60,12 +51,12 @@ const HubFiscalOverviewPage: React.FC = () => {
         if (isHubFiscalApiUnavailable(e)) return { emitters: [] as HubFiscalEmitter[] };
         throw e;
       }),
-      hubFiscalApi.listDocuments(clinicId).catch((e) => {
-        if (isHubFiscalApiUnavailable(e)) return { documents: [] as HubFiscalDocument[] };
+      hubFiscalApi.listDocuments(clinicId, {}, { limit: 1, offset: 0 }).catch((e) => {
+        if (isHubFiscalApiUnavailable(e)) return { documents: [] } as HubFiscalListDocumentsResponse;
         throw e;
       }),
       hubFiscalApi.listOperationalPendings(clinicId).catch((e) => {
-        if (isHubFiscalApiUnavailable(e)) return { documents: [], outbox_jobs: [] };
+        if (isHubFiscalApiUnavailable(e)) return { clinic_id: clinicId, documents: [], total: 0 };
         throw e;
       }),
     ])
@@ -74,8 +65,8 @@ const HubFiscalOverviewPage: React.FC = () => {
         setStatus(st);
         setEligibility(el);
         setEmitters(em.emitters ?? []);
-        setDocuments((docs.documents ?? []).map(normalizeDoc));
-        setPendingOpsCount((ops?.documents?.length ?? 0) + (ops?.outbox_jobs?.length ?? 0));
+        setDocumentsTotal(docs.counters?.all ?? docs.total ?? 0);
+        setPendingOpsCount(ops?.total ?? ops?.documents?.length ?? 0);
         setAccountingPendingCount(caps?.pending_accounting_decisions?.length ?? 0);
       })
       .catch((e: unknown) => {
@@ -92,7 +83,7 @@ const HubFiscalOverviewPage: React.FC = () => {
   }, [clinicId]);
 
   const metrics = useMemo(() => {
-    const authorized = documents.filter((d) => d.status === 'authorized').length;
+    const authorized = status?.counters?.documents_authorized ?? 0;
     const readyEmitters = emitters.filter((e) => e.homologation_ready).length;
     const linkedUnits = emitters.reduce((acc, e) => acc + (e.unit_links?.length ?? 0), 0);
     const pendingTotal = pendingOpsCount + accountingPendingCount;
@@ -101,10 +92,10 @@ const HubFiscalOverviewPage: React.FC = () => {
       readyEmitters,
       linkedUnits,
       authorized,
-      documents: documents.length,
+      documents: documentsTotal,
       pendingTotal,
     };
-  }, [documents, emitters, pendingOpsCount, accountingPendingCount]);
+  }, [status, documentsTotal, emitters, pendingOpsCount, accountingPendingCount]);
 
   if (loading) {
     return <HubLoading label="Carregando visão geral fiscal…" />;

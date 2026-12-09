@@ -10,7 +10,6 @@ import {
 import { HubLoading } from '../../components/HubLoading';
 import {
   fiscalDocumentNumberLabel,
-  fiscalEventCodeLabel,
   fiscalLegalStatusLabel,
   fiscalLegalStatusTone,
   fiscalModelLabel,
@@ -23,27 +22,10 @@ type TimelineRow = {
   model: string;
   documentLabel: string;
   description: string;
+  detail: string | null;
   result: string;
   resultTone: ReturnType<typeof fiscalLegalStatusTone>;
 };
-
-function eventDescription(code: string, legalStatus?: string | null): string {
-  const fromCode = fiscalEventCodeLabel(code);
-  // Evita repetir a mesma ideia do badge (ex.: "Documento autorizado" + "Autorizada").
-  if (
-    code.toLowerCase() === 'authorized' ||
-    code.toLowerCase() === String(legalStatus ?? '').toLowerCase()
-  ) {
-    if (code.toLowerCase() === 'authorized') return 'Autorização registrada no ambiente de homologação';
-    if (code.toLowerCase() === 'cancelled') return 'Cancelamento registrado no ambiente de homologação';
-    if (code.toLowerCase() === 'superseded') return 'Documento original marcado como substituído';
-    if (code.toLowerCase() === 'prepared') return 'Documento montado e pronto para transmissão';
-    if (code.toLowerCase() === 'substitute_authorized') {
-      return 'Nova NFS-e de substituição autorizada';
-    }
-  }
-  return fromCode;
-}
 
 const HubFiscalEventsPage: React.FC = () => {
   const clinicId = getStoredClinicId();
@@ -84,20 +66,18 @@ const HubFiscalEventsPage: React.FC = () => {
         document_number: item.document_number,
         serie: item.serie,
       });
-      const events = item.events?.length
-        ? item.events
-        : [{ code: String(item.legal_status ?? 'none'), label: fiscalLegalStatusLabel(item.legal_status) }];
-
-      for (const ev of events) {
-        const code = String(ev.code || '');
+      const status = item.display_status ?? item.legal_status ?? '';
+      for (const ev of item.events ?? []) {
+        const at = ev.at ?? item.updated_at ?? item.created_at ?? '';
         out.push({
-          key: `${item.document_id}-${code}-${item.updated_at ?? ''}`,
-          at: item.updated_at ?? '',
+          key: `${item.document_id}-${ev.code}`,
+          at,
           model: fiscalModelLabel(item.model),
           documentLabel: docLabel,
-          description: eventDescription(code, item.legal_status),
-          result: fiscalLegalStatusLabel(item.legal_status || code),
-          resultTone: fiscalLegalStatusTone(item.legal_status || code),
+          description: ev.label,
+          detail: ev.detail ?? null,
+          result: item.display_label ?? fiscalLegalStatusLabel(status),
+          resultTone: fiscalLegalStatusTone(status),
         });
       }
     }
@@ -151,6 +131,7 @@ const HubFiscalEventsPage: React.FC = () => {
                   <span>{row.documentLabel}</span>
                 </div>
                 <p className="hub-fiscal__timeline-desc">{row.description}</p>
+                {row.detail ? <p className="hub-fiscal__list-item-sub">{row.detail}</p> : null}
                 <span className={`hub-fiscal__badge hub-fiscal__badge--${row.resultTone}`}>
                   {row.result}
                 </span>

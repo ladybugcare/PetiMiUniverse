@@ -104,14 +104,28 @@ export function hasExplicitFiscalPermission(
   return areaPerms.includes(permission);
 }
 
-function extractQueryOrParam(req: Request, key: string): string | null {
-  const raw =
-    (req.query?.[key] as string | undefined) ??
-    (req.params?.[key] as string | undefined) ??
-    (req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>)[key] : undefined);
-  if (raw == null) return null;
-  const s = String(raw).trim();
-  return s === '' ? null : s;
+export class FiscalScopeConflictError extends Error {
+  constructor(readonly key: string) {
+    super(`${key} divergente entre query, rota e corpo.`);
+  }
+}
+
+/**
+ * Lê o identificador de escopo de query, rota e corpo. Valores diferentes entre as fontes são
+ * recusados: o handler não pode usar um escopo diferente do que o middleware validou.
+ */
+export function extractQueryOrParam(req: Request, key: string): string | null {
+  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+  const sources = [req.query?.[key], req.params?.[key], body[key]];
+  const values = new Set<string>();
+  for (const raw of sources) {
+    if (raw == null) continue;
+    if (Array.isArray(raw)) throw new FiscalScopeConflictError(key);
+    const s = String(raw).trim();
+    if (s !== '') values.add(s.toLowerCase());
+  }
+  if (values.size > 1) throw new FiscalScopeConflictError(key);
+  return values.size === 1 ? [...values][0] : null;
 }
 
 export type RequireFiscalAccessOptions = {
@@ -252,6 +266,13 @@ export function requireFiscalFoundationAccess(opts: RequireFiscalAccessOptions) 
 
       return next();
     } catch (e) {
+      if (e instanceof FiscalScopeConflictError) {
+        return res.status(400).json({
+          error: `${e.key} informado com valores diferentes na URL e no corpo da requisição.`,
+          code: 'FISCAL_SCOPE_CONFLICT',
+          field: e.key,
+        });
+      }
       console.error('[fiscalMiddleware] unexpected error', e);
       return res.status(500).json({
         error: 'Erro interno na validação de segurança fiscal.',

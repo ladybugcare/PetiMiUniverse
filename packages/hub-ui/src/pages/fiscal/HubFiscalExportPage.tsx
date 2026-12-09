@@ -5,7 +5,9 @@ import {
   hubFiscalApi,
   isHubFiscalApiUnavailable,
   type HubFiscalDocument,
+  type HubFiscalDocumentFilters,
   type HubFiscalEmitter,
+  type HubFiscalListDocumentsResponse,
 } from '../../api/hubFiscalApi';
 import { HubDateField } from '../../components/HubDateField';
 import {
@@ -17,14 +19,17 @@ import {
   fiscalLegalStatusLabel,
   fiscalLegalStatusTone,
   fiscalModelLabel,
+  formatFiscalCents,
   formatFiscalCnpj,
   formatFiscalDate,
 } from './fiscalUiLabels';
 
+const PREVIEW_LIMIT = 50;
+
 function normalizeDoc(raw: HubFiscalDocument): HubFiscalDocument {
   return {
     ...raw,
-    status: raw.legal_status ?? raw.status ?? 'draft',
+    status: raw.display_status ?? raw.legal_status ?? raw.status ?? 'draft',
     model: raw.model ?? 'nfse',
     n_nfse: raw.n_nfse ?? raw.document_number ?? null,
     serie: raw.serie ?? null,
@@ -40,12 +45,40 @@ const HubFiscalExportPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [docs, setDocs] = useState<HubFiscalDocument[]>([]);
+  const [listing, setListing] = useState<HubFiscalListDocumentsResponse | null>(null);
   const [emitters, setEmitters] = useState<HubFiscalEmitter[]>([]);
   const [periodFrom, setPeriodFrom] = useState('');
   const [periodTo, setPeriodTo] = useState('');
   const [emitterId, setEmitterId] = useState('all');
   const [model, setModel] = useState<'all' | 'nfse' | 'nfce'>('all');
+
+  const filters = useMemo<HubFiscalDocumentFilters>(
+    () => ({
+      model: model === 'all' ? undefined : model,
+      emitter_id: emitterId === 'all' ? undefined : emitterId,
+      from: periodFrom || undefined,
+      to: periodTo || undefined,
+    }),
+    [model, emitterId, periodFrom, periodTo],
+  );
+
+  useEffect(() => {
+    let active = true;
+    if (!clinicId) return;
+    hubFiscalApi
+      .listEmitters(clinicId)
+      .then((e) => {
+        if (active) setEmitters(e.emitters ?? []);
+      })
+      .catch((e) => {
+        if (active && !isHubFiscalApiUnavailable(e)) {
+          setError(e instanceof Error ? e.message : 'Não foi possível carregar os emitentes.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [clinicId]);
 
   useEffect(() => {
     let active = true;
@@ -53,23 +86,16 @@ const HubFiscalExportPage: React.FC = () => {
       setLoading(false);
       return;
     }
-    Promise.all([
-      hubFiscalApi.listDocuments(clinicId).catch((e) => {
-        if (isHubFiscalApiUnavailable(e)) return { documents: [] as HubFiscalDocument[] };
-        throw e;
-      }),
-      hubFiscalApi.listEmitters(clinicId).catch((e) => {
-        if (isHubFiscalApiUnavailable(e)) return { emitters: [] as HubFiscalEmitter[] };
-        throw e;
-      }),
-    ])
-      .then(([d, e]) => {
-        if (!active) return;
-        setDocs((d.documents ?? []).map(normalizeDoc));
-        setEmitters(e.emitters ?? []);
+    setLoading(true);
+    setError(null);
+    hubFiscalApi
+      .listDocuments(clinicId, filters, { limit: PREVIEW_LIMIT, offset: 0 })
+      .then((res) => {
+        if (active) setListing({ ...res, documents: res.documents.map(normalizeDoc) });
       })
       .catch((e: unknown) => {
         if (!active) return;
+        setListing(null);
         setError(e instanceof Error ? e.message : 'Não foi possível carregar o resumo.');
       })
       .finally(() => {
@@ -78,43 +104,23 @@ const HubFiscalExportPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [clinicId]);
+  }, [clinicId, filters]);
 
-  const filtered = useMemo(() => {
-    const fromTs = periodFrom ? new Date(`${periodFrom}T00:00:00`).getTime() : null;
-    const toTs = periodTo ? new Date(`${periodTo}T23:59:59`).getTime() : null;
-    return docs.filter((d) => {
-      if (model !== 'all' && d.model !== model) return false;
-      if (emitterId !== 'all' && d.emitter_id !== emitterId) return false;
-      const created = d.created_at;
-      if (created && fromTs != null) {
-        const t = new Date(created).getTime();
-        if (!Number.isNaN(t) && t < fromTs) return false;
-      }
-      if (created && toTs != null) {
-        const t = new Date(created).getTime();
-        if (!Number.isNaN(t) && t > toTs) return false;
-      }
-      return true;
-    });
-  }, [docs, periodFrom, periodTo, emitterId, model]);
-
+  const docs = listing?.documents ?? [];
+  const total = listing?.total ?? docs.length;
   const summary = useMemo(() => {
-    const byModel: Record<string, number> = {};
-    const byStatus: Record<string, number> = {};
-    for (const d of filtered) {
-      const m = fiscalModelLabel(d.model);
-      byModel[m] = (byModel[m] ?? 0) + 1;
-      const s = fiscalLegalStatusLabel(d.status);
-      byStatus[s] = (byStatus[s] ?? 0) + 1;
-    }
-    return { byModel, byStatus, total: filtered.length };
-  }, [filtered]);
+    const c = listing?.counters;
+    const rows: Array<[string, number]> = [
+      ['Autorizadas', c?.authorized ?? 0],
+      ['Pendentes', c?.pending ?? 0],
+      ['Canceladas/substituídas', c?.cancelled ?? 0],
+      ['Rejeitadas', c?.rejected ?? 0],
+    ];
+    return rows.filter(([, v]) => v > 0);
+  }, [listing]);
 
-  const emitterName = (id?: string | null) => {
-    if (!id) return '—';
-    return emitters.find((e) => e.id === id)?.legal_name ?? `Emitente ${id.slice(0, 8)}`;
-  };
+  const emitterName = (d: HubFiscalDocument) =>
+    d.emitter_legal_name ?? emitters.find((e) => e.id === d.emitter_id)?.legal_name ?? 'Emitente não identificado';
 
   const onExport = async () => {
     if (!clinicId) {
@@ -125,9 +131,9 @@ const HubFiscalExportPage: React.FC = () => {
     setError(null);
     setNotice(null);
     try {
-      await hubFiscalApi.downloadHomologExportZip(clinicId);
+      await hubFiscalApi.downloadHomologExportZip(clinicId, filters);
       setNotice(
-        'Download iniciado. O pacote contém os documentos de homologação disponíveis neste ambiente.',
+        `Download iniciado com ${total} documento(s) do filtro atual (XML, eventos e DANFSe quando disponíveis).`,
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível gerar a exportação.');
@@ -148,11 +154,11 @@ const HubFiscalExportPage: React.FC = () => {
       <section className="hub-fiscal__card">
         <h2 className="hub-fiscal__card-title">
           <Archive size={18} strokeWidth={1.8} aria-hidden />
-          Filtros do resumo
+          Filtros da exportação
         </h2>
         <p className="hub-fiscal__card-desc">
-          Os filtros abaixo organizam o resumo na tela. O download gera o pacote completo de
-          homologação da clínica (a API ainda não filtra no servidor).
+          O pacote baixado contém exatamente os documentos deste filtro. O manifesto do ZIP registra
+          os filtros e indica quando a DANFSe não pôde ser gerada.
         </p>
 
         <div className="hub-servicos__toolbar-row hub-fiscal__toolbar-fields">
@@ -226,13 +232,9 @@ const HubFiscalExportPage: React.FC = () => {
           <button
             type="button"
             className="hub-fiscal__btn-primary"
-            disabled={busy || !clinicId || docs.length === 0}
+            disabled={busy || loading || !clinicId || total === 0}
             onClick={() => void onExport()}
-            title={
-              docs.length === 0
-                ? 'Não há documentos para exportar'
-                : 'Baixa o pacote completo de homologação da clínica'
-            }
+            title={total === 0 ? 'Não há documentos neste filtro' : 'Baixa o pacote dos documentos filtrados'}
           >
             {busy ? (
               <Loader2 size={14} className="hub-fiscal__spin" aria-hidden />
@@ -251,14 +253,14 @@ const HubFiscalExportPage: React.FC = () => {
           <>
             <div className="hub-fiscal__export-summary">
               <div>
-                <strong>{summary.total}</strong>
-                <span>no filtro atual</span>
+                <strong>{total}</strong>
+                <span>no pacote</span>
               </div>
               <div>
-                <strong>{docs.length}</strong>
-                <span>no pacote completo</span>
+                <strong>{formatFiscalCents(listing?.total_net_cents ?? 0)}</strong>
+                <span>valor líquido</span>
               </div>
-              {Object.entries(summary.byModel).map(([k, v]) => (
+              {summary.map(([k, v]) => (
                 <div key={k}>
                   <strong>{v}</strong>
                   <span>{k}</span>
@@ -266,16 +268,13 @@ const HubFiscalExportPage: React.FC = () => {
               ))}
             </div>
 
-            {summary.total === 0 ? (
+            {total === 0 ? (
               <div className="hub-fiscal__empty hub-fiscal__empty--compact">
                 <div className="hub-fiscal__empty-icon">
                   <FileText size={24} strokeWidth={1.7} aria-hidden />
                 </div>
                 <h3 className="hub-fiscal__empty-title">Nenhum documento neste filtro</h3>
-                <p className="hub-fiscal__empty-text">
-                  Ajuste período, emitente ou tipo. O download ainda pode incluir outros documentos
-                  do ambiente.
-                </p>
+                <p className="hub-fiscal__empty-text">Ajuste período, emitente ou tipo.</p>
               </div>
             ) : (
               <div className="hub-fiscal__table-shell">
@@ -286,13 +285,14 @@ const HubFiscalExportPage: React.FC = () => {
                       <th>Tipo</th>
                       <th>Emitente</th>
                       <th>Situação</th>
+                      <th className="hub-servicos__td-money">Valor</th>
                       <th>Data</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.slice(0, 50).map((d) => {
+                    {docs.map((d) => {
                       const tone = fiscalLegalStatusTone(d.status);
-                      const em = emitters.find((e) => e.id === d.emitter_id);
+                      const cnpj = d.emitter_cnpj ?? emitters.find((e) => e.id === d.emitter_id)?.cnpj;
                       return (
                         <tr key={d.id}>
                           <td>
@@ -314,28 +314,27 @@ const HubFiscalExportPage: React.FC = () => {
                           </td>
                           <td>
                             <div className="hub-servicos__metric-card__text">
-                              <div className="hub-servicos__svc-title">{emitterName(d.emitter_id)}</div>
-                              {em?.cnpj ? (
-                                <div className="hub-servicos__svc-desc">
-                                  {formatFiscalCnpj(em.cnpj)}
-                                </div>
+                              <div className="hub-servicos__svc-title">{emitterName(d)}</div>
+                              {cnpj ? (
+                                <div className="hub-servicos__svc-desc">{formatFiscalCnpj(cnpj)}</div>
                               ) : null}
                             </div>
                           </td>
                           <td>
                             <span className={`hub-fiscal__badge hub-fiscal__badge--${tone}`}>
-                              {fiscalLegalStatusLabel(d.status)}
+                              {d.display_label ?? fiscalLegalStatusLabel(d.status)}
                             </span>
                           </td>
+                          <td className="hub-servicos__td-money">{formatFiscalCents(d.total_net_cents)}</td>
                           <td>{formatFiscalDate(d.created_at)}</td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
-                {filtered.length > 50 ? (
+                {total > docs.length ? (
                   <p className="hub-fiscal__list-item-sub" style={{ padding: '8px 12px' }}>
-                    Mostrando 50 de {filtered.length} no resumo filtrado.
+                    Prévia com {docs.length} de {total}; o pacote inclui todos os {total}.
                   </p>
                 ) : null}
               </div>

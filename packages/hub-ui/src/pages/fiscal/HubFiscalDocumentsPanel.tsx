@@ -5,7 +5,9 @@ import {
   hubFiscalApi,
   isHubFiscalApiUnavailable,
   type HubFiscalDocument,
+  type HubFiscalDocumentFilters,
   type HubFiscalEmitter,
+  type HubFiscalStatusFilter,
 } from '../../api/hubFiscalApi';
 import { useAlert } from '../../components/AlertProvider';
 import { HubDateField } from '../../components/HubDateField';
@@ -23,8 +25,8 @@ import {
   fiscalModelLabel,
   fiscalTransmissionLabel,
   formatFiscalCnpj,
+  formatFiscalCents,
   formatFiscalDate,
-  formatFiscalMoney,
 } from './fiscalUiLabels';
 
 type Props = {
@@ -32,39 +34,54 @@ type Props = {
   onEmitClick?: () => void;
 };
 
-type StatusFilter = 'all' | 'authorized' | 'pending' | 'cancelled' | 'other';
 type ModelFilter = 'all' | 'nfse' | 'nfce';
 
+const PAGE_SIZE = 50;
+
+const STATUS_CHIPS: ReadonlyArray<readonly [HubFiscalStatusFilter, string]> = [
+  ['all', 'Todas'],
+  ['authorized', 'Autorizadas'],
+  ['pending', 'Pendentes'],
+  ['cancelled', 'Canceladas'],
+  ['rejected', 'Rejeitadas'],
+  ['other', 'Outras'],
+];
+
+/** status = situação de exibição do servidor (o legal_status persistido continua disponível). */
 function normalizeDoc(raw: HubFiscalDocument): HubFiscalDocument {
   return {
     ...raw,
-    id: raw.id,
-    status: raw.legal_status ?? raw.status ?? 'draft',
-    transmission_status: raw.transmission_status,
-    access_key: raw.access_key,
+    status: raw.display_status ?? raw.legal_status ?? raw.status ?? 'draft',
     model: raw.model ?? 'nfse',
     environment: raw.environment ?? 'homologation',
-    created_at: raw.created_at,
     n_nfse: raw.n_nfse ?? raw.document_number ?? null,
     serie: raw.serie ?? null,
     document_number: raw.document_number ?? null,
     emitter_id: raw.emitter_id ?? raw.fiscal_emitter_id ?? null,
-    tomador_nome: raw.tomador_nome ?? null,
-    v_serv: raw.v_serv ?? null,
-    issued_at: raw.issued_at ?? raw.created_at ?? null,
   };
+}
+
+function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = window.setTimeout(() => setV(value), ms);
+    return () => window.clearTimeout(t);
+  }, [value, ms]);
+  return v;
 }
 
 const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick }) => {
   const clinicId = getStoredClinicId();
   const { showError, showSuccess } = useAlert();
   const [docs, setDocs] = useState<HubFiscalDocument[]>([]);
+  const [total, setTotal] = useState(0);
+  const [counters, setCounters] = useState<Partial<Record<HubFiscalStatusFilter, number>>>({});
   const [emitters, setEmitters] = useState<HubFiscalEmitter[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [modelFilter, setModelFilter] = useState<ModelFilter>('all');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<HubFiscalStatusFilter>('all');
   const [emitterFilter, setEmitterFilter] = useState('all');
   const [periodFrom, setPeriodFrom] = useState('');
   const [periodTo, setPeriodTo] = useState('');
@@ -73,110 +90,77 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
     documentId: string;
   } | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const debouncedSearch = useDebounced(search.trim(), 300);
 
-  const load = useCallback(async () => {
-    if (!clinicId) return;
-    setLoading(true);
-    try {
-      const [docsRes, emittersRes] = await Promise.all([
-        hubFiscalApi.listDocuments(clinicId),
-        hubFiscalApi.listEmitters(clinicId).catch((e) => {
-          if (isHubFiscalApiUnavailable(e)) return { emitters: [] as HubFiscalEmitter[] };
-          throw e;
-        }),
-      ]);
-      setDocs((docsRes.documents ?? []).map(normalizeDoc));
-      setEmitters(emittersRes.emitters ?? []);
-    } catch (e) {
-      if (isHubFiscalApiUnavailable(e)) {
-        setDocs([]);
-      } else {
+  const filters = useMemo<HubFiscalDocumentFilters>(
+    () => ({
+      status: statusFilter,
+      model: modelFilter === 'all' ? undefined : modelFilter,
+      emitter_id: emitterFilter === 'all' ? undefined : emitterFilter,
+      from: periodFrom || undefined,
+      to: periodTo || undefined,
+      q: debouncedSearch || undefined,
+    }),
+    [statusFilter, modelFilter, emitterFilter, periodFrom, periodTo, debouncedSearch],
+  );
+  const hasActiveFilters =
+    statusFilter !== 'all' ||
+    modelFilter !== 'all' ||
+    emitterFilter !== 'all' ||
+    !!periodFrom ||
+    !!periodTo ||
+    !!debouncedSearch;
+
+  const load = useCallback(
+    async (offset = 0) => {
+      if (!clinicId) return;
+      setLoading(true);
+      try {
+        const [docsRes, emittersRes] = await Promise.all([
+          hubFiscalApi.listDocuments(clinicId, filters, { limit: PAGE_SIZE, offset }),
+          offset === 0
+            ? hubFiscalApi.listEmitters(clinicId).catch((e) => {
+                if (isHubFiscalApiUnavailable(e)) return { emitters: [] as HubFiscalEmitter[] };
+                throw e;
+              })
+            : Promise.resolve(null),
+        ]);
+        const page = (docsRes.documents ?? []).map(normalizeDoc);
+        setDocs((prev) => (offset === 0 ? page : [...prev, ...page]));
+        setTotal(docsRes.total ?? page.length);
+        setCounters(docsRes.counters ?? {});
+        if (emittersRes) setEmitters(emittersRes.emitters ?? []);
+      } catch (e) {
+        if (offset === 0) setDocs([]);
         showError(e instanceof Error ? e.message : 'Falha ao listar documentos.');
+      } finally {
+        setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [clinicId, showError]);
+    },
+    [clinicId, filters, showError],
+  );
 
   useEffect(() => {
-    void load();
+    void load(0);
   }, [load, refreshKey]);
 
   const emitterName = useCallback(
-    (id?: string | null) => {
-      if (!id) return '—';
-      const em = emitters.find((e) => e.id === id);
-      return em?.legal_name ?? `Emitente ${id.slice(0, 8)}`;
+    (d: HubFiscalDocument) => {
+      if (d.emitter_legal_name) return d.emitter_legal_name;
+      const em = emitters.find((e) => e.id === d.emitter_id);
+      return em?.legal_name ?? 'Emitente não identificado';
     },
     [emitters],
   );
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const fromTs = periodFrom ? new Date(`${periodFrom}T00:00:00`).getTime() : null;
-    const toTs = periodTo ? new Date(`${periodTo}T23:59:59`).getTime() : null;
-
-    return docs.filter((d) => {
-      if (modelFilter !== 'all' && d.model !== modelFilter) return false;
-      if (emitterFilter !== 'all' && d.emitter_id !== emitterFilter) return false;
-
-      const st = (d.status ?? '').toLowerCase();
-      if (statusFilter === 'authorized' && st !== 'authorized') return false;
-      if (statusFilter === 'cancelled' && st !== 'cancelled' && st !== 'superseded') return false;
-      if (
-        statusFilter === 'pending' &&
-        !['draft', 'pending', 'processing'].includes(st) &&
-        d.transmission_status !== 'unknown_outcome'
-      ) {
-        return false;
-      }
-      if (
-        statusFilter === 'other' &&
-        (['authorized', 'cancelled', 'superseded', 'draft', 'pending', 'processing'].includes(st) ||
-          d.transmission_status === 'unknown_outcome')
-      ) {
-        return false;
-      }
-
-      const created = d.created_at || d.issued_at;
-      if (created && fromTs != null) {
-        const t = new Date(created).getTime();
-        if (!Number.isNaN(t) && t < fromTs) return false;
-      }
-      if (created && toTs != null) {
-        const t = new Date(created).getTime();
-        if (!Number.isNaN(t) && t > toTs) return false;
-      }
-
-      if (!q) return true;
-      const em = emitters.find((e) => e.id === d.emitter_id);
-      const hay = [
-        fiscalDocumentNumberLabel(d),
-        d.access_key,
-        d.id,
-        emitterName(d.emitter_id),
-        em?.cnpj,
-        fiscalModelLabel(d.model),
-        fiscalLegalStatusLabel(d.status),
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      if (hay.includes(q)) return true;
-      const qDigits = q.replace(/\D/g, '');
-      if (qDigits.length >= 3) {
-        return hay.replace(/\D/g, '').includes(qDigits);
-      }
-      return false;
-    });
-  }, [docs, search, modelFilter, statusFilter, emitterFilter, periodFrom, periodTo, emitterName, emitters]);
+  const statusLabel = (d: HubFiscalDocument) => d.display_label ?? fiscalLegalStatusLabel(d.status);
 
   const run = async (id: string, fn: () => Promise<void>, okMsg: string) => {
     setBusyId(id);
     try {
       await fn();
       showSuccess(okMsg);
-      await load();
+      await load(0);
     } catch (e) {
       showError(e instanceof Error ? e.message : 'Falha na ação.');
     } finally {
@@ -280,15 +264,7 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
             ))}
           </div>
           <div className="hub-fiscal__filters" role="group" aria-label="Situação">
-            {(
-              [
-                ['all', 'Todas'],
-                ['authorized', 'Autorizadas'],
-                ['pending', 'Pendentes'],
-                ['cancelled', 'Canceladas'],
-                ['other', 'Outras'],
-              ] as const
-            ).map(([id, label]) => (
+            {STATUS_CHIPS.map(([id, label]) => (
               <button
                 key={id}
                 type="button"
@@ -297,6 +273,7 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
                 onClick={() => setStatusFilter(id)}
               >
                 {label}
+                {counters[id] != null ? ` (${counters[id]})` : ''}
               </button>
             ))}
           </div>
@@ -315,7 +292,7 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
                 id="fiscal-docs-search"
                 type="search"
                 className="hub-fiscal__search-input"
-                placeholder="Número ou CNPJ do emitente…"
+                placeholder="Número, chave, tomador, CPF ou CNPJ…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 aria-label="Buscar documentos fiscais"
@@ -369,7 +346,7 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
           <button
             type="button"
             className="hub-fiscal__btn-secondary hub-fiscal__toolbar-refresh"
-            onClick={() => void load()}
+            onClick={() => void load(0)}
             disabled={loading}
             title="Atualizar lista"
           >
@@ -383,7 +360,7 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
         <p className="hub-fiscal__list-item-sub">
           <Loader2 size={14} className="hub-fiscal__spin" aria-hidden /> Carregando documentos…
         </p>
-      ) : docs.length === 0 ? (
+      ) : docs.length === 0 && !hasActiveFilters ? (
         <div className="hub-fiscal__empty">
           <div className="hub-fiscal__empty-icon">
             <FileText size={28} strokeWidth={1.7} aria-hidden />
@@ -400,15 +377,14 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
             </button>
           ) : null}
         </div>
-      ) : filtered.length === 0 ? (
+      ) : docs.length === 0 ? (
         <div className="hub-fiscal__empty">
           <div className="hub-fiscal__empty-icon">
             <Search size={28} strokeWidth={1.7} aria-hidden />
           </div>
           <h2 className="hub-fiscal__empty-title">Nenhum documento neste filtro</h2>
           <p className="hub-fiscal__empty-text">
-            Há {docs.length} documento(s) registrados, mas nenhum combina com a busca ou os filtros
-            atuais.
+            Nenhum documento combina com a busca ou os filtros atuais.
           </p>
           <button
             type="button"
@@ -441,10 +417,10 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((d) => {
+                {docs.map((d) => {
                   const tone = fiscalLegalStatusTone(d.status);
                   const tx = fiscalTransmissionLabel(d.transmission_status);
-                  const em = emitters.find((e) => e.id === d.emitter_id);
+                  const emitterCnpj = d.emitter_cnpj ?? emitters.find((e) => e.id === d.emitter_id)?.cnpj;
                   return (
                     <tr
                       key={d.id}
@@ -471,20 +447,23 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
                       </td>
                       <td>
                         <div className="hub-fiscal__doc-text">
-                          <div className="hub-fiscal__doc-number">{emitterName(d.emitter_id)}</div>
-                          {em?.cnpj ? (
-                            <div className="hub-fiscal__doc-meta">{formatFiscalCnpj(em.cnpj)}</div>
+                          <div className="hub-fiscal__doc-number">{emitterName(d)}</div>
+                          {emitterCnpj ? (
+                            <div className="hub-fiscal__doc-meta">{formatFiscalCnpj(emitterCnpj)}</div>
                           ) : null}
                         </div>
                       </td>
-                      <td className="hub-servicos__td-money">{formatFiscalMoney(d.v_serv)}</td>
+                      <td className="hub-servicos__td-money">{formatFiscalCents(d.total_net_cents)}</td>
                       <td>{formatFiscalDate(d.issued_at || d.created_at)}</td>
                       <td>
                         <span className={`hub-fiscal__badge hub-fiscal__badge--${tone}`}>
-                          {fiscalLegalStatusLabel(d.status)}
+                          {statusLabel(d)}
                         </span>
                         {tx && d.transmission_status === 'unknown_outcome' ? (
                           <div className="hub-fiscal__cell-hint">{tx}</div>
+                        ) : null}
+                        {d.needs_attention && !(tx && d.transmission_status === 'unknown_outcome') ? (
+                          <div className="hub-fiscal__cell-hint">Requer ação — veja Pendências</div>
                         ) : null}
                       </td>
                       <td className="hub-clientes__td-actions" onClick={(e) => e.stopPropagation()}>
@@ -498,7 +477,7 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
           </div>
 
           <div className="hub-fiscal__mobile-list" aria-label="Lista de documentos fiscais">
-            {filtered.map((d) => {
+            {docs.map((d) => {
               const tone = fiscalLegalStatusTone(d.status);
               return (
                 <button
@@ -515,21 +494,38 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
                       <div className="hub-fiscal__doc-text">
                         <div className="hub-fiscal__doc-number">{fiscalDocumentNumberLabel(d)}</div>
                         <div className="hub-fiscal__doc-meta">
-                          {fiscalModelLabel(d.model)} · {emitterName(d.emitter_id)}
+                          {fiscalModelLabel(d.model)} · {emitterName(d)}
                         </div>
                       </div>
                     </div>
                     <span className={`hub-fiscal__badge hub-fiscal__badge--${tone}`}>
-                      {fiscalLegalStatusLabel(d.status)}
+                      {statusLabel(d)}
                     </span>
                   </div>
                   <div className="hub-fiscal__mobile-card-foot">
                     <span>{formatFiscalDate(d.issued_at || d.created_at)}</span>
-                    <span>{formatFiscalMoney(d.v_serv)}</span>
+                    <span>{formatFiscalCents(d.total_net_cents)}</span>
                   </div>
                 </button>
               );
             })}
+          </div>
+
+          <div className="hub-fiscal__list-footer">
+            <span className="hub-fiscal__list-item-sub">
+              Mostrando {docs.length} de {total}
+            </span>
+            {docs.length < total ? (
+              <button
+                type="button"
+                className="hub-fiscal__btn-secondary"
+                disabled={loading}
+                onClick={() => void load(docs.length)}
+              >
+                {loading ? <Loader2 size={14} className="hub-fiscal__spin" aria-hidden /> : null}
+                Carregar mais
+              </button>
+            ) : null}
           </div>
         </>
       )}
@@ -539,7 +535,7 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
         documentId={detailId}
         emitters={emitters}
         onClose={() => setDetailId(null)}
-        onChanged={() => void load()}
+        onChanged={() => void load(0)}
       />
 
       <HubFiscalReasonModal

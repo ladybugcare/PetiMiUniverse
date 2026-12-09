@@ -66,6 +66,11 @@ const RPC_GUIDANCE: Record<string, { status: number; message: string; actions: s
     message: 'Já existe evento registrado com XML diferente.',
     actions: ['Não sobrescreva evidências; investigue o documento com o time fiscal.'],
   },
+  FISCAL_FILTER_INVALID: {
+    status: 400,
+    message: 'Filtro de documentos inválido.',
+    actions: ['Revise situação, modelo, emitente e período (AAAA-MM-DD, início até fim).'],
+  },
   FISCAL_SIGNED_DPS_DIVERGENT: {
     status: 409,
     message: 'O documento já tem DPS assinada diferente.',

@@ -49,6 +49,16 @@ export function fiscalLegalStatusLabel(status?: string | null): string {
       return 'Com erro';
     case 'substitute_authorized':
       return 'Substituição autorizada';
+    case 'unknown_outcome':
+      return 'Resultado não confirmado';
+    case 'rejected_unreconciled':
+      return 'Rejeitada (pendente de conciliação)';
+    case 'denied':
+      return 'Denegada';
+    case 'contingency_issued':
+      return 'Emitida em contingência';
+    case 'externally_validated':
+      return 'Validada externamente';
     default:
       return humanizeFiscalCode(status) || 'Indefinida';
   }
@@ -62,12 +72,16 @@ export function fiscalLegalStatusTone(status?: string | null): FiscalBadgeTone {
     case 'cancelled':
     case 'superseded':
     case 'rejected':
+    case 'rejected_unreconciled':
+    case 'denied':
     case 'error':
       return 'blocked';
     case 'draft':
     case 'pending':
     case 'processing':
     case 'prepared':
+    case 'unknown_outcome':
+    case 'contingency_issued':
       return 'pending';
     default:
       return 'neutral';
@@ -230,6 +244,13 @@ export function formatFiscalMoney(value?: string | number | null): string {
   const n = typeof value === 'number' ? value : Number(String(value).replace(',', '.'));
   if (!Number.isFinite(n)) return String(value);
   return n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+export function formatFiscalCents(cents?: number | string | null): string {
+  if (cents == null || cents === '') return '—';
+  const n = Number(cents);
+  if (!Number.isFinite(n)) return '—';
+  return formatFiscalMoney(n / 100);
 }
 
 export function fiscalDocumentNumberLabel(doc: {

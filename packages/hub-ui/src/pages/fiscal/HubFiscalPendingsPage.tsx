@@ -7,83 +7,25 @@ import {
   isHubFiscalApiUnavailable,
   type HubFiscalCapabilitiesResponse,
   type HubFiscalOperationalPendingsResponse,
+  type HubFiscalPendingAction,
 } from '../../api/hubFiscalApi';
 import { HubLoading } from '../../components/HubLoading';
 import {
   fiscalAccountingDecisionCopy,
   fiscalDocumentNumberLabel,
-  fiscalEventCodeLabel,
-  fiscalLegalStatusLabel,
   fiscalModelLabel,
+  formatFiscalCents,
   formatFiscalDate,
 } from './fiscalUiLabels';
 
-type OpDoc = {
-  id?: string;
-  model?: string;
-  legal_status?: string;
-  transmission_status?: string;
-  event_status?: string;
-  access_key?: string;
-  document_number?: string;
-  serie?: string;
-  updated_at?: string;
+const ACTION_COPY: Record<HubFiscalPendingAction, string> = {
+  consult_sefin: 'Em Documentos, use "Consultar situação" ou "Recuperar resultado". Nada é reenviado sem consultar a SEFIN antes.',
+  retry: 'Em Documentos, use "Recuperar resultado": a retomada consulta a SEFIN e reaproveita a mesma DPS.',
+  recover_event: 'Recupere o XML original do evento na SEFIN antes de gerar a DANFSe.',
+  reconcile: 'Registro antigo: confira na SEFIN e trate com o time fiscal. O histórico não é alterado automaticamente.',
+  review_rejection: 'Revise o motivo da rejeição e emita um novo pedido com os dados corrigidos.',
+  wait: 'O envio está em andamento. Atualize em alguns instantes.',
 };
-
-type OpJob = {
-  id?: string;
-  kind?: string;
-  status?: string;
-  document_id?: string;
-  last_error_sanitized?: string;
-  updated_at?: string;
-};
-
-function jobKindLabel(kind?: string): string {
-  switch (kind) {
-    case 'transmit_document':
-      return 'Transmissão do documento';
-    case 'recover_unknown':
-      return 'Recuperação de resultado indefinido';
-    case 'transmit_event':
-      return 'Transmissão de evento';
-    case 'sync_contingency':
-      return 'Sincronização de contingência';
-    case 'deliver_customer_artifact':
-      return 'Entrega de artefato ao cliente';
-    default:
-      return kind || 'Tarefa automática';
-  }
-}
-
-function jobStatusLabel(status?: string): string {
-  switch (status) {
-    case 'failed_transient':
-      return 'Falha temporária';
-    case 'failed_permanent':
-      return 'Falha permanente';
-    case 'pending':
-      return 'Aguardando processamento';
-    default:
-      return status || '—';
-  }
-}
-
-function operationalWhatHappened(doc: OpDoc): string {
-  if (doc.transmission_status === 'unknown_outcome') {
-    return 'A transmissão ficou com resultado indefinido. Consulte ou recupere a situação em Documentos.';
-  }
-  if (doc.event_status === 'cancel_unknown') {
-    return 'O cancelamento ficou com resultado indefinido. Recupere a situação antes de tentar de novo.';
-  }
-  if (doc.event_status === 'substitute_unknown') {
-    return 'A substituição ficou com resultado indefinido. Recupere a situação do documento.';
-  }
-  if (doc.legal_status === 'draft') {
-    return 'O documento ainda está em rascunho e não foi concluído.';
-  }
-  return 'Há uma pendência operacional neste documento.';
-}
 
 const HubFiscalPendingsPage: React.FC = () => {
   const clinicId = getStoredClinicId();
@@ -128,9 +70,8 @@ const HubFiscalPendingsPage: React.FC = () => {
     return <HubLoading label="Carregando pendências…" />;
   }
 
-  const docs = (ops?.documents ?? []) as OpDoc[];
-  const jobs = (ops?.outbox_jobs ?? []) as OpJob[];
-  const hasOps = docs.length > 0 || jobs.length > 0;
+  const docs = ops?.documents ?? [];
+  const hasOps = docs.length > 0;
   const accounting = caps?.pending_accounting_decisions ?? [];
 
   return (
@@ -154,8 +95,9 @@ const HubFiscalPendingsPage: React.FC = () => {
           Problemas operacionais
         </h2>
         <p className="hub-fiscal__card-desc">
-          Documentos com resultado indefinido ou tarefas automáticas que falharam. A emissão
-          automática a partir do Caixa ainda não está disponível.
+          Documentos que exigem ação: resultado não confirmado, envio interrompido, evento sem XML
+          original ou registro antigo pendente de conciliação. A emissão automática a partir do
+          Caixa ainda não está disponível.
         </p>
 
         {!hasOps ? (
@@ -169,50 +111,28 @@ const HubFiscalPendingsPage: React.FC = () => {
         ) : (
           <ul className="hub-fiscal__list">
             {docs.map((d) => (
-              <li key={String(d.id)} className="hub-fiscal__list-item hub-fiscal__list-item--stack">
+              <li key={d.document_id} className="hub-fiscal__list-item hub-fiscal__list-item--stack">
                 <div>
                   <p className="hub-fiscal__list-item-title">
                     {fiscalModelLabel(d.model)} ·{' '}
                     {fiscalDocumentNumberLabel({
-                      id: d.id,
-                      access_key: d.access_key,
+                      id: d.document_id,
                       document_number: d.document_number,
                       serie: d.serie,
-                    })}
+                    })}{' '}
+                    · {formatFiscalCents(d.total_net_cents)}
                   </p>
-                  <p className="hub-fiscal__list-item-sub">{operationalWhatHappened(d)}</p>
+                  <p className="hub-fiscal__list-item-sub">{d.reason}</p>
+                  {d.detail ? <p className="hub-fiscal__list-item-sub">Retorno: {d.detail}</p> : null}
                   <p className="hub-fiscal__list-item-sub">
-                    Situação: {fiscalLegalStatusLabel(d.legal_status)}
-                    {d.event_status && d.event_status !== 'none'
-                      ? ` · ${fiscalEventCodeLabel(d.event_status)}`
-                      : ''}
+                    Situação: {d.display_label}
                     {d.updated_at ? ` · ${formatFiscalDate(d.updated_at)}` : ''}
                   </p>
+                  <p className="hub-fiscal__pending-next">Próximo passo: {ACTION_COPY[d.action]}</p>
                 </div>
                 <div className="hub-fiscal__row-actions">
                   <Link to="/hub/fiscal/documentos" className="hub-fiscal__btn-secondary">
                     Abrir em Documentos
-                  </Link>
-                </div>
-              </li>
-            ))}
-            {jobs.map((j) => (
-              <li key={String(j.id)} className="hub-fiscal__list-item hub-fiscal__list-item--stack">
-                <div>
-                  <p className="hub-fiscal__list-item-title">{jobKindLabel(j.kind)}</p>
-                  <p className="hub-fiscal__list-item-sub">
-                    {j.last_error_sanitized ||
-                      'A tarefa automática ainda não concluiu ou falhou. Tente recuperar o documento correspondente.'}
-                  </p>
-                  <p className="hub-fiscal__list-item-sub">
-                    Status: {jobStatusLabel(j.status)}
-                    {j.document_id ? ` · Doc. ${j.document_id.slice(0, 8)}` : ''}
-                    {j.updated_at ? ` · ${formatFiscalDate(j.updated_at)}` : ''}
-                  </p>
-                </div>
-                <div className="hub-fiscal__row-actions">
-                  <Link to="/hub/fiscal/documentos" className="hub-fiscal__btn-secondary">
-                    Ver documentos
                   </Link>
                 </div>
               </li>

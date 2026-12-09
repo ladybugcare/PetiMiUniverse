@@ -40,18 +40,14 @@ import {
   createUnitEmitterLink,
   deleteFiscalTaxProfileIfNeverApproved,
   updateFiscalEmitter,
-  getFiscalDocument,
   getFiscalTaxCoverage,
+  listArtifactsForDocuments,
   listCatalogTaxLinks,
-  listDocumentArtifacts,
-  listFailedOutboxJobs,
-  listFiscalDocumentTimeline,
-  listFiscalDocuments,
+  listEventsForDocuments,
   listFiscalEmitters,
   listFiscalTaxCatalogStatus,
   listFiscalTaxProfiles,
   listFiscalTaxProfileVersions,
-  listHomologOperationalPendings,
   listUnitEmitterLinks,
   resolveCatalogTaxProfile,
   updateEmitterOnboardingStatus,
@@ -71,47 +67,65 @@ import {
   substituteHomologationDocument,
   type FiscalIssueDeps,
 } from './fiscalIssueOrchestrator';
-import { supabaseFiscalRpc } from './fiscalRpc';
+import { supabaseFiscalRpc, type FiscalRpc } from './fiscalRpc';
+import {
+  artifactSummaries,
+  getScopedDocument,
+  listAllScopedDocuments,
+  listScopedDocuments,
+  parseDocumentListQuery,
+  type DocumentScope,
+} from './fiscalDocumentQuery';
+import { buildPendingItem, buildTimelineItem, displayStatusLabel } from './fiscalDocumentPresentation';
 
-export const getHubFiscalStatus = async (req: Request, res: Response) => {
-  const ctx = req.fiscalContext!;
+export function createGetHubFiscalStatus(rpc: FiscalRpc) {
+  return async (req: Request, res: Response) => {
+    const ctx = req.fiscalContext!;
+    let counters: Record<string, number>;
+    try {
+      const raw = await rpc<Record<string, unknown>>('hub_fiscal_status_counters', {
+        p_clinic_id: ctx.clinicId,
+        p_unit_id: ctx.scopedUnitId,
+      });
+      counters = Object.fromEntries(Object.entries(raw ?? {}).map(([k, v]) => [k, Number(v)]));
+    } catch (e) {
+      console.error('[getHubFiscalStatus] contadores', e instanceof Error ? e.message : e);
+      return res.status(503).json({ error: 'Contadores fiscais indisponíveis.', code: 'FISCAL_STATUS_COUNTERS_FAILED' });
+    }
 
-  return res.json({
-    authorization: 'DEV-FISCAL-001',
-    slice: 'fatia_3_persist_homolog',
-    gate0_status: 'closed',
-    environment: ctx.feature.fiscalEnvironment,
-    deployment_env: ctx.feature.deploymentEnv,
-    tp_amb: ctx.feature.tpAmb,
-    production_emission_blocked: true,
-    transmission_enabled: false,
-    transmission_sim_enabled: true,
-    transmission_live_ephemeral_enabled: true,
-    real_certificate_vault_enabled: false,
-    nfe55_commercial_enabled: false,
-    v1_commercial_models: ['nfse', 'nfce'],
-    clinic_id: ctx.clinicId,
-    scoped_unit_id: ctx.scopedUnitId,
-    commercial: buildDisabledCommercialStatus(ctx.clinicId),
-    counters: {
-      emitters_configured: 0,
-      documents_authorized: 0,
-      documents_pending: 0,
-      pending_actions_open: 0,
-      external_documents_recorded: 0,
-    },
-    governance_gates: {
-      migrations_approved: true,
-      certificate_vault_approved: false,
-      financial_g03_fix_approved: false,
-      operational_integration_approved: false,
-      accountant_opinion_approved: false,
-      poc2_nfce_live_passed: false,
-      poc3_nfe55_live_passed: false,
-      linux_mtls_smoke_passed: false,
-    },
-  });
-};
+    return res.json({
+      authorization: 'DEV-FISCAL-001',
+      slice: 'fatia_3_persist_homolog',
+      gate0_status: 'closed',
+      environment: ctx.feature.fiscalEnvironment,
+      deployment_env: ctx.feature.deploymentEnv,
+      tp_amb: ctx.feature.tpAmb,
+      production_emission_blocked: true,
+      transmission_enabled: false,
+      transmission_sim_enabled: true,
+      transmission_live_ephemeral_enabled: true,
+      real_certificate_vault_enabled: false,
+      nfe55_commercial_enabled: false,
+      v1_commercial_models: ['nfse', 'nfce'],
+      clinic_id: ctx.clinicId,
+      scoped_unit_id: ctx.scopedUnitId,
+      commercial: buildDisabledCommercialStatus(ctx.clinicId),
+      counters,
+      governance_gates: {
+        migrations_approved: true,
+        certificate_vault_approved: false,
+        financial_g03_fix_approved: false,
+        operational_integration_approved: false,
+        accountant_opinion_approved: false,
+        poc2_nfce_live_passed: false,
+        poc3_nfe55_live_passed: false,
+        linux_mtls_smoke_passed: false,
+      },
+    });
+  };
+}
+
+export const getHubFiscalStatus = createGetHubFiscalStatus(supabaseFiscalRpc);
 
 export const getHubFiscalCapabilities = async (req: Request, res: Response) => {
   const ctx = req.fiscalContext!;
@@ -1173,34 +1187,51 @@ export const postHubFiscalHomologConfig = async (req: Request, res: Response) =>
   }
 };
 
+function documentScope(req: Request): DocumentScope {
+  const ctx = req.fiscalContext!;
+  return { clinicId: ctx.clinicId, unitId: ctx.scopedUnitId };
+}
+
+function sendReadError(res: Response, e: unknown, code: string, tag: string) {
+  if (isFiscalBlockedError(e)) return res.status(e.httpStatus).json(e.toJSON());
+  const message = e instanceof Error ? e.message : 'Falha na leitura fiscal.';
+  console.error(`[${tag}]`, message);
+  return res.status(500).json({ error: 'Erro ao consultar documentos fiscais.', code });
+}
+
+/** GET /documents — filtros, paginação e contadores no servidor, no escopo de unidade validado. */
 export const listHubFiscalDocuments = async (req: Request, res: Response) => {
   try {
-    const ctx = req.fiscalContext!;
-    const documents = await listFiscalDocuments(ctx.clinicId);
-    return res.json({ clinic_id: ctx.clinicId, documents });
-  } catch (e) {
-    return res.status(500).json({
-      error: e instanceof Error ? e.message : 'Erro ao listar documentos.',
-      code: 'FISCAL_DOCUMENTS_LIST_FAILED',
+    const scope = documentScope(req);
+    const { filters, limit, offset } = parseDocumentListQuery(req.query as Record<string, unknown>);
+    const listing = await listScopedDocuments(supabaseFiscalRpc, scope, filters, { limit, offset });
+    return res.json({
+      clinic_id: scope.clinicId,
+      unit_id: scope.unitId,
+      filters,
+      ...listing,
+      documents: listing.documents.map((d) => ({ ...d, display_label: displayStatusLabel(d.display_status) })),
     });
+  } catch (e) {
+    return sendReadError(res, e, 'FISCAL_DOCUMENTS_LIST_FAILED', 'listHubFiscalDocuments');
   }
 };
 
 export const getHubFiscalDocument = async (req: Request, res: Response) => {
   try {
-    const ctx = req.fiscalContext!;
-    const documentId = String(req.params.documentId ?? '');
-    const document = await getFiscalDocument(ctx.clinicId, documentId);
-    if (!document) {
-      return res.status(404).json({ error: 'Documento não encontrado.', code: 'FISCAL_DOCUMENT_NOT_FOUND' });
-    }
-    const artifacts = await listDocumentArtifacts(ctx.clinicId, documentId);
-    return res.json({ document, artifacts });
-  } catch (e) {
-    return res.status(500).json({
-      error: e instanceof Error ? e.message : 'Erro ao obter documento.',
-      code: 'FISCAL_DOCUMENT_GET_FAILED',
+    const scope = documentScope(req);
+    const document = await getScopedDocument(supabaseFiscalRpc, scope, String(req.params.documentId ?? ''));
+    const [artifacts, events] = await Promise.all([
+      listArtifactsForDocuments(scope.clinicId, [document.id]),
+      listEventsForDocuments(scope.clinicId, [document.id]),
+    ]);
+    return res.json({
+      document: { ...document, display_label: displayStatusLabel(document.display_status) },
+      artifacts: artifactSummaries(artifacts),
+      timeline: buildTimelineItem(document, events),
     });
+  } catch (e) {
+    return sendReadError(res, e, 'FISCAL_DOCUMENT_GET_FAILED', 'getHubFiscalDocument');
   }
 };
 
@@ -1362,95 +1393,127 @@ export const postHubFiscalNfseHomologRecoverEvent = async (req: Request, res: Re
 };
 
 async function assertDocumentInUnit(clinicId: string, unitId: string, documentId: string): Promise<void> {
-  const ctx = await supabaseFiscalRpc<{ unit_id: string } | null>('hub_fiscal_document_transmission_context', {
-    p_clinic_id: clinicId,
-    p_document_id: documentId,
-  });
-  if (!ctx || ctx.unit_id !== unitId) {
-    throw new FiscalBlockedError('FISCAL_DOCUMENT_NOT_FOUND', 'Documento não encontrado nesta unidade.', [
-      'Confira a unidade selecionada.',
-    ], 404);
-  }
+  await getScopedDocument(supabaseFiscalRpc, { clinicId, unitId }, documentId);
 }
 
+/** GET /events — linha do tempo dos documentos filtrados (situação + eventos com XML registrado). */
 export const listHubFiscalEvents = async (req: Request, res: Response) => {
   try {
-    const ctx = req.fiscalContext!;
-    const timeline = await listFiscalDocumentTimeline(ctx.clinicId);
+    const scope = documentScope(req);
+    const { filters, limit, offset } = parseDocumentListQuery(req.query as Record<string, unknown>, { limit: 80 });
+    const listing = await listScopedDocuments(supabaseFiscalRpc, scope, filters, { limit, offset });
+    const events = await listEventsForDocuments(
+      scope.clinicId,
+      listing.documents.map((d) => d.id),
+    );
     return res.json({
-      clinic_id: ctx.clinicId,
+      clinic_id: scope.clinicId,
+      unit_id: scope.unitId,
       read_only: true,
       fatia_5_operational_integration: false,
-      items: timeline,
+      total: listing.total,
+      items: listing.documents.map((d) =>
+        buildTimelineItem(
+          d,
+          events.filter((ev) => ev.document_id === d.id),
+        ),
+      ),
     });
   } catch (e) {
-    return res.status(500).json({
-      error: e instanceof Error ? e.message : 'Erro ao listar eventos.',
-      code: 'FISCAL_EVENTS_LIST_FAILED',
-    });
+    return sendReadError(res, e, 'FISCAL_EVENTS_LIST_FAILED', 'listHubFiscalEvents');
   }
 };
 
+/** GET /pendings/operational — documentos que exigem ação, no escopo da unidade. */
 export const listHubFiscalOperationalPendings = async (req: Request, res: Response) => {
   try {
-    const ctx = req.fiscalContext!;
-    const [documents, outbox] = await Promise.all([
-      listHomologOperationalPendings(ctx.clinicId),
-      listFailedOutboxJobs(ctx.clinicId),
-    ]);
+    const scope = documentScope(req);
+    const { filters, limit, offset } = parseDocumentListQuery(req.query as Record<string, unknown>);
+    const listing = await listScopedDocuments(
+      supabaseFiscalRpc,
+      scope,
+      { ...filters, status: 'pending' },
+      { limit, offset },
+    );
     return res.json({
-      clinic_id: ctx.clinicId,
+      clinic_id: scope.clinicId,
+      unit_id: scope.unitId,
       read_only: true,
       fatia_5_operational_integration: false,
-      documents,
-      outbox_jobs: outbox,
+      total: listing.total,
+      documents: listing.documents.map(buildPendingItem),
     });
   } catch (e) {
-    return res.status(500).json({
-      error: e instanceof Error ? e.message : 'Erro ao listar pendências.',
-      code: 'FISCAL_PENDINGS_LIST_FAILED',
-    });
+    return sendReadError(res, e, 'FISCAL_PENDINGS_LIST_FAILED', 'listHubFiscalOperationalPendings');
   }
 };
 
+const EXPORT_MAX_DOCUMENTS = 500;
+
+/** GET /export/homolog-zip — mesmos filtros e escopo da listagem; XML, eventos e DANFSe por documento. */
 export const getHubFiscalHomologExportZip = async (req: Request, res: Response) => {
   try {
     const ctx = req.fiscalContext!;
-    const docs = await listFiscalDocuments(ctx.clinicId, 100);
+    const scope = documentScope(req);
+    const { filters } = parseDocumentListQuery(req.query as Record<string, unknown>);
+    const listing = await listAllScopedDocuments(supabaseFiscalRpc, scope, filters, EXPORT_MAX_DOCUMENTS);
+    const artifacts = await listArtifactsForDocuments(
+      scope.clinicId,
+      listing.documents.map((d) => d.id),
+    );
     const { buildStoreZip } = await import('./fiscalHomologZip');
     const entries: Array<{ name: string; data: Buffer }> = [];
     const meta: unknown[] = [];
 
-    for (const doc of docs) {
-      const d = doc as Record<string, unknown>;
-      const id = String(d.id);
-      const short = id.slice(0, 8);
-      const arts = await listDocumentArtifacts(ctx.clinicId, id);
-      const docMeta = {
-        id,
-        model: d.model,
-        legal_status: d.legal_status,
-        transmission_status: d.transmission_status,
-        event_status: d.event_status,
-        access_key: d.access_key,
-        serie: d.serie,
-        document_number: d.document_number,
-      };
-      entries.push({
-        name: `docs/${short}/meta.json`,
-        data: Buffer.from(JSON.stringify(docMeta, null, 2), 'utf8'),
-      });
-      for (const art of arts) {
-        const a = art as Record<string, unknown>;
+    for (const doc of listing.documents) {
+      const folder = `docs/${doc.model}-${doc.serie ?? 's'}-${doc.document_number ?? doc.id}`;
+      const files: string[] = [];
+      for (const a of artifacts.filter((x) => x.document_id === doc.id)) {
         const kind = String(a.artifact_kind ?? 'artifact');
-        const pathStr = String(a.storage_path ?? '');
-        const buf = decodeInlineArtifactPath(pathStr);
-        if (buf) {
-          const ext = kind.includes('pdf') || kind === 'aux_pdf' ? 'pdf' : 'xml';
-          entries.push({ name: `docs/${short}/${kind}.${ext}`, data: buf });
+        const buf = decodeInlineArtifactPath(String(a.storage_path ?? ''));
+        if (!buf) continue;
+        const suffix = kind === 'event_xml' ? `event-${a.event_type ?? 'desconhecido'}-${a.event_sequence_no ?? 1}` : kind;
+        const name = `${folder}/${suffix}.${kind === 'aux_pdf' ? 'pdf' : 'xml'}`;
+        entries.push({ name, data: buf });
+        files.push(name);
+      }
+      let danfse: { status: 'included' | 'unavailable'; code?: string; message?: string } = {
+        status: 'unavailable',
+        code: 'FISCAL_DANFSE_NOT_APPLICABLE',
+      };
+      if (doc.model === 'nfse' && doc.has_authorized_xml === true) {
+        try {
+          const pdf = await loadDocumentArtifactBytes({ clinicId: scope.clinicId, documentId: doc.id, kind: 'danfse' });
+          const name = `${folder}/danfse.pdf`;
+          entries.push({ name, data: pdf.bytes });
+          files.push(name);
+          danfse = { status: 'included' };
+        } catch (e) {
+          danfse = {
+            status: 'unavailable',
+            code: isFiscalBlockedError(e) ? e.code : 'FISCAL_DANFSE_FAILED',
+            message: e instanceof Error ? e.message : undefined,
+          };
         }
       }
-      meta.push({ id, legal_status: d.legal_status, model: d.model });
+      meta.push({
+        id: doc.id,
+        unit_id: doc.unit_id,
+        fiscal_emitter_id: doc.fiscal_emitter_id,
+        model: doc.model,
+        serie: doc.serie ?? null,
+        document_number: doc.document_number ?? null,
+        access_key: doc.access_key ?? null,
+        display_status: doc.display_status,
+        display_label: displayStatusLabel(doc.display_status),
+        legal_status: doc.legal_status,
+        transmission_status: doc.transmission_status,
+        event_status: doc.event_status,
+        total_net_cents: doc.total_net_cents,
+        created_at: doc.created_at,
+        files,
+        danfse,
+      });
     }
 
     entries.push({
@@ -1458,12 +1521,16 @@ export const getHubFiscalHomologExportZip = async (req: Request, res: Response) 
       data: Buffer.from(
         JSON.stringify(
           {
-            clinic_id: ctx.clinicId,
-            environment: 'homologation',
+            clinic_id: scope.clinicId,
+            unit_id: scope.unitId,
+            environment: ctx.feature.fiscalEnvironment,
+            tp_amb: ctx.feature.tpAmb,
             generated_at: new Date().toISOString(),
             retention: 'homolog_ephemeral',
             gate0_status: 'closed',
-            document_count: docs.length,
+            filters,
+            document_count: listing.documents.length,
+            total_net_cents: listing.total_net_cents,
             documents: meta,
           },
           null,
@@ -1477,13 +1544,15 @@ export const getHubFiscalHomologExportZip = async (req: Request, res: Response) 
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="hub-fiscal-homolog-export-${ctx.clinicId.slice(0, 8)}.zip"`,
+      `attachment; filename="hub-fiscal-homolog-export-${scope.clinicId.slice(0, 8)}.zip"`,
     );
+    res.setHeader('X-Fiscal-Export-Count', String(listing.documents.length));
     return res.send(bytes);
   } catch (e) {
+    if (isFiscalBlockedError(e)) return res.status(e.httpStatus).json(e.toJSON());
     const message = e instanceof Error ? e.message : 'Falha na exportação.';
     console.error('[getHubFiscalHomologExportZip]', message);
-    return res.status(422).json({ error: message, code: 'FISCAL_EXPORT_FAILED' });
+    return res.status(500).json({ error: 'Falha na exportação.', code: 'FISCAL_EXPORT_FAILED' });
   }
 };
 
@@ -1498,7 +1567,7 @@ export const getHubFiscalDocumentArtifact = async (req: Request, res: Response) 
         code: 'FISCAL_ARTIFACT_KIND_INVALID',
       });
     }
-    if (ctx.scopedUnitId) await assertDocumentInUnit(ctx.clinicId, ctx.scopedUnitId, documentId);
+    await getScopedDocument(supabaseFiscalRpc, { clinicId: ctx.clinicId, unitId: ctx.scopedUnitId }, documentId);
     const file = await loadDocumentArtifactBytes({
       clinicId: ctx.clinicId,
       documentId,

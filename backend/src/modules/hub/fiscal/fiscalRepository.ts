@@ -1130,17 +1130,6 @@ export async function createHomologConfigVersion(opts: {
   return data as Record<string, unknown>;
 }
 
-export async function listFiscalDocuments(clinicId: string, limit = 50) {
-  const { data, error } = await supabaseAdmin
-    .from('fiscal_documents')
-    .select('*')
-    .eq('clinic_id', clinicId)
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) throw new Error(error.message);
-  return data ?? [];
-}
-
 export async function getFiscalDocument(clinicId: string, documentId: string) {
   const { data, error } = await supabaseAdmin
     .from('fiscal_documents')
@@ -1163,74 +1152,40 @@ export async function listDocumentArtifacts(clinicId: string, documentId: string
   return data ?? [];
 }
 
-/** Timeline read-only derivada de documentos (event_status / transmission / legal). */
-export async function listFiscalDocumentTimeline(clinicId: string, limit = 80) {
-  const { data, error } = await supabaseAdmin
-    .from('fiscal_documents')
-    .select(
-      'id, model, legal_status, transmission_status, event_status, access_key, serie, document_number, created_at, updated_at, supersedes_document_id',
-    )
-    .eq('clinic_id', clinicId)
-    .order('updated_at', { ascending: false })
-    .limit(limit);
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((row) => {
-    const r = row as Record<string, unknown>;
-    const events: Array<{ code: string; label: string }> = [];
-    const legal = String(r.legal_status ?? '');
-    const transmission = String(r.transmission_status ?? '');
-    const eventStatus = String(r.event_status ?? 'none');
-    if (legal === 'authorized') events.push({ code: 'authorized', label: 'Autorizado' });
-    if (legal === 'cancelled') events.push({ code: 'cancelled', label: 'Cancelado' });
-    if (legal === 'superseded') events.push({ code: 'superseded', label: 'Substituído' });
-    if (transmission === 'unknown_outcome') {
-      events.push({ code: 'unknown_outcome', label: 'UNKNOWN (aguardando recover)' });
-    }
-    if (eventStatus && eventStatus !== 'none') {
-      events.push({ code: eventStatus, label: eventStatus });
-    }
-    return {
-      document_id: r.id,
-      model: r.model,
-      serie: r.serie,
-      document_number: r.document_number,
-      access_key: r.access_key,
-      legal_status: legal,
-      transmission_status: transmission,
-      event_status: eventStatus,
-      supersedes_document_id: r.supersedes_document_id ?? null,
-      created_at: r.created_at,
-      updated_at: r.updated_at,
-      events,
-    };
-  });
+/** Artefatos de vários documentos (já escopados pelo chamador), sempre filtrados pela clínica. */
+export async function listArtifactsForDocuments(clinicId: string, documentIds: string[]) {
+  if (documentIds.length === 0) return [];
+  const rows: Record<string, unknown>[] = [];
+  for (let i = 0; i < documentIds.length; i += 200) {
+    const { data, error } = await supabaseAdmin
+      .from('fiscal_document_artifacts')
+      .select('*')
+      .eq('clinic_id', clinicId)
+      .in('document_id', documentIds.slice(i, i + 200))
+      .order('created_at', { ascending: true });
+    if (error) throw new Error(error.message);
+    rows.push(...((data ?? []) as Record<string, unknown>[]));
+  }
+  return rows;
 }
 
-/** Pendências operacionais de homologação (sem Fatia 5 / Caixa). */
-export async function listHomologOperationalPendings(clinicId: string) {
-  const { data, error } = await supabaseAdmin
-    .from('fiscal_documents')
-    .select('id, model, legal_status, transmission_status, event_status, access_key, updated_at')
-    .eq('clinic_id', clinicId)
-    .or(
-      'transmission_status.eq.unknown_outcome,legal_status.eq.draft,event_status.eq.cancel_unknown,event_status.eq.substitute_unknown',
-    )
-    .order('updated_at', { ascending: false })
-    .limit(50);
-  if (error) throw new Error(error.message);
-  return data ?? [];
-}
-
-export async function listFailedOutboxJobs(clinicId: string, limit = 30) {
-  const { data, error } = await supabaseAdmin
-    .from('fiscal_outbox_jobs')
-    .select('id, kind, status, document_id, last_error_sanitized, updated_at')
-    .eq('clinic_id', clinicId)
-    .in('status', ['failed_transient', 'failed_permanent', 'pending'])
-    .order('updated_at', { ascending: false })
-    .limit(limit);
-  if (error) throw new Error(error.message);
-  return data ?? [];
+/** Eventos registrados (e101101/e105102) de vários documentos já escopados. */
+export async function listEventsForDocuments(clinicId: string, documentIds: string[]) {
+  if (documentIds.length === 0) return [];
+  const rows: Record<string, unknown>[] = [];
+  for (let i = 0; i < documentIds.length; i += 200) {
+    const { data, error } = await supabaseAdmin
+      .from('fiscal_document_events')
+      .select(
+        'id, document_id, event_type, sequence_no, status, c_stat, x_motivo, n_prot, dh_proc, source, reason_code, reason_text, related_document_id, created_at',
+      )
+      .eq('clinic_id', clinicId)
+      .in('document_id', documentIds.slice(i, i + 200))
+      .order('created_at', { ascending: true });
+    if (error) throw new Error(error.message);
+    rows.push(...((data ?? []) as Record<string, unknown>[]));
+  }
+  return rows;
 }
 
 const GUARDIAN_TOMADOR_COLUMNS = 'id, client_kind, full_name, legal_name, tax_id';

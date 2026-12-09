@@ -6,7 +6,7 @@ import {
   requireFiscalFoundationAccess,
   type FiscalAccessDependencies,
 } from '../fiscalMiddleware';
-import { getHubFiscalCapabilities, getHubFiscalStatus } from '../fiscalController';
+import { createGetHubFiscalStatus, getHubFiscalCapabilities } from '../fiscalController';
 import type { ClinicUserMembership } from '../../hubReportUnitScope';
 
 const USER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -14,6 +14,19 @@ const CLINIC_A = '11111111-1111-4111-8111-111111111111';
 const CLINIC_B = '22222222-2222-4222-8222-222222222222';
 const UNIT_1 = '33333333-3333-4333-8333-333333333333';
 const UNIT_2 = '44444444-4444-4444-8444-444444444444';
+
+const statusRpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+const fakeStatusRpc = async <T,>(fn: string, args: Record<string, unknown>): Promise<T> => {
+  statusRpcCalls.push({ fn, args });
+  return {
+    emitters_configured: 1,
+    documents_authorized: '3',
+    documents_pending: 2,
+    documents_rejected: 1,
+    pending_actions_open: 4,
+    external_documents_recorded: 0,
+  } as T;
+};
 
 function buildTestApp(opts: {
   authenticated?: boolean;
@@ -54,7 +67,7 @@ function buildTestApp(opts: {
   router.get(
     '/status',
     requireFiscalFoundationAccess({ permission: 'hub.fiscal.read', deps }),
-    getHubFiscalStatus,
+    createGetHubFiscalStatus(fakeStatusRpc),
   );
   router.get(
     '/capabilities',
@@ -225,6 +238,33 @@ describe('isolamento multi-tenant, RBAC sem wildcard e somente leitura da Fatia 
     expect(missingLink.body.code).toBe('FISCAL_MISSING_UNIT_EMITTER_LINK');
   });
 
+  it('recusa unit_id/clinic_id divergente entre query, corpo ou repetido (sem prevalecer a query)', async () => {
+    const app = buildTestApp({ membership: cadminMembership, unitsInClinic: new Set([UNIT_1, UNIT_2]) });
+    const bodyConflict = await request(app)
+      .get(`/api/hub/fiscal/require-unit?clinic_id=${CLINIC_A}&unit_id=${UNIT_1}`)
+      .send({ unit_id: UNIT_2 });
+    expect(bodyConflict.status).toBe(400);
+    expect(bodyConflict.body).toMatchObject({ code: 'FISCAL_SCOPE_CONFLICT', field: 'unit_id' });
+
+    const clinicConflict = await request(app)
+      .get(`/api/hub/fiscal/require-unit?clinic_id=${CLINIC_A}&unit_id=${UNIT_1}`)
+      .send({ clinic_id: CLINIC_B });
+    expect(clinicConflict.status).toBe(400);
+    expect(clinicConflict.body.field).toBe('clinic_id');
+
+    const repeated = await request(app).get(
+      `/api/hub/fiscal/require-unit?clinic_id=${CLINIC_A}&unit_id=${UNIT_1}&unit_id=${UNIT_2}`,
+    );
+    expect(repeated.status).toBe(400);
+    expect(repeated.body.code).toBe('FISCAL_SCOPE_CONFLICT');
+
+    const same = await request(app)
+      .get(`/api/hub/fiscal/require-unit?clinic_id=${CLINIC_A}&unit_id=${UNIT_1}`)
+      .send({ unit_id: UNIT_1.toUpperCase() });
+    expect(same.status).toBe(200);
+    expect(same.body.unit).toBe(UNIT_1);
+  });
+
   it('rejeita mutações genéricas (POST/PUT/PATCH/DELETE) fora da exceção issue-sim com 405', async () => {
     const app = buildTestApp({ membership: cadminMembership });
     for (const method of ['post', 'put', 'patch', 'delete'] as const) {
@@ -234,8 +274,9 @@ describe('isolamento multi-tenant, RBAC sem wildcard e somente leitura da Fatia 
     }
   });
 
-  it('retorna status e capabilities reais (contadores zerados, Gate 0 fechado, pendências contábeis explícitas)', async () => {
+  it('retorna status e capabilities reais (contadores do banco no escopo, Gate 0 fechado, pendências contábeis explícitas)', async () => {
     const app = buildTestApp({ membership: cadminMembership });
+    statusRpcCalls.length = 0;
     const statusRes = await request(app).get(`/api/hub/fiscal/status?clinic_id=${CLINIC_A}`);
     expect(statusRes.status).toBe(200);
     expect(statusRes.body).toMatchObject({
@@ -249,12 +290,25 @@ describe('isolamento multi-tenant, RBAC sem wildcard e somente leitura da Fatia 
       transmission_sim_enabled: true,
       nfe55_commercial_enabled: false,
       counters: {
-        emitters_configured: 0,
-        documents_authorized: 0,
-        documents_pending: 0,
-        pending_actions_open: 0,
+        emitters_configured: 1,
+        documents_authorized: 3,
+        documents_pending: 2,
+        documents_rejected: 1,
+        pending_actions_open: 4,
       },
     });
+    expect(statusRpcCalls).toEqual([
+      { fn: 'hub_fiscal_status_counters', args: { p_clinic_id: CLINIC_A, p_unit_id: null } },
+    ]);
+
+    const restricted = buildTestApp({
+      membership: { role: 'CMANAGER', status: 'active', unit_id: UNIT_1, operational_areas: [] },
+      unitsInClinic: new Set([UNIT_1]),
+    });
+    statusRpcCalls.length = 0;
+    const scopedRes = await request(restricted).get(`/api/hub/fiscal/status?clinic_id=${CLINIC_A}`);
+    expect(scopedRes.status).toBe(200);
+    expect(statusRpcCalls[0].args).toEqual({ p_clinic_id: CLINIC_A, p_unit_id: UNIT_1 });
 
     const capsRes = await request(app).get(`/api/hub/fiscal/capabilities?clinic_id=${CLINIC_A}`);
     expect(capsRes.status).toBe(200);

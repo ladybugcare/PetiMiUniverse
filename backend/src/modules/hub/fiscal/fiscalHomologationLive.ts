@@ -81,7 +81,7 @@ export async function loadDocumentArtifactBytes(opts: {
   kind: 'xml' | 'danfse' | 'event';
 }): Promise<{ bytes: Buffer; filename: string; mime: string }> {
   const document = await getFiscalDocument(opts.clinicId, opts.documentId);
-  if (!document) throw new Error('Documento não encontrado.');
+  if (!document) throw new FiscalBlockedError('FISCAL_DOCUMENT_NOT_FOUND', 'Documento não encontrado.', [], 404);
   const legal = (document as { legal_status?: string }).legal_status ?? '';
   const arts = (await listDocumentArtifacts(opts.clinicId, opts.documentId)) as ArtifactRow[];
   const shortId = opts.documentId.slice(0, 8);

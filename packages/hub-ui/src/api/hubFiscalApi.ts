@@ -33,6 +33,7 @@ export type HubFiscalStatusResponse = {
     emitters_configured: number;
     documents_authorized: number;
     documents_pending: number;
+    documents_rejected?: number;
     pending_actions_open: number;
     external_documents_recorded: number;
   };
@@ -87,6 +88,21 @@ export type HubFiscalEligibilityPreviewResponse = {
 function buildQuery(clinicId: string, unitId?: string | null): string {
   const qs = new URLSearchParams({ clinic_id: clinicId });
   if (unitId) qs.set('unit_id', unitId);
+  return qs.toString();
+}
+
+function buildDocumentQuery(
+  clinicId: string,
+  filters: HubFiscalDocumentFilters = {},
+  page?: { limit?: number; offset?: number },
+): string {
+  const qs = new URLSearchParams({ clinic_id: clinicId });
+  for (const [key, value] of Object.entries(filters)) {
+    if (value == null || value === '' || (key === 'status' && value === 'all')) continue;
+    qs.set(key, String(value));
+  }
+  if (page?.limit != null) qs.set('limit', String(page.limit));
+  if (page?.offset != null) qs.set('offset', String(page.offset));
   return qs.toString();
 }
 
@@ -398,20 +414,66 @@ export type HubFiscalDocument = {
   created_at?: string;
   updated_at?: string;
   artifacts?: { xml?: boolean; danfse?: boolean };
+  /** Situação de exibição calculada no servidor (não altera o status legal persistido). */
+  display_status?: string;
+  display_label?: string;
+  status_group?: Exclude<HubFiscalStatusFilter, 'all'>;
+  needs_attention?: boolean;
+  total_net_cents?: number | null;
+  total_gross_cents?: number | null;
+  total_discount_cents?: number | null;
+  tomador_name?: string | null;
+  tomador_tax_id?: string | null;
+  emitter_legal_name?: string | null;
+  emitter_cnpj?: string | null;
+  has_event_xml?: boolean;
+  has_authorized_xml?: boolean;
+  supersedes_document_id?: string | null;
+  superseded_by_document_id?: string | null;
+  last_cstat?: string | null;
+  last_xmotivo?: string | null;
+  job_status?: string | null;
+  job_last_error?: string | null;
+};
+
+export type HubFiscalStatusFilter = 'all' | 'authorized' | 'pending' | 'cancelled' | 'rejected' | 'other';
+
+/** Filtros aplicados no servidor (lista, eventos, pendências e exportação usam os mesmos). */
+export type HubFiscalDocumentFilters = {
+  status?: HubFiscalStatusFilter;
+  model?: 'nfse' | 'nfce';
+  emitter_id?: string;
+  /** AAAA-MM-DD no fuso de São Paulo. */
+  from?: string;
+  to?: string;
+  q?: string;
 };
 
 export type HubFiscalListDocumentsResponse = {
   clinic_id?: string;
+  unit_id?: string | null;
   documents: HubFiscalDocument[];
+  total?: number;
+  total_net_cents?: number;
+  limit?: number;
+  offset?: number;
+  counters?: Record<HubFiscalStatusFilter, number>;
+};
+
+export type HubFiscalArtifactSummary = {
+  id?: string | null;
+  artifact_kind?: string | null;
+  event_type?: string | null;
+  sha256_hex?: string | null;
+  storage?: 'inline_homolog' | 'storage' | 'missing';
+  size_bytes?: number | null;
+  created_at?: string | null;
 };
 
 export type HubFiscalGetDocumentResponse = {
   document: HubFiscalDocument;
-  artifacts?: Array<{
-    id?: string;
-    artifact_kind?: string;
-    created_at?: string;
-  }>;
+  artifacts?: HubFiscalArtifactSummary[];
+  timeline?: HubFiscalTimelineItem;
 };
 
 /** Payload da emissão live em homologação: prestador (emitente) + serviço + tomador. */
@@ -458,22 +520,55 @@ export type HubFiscalTimelineItem = {
   access_key?: string | null;
   serie?: string | null;
   document_number?: string | null;
-  updated_at?: string;
-  events?: Array<{ code: string; label: string }>;
+  updated_at?: string | null;
+  created_at?: string;
+  display_status?: string;
+  display_label?: string;
+  total_net_cents?: number | null;
+  supersedes_document_id?: string | null;
+  superseded_by_document_id?: string | null;
+  events?: Array<{ code: string; label: string; at?: string | null; detail?: string | null }>;
 };
 
 export type HubFiscalEventsResponse = {
   clinic_id: string;
+  total?: number;
   items: HubFiscalTimelineItem[];
+};
+
+export type HubFiscalPendingAction =
+  | 'consult_sefin'
+  | 'retry'
+  | 'recover_event'
+  | 'reconcile'
+  | 'review_rejection'
+  | 'wait';
+
+export type HubFiscalPendingItem = {
+  document_id: string;
+  model?: string;
+  serie?: string | null;
+  document_number?: string | null;
+  display_status: string;
+  display_label: string;
+  legal_status?: string;
+  transmission_status?: string;
+  event_status?: string;
+  job_status?: string | null;
+  detail?: string | null;
+  reason: string;
+  action: HubFiscalPendingAction;
+  total_net_cents?: number | null;
+  updated_at?: string;
 };
 
 export type HubFiscalOperationalPendingsResponse = {
   clinic_id: string;
-  documents: unknown[];
-  outbox_jobs: unknown[];
+  total?: number;
+  documents: HubFiscalPendingItem[];
 };
 
-export type HubFiscalArtifactKind = 'xml' | 'danfse';
+export type HubFiscalArtifactKind = 'xml' | 'danfse' | 'event';
 
 export type HubFiscalArtifactFile = {
   blob: Blob;
@@ -489,6 +584,7 @@ export function isHubFiscalApiUnavailable(error: unknown): boolean {
 const ARTIFACT_META: Record<HubFiscalArtifactKind, { ext: string; mime: string; label: string }> = {
   xml: { ext: 'xml', mime: 'application/xml', label: 'XML' },
   danfse: { ext: 'pdf', mime: 'application/pdf', label: 'DANFSe' },
+  event: { ext: 'xml', mime: 'application/xml', label: 'XML do evento' },
 };
 
 function base64ToBlob(b64: string, mime: string): Blob {
@@ -592,10 +688,14 @@ export const hubFiscalApi = {
     }) as Promise<{ link: HubFiscalEmitterUnitLink }>;
   },
 
-  listDocuments(clinicId: string, unitId?: string | null): Promise<HubFiscalListDocumentsResponse> {
-    return apiRequest(`/api/hub/fiscal/documents?${buildQuery(clinicId, unitId)}`).then((raw) => {
-      const r = raw as Partial<HubFiscalListDocumentsResponse> | HubFiscalDocument[];
-      return Array.isArray(r) ? { documents: r } : { ...r, documents: r.documents ?? [] };
+  listDocuments(
+    clinicId: string,
+    filters: HubFiscalDocumentFilters = {},
+    page?: { limit?: number; offset?: number },
+  ): Promise<HubFiscalListDocumentsResponse> {
+    return apiRequest(`/api/hub/fiscal/documents?${buildDocumentQuery(clinicId, filters, page)}`).then((raw) => {
+      const r = raw as Partial<HubFiscalListDocumentsResponse>;
+      return { ...r, documents: r.documents ?? [] };
     });
   },
 
@@ -943,8 +1043,10 @@ export const hubFiscalApi = {
     }) as Promise<Record<string, unknown>>;
   },
 
-  listEvents(clinicId: string): Promise<HubFiscalEventsResponse> {
-    return apiRequest(`/api/hub/fiscal/events?${buildQuery(clinicId)}`) as Promise<HubFiscalEventsResponse>;
+  listEvents(clinicId: string, filters: HubFiscalDocumentFilters = {}): Promise<HubFiscalEventsResponse> {
+    return apiRequest(
+      `/api/hub/fiscal/events?${buildDocumentQuery(clinicId, filters)}`,
+    ) as Promise<HubFiscalEventsResponse>;
   },
 
   listOperationalPendings(clinicId: string): Promise<HubFiscalOperationalPendingsResponse> {
@@ -953,10 +1055,11 @@ export const hubFiscalApi = {
     ) as Promise<HubFiscalOperationalPendingsResponse>;
   },
 
-  async downloadHomologExportZip(clinicId: string): Promise<void> {
+  /** Baixa o ZIP com os mesmos filtros da tela (o servidor aplica escopo e filtros). */
+  async downloadHomologExportZip(clinicId: string, filters: HubFiscalDocumentFilters = {}): Promise<void> {
     const token = (await getSupabase().auth.getSession()).data.session?.access_token;
     if (!token) throw new Error('Sessão expirada. Faça login novamente.');
-    const url = `${getApiBaseUrl()}/api/hub/fiscal/export/homolog-zip?${buildQuery(clinicId)}`;
+    const url = `${getApiBaseUrl()}/api/hub/fiscal/export/homolog-zip?${buildDocumentQuery(clinicId, filters)}`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { error?: string };

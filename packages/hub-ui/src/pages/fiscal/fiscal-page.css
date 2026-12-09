@@ -1645,3 +1645,11 @@ a.hub-fiscal__btn-secondary {
   background: var(--hc-surface-soft);
   border: 1px solid var(--hc-border);
 }
+
+.hub-fiscal__list-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 4px 0;
+}
