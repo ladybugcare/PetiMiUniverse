@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import { buildHm, normalizeHmTyping, parseHm, splitHm } from './hubTime';
 
 describe('hubTime', () => {

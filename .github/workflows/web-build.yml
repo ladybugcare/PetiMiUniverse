@@ -8,6 +8,7 @@ on:
       - 'packages/**'
       - 'package.json'
       - 'package-lock.json'
+      - '.github/workflows/web-build.yml'
   push:
     branches: [main, staging]
     paths:
@@ -16,16 +17,18 @@ on:
       - 'packages/**'
       - 'package.json'
       - 'package-lock.json'
+      - '.github/workflows/web-build.yml'
 
 jobs:
-  build:
+  shift-web:
+    name: PetMi Shift web (CRA)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install root workspaces
@@ -37,13 +40,34 @@ jobs:
             'REACT_APP_SUPABASE_URL=https://placeholder.supabase.co' \
             'REACT_APP_SUPABASE_ANON_KEY=ci-placeholder-anon-key-min-length' \
             'REACT_APP_API_URL=http://localhost:3000' >> frontend/.env
+
+      - name: Build PetMi Shift web (CRA)
+        run: npm run build:frontend
+
+  hub-web:
+    name: PetMi Hub web (Vite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Mesmo major do deploy Vercel (engines de @petimi/hub-web = 26.x).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+
+      - name: Install root workspaces
+        run: npm install
+
+      - name: Env files for CI build
+        run: |
           printf '%s\n' \
             'VITE_SUPABASE_URL=https://placeholder.supabase.co' \
             'VITE_SUPABASE_ANON_KEY=ci-placeholder-anon-key-min-length' \
             'VITE_API_URL=http://localhost:3000' >> apps/hub-web/.env
 
-      - name: Build PetMi Shift web (CRA)
-        run: npm run build:frontend
+      - name: hub-ui (Vitest)
+        run: npm test --workspace=@petimi/hub-ui
 
       - name: Build PetMi Hub web (Vite)
         run: npm run build:hub-web

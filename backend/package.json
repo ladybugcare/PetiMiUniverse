@@ -2,7 +2,7 @@
   "name": "backend",
   "version": "1.0.0",
   "engines": {
-    "node": ">=20"
+    "node": "22.x"
   },
   "scripts": {
     "dev": "tsx watch --clear-screen=false --no-cache src/server.ts",
@@ -11,6 +11,9 @@
     "start": "node dist/server.js",
     "start:staging": "NODE_ENV=staging node dist/server.js",
     "test": "jest --config jest.config.ts",
+    "test:vitest": "vitest run --config vitest.config.mts",
+    "test:node": "node scripts/run-node-tests.cjs",
+    "test:all": "node scripts/test-runner-files.cjs && npm run test && npm run test:vitest && npm run test:node",
     "test:watch": "jest --config jest.config.ts --watch",
     "test:coverage": "jest --config jest.config.ts --coverage",
     "seed:banho-simultaneo": "tsx scripts/seed-grooming-simultaneos.ts",

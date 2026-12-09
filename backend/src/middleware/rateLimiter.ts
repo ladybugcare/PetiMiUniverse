@@ -71,7 +71,7 @@ export function isRateLimitBypassUser(req: Pick<Request, 'headers'>): boolean {
 const bypassMonitorCounts = new Map<string, { count: number; resetTime: number; warned: boolean }>();
 
 function isHealthProbePath(path: string): boolean {
-  return path === '/' || path === '/health' || path === '/health/live';
+  return path === '/' || path === '/health' || path === '/health/live' || path === '/health/version';
 }
 
 function shouldSkipRateLimit(req: Request): boolean {

@@ -4,28 +4,74 @@ on:
   pull_request:
     paths:
       - 'backend/**'
+      - 'packages/fiscal-engine/**'
+      - 'packages/fiscal-contracts/**'
       - 'package.json'
       - 'package-lock.json'
+      - '.github/workflows/backend-tests.yml'
   push:
     branches: [main, staging]
     paths:
       - 'backend/**'
+      - 'packages/fiscal-engine/**'
+      - 'packages/fiscal-contracts/**'
       - 'package.json'
       - 'package-lock.json'
+      - '.github/workflows/backend-tests.yml'
 
+# Node 22 = runtime do deploy da API (Railway/Railpack) e mínimo do @petimi/fiscal-engine (>=22.12).
 jobs:
-  test:
+  fiscal:
+    name: Fiscal (engine + backend)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
         run: npm install
 
-      - name: Run backend tests
+      - name: Typecheck fiscal-engine
+        run: npm run typecheck --workspace=@petimi/fiscal-engine
+
+      - name: fiscal-engine (node:test)
+        run: npm test --workspace=@petimi/fiscal-engine
+
+      - name: Typecheck backend
+        run: npx tsc --noEmit -p tsconfig.json
+        working-directory: backend
+
+      - name: Backend fiscal (Jest)
+        run: npx jest --config jest.config.ts src/modules/hub/fiscal
+        working-directory: backend
+
+      - name: Backend (node:test)
+        run: npm run test:node --workspace=backend
+
+  backend:
+    name: Backend completo (Jest + Vitest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Distribuição de arquivos por runner
+        run: node scripts/test-runner-files.cjs
+        working-directory: backend
+
+      - name: Backend (Vitest)
+        run: npm run test:vitest --workspace=backend
+
+      - name: Backend (Jest)
         run: npm test --workspace=backend

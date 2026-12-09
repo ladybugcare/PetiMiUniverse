@@ -1,10 +1,23 @@
 import type { Config } from 'jest';
 
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { classifyTestFiles } = require('./scripts/test-runner-files.cjs') as {
+  classifyTestFiles: () => { jest: string[]; vitest: string[]; node: string[] };
+};
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const runnerFiles = classifyTestFiles();
+// Arquivos de Vitest e node:test rodam nos próprios runners (npm run test:vitest / test:node).
+const foreignRunnerFiles = [...runnerFiles.vitest, ...runnerFiles.node].map(
+  (file) => `^${escapeRegExp(file)}$`,
+);
+
 const config: Config = {
   preset: 'ts-jest',
   testEnvironment: 'node',
   roots: ['<rootDir>/src'],
   testMatch: ['**/__tests__/**/*.test.ts', '**/*.integration.test.ts'],
+  testPathIgnorePatterns: ['/node_modules/', ...foreignRunnerFiles],
   setupFiles: ['<rootDir>/src/__tests__/setup.ts'],
   moduleFileExtensions: ['ts', 'js', 'json'],
   collectCoverageFrom: [

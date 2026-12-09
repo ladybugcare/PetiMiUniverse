@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import { filterServicesByClinicalGroup } from './clinicalServiceCatalog';
 
 describe('filterServicesByClinicalGroup', () => {

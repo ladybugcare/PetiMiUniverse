@@ -101,9 +101,13 @@ items = data if isinstance(data, list) else data.get("deployments") or data.get(
 if not items:
     print("ERRO: lista de deployments vazia", file=sys.stderr)
     sys.exit(3)
-first = items[0]
-if isinstance(first, dict) and "node" in first:
-    first = first["node"]
+items = [i["node"] if isinstance(i, dict) and "node" in i else i for i in items]
+# SKIPPED não substitui o deploy ativo (Railway apenas ignorou o gatilho); pula para o próximo.
+relevant = [i for i in items if str(i.get("status") or "").upper() != "SKIPPED"]
+if not relevant:
+    print("ERRO: apenas deployments SKIPPED na janela consultada", file=sys.stderr)
+    sys.exit(4)
+first = relevant[0]
 meta = first.get("meta") or {}
 commit = meta.get("commitHash") or meta.get("commit_hash") or ""
 print("|".join([
@@ -129,6 +133,25 @@ health_ok() {
   [[ "$code" == "200" ]]
 }
 
+# commitHash servido pelo processo em execução (GET /health/version); vazio se indisponível.
+running_commit() {
+  curl -sS -m 20 "${API_URL%/}/health/version" 2>/dev/null |
+    python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("commitHash") or "")
+except Exception: print("")' 2>/dev/null || true
+}
+
+# Confirma o SHA no processo em execução; se o build ainda não expõe /health/version, apenas avisa.
+running_commit_ok() {
+  local want="$1" got
+  got="$(running_commit)"
+  if [[ -z "$got" ]]; then
+    echo "  aviso: /health/version sem commitHash (build anterior ao endpoint)" >&2
+    return 0
+  fi
+  sha_matches "$want" "$got"
+}
+
 print_status() {
   local line id status commit created
   line="$(latest_deployment_line)"
@@ -145,6 +168,9 @@ print_status() {
   else
     echo "FAIL ${API_URL%/}${HEALTH_PATH}"
   fi
+  local running
+  running="$(running_commit)"
+  echo "running:     ${running:-"(sem /health/version)"}"
 }
 
 cmd_status() {
@@ -166,6 +192,7 @@ cmd_status() {
   fi
   sha_matches "$want_sha" "$commit" || die "commitHash ativo '$commit' ≠ pedido '$want_sha'"
   health_ok || die "health falhou em ${API_URL%/}${HEALTH_PATH}"
+  running_commit_ok "$want_sha" || die "processo em execução serve commit '$(running_commit)' ≠ pedido '$want_sha'"
   info "OK: staging na API com SHA $want_sha"
 }
 
@@ -193,7 +220,7 @@ cmd_wait() {
       fi
     fi
     if [[ "$status" == "SUCCESS" ]] && sha_matches "$want_sha" "$commit"; then
-      if health_ok; then
+      if health_ok && running_commit_ok "$want_sha"; then
         info "OK: deploy $id SUCCESS commit=$want_sha + health"
         print_status
         return 0
