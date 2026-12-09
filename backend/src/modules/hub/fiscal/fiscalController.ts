@@ -39,6 +39,9 @@ import {
   createFiscalTaxProfile,
   createFiscalTaxProfileVersion,
   createHomologConfigVersion,
+  listEmitterConfigVersions,
+  approveEmitterConfig,
+  type EmitterConfigDraftInput,
   deleteFiscalTaxProfileIfNeverApproved,
   fiscalTomadorLookup,
   updateFiscalEmitter,
@@ -1016,6 +1019,7 @@ export const postHubFiscalEmitter = async (req: Request, res: Response) => {
       ie: body.ie,
       im: body.im,
       taxRegime: body.tax_regime,
+      crt: body.crt == null || body.crt === '' ? null : Number(body.crt),
       addressCmun: body.address_cmun ?? body.c_mun,
       addressCity: body.address_city ?? body.x_mun ?? address.cidade,
       addressUf: body.address_uf ?? address.uf,
@@ -1059,6 +1063,7 @@ export const patchHubFiscalEmitter = async (req: Request, res: Response) => {
       ie: body.ie !== undefined ? body.ie : undefined,
       im: body.im !== undefined ? body.im : undefined,
       taxRegime: body.tax_regime !== undefined ? String(body.tax_regime) : undefined,
+      crt: body.crt !== undefined ? (body.crt === null || body.crt === '' ? null : Number(body.crt)) : undefined,
       addressCmun:
         body.address_cmun !== undefined || body.c_mun !== undefined
           ? (body.address_cmun ?? body.c_mun)
@@ -1180,20 +1185,81 @@ export const listHubFiscalUnitEmitterLinks = async (req: Request, res: Response)
   }
 };
 
+function optionalNumber(v: unknown, field: string): number | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null || String(v).trim() === '') return null;
+  const n = Number(String(v).replace(',', '.'));
+  if (!Number.isFinite(n)) throw new Error(`Campo ${field} inválido.`);
+  return n;
+}
+
+/**
+ * POST /emitter-configs/homologation — rascunho da configuração tributária do emitente
+ * (séries, numeração inicial, regime da DPS e totTrib). Nada é aprovado aqui.
+ */
 export const postHubFiscalHomologConfig = async (req: Request, res: Response) => {
   try {
     const ctx = req.fiscalContext!;
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const mode = b.nfse_tot_trib_mode;
+    if (mode != null && !['p_tot_trib_sn', 'p_tot_trib', 'ind_tot_trib_zero'].includes(String(mode))) {
+      return res.status(400).json({ error: 'Modo de totTrib inválido.', code: 'FISCAL_CONFIG_FIELD_INVALID' });
+    }
     const config = await createHomologConfigVersion({
       clinicId: ctx.clinicId,
-      fiscalEmitterId: String(req.body?.fiscal_emitter_id ?? ''),
-      nfseSerie: req.body?.nfse_serie,
-      nfseNextNumber: req.body?.nfse_next_number,
+      fiscalEmitterId: String(b.fiscal_emitter_id ?? b.emitter_id ?? ''),
+      createdByUserId: ctx.userId,
+      nfseSerie: b.nfse_serie == null || b.nfse_serie === '' ? null : String(b.nfse_serie),
+      nfseNextNumber: optionalNumber(b.nfse_next_number, 'nfse_next_number'),
+      nfceSerie: b.nfce_serie == null || b.nfce_serie === '' ? null : String(b.nfce_serie),
+      nfceNextNumber: optionalNumber(b.nfce_next_number, 'nfce_next_number'),
+      nfseOpSimpNac: optionalNumber(b.nfse_op_simp_nac, 'nfse_op_simp_nac'),
+      nfseRegApTribSn: optionalNumber(b.nfse_reg_ap_trib_sn, 'nfse_reg_ap_trib_sn'),
+      nfseRegEspTrib: optionalNumber(b.nfse_reg_esp_trib, 'nfse_reg_esp_trib'),
+      nfseTotTribMode: (mode ?? null) as EmitterConfigDraftInput['nfseTotTribMode'],
+      nfsePTotTribSn: optionalNumber(b.nfse_p_tot_trib_sn, 'nfse_p_tot_trib_sn'),
+      nfsePTotTribFed: optionalNumber(b.nfse_p_tot_trib_fed, 'nfse_p_tot_trib_fed'),
+      nfsePTotTribEst: optionalNumber(b.nfse_p_tot_trib_est, 'nfse_p_tot_trib_est'),
+      nfsePTotTribMun: optionalNumber(b.nfse_p_tot_trib_mun, 'nfse_p_tot_trib_mun'),
     });
     return res.status(201).json({ config });
   } catch (e) {
     return res.status(422).json({
-      error: e instanceof Error ? e.message : 'Falha ao criar config homologação.',
+      error: e instanceof Error ? e.message : 'Falha ao criar configuração de homologação.',
       code: 'FISCAL_CONFIG_CREATE_FAILED',
+    });
+  }
+};
+
+/** GET /emitter-configs?emitter_id= — histórico de versões da configuração (homologação). */
+export const listHubFiscalEmitterConfigs = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const emitterId = String(req.query.emitter_id ?? '').trim();
+    if (!emitterId) {
+      return res.status(400).json({ error: 'Informe emitter_id.', code: 'FISCAL_EMITTER_ID_REQUIRED' });
+    }
+    return res.json({ configs: await listEmitterConfigVersions(ctx.clinicId, emitterId) });
+  } catch (e) {
+    return sendReadError(res, e, 'FISCAL_CONFIG_LIST_FAILED', 'listHubFiscalEmitterConfigs');
+  }
+};
+
+/** POST /emitter-configs/:configId/approve — aprovação atômica (o banco valida coerência com o regime). */
+export const postHubFiscalEmitterConfigApprove = async (req: Request, res: Response) => {
+  try {
+    const ctx = req.fiscalContext!;
+    const result = await approveEmitterConfig({
+      clinicId: ctx.clinicId,
+      configId: String(req.params.configId ?? ''),
+      actorUserId: ctx.userId,
+    });
+    return res.json(result);
+  } catch (e) {
+    if (isFiscalBlockedError(e)) return res.status(e.httpStatus).json(e.toJSON());
+    return res.status(422).json({
+      error: e instanceof Error ? e.message : 'Falha ao aprovar a configuração.',
+      code: 'FISCAL_CONFIG_APPROVE_FAILED',
     });
   }
 };

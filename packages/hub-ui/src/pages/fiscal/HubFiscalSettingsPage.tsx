@@ -131,8 +131,8 @@ const HubFiscalSettingsPage: React.FC = () => {
             Perfis tributários e cobertura
           </h2>
           <p className="hub-fiscal__card-desc">
-            Herança por grupo + emitente (G-02): serviço específico, padrão do grupo ou adiamento
-            explícito. Sem códigos inventados. Fatia 5 permanece bloqueada.
+            Cada serviço ou produto usa o perfil próprio, o padrão do seu grupo ou fica explicitamente
+            adiado. Nenhum código é preenchido automaticamente.
           </p>
           {coverageError ? (
             <p className="hub-fiscal__config-hint" role="status">

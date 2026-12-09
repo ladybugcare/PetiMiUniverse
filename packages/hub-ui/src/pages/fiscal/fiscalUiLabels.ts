@@ -234,9 +234,84 @@ export function formatFiscalDateOnly(value?: string | null): string {
 }
 
 export function formatFiscalCnpj(raw?: string | null): string {
-  const d = String(raw ?? '').replace(/\D/g, '');
+  const d = normalizeFiscalTaxId(raw);
   if (d.length !== 14) return raw || '—';
   return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+}
+
+/** CPF/CNPJ sem pontuação, em maiúsculas (CNPJ pode ser alfanumérico). */
+export function normalizeFiscalTaxId(raw?: string | null): string {
+  return String(raw ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+}
+
+function cnpjMod11(base: string): number {
+  let sum = 0;
+  let weight = 2;
+  for (let i = base.length - 1; i >= 0; i -= 1) {
+    sum += (base.charCodeAt(i) - 48) * weight;
+    weight = weight === 9 ? 2 : weight + 1;
+  }
+  const rest = sum % 11;
+  return rest < 2 ? 0 : 11 - rest;
+}
+
+/** Mesmo algoritmo do backend: CPF com DV; CNPJ numérico ou alfanumérico (12 [0-9A-Z] + 2 DV). */
+export function fiscalTaxIdKind(raw?: string | null): 'cpf' | 'cnpj' | null {
+  const v = normalizeFiscalTaxId(raw);
+  if (/^\d{11}$/.test(v)) {
+    if (/^(\d)\1{10}$/.test(v)) return null;
+    const dv = (len: number) => {
+      let sum = 0;
+      for (let i = 0; i < len; i += 1) sum += Number(v[i]) * (len + 1 - i);
+      const rest = (sum * 10) % 11;
+      return rest === 10 ? 0 : rest;
+    };
+    return dv(9) === Number(v[9]) && dv(10) === Number(v[10]) ? 'cpf' : null;
+  }
+  if (/^[0-9A-Z]{12}\d{2}$/.test(v) && !/^(\d)\1{13}$/.test(v)) {
+    const first = cnpjMod11(v.slice(0, 12));
+    const second = cnpjMod11(v.slice(0, 12) + String(first));
+    return `${first}${second}` === v.slice(12) ? 'cnpj' : null;
+  }
+  return null;
+}
+
+/** Máscara de digitação para CPF (11 dígitos) ou CNPJ (14 posições, aceita letras). */
+export function formatFiscalTaxIdInput(raw: string): string {
+  const v = normalizeFiscalTaxId(raw).slice(0, 14);
+  if (/^\d{0,11}$/.test(v)) {
+    return v
+      .replace(/^(\d{3})(\d)/, '$1.$2')
+      .replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3')
+      .replace(/\.(\d{3})(\d{1,2})$/, '.$1-$2');
+  }
+  const cuts: Array<[number, string]> = [[2, '.'], [5, '.'], [8, '/'], [12, '-']];
+  let out = '';
+  let from = 0;
+  for (const [at, sep] of cuts) {
+    if (v.length <= at) break;
+    out += v.slice(from, at) + sep;
+    from = at;
+  }
+  return out + v.slice(from);
+}
+
+export const FISCAL_TAX_REGIME_OPTIONS: ReadonlyArray<{ value: 'simples_me_epp' | 'simples_mei' | 'normal' | 'unknown'; label: string }> = [
+  { value: 'unknown', label: 'Não informado' },
+  { value: 'simples_me_epp', label: 'Simples Nacional — ME/EPP' },
+  { value: 'simples_mei', label: 'Simples Nacional — MEI' },
+  { value: 'normal', label: 'Lucro presumido ou real (não optante)' },
+];
+
+export const FISCAL_CRT_OPTIONS: ReadonlyArray<{ value: 1 | 2 | 3 | 4; label: string }> = [
+  { value: 1, label: '1 — Simples Nacional' },
+  { value: 2, label: '2 — Simples Nacional, excesso de sublimite' },
+  { value: 3, label: '3 — Regime normal' },
+  { value: 4, label: '4 — Simples Nacional, MEI' },
+];
+
+export function fiscalTaxRegimeLabel(value?: string | null): string {
+  return FISCAL_TAX_REGIME_OPTIONS.find((o) => o.value === value)?.label ?? 'Não informado';
 }
 
 export function formatFiscalMoney(value?: string | number | null): string {

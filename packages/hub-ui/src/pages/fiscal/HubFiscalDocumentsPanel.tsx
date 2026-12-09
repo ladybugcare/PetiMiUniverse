@@ -17,7 +17,7 @@ import {
 } from '../../components/HubSearchableCombobox';
 import HubFiscalDocActionsMenu, { type HubFiscalDocAction } from './HubFiscalDocActionsMenu';
 import HubFiscalDocumentDetailDrawer from './HubFiscalDocumentDetailDrawer';
-import HubFiscalReasonModal from './HubFiscalReasonModal';
+import HubFiscalReasonModal, { CANCEL_REASON_OPTIONS, SUBSTITUTION_REASON_OPTIONS } from './HubFiscalReasonModal';
 import {
   fiscalDocumentNumberLabel,
   fiscalLegalStatusLabel,
@@ -61,6 +61,14 @@ function normalizeDoc(raw: HubFiscalDocument): HubFiscalDocument {
   };
 }
 
+function newRequestKey(): string {
+  const rnd =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `hub-subst-${rnd}`;
+}
+
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
   useEffect(() => {
@@ -88,6 +96,9 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
   const [reasonModal, setReasonModal] = useState<{
     kind: 'cancel' | 'substitute';
     documentId: string;
+    unitId: string;
+    /** Estável enquanto o modal está aberto: reenviar após falha não cria outra substituição. */
+    requestKey: string;
   } | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const debouncedSearch = useDebounced(search.trim(), 300);
@@ -169,11 +180,16 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
   };
 
   const actionsFor = (d: HubFiscalDocument): HubFiscalDocAction[] => {
+    const unitId = d.unit_id ?? null;
     const busy = busyId === d.id || !clinicId;
     const isNfse = d.model === 'nfse';
+    const live = isNfse && !!unitId;
     const authorized = d.status === 'authorized';
     const terminal = d.status === 'cancelled' || d.status === 'superseded';
-    const unknown = d.transmission_status === 'unknown_outcome';
+    const eventMissing = terminal && d.has_event_xml === false;
+    const resumable = ['unknown_outcome', 'processing', 'draft', 'rejected_unreconciled'].includes(String(d.status));
+    const openReason = (kind: 'cancel' | 'substitute') =>
+      setReasonModal({ kind, documentId: d.id, unitId: unitId!, requestKey: newRequestKey() });
 
     return [
       {
@@ -184,28 +200,37 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
       },
       {
         id: 'consult',
-        label: 'Consultar situação',
-        disabled: busy || !isNfse,
+        label: 'Consultar situação na SEFIN',
+        disabled: busy || !live || !d.access_key,
         onSelect: () =>
-          void run(d.id, () => hubFiscalApi.consultNfseHomolog(clinicId!, d.id), 'Consulta concluída.'),
+          void run(d.id, () => hubFiscalApi.consultNfseHomolog(clinicId!, unitId!, d.id).then(() => undefined), 'Consulta concluída.'),
       },
       {
         id: 'recover',
-        label: 'Recuperar resultado',
-        disabled: busy || !isNfse || authorized || terminal,
+        label: 'Retomar emissão',
+        disabled: busy || !live || !resumable,
         onSelect: () =>
           void run(
             d.id,
-            () => hubFiscalApi.recoverNfseHomolog(clinicId!, d.id),
-            unknown
-              ? 'Recuperação solicitada.'
-              : 'Situação atualizada.',
+            () => hubFiscalApi.recoverNfseHomolog(clinicId!, unitId!, d.id).then(() => undefined),
+            'Retomada concluída. Confira a situação atualizada.',
+          ),
+      },
+      {
+        id: 'recover_event',
+        label: 'Recuperar evento',
+        disabled: busy || !live || !eventMissing,
+        onSelect: () =>
+          void run(
+            d.id,
+            () => hubFiscalApi.recoverNfseEvent(clinicId!, unitId!, d.id).then(() => undefined),
+            'XML do evento anexado ao documento.',
           ),
       },
       {
         id: 'xml',
         label: 'Baixar XML',
-        disabled: busy,
+        disabled: busy || d.has_authorized_xml === false,
         onSelect: () =>
           void run(
             d.id,
@@ -214,9 +239,20 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
           ),
       },
       {
+        id: 'event',
+        label: 'Baixar XML do evento',
+        disabled: busy || !d.has_event_xml,
+        onSelect: () =>
+          void run(
+            d.id,
+            () => hubFiscalApi.downloadDocumentArtifact(clinicId!, d.id, 'event'),
+            'Download do XML do evento iniciado.',
+          ),
+      },
+      {
         id: 'danfse',
         label: 'Baixar DANFSe',
-        disabled: busy || !isNfse,
+        disabled: busy || !isNfse || d.has_authorized_xml === false,
         onSelect: () =>
           void run(
             d.id,
@@ -227,15 +263,15 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
       {
         id: 'substitute',
         label: 'Substituir documento',
-        disabled: busy || !isNfse || !authorized,
-        onSelect: () => setReasonModal({ kind: 'substitute', documentId: d.id }),
+        disabled: busy || !live || !authorized || !!d.superseded_by_document_id,
+        onSelect: () => openReason('substitute'),
       },
       {
         id: 'cancel',
         label: 'Cancelar documento',
-        disabled: busy || !isNfse || !authorized || terminal,
+        disabled: busy || !live || !authorized,
         danger: true,
-        onSelect: () => setReasonModal({ kind: 'cancel', documentId: d.id }),
+        onSelect: () => openReason('cancel'),
       },
     ];
   };
@@ -543,23 +579,36 @@ const HubFiscalDocumentsPanel: React.FC<Props> = ({ refreshKey = 0, onEmitClick 
         title={reasonModal?.kind === 'cancel' ? 'Cancelar documento' : 'Substituir documento'}
         subtitle={
           reasonModal?.kind === 'cancel'
-            ? 'O cancelamento será enviado ao ambiente de homologação. Informe o motivo.'
-            : 'A substituição gera um novo documento e marca o original como substituído.'
+            ? 'O evento de cancelamento será enviado à SEFIN (homologação).'
+            : 'Será emitida uma nova NFS-e com os mesmos dados da original, que passa a constar como substituída.'
         }
         confirmLabel={reasonModal?.kind === 'cancel' ? 'Confirmar cancelamento' : 'Confirmar substituição'}
+        options={reasonModal?.kind === 'cancel' ? CANCEL_REASON_OPTIONS : SUBSTITUTION_REASON_OPTIONS}
+        textRequired={(code) => reasonModal?.kind === 'cancel' || code === '99'}
         busy={!!reasonModal && busyId === reasonModal.documentId}
         onClose={() => setReasonModal(null)}
-        onConfirm={(reason) => {
+        onConfirm={(code, reason) => {
           if (!clinicId || !reasonModal) return;
-          const { kind, documentId } = reasonModal;
+          const { kind, documentId, unitId, requestKey } = reasonModal;
           void run(
             documentId,
-            () =>
-              kind === 'cancel'
-                ? hubFiscalApi.cancelNfseHomolog(clinicId, documentId, reason)
-                : hubFiscalApi.substituteNfseHomolog(clinicId, documentId, reason),
-            kind === 'cancel' ? 'Cancelamento enviado.' : 'Substituição enviada.',
-          ).finally(() => setReasonModal(null));
+            async () => {
+              if (kind === 'cancel') {
+                await hubFiscalApi.cancelNfseHomolog(clinicId, unitId, documentId, {
+                  reason_code: code as '1' | '2' | '9',
+                  reason: reason ?? '',
+                });
+              } else {
+                await hubFiscalApi.substituteNfseHomolog(clinicId, unitId, documentId, {
+                  request_key: requestKey,
+                  reason_code: code as '01' | '02' | '03' | '04' | '05' | '99',
+                  reason,
+                });
+              }
+              setReasonModal(null);
+            },
+            kind === 'cancel' ? 'Cancelamento registrado.' : 'Substituição enviada.',
+          );
         }}
       />
     </>

@@ -8,6 +8,7 @@ import {
   type HubFiscalTaxCatalogStatusItem,
   type HubFiscalTaxCoverageResponse,
   type HubFiscalTaxProfile,
+  type HubFiscalTaxProfileVersion,
 } from '../../api/hubFiscalApi';
 import { hubServiceGroupsApi, type HubServiceGroupRow } from '../../api/hubServiceGroupsApi';
 import { HubSearchableCombobox, type HubComboboxOption } from '../../components/HubSearchableCombobox';
@@ -16,7 +17,7 @@ import { HubSidePanel } from '../../components/HubSidePanel';
 import { HubCancelButton } from '../../components/HubCancelButton';
 import { HubLoading } from '../../components/HubLoading';
 import HubFiscalCatalogBindingBlock from './HubFiscalCatalogBindingBlock';
-import { formatFiscalCnpj } from './fiscalUiLabels';
+import { formatFiscalCnpj, formatFiscalDate, formatFiscalDateOnly } from './fiscalUiLabels';
 
 type CatalogKind = 'service' | 'product';
 type AttentionFilter = 'attention' | 'ready' | 'deferred' | 'all';
@@ -93,6 +94,18 @@ function coverageFromItems(
   };
 }
 
+const VERSION_STATUS_LABEL: Record<string, string> = {
+  draft: 'Rascunho',
+  approved: 'Liberada',
+  superseded: 'Substituída',
+};
+
+/** Rascunho pendente; pode coexistir com a versão aprovada em vigor. */
+function pendingDraft(p: HubFiscalTaxProfile) {
+  if (p.draft_version) return p.draft_version;
+  return p.current_version?.approval_status === 'draft' ? p.current_version : null;
+}
+
 const HubFiscalTaxCatalogPage: React.FC = () => {
   const clinicId = getStoredClinicId();
   const [loading, setLoading] = useState(true);
@@ -130,6 +143,10 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
   const [completeCodes, setCompleteCodes] = useState(emptyDraftCodes);
   const [versioningProfileId, setVersioningProfileId] = useState<string | null>(null);
   const [versionCodes, setVersionCodes] = useState(emptyDraftCodes);
+  const [versionEffectiveFrom, setVersionEffectiveFrom] = useState('');
+  const [historyProfileId, setHistoryProfileId] = useState<string | null>(null);
+  const [historyVersions, setHistoryVersions] = useState<HubFiscalTaxProfileVersion[] | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   const reload = useCallback(async (): Promise<boolean> => {
     if (!clinicId || !emitterId) return false;
@@ -378,7 +395,7 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
   };
 
   const openCompleteDraft = (profile: HubFiscalTaxProfile) => {
-    const draft = profile.current_version;
+    const draft = pendingDraft(profile);
     setCompletingProfileId(profile.id);
     setCompleteCodes({
       c_trib_nac: draft?.c_trib_nac ?? '',
@@ -391,7 +408,8 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
   };
 
   const onCompleteAndApproveDraft = async (profile: HubFiscalTaxProfile) => {
-    if (!clinicId || !profile.current_version) return;
+    const pending = pendingDraft(profile);
+    if (!clinicId || !pending) return;
     if (profile.target_model === 'nfse' && !completeCodes.c_trib_nac.trim()) {
       setError('Informe o código tributário nacional (cTribNac) para liberar.');
       return;
@@ -410,7 +428,7 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
-      const versionId = profile.current_version.id;
+      const versionId = pending.id;
       await hubFiscalApi.updateTaxProfileDraftVersion(clinicId, profile.id, versionId, {
         c_trib_nac: completeCodes.c_trib_nac || null,
         ncm: completeCodes.ncm || null,
@@ -461,7 +479,25 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
       csosn: current?.csosn ?? '',
       accountant_reference: current?.accountant_reference ?? '',
     });
+    setVersionEffectiveFrom('');
     setError(null);
+  };
+
+  const toggleHistory = async (profile: HubFiscalTaxProfile) => {
+    if (!clinicId) return;
+    if (historyProfileId === profile.id) {
+      setHistoryProfileId(null);
+      return;
+    }
+    setHistoryProfileId(profile.id);
+    setHistoryVersions(null);
+    setHistoryError(null);
+    try {
+      const res = await hubFiscalApi.listTaxProfileVersions(clinicId, profile.id);
+      setHistoryVersions([...res.versions].sort((a, b) => b.version_no - a.version_no));
+    } catch (e) {
+      setHistoryError(e instanceof Error ? e.message : 'Não foi possível carregar o histórico.');
+    }
   };
 
   const onCreateAndApproveNewVersion = async (profile: HubFiscalTaxProfile) => {
@@ -478,7 +514,9 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
       return;
     }
     const confirmed = window.confirm(
-      'Criar e liberar uma nova versão deste perfil? A versão anterior deixa de ser a vigente na homologação.',
+      versionEffectiveFrom
+        ? `Criar e liberar uma nova versão válida a partir de ${formatFiscalDateOnly(versionEffectiveFrom)}? Até lá, a versão atual continua valendo.`
+        : 'Criar e liberar uma nova versão deste perfil? A versão anterior deixa de valer a partir de agora.',
     );
     if (!confirmed) return;
     setBusy(true);
@@ -490,13 +528,19 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
         cfop: versionCodes.cfop || undefined,
         csosn: versionCodes.csosn || undefined,
         accountant_reference: versionCodes.accountant_reference || undefined,
+        effective_from: versionEffectiveFrom || undefined,
       });
-      await hubFiscalApi.approveTaxProfileVersion(clinicId, profile.id, versionRes.version.id, {
+      const approved = await hubFiscalApi.approveTaxProfileVersion(clinicId, profile.id, versionRes.version.id, {
         accountant_reference: versionCodes.accountant_reference || undefined,
       });
       setVersioningProfileId(null);
       setVersionCodes(emptyDraftCodes);
-      setOk(`Nova versão do perfil “${profile.name}” liberada (v${versionRes.version.version_no}).`);
+      setVersionEffectiveFrom('');
+      setOk(
+        approved.version.scheduled
+          ? `Nova versão do perfil “${profile.name}” (v${versionRes.version.version_no}) agendada para ${formatFiscalDate(approved.version.effective_from)}.`
+          : `Nova versão do perfil “${profile.name}” liberada (v${versionRes.version.version_no}).`,
+      );
       await reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível criar a nova versão.');
@@ -570,6 +614,7 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
           <div className="hub-fiscal__filter-field hub-fiscal__filter-field--emitter">
             <span className="hub-date-field__label">Emitente</span>
             <HubSearchableCombobox
+              id="fiscal-catalog-emitter"
               className="hub-combobox--clientes"
               value={emitterId}
               onChange={(v) => {
@@ -742,6 +787,7 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
               <div className="hub-fiscal__filter-field">
                 <span className="hub-date-field__label">Grupo</span>
                 <HubSearchableCombobox
+                  id="fiscal-catalog-group-filter"
                   className="hub-combobox--clientes"
                   value={groupFilter}
                   onChange={setGroupFilter}
@@ -773,6 +819,7 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
             <span>{selectedIds.length} selecionado(s)</span>
             <div className="hub-fiscal__filter-field hub-fiscal__filter-field--grow">
               <HubSearchableCombobox
+                id="fiscal-catalog-batch-profile"
                 className="hub-combobox--clientes"
                 value={batchProfileId}
                 onChange={setBatchProfileId}
@@ -919,8 +966,11 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
         }
       >
         <div className="hub-clientes__field">
-          <label className="hub-clientes__label">Para</label>
+          <label className="hub-clientes__label" htmlFor="fiscal-profile-new-kind">
+            Para
+          </label>
           <HubSearchableCombobox
+            id="fiscal-profile-new-kind"
             className="hub-combobox--clientes"
             value={newKind}
             onChange={(v) => setNewKind(v as 'service' | 'product')}
@@ -1012,10 +1062,7 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
             </h3>
             <ul className="hub-fiscal__list">
               {profiles.map((p) => {
-                const draft =
-                  p.current_version && p.current_version.approval_status === 'draft'
-                    ? p.current_version
-                    : null;
+                const draft = pendingDraft(p);
                 const incomplete = Boolean(draft && draftNeedsCodes(p, draft));
                 const completing = completingProfileId === p.id;
                 return (
@@ -1041,7 +1088,16 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
                             : incomplete
                               ? 'Falta código tributário'
                               : 'Aguardando liberação'}
+                          {p.has_approved_version && draft
+                            ? ` · rascunho v${draft.version_no} ${incomplete ? 'incompleto' : 'aguardando liberação'}`
+                            : ''}
                         </p>
+                        {p.scheduled_version ? (
+                          <p className="hub-fiscal__list-item-sub">
+                            Versão v{p.scheduled_version.version_no} passa a valer em{' '}
+                            {formatFiscalDate(p.scheduled_version.effective_from)}.
+                          </p>
+                        ) : null}
                       </div>
                       <div className="hub-fiscal__row-actions hub-fiscal__row-actions--wrap">
                         {draft && incomplete && !completing ? (
@@ -1064,7 +1120,17 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
                             Liberar
                           </button>
                         ) : null}
-                        {p.has_approved_version && !draft && versioningProfileId !== p.id ? (
+                        {(p.versions_count ?? 0) > 0 ? (
+                          <button
+                            type="button"
+                            className="hub-fiscal__btn-secondary"
+                            onClick={() => void toggleHistory(p)}
+                            aria-expanded={historyProfileId === p.id}
+                          >
+                            {historyProfileId === p.id ? 'Ocultar histórico' : 'Histórico'}
+                          </button>
+                        ) : null}
+                        {p.has_approved_version && !draft && !p.scheduled_version && versioningProfileId !== p.id ? (
                           <button
                             type="button"
                             className="hub-fiscal__btn-secondary"
@@ -1093,12 +1159,65 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
                       </div>
                     </div>
 
+                    {historyProfileId === p.id ? (
+                      historyError ? (
+                        <p className="hub-fiscal__form-error" role="alert">
+                          {historyError}
+                        </p>
+                      ) : historyVersions === null ? (
+                        <p className="hub-fiscal__muted-note">Carregando histórico…</p>
+                      ) : (
+                        <ul className="hub-fiscal__list">
+                          {historyVersions.map((v) => (
+                            <li key={v.id} className="hub-fiscal__list-item">
+                              <div>
+                                <p className="hub-fiscal__list-item-title">Versão {v.version_no}</p>
+                                <p className="hub-fiscal__list-item-sub">
+                                  {p.target_model === 'nfse'
+                                    ? `Código tributário ${v.c_trib_nac ?? '—'}`
+                                    : `NCM ${v.ncm ?? '—'} · CFOP ${v.cfop ?? '—'} · CSOSN ${v.csosn ?? '—'}`}
+                                  {v.accountant_reference ? ` · Ref. contador: ${v.accountant_reference}` : ''}
+                                </p>
+                                <p className="hub-fiscal__list-item-sub">
+                                  {v.approval_status === 'draft'
+                                    ? 'Rascunho, ainda não liberado'
+                                    : `Vigência: ${formatFiscalDate(v.effective_from)}${
+                                        v.effective_until ? ` até ${formatFiscalDate(v.effective_until)}` : ' em diante'
+                                      }`}
+                                  {v.approved_at ? ` · liberada em ${formatFiscalDate(v.approved_at)}` : ''}
+                                </p>
+                              </div>
+                              <span
+                                className={`hub-fiscal__badge hub-fiscal__badge--${
+                                  v.approval_status === 'approved' ? 'ok' : v.approval_status === 'draft' ? 'pending' : 'neutral'
+                                }`}
+                              >
+                                {VERSION_STATUS_LABEL[v.approval_status] ?? v.approval_status}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )
+                    ) : null}
+
                     {versioningProfileId === p.id ? (
                       <div style={{ display: 'grid', gap: 12 }}>
                         <p className="hub-fiscal__muted-note">
-                          Nova versão sobrescreve a vigente na homologação após a liberação explícita.
-                          Produção permanece bloqueada.
+                          A nova versão substitui a vigente na homologação depois da liberação. Escolha uma data
+                          futura para agendar a troca sem lacuna. Produção permanece bloqueada.
                         </p>
+                        <div className="hub-clientes__field">
+                          <label className="hub-clientes__label" htmlFor={`hub-fiscal-version-from-${p.id}`}>
+                            Vale a partir de (opcional)
+                          </label>
+                          <input
+                            id={`hub-fiscal-version-from-${p.id}`}
+                            type="date"
+                            className="hub-clientes__input"
+                            value={versionEffectiveFrom}
+                            onChange={(e) => setVersionEffectiveFrom(e.target.value)}
+                          />
+                        </div>
                         {p.target_model === 'nfse' ? (
                           <div className="hub-clientes__field">
                             <label className="hub-clientes__label">Código tributário nacional</label>
@@ -1300,6 +1419,7 @@ const HubFiscalTaxCatalogPage: React.FC = () => {
                   <p className="hub-fiscal__list-item-title">{g.name}</p>
                   <div className="hub-clientes__field" style={{ marginTop: 8 }}>
                     <HubSearchableCombobox
+                      id={`fiscal-group-profile-${g.id}`}
                       className="hub-combobox--clientes"
                       value={groupLinks[g.id] ?? ''}
                       onChange={(v) => void onSaveGroupDefault(g.id, v)}

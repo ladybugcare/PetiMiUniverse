@@ -106,45 +106,53 @@ function buildDocumentQuery(
   return qs.toString();
 }
 
-export type HubFiscalNfseHomologSimRequest = {
-  cnpj: string;
-  im?: string;
-  x_nome: string;
-  c_mun: string;
-  x_mun?: string;
-  c_trib_nac: string;
-  x_desc_serv: string;
-  v_serv: string;
-  serie?: string;
-  n_dps?: string;
-  tomador_cpf?: string;
-  tomador_cnpj?: string;
-  tomador_nome: string;
-  op_simp_nac?: '1' | '2' | '3';
-  unit_id?: string | null;
+/** Item do catálogo da clínica. Descrição, códigos e tributação vêm do servidor. */
+export type HubFiscalIssueItem = {
+  kind: 'service' | 'product';
+  id: string;
+  quantity: number;
+  unit_price_cents: number;
+  discount_cents?: number;
 };
 
-export type HubFiscalNfseHomologSimResponse = {
+/** Tomador: cliente cadastrado (preferência) ou CPF/CNPJ informado com nome. */
+export type HubFiscalTomadorInput = {
+  hub_guardian_id?: string;
+  tax_id?: string;
+  name?: string;
+};
+
+export type HubFiscalPaymentMethod = '01' | '03' | '04' | '17' | '18' | '99';
+
+export type HubFiscalPaymentInput = { t_pag: HubFiscalPaymentMethod; amount_cents: number };
+
+export type HubFiscalSimulateRequest = {
+  unit_id: string;
+  tomador: HubFiscalTomadorInput;
+  items: HubFiscalIssueItem[];
+  payments?: HubFiscalPaymentInput[];
+};
+
+export type HubFiscalSimulatedDocument = {
+  model: 'nfse' | 'nfce';
+  plan_key: string;
+  item_keys: string[];
+  preview_number: string;
+  total_net_cents: number;
+  accessKey?: string;
+  nNfse?: string | null;
+  draft?: { totals?: { vProd: string; vDesc: string; vNF: string } };
+};
+
+export type HubFiscalSimulateResponse = {
   clinic_id: string;
-  scoped_unit_id: string | null;
-  issued_by_user_id: string;
-  authorization: string;
-  mode: 'sim';
-  environment: 'homologation';
-  tpAmb: 2;
+  unit_id: string;
+  fiscal_emitter_id: string;
+  numbering: 'preview_not_reserved';
   persistence: 'ephemeral_no_fiscal_tables';
-  idDps45: string;
-  idConsulta42: string;
-  accessKey: string;
-  nNfse: string | null;
-  dpsXmlByteLength: number;
-  nfseXmlByteLength: number;
-  schemaValidated20261124: true;
-  accountingPlaceholders: true;
-  gate0Status: 'closed';
-  fatia_5_operational_integration: false;
-  finance_caixa_estoque_touched: false;
-  real_certificate_used: false;
+  tomador: { kind: 'cpf' | 'cnpj'; name: string; source: string };
+  plan: HubFiscalDocumentPlanResponse['totals'];
+  documents: HubFiscalSimulatedDocument[];
 };
 
 /* ---------------------------------------------------------------------------
@@ -185,8 +193,55 @@ export type HubFiscalEmitter = {
   address?: Partial<HubFiscalEmitterAddress> | null;
   homologation_ready: boolean;
   environment?: 'homologation' | string;
+  tax_regime?: HubFiscalTaxRegime;
+  crt?: HubFiscalCrt | null;
   unit_links?: HubFiscalEmitterUnitLink[];
   created_at?: string;
+};
+
+export type HubFiscalTaxRegime = 'simples_me_epp' | 'simples_mei' | 'normal' | 'unknown';
+export type HubFiscalCrt = 1 | 2 | 3 | 4;
+export type HubFiscalTotTribMode = 'p_tot_trib_sn' | 'p_tot_trib' | 'ind_tot_trib_zero';
+
+/** Versão da configuração tributária do emitente (homologação). Aprovada = imutável. */
+export type HubFiscalEmitterConfig = {
+  id: string;
+  fiscal_emitter_id: string;
+  version_no: number;
+  environment: 'homologation' | string;
+  approval_status: 'draft' | 'approved' | 'superseded' | string;
+  nfse_serie: string | null;
+  nfse_next_number: number | null;
+  nfce_serie: string | null;
+  nfce_next_number: number | null;
+  nfse_op_simp_nac: number | null;
+  nfse_reg_ap_trib_sn: number | null;
+  nfse_reg_esp_trib: number | null;
+  nfse_tot_trib_mode: HubFiscalTotTribMode | null;
+  nfse_p_tot_trib_sn: number | string | null;
+  nfse_p_tot_trib_fed: number | string | null;
+  nfse_p_tot_trib_est: number | string | null;
+  nfse_p_tot_trib_mun: number | string | null;
+  effective_from: string | null;
+  effective_until: string | null;
+  approved_at: string | null;
+  created_at?: string;
+};
+
+export type HubFiscalEmitterConfigDraftRequest = {
+  fiscal_emitter_id: string;
+  nfse_serie: string;
+  nfse_next_number?: number | null;
+  nfce_serie?: string | null;
+  nfce_next_number?: number | null;
+  nfse_op_simp_nac: number;
+  nfse_reg_ap_trib_sn?: number | null;
+  nfse_reg_esp_trib: number;
+  nfse_tot_trib_mode: HubFiscalTotTribMode;
+  nfse_p_tot_trib_sn?: number | null;
+  nfse_p_tot_trib_fed?: number | null;
+  nfse_p_tot_trib_est?: number | null;
+  nfse_p_tot_trib_mun?: number | null;
 };
 
 export type HubFiscalCatalogTaxResolveResponse = {
@@ -256,18 +311,17 @@ export type HubFiscalTaxCoverageResponse = {
 
 export type HubFiscalDocumentPlanResponse = {
   clinic_id: string;
+  unit_id: string;
   emitter_id: string;
   as_of: string;
   conservation_ok: boolean;
-  fatia_5_operational_integration: false;
+  tomador: { kind: 'cpf' | 'cnpj'; name: string };
   documents: Array<{
     key: string;
     model: 'nfse' | 'nfce';
     compatibility_key: string;
     item_keys: string[];
     total_net_cents: number;
-    tomador_tax_id: string;
-    tomador_nome: string;
   }>;
   blocked_items: Array<{ key: string; reason: string }>;
   totals: {
@@ -277,9 +331,16 @@ export type HubFiscalDocumentPlanResponse = {
     blocked_count: number;
     total_net_cents: number;
   };
+  /** Na mesma ordem dos itens enviados: item-1, item-2, … */
   item_resolutions: Array<{
     key: string;
-    kind: string;
+    kind: 'service' | 'product';
+    catalog_id: string;
+    description: string;
+    quantity: number;
+    gross_cents: number;
+    discount_cents: number;
+    net_cents: number;
     outcome: string;
     resolution_origin: string | null;
     binding_mode: string | null;
@@ -297,6 +358,10 @@ export type HubFiscalTaxProfile = {
   target_model: 'nfse' | 'nfce' | 'external_nfe55' | string;
   fiscal_emitter_id: string;
   has_approved_version: boolean;
+  scheduled_version?: { id: string; version_no: number; effective_from: string } | null;
+  versions_count?: number;
+  /** Rascunho pendente (pode coexistir com a versão aprovada em vigor). */
+  draft_version?: HubFiscalTaxProfile['current_version'];
   current_version: {
     id: string;
     version_no: number;
@@ -316,6 +381,10 @@ export type HubFiscalTaxProfileVersion = {
   id: string;
   version_no: number;
   approval_status: string;
+  effective_from?: string;
+  effective_until?: string | null;
+  approved_at?: string | null;
+  scheduled?: boolean;
   has_valid_tax_codes: boolean;
   c_trib_nac?: string | null;
   c_trib_mun?: string | null;
@@ -356,13 +425,21 @@ export type HubFiscalCreateEmitterRequest = {
   ie?: string;
   c_mun: string;
   x_mun?: string;
+  tax_regime?: HubFiscalTaxRegime;
+  crt?: HubFiscalCrt | null;
   address: HubFiscalEmitterAddress;
 };
 
+/** Vincula, troca (encerra o atual na mesma transação) ou encerra (null) o emitente da unidade. */
 export type HubFiscalCreateUnitLinkRequest = {
   unit_id: string;
-  emitter_id: string;
-  valid_from?: string;
+  fiscal_emitter_id: string | null;
+};
+
+export type HubFiscalUnitLinkResponse = {
+  changed: boolean;
+  closed_link_id?: string | null;
+  link: HubFiscalEmitterUnitLink | null;
 };
 
 /* ---------------------------------------------------------------------------
@@ -476,40 +553,45 @@ export type HubFiscalGetDocumentResponse = {
   timeline?: HubFiscalTimelineItem;
 };
 
-/** Payload da emissão live em homologação: prestador (emitente) + serviço + tomador. */
+/** Emissão NFS-e em homologação orquestrada no servidor; request_key garante idempotência. */
 export type HubFiscalNfseHomologIssueRequest = {
-  emitter_id: string;
-  unit_id?: string | null;
-  cnpj: string;
-  im?: string;
-  x_nome: string;
-  c_mun: string;
-  x_mun?: string;
-  c_trib_nac: string;
-  x_desc_serv: string;
-  v_serv: string;
-  serie?: string;
-  n_dps?: string;
-  tomador_cpf?: string;
-  tomador_cnpj?: string;
-  tomador_nome: string;
-  op_simp_nac?: '1' | '2' | '3';
-  /** Revalidação G-02 no backend na emissão live. */
-  hub_service_type_id?: string;
+  unit_id: string;
+  request_key: string;
+  tomador: HubFiscalTomadorInput;
+  items: HubFiscalIssueItem[];
+};
+
+export type HubFiscalDocumentOutcome = {
+  document_id: string;
+  request_doc_index: number | null;
+  result: 'authorized' | 'rejected' | 'unknown' | 'in_progress' | 'already_final' | 'lease_lost' | 'blocked' | string;
+  legal_status: string;
+  transmission_status: string;
+  access_key: string | null;
+  n_nfse: string | null;
+  c_stat: string | null;
+  x_motivo: string | null;
+  message: string;
+  actions: string[];
+  original_event?: 'registered' | 'pending';
 };
 
 export type HubFiscalNfseHomologIssueResponse = {
   clinic_id?: string;
-  mode?: 'live';
-  environment?: 'homologation';
-  tpAmb?: 2;
-  document: HubFiscalDocument;
+  request: { id: string; status: string; request_key: string; documents_expected: number };
+  replayed: boolean;
+  documents: HubFiscalDocumentOutcome[];
 };
 
 export type HubFiscalNfseHomologActionResponse = {
-  document: HubFiscalDocument;
+  document: HubFiscalDocumentOutcome | HubFiscalDocument;
   message?: string;
 };
+
+/** Motivos do evento de cancelamento (e101101). */
+export type HubFiscalCancelReasonCode = '1' | '2' | '9';
+/** Motivos de substituição (e105102). */
+export type HubFiscalSubstitutionReasonCode = '01' | '02' | '03' | '04' | '05' | '99';
 
 export type HubFiscalTimelineItem = {
   document_id: string;
@@ -665,6 +747,8 @@ export const hubFiscalApi = {
       ie?: string | null;
       c_mun?: string;
       x_mun?: string;
+      tax_regime?: HubFiscalTaxRegime;
+      crt?: HubFiscalCrt | null;
       address?: Partial<HubFiscalEmitterAddress>;
     },
   ): Promise<{ emitter: HubFiscalEmitter }> {
@@ -674,6 +758,32 @@ export const hubFiscalApi = {
     }) as Promise<{ emitter: HubFiscalEmitter }>;
   },
 
+  listEmitterConfigs(clinicId: string, emitterId: string): Promise<{ configs: HubFiscalEmitterConfig[] }> {
+    return apiRequest(
+      `/api/hub/fiscal/emitter-configs?${new URLSearchParams({ clinic_id: clinicId, emitter_id: emitterId })}`,
+    ) as Promise<{ configs: HubFiscalEmitterConfig[] }>;
+  },
+
+  createEmitterConfigDraft(
+    clinicId: string,
+    body: HubFiscalEmitterConfigDraftRequest,
+  ): Promise<{ config: HubFiscalEmitterConfig }> {
+    return apiRequest(`/api/hub/fiscal/emitter-configs/homologation`, {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId, ...body }),
+    }) as Promise<{ config: HubFiscalEmitterConfig }>;
+  },
+
+  approveEmitterConfig(
+    clinicId: string,
+    configId: string,
+  ): Promise<{ config: HubFiscalEmitterConfig; closed_config_ids: string[] }> {
+    return apiRequest(`/api/hub/fiscal/emitter-configs/${encodeURIComponent(configId)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId }),
+    }) as Promise<{ config: HubFiscalEmitterConfig; closed_config_ids: string[] }>;
+  },
+
   markEmitterHomologationReady(clinicId: string, emitterId: string): Promise<{ emitter: HubFiscalEmitter }> {
     return apiRequest(`/api/hub/fiscal/emitters/${encodeURIComponent(emitterId)}/homologation-ready`, {
       method: 'POST',
@@ -681,11 +791,11 @@ export const hubFiscalApi = {
     }) as Promise<{ emitter: HubFiscalEmitter }>;
   },
 
-  createUnitLink(clinicId: string, body: HubFiscalCreateUnitLinkRequest): Promise<{ link: HubFiscalEmitterUnitLink }> {
-    return apiRequest(`/api/hub/fiscal/unit-links`, {
+  setUnitEmitter(clinicId: string, body: HubFiscalCreateUnitLinkRequest): Promise<HubFiscalUnitLinkResponse> {
+    return apiRequest(`/api/hub/fiscal/unit-emitter-links`, {
       method: 'POST',
       body: JSON.stringify({ clinic_id: clinicId, ...body }),
-    }) as Promise<{ link: HubFiscalEmitterUnitLink }>;
+    }) as Promise<HubFiscalUnitLinkResponse>;
   },
 
   listDocuments(
@@ -713,53 +823,61 @@ export const hubFiscalApi = {
     return apiRequest(`/api/hub/fiscal/homologation/nfse/issue`, {
       method: 'POST',
       body: JSON.stringify({ clinic_id: clinicId, ...body }),
-      timeoutMs: 90_000,
+      timeoutMs: 120_000,
     }) as Promise<HubFiscalNfseHomologIssueResponse>;
   },
 
-  consultNfseHomolog(clinicId: string, documentId: string): Promise<HubFiscalNfseHomologActionResponse> {
+  consultNfseHomolog(clinicId: string, unitId: string, documentId: string): Promise<HubFiscalNfseHomologActionResponse> {
     return apiRequest(`/api/hub/fiscal/homologation/nfse/${encodeURIComponent(documentId)}/consult`, {
       method: 'POST',
-      body: JSON.stringify({ clinic_id: clinicId }),
+      body: JSON.stringify({ clinic_id: clinicId, unit_id: unitId }),
       timeoutMs: 60_000,
     }) as Promise<HubFiscalNfseHomologActionResponse>;
   },
 
-  /** Recuperação UNKNOWN / perda de resposta — não cria nova identidade fiscal. */
-  recoverNfseHomolog(clinicId: string, documentId: string): Promise<HubFiscalNfseHomologActionResponse> {
+  /** Retomada (resultado não confirmado / falha intermediária): consulta antes de reenviar, mesma identidade. */
+  recoverNfseHomolog(clinicId: string, unitId: string, documentId: string): Promise<HubFiscalNfseHomologActionResponse> {
     return apiRequest(`/api/hub/fiscal/homologation/nfse/${encodeURIComponent(documentId)}/recover`, {
       method: 'POST',
-      body: JSON.stringify({ clinic_id: clinicId }),
-      timeoutMs: 60_000,
+      body: JSON.stringify({ clinic_id: clinicId, unit_id: unitId }),
+      timeoutMs: 90_000,
     }) as Promise<HubFiscalNfseHomologActionResponse>;
   },
 
   cancelNfseHomolog(
     clinicId: string,
+    unitId: string,
     documentId: string,
-    reason: string,
+    body: { reason_code: HubFiscalCancelReasonCode; reason: string },
   ): Promise<HubFiscalNfseHomologActionResponse> {
     return apiRequest(`/api/hub/fiscal/homologation/nfse/${encodeURIComponent(documentId)}/cancel`, {
       method: 'POST',
-      body: JSON.stringify({ clinic_id: clinicId, reason }),
+      body: JSON.stringify({ clinic_id: clinicId, unit_id: unitId, ...body }),
       timeoutMs: 60_000,
     }) as Promise<HubFiscalNfseHomologActionResponse>;
   },
 
-  /** Substituição e105102 — nova identidade + original superseded. */
+  /** Substituição (e105102): nova NFS-e com os dados congelados da original. */
   substituteNfseHomolog(
     clinicId: string,
+    unitId: string,
     documentId: string,
-    reason: string,
-  ): Promise<HubFiscalNfseHomologActionResponse> {
-    return apiRequest(
-      `/api/hub/fiscal/homologation/nfse/${encodeURIComponent(documentId)}/substitute`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ clinic_id: clinicId, reason }),
-        timeoutMs: 90_000,
-      },
-    ) as Promise<HubFiscalNfseHomologActionResponse>;
+    body: { request_key: string; reason_code: HubFiscalSubstitutionReasonCode; reason?: string | null },
+  ): Promise<HubFiscalNfseHomologIssueResponse & { supersedes: string }> {
+    return apiRequest(`/api/hub/fiscal/homologation/nfse/${encodeURIComponent(documentId)}/substitute`, {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId, unit_id: unitId, ...body }),
+      timeoutMs: 120_000,
+    }) as Promise<HubFiscalNfseHomologIssueResponse & { supersedes: string }>;
+  },
+
+  /** Anexa o XML original do evento já registrado na SEFIN (cancelamento/substituição). */
+  recoverNfseEvent(clinicId: string, unitId: string, documentId: string): Promise<HubFiscalNfseHomologActionResponse> {
+    return apiRequest(`/api/hub/fiscal/homologation/nfse/${encodeURIComponent(documentId)}/recover-event`, {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId, unit_id: unitId }),
+      timeoutMs: 60_000,
+    }) as Promise<HubFiscalNfseHomologActionResponse>;
   },
 
   /** Baixa XML ou DANFSe (PDF). Aceita resposta binária ou JSON com base64. */
@@ -798,17 +916,13 @@ export const hubFiscalApi = {
     ) as Promise<HubFiscalEligibilityPreviewResponse>;
   },
 
-  issueNfseHomologSim(
-    clinicId: string,
-    body: HubFiscalNfseHomologSimRequest,
-  ): Promise<HubFiscalNfseHomologSimResponse> {
-    return apiRequest(`/api/hub/fiscal/homologation/nfse/issue-sim`, {
+  /** Simulação (sefaz-sim, nada persistido): NFS-e e NFC-e conforme o plano dos itens. */
+  simulateIssue(clinicId: string, body: HubFiscalSimulateRequest): Promise<HubFiscalSimulateResponse> {
+    return apiRequest(`/api/hub/fiscal/homologation/simulate`, {
       method: 'POST',
-      body: JSON.stringify({
-        clinic_id: clinicId,
-        ...body,
-      }),
-    }) as Promise<HubFiscalNfseHomologSimResponse>;
+      body: JSON.stringify({ clinic_id: clinicId, ...body }),
+      timeoutMs: 90_000,
+    }) as Promise<HubFiscalSimulateResponse>;
   },
 
   resolveCatalogTax(
@@ -894,6 +1008,8 @@ export const hubFiscalApi = {
       cfop?: string;
       csosn?: string;
       accountant_reference?: string;
+      /** AAAA-MM-DD; vazio = vigência a partir da liberação. */
+      effective_from?: string;
     },
   ): Promise<{ version: HubFiscalTaxProfileVersion }> {
     return apiRequest(`/api/hub/fiscal/tax-profiles/${encodeURIComponent(profileId)}/versions`, {
@@ -998,49 +1114,15 @@ export const hubFiscalApi = {
     }) as Promise<{ links: Record<string, unknown>[]; count: number }>;
   },
 
+  /** Prévia do plano (quantos documentos, de qual modelo, e o que bloqueia cada item). */
   planDocuments(
     clinicId: string,
-    body: {
-      emitter_id: string;
-      emitter_cmun?: string;
-      tomador_tax_id?: string;
-      tomador_nome?: string;
-      items: Array<{
-        key: string;
-        kind: 'service' | 'product';
-        net_cents: number;
-        description?: string;
-        hub_service_type_id?: string;
-        hub_inventory_item_id?: string;
-      }>;
-    },
+    body: { unit_id: string; tomador: HubFiscalTomadorInput; items: HubFiscalIssueItem[] },
   ): Promise<HubFiscalDocumentPlanResponse> {
     return apiRequest(`/api/hub/fiscal/document-plan`, {
       method: 'POST',
       body: JSON.stringify({ clinic_id: clinicId, ...body }),
     }) as Promise<HubFiscalDocumentPlanResponse>;
-  },
-
-  issueNfceHomologSim(
-    clinicId: string,
-    body: {
-      cnpj: string;
-      ie: string;
-      c_mun: string;
-      v_item_cents?: number;
-      x_prod?: string;
-      c_prod?: string;
-      ncm?: string;
-      cfop?: string;
-      csosn?: string;
-      allow_accounting_placeholders?: boolean;
-      include_contingency?: boolean;
-    },
-  ): Promise<Record<string, unknown>> {
-    return apiRequest(`/api/hub/fiscal/homologation/nfce/issue-sim`, {
-      method: 'POST',
-      body: JSON.stringify({ clinic_id: clinicId, ...body }),
-    }) as Promise<Record<string, unknown>>;
   },
 
   listEvents(clinicId: string, filters: HubFiscalDocumentFilters = {}): Promise<HubFiscalEventsResponse> {

@@ -89,6 +89,11 @@ export type NfceBuildInput = {
   contingency?: boolean;
 };
 
+/** CNPJ sem pontuação, preservando letras do CNPJ alfanumérico. */
+export function normalizeNfceCnpj(raw: string): string {
+  return raw.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+}
+
 export function centsToTsDec2V2(cents: number): string {
   if (!Number.isSafeInteger(cents) || cents < 0) {
     throw new Error(`valor em centavos inválido: ${cents}`);
@@ -208,7 +213,7 @@ export function buildNfceHomologationDraft(input: NfceBuildInput): NfceDocumentD
     tpEmis: input.contingency ? 9 : 1,
     natOp: 'VENDA DE MERCADORIA',
     crt: input.crt,
-    emitCnpj: input.emitCnpj.replace(/\D+/g, ''),
+    emitCnpj: normalizeNfceCnpj(input.emitCnpj),
     emitIe: input.emitIe.replace(/\D+/g, ''),
     emitUf: 'SP',
     cMun: input.cMun,

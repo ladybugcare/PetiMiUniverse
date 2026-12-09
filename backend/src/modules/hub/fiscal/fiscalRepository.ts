@@ -6,6 +6,7 @@
 import { supabaseAdmin } from '../../../config/supabase';
 import { assertEmitterReadyForHomologation } from './fiscalEmitterValidation';
 import { supabaseFiscalRpc } from './fiscalRpc';
+import { parseFiscalTaxId } from './fiscalTaxId';
 import {
   assertCodesReadyForApproval,
   computeHasValidTaxCodes,
@@ -50,6 +51,7 @@ export type CreateEmitterInput = {
   ie?: string | null;
   im?: string | null;
   taxRegime?: string;
+  crt?: number | null;
   addressCmun?: string | null;
   addressCity?: string | null;
   addressUf?: string | null;
@@ -78,7 +80,12 @@ export async function listFiscalEmitters(clinicId: string): Promise<FiscalEmitte
 }
 
 export async function createFiscalEmitter(input: CreateEmitterInput): Promise<FiscalEmitterRow> {
-  const cnpj = digits(input.cnpj, 14);
+  const parsed = parseFiscalTaxId(input.cnpj, 'cnpj');
+  if (!parsed.ok) throw new Error(`CNPJ do emitente inválido: ${parsed.reason}.`);
+  if (input.crt != null && ![1, 2, 3, 4].includes(input.crt)) {
+    throw new Error('CRT inválido: use 1, 2, 3 ou 4.');
+  }
+  const cnpj = parsed.value;
   const row = {
     clinic_id: input.clinicId,
     legal_name: input.legalName.trim(),
@@ -87,6 +94,7 @@ export async function createFiscalEmitter(input: CreateEmitterInput): Promise<Fi
     ie: input.ie?.trim() || null,
     im: input.im?.trim() || null,
     tax_regime: input.taxRegime ?? 'unknown',
+    crt: input.crt ?? null,
     address_cmun: input.addressCmun ? digits(input.addressCmun, 7) : null,
     address_city: input.addressCity?.trim() || null,
     address_uf: input.addressUf?.trim().toUpperCase() || null,
@@ -113,6 +121,7 @@ export type UpdateEmitterInput = {
   ie?: string | null;
   im?: string | null;
   taxRegime?: string;
+  crt?: number | null;
   addressCmun?: string | null;
   addressCity?: string | null;
   addressUf?: string | null;
@@ -139,6 +148,12 @@ export async function updateFiscalEmitter(input: UpdateEmitterInput): Promise<Fi
   if (input.ie !== undefined) patch.ie = input.ie?.trim() || null;
   if (input.im !== undefined) patch.im = input.im?.trim() || null;
   if (input.taxRegime !== undefined) patch.tax_regime = input.taxRegime;
+  if (input.crt !== undefined) {
+    if (input.crt !== null && ![1, 2, 3, 4].includes(input.crt)) {
+      throw new Error('CRT deve ser 1, 2, 3 ou 4.');
+    }
+    patch.crt = input.crt;
+  }
   if (input.addressCmun !== undefined) {
     patch.address_cmun = input.addressCmun ? digits(input.addressCmun, 7) : null;
   }
@@ -648,6 +663,7 @@ export async function listFiscalTaxProfiles(opts: {
       current_version: Record<string, unknown> | null;
       has_approved_version: boolean;
       scheduled_version: Record<string, unknown> | null;
+      draft_version: Record<string, unknown> | null;
       versions_count: number;
     }
   >
@@ -696,6 +712,7 @@ export async function listFiscalTaxProfiles(opts: {
       current_version: approved ?? versions[0] ?? null,
       has_approved_version: Boolean(approved),
       scheduled_version: scheduled,
+      draft_version: versions.find((v) => String(v.approval_status) === 'draft') ?? null,
       versions_count: versions.length,
     };
   });
@@ -1065,22 +1082,72 @@ export async function deleteFiscalTaxProfileIfNeverApproved(opts: {
   return { deleted: true, profile_id: opts.profileId };
 }
 
-export async function createHomologConfigVersion(opts: {
+export type EmitterConfigDraftInput = {
   clinicId: string;
   fiscalEmitterId: string;
+  createdByUserId?: string | null;
   nfseSerie?: string | null;
   nfseNextNumber?: number | null;
-  versionNo?: number;
-}): Promise<Record<string, unknown>> {
+  nfceSerie?: string | null;
+  nfceNextNumber?: number | null;
+  nfseOpSimpNac?: number | null;
+  nfseRegApTribSn?: number | null;
+  nfseRegEspTrib?: number | null;
+  nfseTotTribMode?: 'p_tot_trib_sn' | 'p_tot_trib' | 'ind_tot_trib_zero' | null;
+  nfsePTotTribSn?: number | null;
+  nfsePTotTribFed?: number | null;
+  nfsePTotTribEst?: number | null;
+  nfsePTotTribMun?: number | null;
+};
+
+/** Rascunho de configuração tributária (homologação). Coerência com o regime é exigida só na aprovação. */
+export async function createHomologConfigVersion(opts: EmitterConfigDraftInput): Promise<Record<string, unknown>> {
+  const { data: emitter, error: eErr } = await supabaseAdmin
+    .from('fiscal_emitters')
+    .select('id')
+    .eq('clinic_id', opts.clinicId)
+    .eq('id', opts.fiscalEmitterId)
+    .maybeSingle();
+  if (eErr) throw new Error(eErr.message);
+  if (!emitter) throw new Error('Emitente fiscal não encontrado nesta clínica.');
+  if (opts.nfseSerie != null && !/^\d{1,5}$/.test(opts.nfseSerie)) {
+    throw new Error('Série da DPS deve ter de 1 a 5 dígitos.');
+  }
+  if (opts.nfceSerie != null && !/^\d{1,3}$/.test(opts.nfceSerie)) {
+    throw new Error('Série da NFC-e deve ter de 1 a 3 dígitos.');
+  }
+
+  const { data: last, error: lErr } = await supabaseAdmin
+    .from('fiscal_emitter_config_versions')
+    .select('version_no')
+    .eq('clinic_id', opts.clinicId)
+    .eq('fiscal_emitter_id', opts.fiscalEmitterId)
+    .eq('environment', 'homologation')
+    .order('version_no', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (lErr) throw new Error(lErr.message);
+
   const { data, error } = await supabaseAdmin
     .from('fiscal_emitter_config_versions')
     .insert({
       clinic_id: opts.clinicId,
       fiscal_emitter_id: opts.fiscalEmitterId,
-      version_no: opts.versionNo ?? 1,
+      version_no: Number(last?.version_no ?? 0) + 1,
       environment: 'homologation',
-      nfse_serie: opts.nfseSerie ?? '1',
-      nfse_next_number: opts.nfseNextNumber ?? 1,
+      nfse_serie: opts.nfseSerie ?? null,
+      nfse_next_number: opts.nfseNextNumber ?? null,
+      nfce_serie: opts.nfceSerie ?? null,
+      nfce_next_number: opts.nfceNextNumber ?? null,
+      nfse_op_simp_nac: opts.nfseOpSimpNac ?? null,
+      nfse_reg_ap_trib_sn: opts.nfseRegApTribSn ?? null,
+      nfse_reg_esp_trib: opts.nfseRegEspTrib ?? null,
+      nfse_tot_trib_mode: opts.nfseTotTribMode ?? null,
+      nfse_p_tot_trib_sn: opts.nfsePTotTribSn ?? null,
+      nfse_p_tot_trib_fed: opts.nfsePTotTribFed ?? null,
+      nfse_p_tot_trib_est: opts.nfsePTotTribEst ?? null,
+      nfse_p_tot_trib_mun: opts.nfsePTotTribMun ?? null,
+      created_by_user_id: opts.createdByUserId ?? null,
       effective_from: new Date().toISOString(),
       approval_status: 'draft',
     })
@@ -1088,6 +1155,26 @@ export async function createHomologConfigVersion(opts: {
     .single();
   if (error) throw new Error(error.message);
   return data as Record<string, unknown>;
+}
+
+export async function listEmitterConfigVersions(clinicId: string, emitterId: string) {
+  const { data, error } = await supabaseAdmin
+    .from('fiscal_emitter_config_versions')
+    .select('*')
+    .eq('clinic_id', clinicId)
+    .eq('fiscal_emitter_id', emitterId)
+    .eq('environment', 'homologation')
+    .order('version_no', { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as Record<string, unknown>[];
+}
+
+/** Libera o rascunho e encerra a configuração vigente na mesma transação. */
+export async function approveEmitterConfig(opts: { clinicId: string; configId: string; actorUserId: string | null }) {
+  return supabaseFiscalRpc<{ config: Record<string, unknown>; closed_config_ids: string[] }>(
+    'hub_fiscal_approve_emitter_config',
+    { p_clinic_id: opts.clinicId, p_config_id: opts.configId, p_actor_user_id: opts.actorUserId },
+  );
 }
 
 export async function getFiscalDocument(clinicId: string, documentId: string) {

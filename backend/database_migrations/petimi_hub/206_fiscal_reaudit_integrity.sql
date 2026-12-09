@@ -639,6 +639,8 @@ DECLARE
   v_emitter_id uuid;
   v_serie text;
   v_config_id uuid;
+  v_config_op_simp_nac smallint;
+  v_emitter_regime text;
   v_doc jsonb;
   v_line jsonb;
   v_idx integer;
@@ -691,13 +693,22 @@ BEGIN
       USING ERRCODE = 'check_violation';
   END IF;
 
-  SELECT nfse_serie, id INTO v_serie, v_config_id
+  SELECT nfse_serie, id, nfse_op_simp_nac INTO v_serie, v_config_id, v_config_op_simp_nac
   FROM public.fiscal_emitter_config_versions
   WHERE clinic_id = p_clinic_id AND fiscal_emitter_id = v_emitter_id
     AND environment = 'homologation' AND approval_status = 'approved'
     AND effective_until IS NULL;
   IF v_serie IS NULL THEN
     RAISE EXCEPTION 'FISCAL_EMITTER_CONFIG_NOT_APPROVED: aprove a configuração tributária do emitente'
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  -- O regime pode mudar depois da aprovação; a configuração vigente precisa continuar coerente.
+  SELECT tax_regime INTO v_emitter_regime
+  FROM public.fiscal_emitters WHERE clinic_id = p_clinic_id AND id = v_emitter_id;
+  IF v_config_op_simp_nac IS DISTINCT FROM (CASE v_emitter_regime
+       WHEN 'normal' THEN 1 WHEN 'simples_mei' THEN 2 WHEN 'simples_me_epp' THEN 3 END) THEN
+    RAISE EXCEPTION 'FISCAL_EMITTER_REGIME_CONFIG_MISMATCH: regime % do emitente difere da configuração aprovada', v_emitter_regime
       USING ERRCODE = 'check_violation';
   END IF;
 
@@ -2198,3 +2209,75 @@ $$;
 
 REVOKE ALL ON FUNCTION public.hub_fiscal_approve_tax_profile_version(uuid, uuid, uuid, uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.hub_fiscal_approve_tax_profile_version(uuid, uuid, uuid, uuid, text) TO service_role;
+
+-- -----------------------------------------------------------------------------
+-- 15. Aprovação atômica da configuração tributária do emitente (homologação)
+-- -----------------------------------------------------------------------------
+-- Encerra a configuração vigente e libera o rascunho na mesma transação, serializada
+-- por emitente. A coerência com o regime (opSimpNac, regApTribSN, totTrib, série) é
+-- validada pelo trigger trg_fiscal_emitter_config_approval_guard.
+CREATE OR REPLACE FUNCTION public.hub_fiscal_approve_emitter_config(
+  p_clinic_id uuid,
+  p_config_id uuid,
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_config public.fiscal_emitter_config_versions%ROWTYPE;
+  v_now timestamptz := now();
+  v_closed uuid[];
+BEGIN
+  SELECT * INTO v_config FROM public.fiscal_emitter_config_versions
+  WHERE clinic_id = p_clinic_id AND id = p_config_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FISCAL_CONFIG_NOT_FOUND: configuração % não pertence à clínica', p_config_id
+      USING ERRCODE = 'no_data_found';
+  END IF;
+
+  PERFORM 1 FROM public.fiscal_emitters
+  WHERE clinic_id = p_clinic_id AND id = v_config.fiscal_emitter_id
+  FOR UPDATE;
+
+  SELECT * INTO v_config FROM public.fiscal_emitter_config_versions
+  WHERE id = p_config_id
+  FOR UPDATE;
+  IF v_config.approval_status <> 'draft' THEN
+    RAISE EXCEPTION 'FISCAL_CONFIG_NOT_DRAFT: somente rascunhos podem ser aprovados'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF v_config.environment <> 'homologation' THEN
+    RAISE EXCEPTION 'FISCAL_HOMOLOG_ONLY: configuração de produção bloqueada nesta fase'
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  WITH closed AS (
+    UPDATE public.fiscal_emitter_config_versions
+    SET approval_status = 'superseded', effective_until = v_now
+    WHERE clinic_id = p_clinic_id AND fiscal_emitter_id = v_config.fiscal_emitter_id
+      AND environment = 'homologation' AND approval_status = 'approved' AND effective_until IS NULL
+    RETURNING id
+  )
+  SELECT array_agg(id) INTO v_closed FROM closed;
+
+  UPDATE public.fiscal_emitter_config_versions
+  SET approval_status = 'approved',
+      approved_by_user_id = p_actor_user_id,
+      approved_at = v_now,
+      effective_from = v_now,
+      effective_until = NULL
+  WHERE id = p_config_id
+  RETURNING * INTO v_config;
+
+  RETURN jsonb_build_object(
+    'config', to_jsonb(v_config),
+    'closed_config_ids', COALESCE(to_jsonb(v_closed), '[]'::jsonb)
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.hub_fiscal_approve_emitter_config(uuid, uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.hub_fiscal_approve_emitter_config(uuid, uuid, uuid) TO service_role;

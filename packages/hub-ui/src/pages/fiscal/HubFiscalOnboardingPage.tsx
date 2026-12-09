@@ -5,13 +5,24 @@ import { getStoredClinicId } from '@petimi/web-core';
 import {
   hubFiscalApi,
   isHubFiscalApiUnavailable,
+  type HubFiscalCrt,
   type HubFiscalEligibilityPreviewResponse,
   type HubFiscalEmitter,
+  type HubFiscalTaxRegime,
 } from '../../api/hubFiscalApi';
 import { HubSidePanel } from '../../components/HubSidePanel';
-import { HubBrTaxIdInput } from '../../components/HubBrTaxIdInput';
 import { useAlert } from '../../components/AlertProvider';
-import { digitsOnly, formatFiscalCnpj } from './fiscalUiLabels';
+import { HubFiscalEmitterConfigPanel } from './HubFiscalEmitterConfigPanel';
+import {
+  FISCAL_CRT_OPTIONS,
+  FISCAL_TAX_REGIME_OPTIONS,
+  digitsOnly,
+  fiscalTaxIdKind,
+  fiscalTaxRegimeLabel,
+  formatFiscalCnpj,
+  formatFiscalTaxIdInput,
+  normalizeFiscalTaxId,
+} from './fiscalUiLabels';
 
 type EmitterForm = {
   cnpj: string;
@@ -26,6 +37,8 @@ type EmitterForm = {
   bairro: string;
   cep: string;
   uf: string;
+  tax_regime: HubFiscalTaxRegime;
+  crt: string;
 };
 
 const EMPTY_EMITTER_FORM: EmitterForm = {
@@ -41,6 +54,8 @@ const EMPTY_EMITTER_FORM: EmitterForm = {
   bairro: '',
   cep: '',
   uf: 'SP',
+  tax_regime: 'unknown',
+  crt: '',
 };
 
 const errMsg = (err: unknown, fallback: string) =>
@@ -78,6 +93,8 @@ const HubFiscalOnboardingPage: React.FC = () => {
   const [linking, setLinking] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [readyBusyId, setReadyBusyId] = useState<string | null>(null);
+  const [configEmitter, setConfigEmitter] = useState<HubFiscalEmitter | null>(null);
+  const [unlinkBusyId, setUnlinkBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!clinicId) {
@@ -206,6 +223,8 @@ const HubFiscalOnboardingPage: React.FC = () => {
       bairro: em.address?.bairro ?? '',
       cep: em.address?.cep ?? '',
       uf: em.address?.uf ?? 'SP',
+      tax_regime: em.tax_regime ?? 'unknown',
+      crt: em.crt != null ? String(em.crt) : '',
     });
     setCreateError(null);
     setEmitterPanelOpen(true);
@@ -224,8 +243,8 @@ const HubFiscalOnboardingPage: React.FC = () => {
       setCreateError('Selecione uma clínica para continuar.');
       return;
     }
-    if (!editingEmitterId && digitsOnly(form.cnpj).length !== 14) {
-      setCreateError('Informe um CNPJ válido com 14 dígitos.');
+    if (!editingEmitterId && fiscalTaxIdKind(form.cnpj) !== 'cnpj') {
+      setCreateError('Informe um CNPJ válido (14 posições, numérico ou alfanumérico, com dígitos verificadores corretos).');
       return;
     }
     if (!form.im.trim()) {
@@ -258,17 +277,21 @@ const HubFiscalOnboardingPage: React.FC = () => {
           ie: form.ie.trim() || null,
           c_mun: digitsOnly(form.c_mun),
           x_mun: form.x_mun.trim() || undefined,
+          tax_regime: form.tax_regime,
+          crt: form.crt ? (Number(form.crt) as HubFiscalCrt) : null,
           address,
         });
         showSuccess('Cadastro do emitente atualizado.');
       } else {
         await hubFiscalApi.createEmitter(clinicId, {
-          cnpj: digitsOnly(form.cnpj),
+          cnpj: normalizeFiscalTaxId(form.cnpj),
           legal_name: form.legal_name.trim(),
           im: form.im.trim(),
           ie: form.ie.trim() || undefined,
           c_mun: digitsOnly(form.c_mun),
           x_mun: form.x_mun.trim() || undefined,
+          tax_regime: form.tax_regime,
+          crt: form.crt ? (Number(form.crt) as HubFiscalCrt) : null,
           address,
         });
         showSuccess('Emitente cadastrado. Vincule uma unidade e libere para homologação.');
@@ -292,13 +315,19 @@ const HubFiscalOnboardingPage: React.FC = () => {
     setLinking(true);
     setLinkError(null);
     try {
-      await hubFiscalApi.createUnitLink(clinicId, {
+      const res = await hubFiscalApi.setUnitEmitter(clinicId, {
         unit_id: linkUnitId,
-        emitter_id: linkEmitterId,
+        fiscal_emitter_id: linkEmitterId,
       });
       setLinkUnitId('');
       setLinkPanelOpen(false);
-      showSuccess('Unidade vinculada ao emitente.');
+      showSuccess(
+        !res.changed
+          ? 'A unidade já estava vinculada a este emitente.'
+          : res.closed_link_id
+            ? 'Emitente da unidade trocado. O vínculo anterior foi encerrado e fica no histórico.'
+            : 'Unidade vinculada ao emitente.',
+      );
       await load();
     } catch (err) {
       setLinkError(
@@ -326,6 +355,24 @@ const HubFiscalOnboardingPage: React.FC = () => {
       );
     } finally {
       setReadyBusyId(null);
+    }
+  };
+
+  const onUnlink = async (unitId: string, label: string) => {
+    if (!clinicId) return;
+    const confirmed = window.confirm(
+      `Encerrar o vínculo da unidade “${label}”? As emissões dessa unidade ficam bloqueadas até um novo vínculo. Documentos já emitidos não mudam.`,
+    );
+    if (!confirmed) return;
+    setUnlinkBusyId(unitId);
+    try {
+      await hubFiscalApi.setUnitEmitter(clinicId, { unit_id: unitId, fiscal_emitter_id: null });
+      showSuccess('Vínculo encerrado. Ele continua no histórico.');
+      await load();
+    } catch (err) {
+      showError(errMsg(err, 'Não foi possível encerrar o vínculo.'));
+    } finally {
+      setUnlinkBusyId(null);
     }
   };
 
@@ -464,11 +511,30 @@ const HubFiscalOnboardingPage: React.FC = () => {
                     {em.x_mun ? ` · ${em.x_mun}` : ''}
                   </p>
                   <p className="hub-fiscal__list-item-sub">
+                    Regime: {fiscalTaxRegimeLabel(em.tax_regime)}
+                    {em.crt ? ` · CRT ${em.crt}` : ''}
+                  </p>
+                  <div className="hub-fiscal__list-item-sub">
                     Unidades:{' '}
                     {em.unit_links && em.unit_links.length > 0
-                      ? em.unit_links.map((l) => l.unit_name || unitName(l.unit_id)).join(', ')
+                      ? em.unit_links.map((l) => {
+                          const label = l.unit_name || unitName(l.unit_id);
+                          return (
+                            <span key={l.unit_id} style={{ marginRight: 12 }}>
+                              {label}{' '}
+                              <button
+                                type="button"
+                                className="hub-fiscal__link"
+                                disabled={unlinkBusyId === l.unit_id}
+                                onClick={() => void onUnlink(l.unit_id, label)}
+                              >
+                                encerrar vínculo
+                              </button>
+                            </span>
+                          );
+                        })
                       : 'nenhuma vinculada'}
-                  </p>
+                  </div>
                   {missingIm || missingCmun || missingIe ? (
                     <p className="hub-fiscal__config-hint" style={{ marginTop: 8 }}>
                       Falta{' '}
@@ -490,6 +556,13 @@ const HubFiscalOnboardingPage: React.FC = () => {
                     onClick={() => openEditEmitter(em)}
                   >
                     Completar cadastro
+                  </button>
+                  <button
+                    type="button"
+                    className="hub-fiscal__btn-secondary"
+                    onClick={() => setConfigEmitter(em)}
+                  >
+                    Configuração tributária
                   </button>
                   {em.homologation_ready && !missingIm && !missingCmun ? (
                     <span className="hub-fiscal__badge hub-fiscal__badge--ok">
@@ -572,13 +645,36 @@ const HubFiscalOnboardingPage: React.FC = () => {
           <div className="hub-fiscal__homolog-grid">
             <label>
               CNPJ
-              <HubBrTaxIdInput
-                mode="cnpj"
-                value={form.cnpj}
-                onChange={(v) => setForm((f) => ({ ...f, cnpj: v }))}
+              <input
+                value={editingEmitterId ? formatFiscalCnpj(form.cnpj) : form.cnpj}
+                onChange={(e) => setForm((f) => ({ ...f, cnpj: formatFiscalTaxIdInput(e.target.value) }))}
                 required={!editingEmitterId}
                 disabled={Boolean(editingEmitterId)}
+                autoComplete="off"
+                placeholder="00.000.000/0000-00"
+                aria-invalid={form.cnpj.length > 0 && !editingEmitterId && fiscalTaxIdKind(form.cnpj) !== 'cnpj'}
               />
+            </label>
+            <label htmlFor="hub-fiscal-emitter-regime">
+              Regime tributário
+              <select id="hub-fiscal-emitter-regime" value={form.tax_regime} onChange={onChange('tax_regime')}>
+                {FISCAL_TAX_REGIME_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label htmlFor="hub-fiscal-emitter-crt">
+              CRT (para NFC-e)
+              <select id="hub-fiscal-emitter-crt" value={form.crt} onChange={onChange('crt')}>
+                <option value="">Não informado</option>
+                {FISCAL_CRT_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label>
               Inscrição municipal (obrigatória)
@@ -725,6 +821,14 @@ const HubFiscalOnboardingPage: React.FC = () => {
           ) : null}
         </form>
       </HubSidePanel>
+
+      <HubFiscalEmitterConfigPanel
+        open={configEmitter !== null}
+        clinicId={clinicId}
+        emitter={configEmitter}
+        onClose={() => setConfigEmitter(null)}
+        onChanged={() => void load()}
+      />
     </div>
   );
 };

@@ -3,6 +3,7 @@ export {
   centsToTsDec2V2,
   NFCE_EVENT_CODES,
   nfceItemGrossCents,
+  normalizeNfceCnpj,
   type NfceBuildInput,
   type NfceCrt,
   type NfceDocumentDraft,

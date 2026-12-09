@@ -219,6 +219,20 @@ describe('Migration 206 — PostgreSQL real', { skip }, () => {
         /FISCAL_CONFIG_APPROVED_IMMUTABLE/,
       );
     });
+
+    it('troca de regime depois da aprovação bloqueia a emissão até nova configuração', async () => {
+      await q(`update fiscal_emitters set tax_regime = 'normal' where id = $1`, [EMITTER_A]);
+      try {
+        await expectPgError(
+          rpc('hub_fiscal_prepare_issue_request', [
+            CLINIC_A, UNIT_A1, 'req-regime-mudou-0001', 'h1', null, 'issue', JSON.stringify([nfseDoc([line(1000)])]),
+          ]),
+          /FISCAL_EMITTER_REGIME_CONFIG_MISMATCH/,
+        );
+      } finally {
+        await q(`update fiscal_emitters set tax_regime = 'simples_me_epp' where id = $1`, [EMITTER_A]);
+      }
+    });
   });
 
   describe('pedido de emissão idempotente', () => {
@@ -758,6 +772,59 @@ describe('Migration 206 — PostgreSQL real', { skip }, () => {
         rpc('hub_fiscal_approve_tax_profile_version', [CLINIC_B, PROFILE_VET, id, null, null]),
         /FISCAL_TAX_PROFILE_NOT_FOUND/,
       );
+    });
+  });
+
+  describe('aprovação da configuração do emitente (hub_fiscal_approve_emitter_config)', () => {
+    async function configDraft(versionNo: number, pTotTribSn: string | null) {
+      const [row] = await q<{ id: string }>(
+        `insert into fiscal_emitter_config_versions (clinic_id, fiscal_emitter_id, version_no, environment,
+           nfse_serie, effective_from, approval_status, nfse_op_simp_nac, nfse_reg_ap_trib_sn,
+           nfse_reg_esp_trib, nfse_tot_trib_mode, nfse_p_tot_trib_sn)
+         values ($1, $2, $3, 'homologation', '1', now(), 'draft', 3, 1, 0, 'p_tot_trib_sn', $4) returning id`,
+        [CLINIC_A, EMITTER_A_FILIAL, versionNo, pTotTribSn],
+      );
+      return row.id;
+    }
+    const configs = () =>
+      q<{ version_no: number; approval_status: string; effective_until: Date | null }>(
+        `select version_no, approval_status, effective_until from fiscal_emitter_config_versions
+         where fiscal_emitter_id = $1 and version_no >= 11 order by version_no`,
+        [EMITTER_A_FILIAL],
+      );
+
+    it('rascunho incoerente com o regime não é aprovado e continua rascunho', async () => {
+      const id = await configDraft(11, null);
+      await expectPgError(
+        rpc('hub_fiscal_approve_emitter_config', [CLINIC_A, id, null]),
+        /FISCAL_CONFIG_NOT_APPROVABLE: .*pTotTribSN/,
+      );
+      assert.deepEqual((await configs()).map((c) => c.approval_status), ['draft']);
+    });
+
+    it('nova aprovação encerra a vigente na mesma transação', async () => {
+      const first = await configDraft(12, '6.00');
+      await rpc('hub_fiscal_approve_emitter_config', [CLINIC_A, first, null]);
+      const second = await configDraft(13, '7.50');
+      const res = await rpc<{ closed_config_ids: string[] }>('hub_fiscal_approve_emitter_config', [
+        CLINIC_A, second, null,
+      ]);
+      assert.deepEqual(res.closed_config_ids, [first]);
+      const list = await configs();
+      assert.deepEqual(
+        list.map((c) => [c.version_no, c.approval_status]),
+        [[11, 'draft'], [12, 'superseded'], [13, 'approved']],
+      );
+      assert.ok(list[1].effective_until);
+      await expectPgError(
+        rpc('hub_fiscal_approve_emitter_config', [CLINIC_A, second, null]),
+        /FISCAL_CONFIG_NOT_DRAFT/,
+      );
+    });
+
+    it('configuração de outra clínica é recusada', async () => {
+      const id = await configDraft(14, '6.00');
+      await expectPgError(rpc('hub_fiscal_approve_emitter_config', [CLINIC_B, id, null]), /FISCAL_CONFIG_NOT_FOUND/);
     });
   });
 });

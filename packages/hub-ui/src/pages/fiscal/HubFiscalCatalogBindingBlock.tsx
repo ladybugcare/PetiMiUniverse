@@ -179,8 +179,11 @@ const HubFiscalCatalogBindingBlock: React.FC<Props> = ({
     <div className={`hub-fiscal__binding${compact ? ' hub-fiscal__binding--compact' : ''}`}>
       {!emitterIdProp ? (
         <div className="hub-clientes__field">
-          <label className="hub-clientes__label">Emitente</label>
+          <label className="hub-clientes__label" htmlFor={`fiscal-binding-emitter-${targetId}`}>
+            Emitente
+          </label>
           <HubSearchableCombobox
+            id={`fiscal-binding-emitter-${targetId}`}
             className="hub-combobox--clientes"
             value={emitterId}
             onChange={setEmitterId}
@@ -219,8 +222,11 @@ const HubFiscalCatalogBindingBlock: React.FC<Props> = ({
       </div>
 
       <div className="hub-clientes__field">
-        <label className="hub-clientes__label">Como tributar</label>
+        <label className="hub-clientes__label" htmlFor={`fiscal-binding-mode-${targetId}`}>
+          Como tributar
+        </label>
         <HubSearchableCombobox
+          id={`fiscal-binding-mode-${targetId}`}
           className="hub-combobox--clientes"
           value={mode}
           onChange={(v) => setMode(v as 'inherit' | 'specific' | 'defer')}
@@ -241,6 +247,7 @@ const HubFiscalCatalogBindingBlock: React.FC<Props> = ({
             </p>
           ) : (
             <HubSearchableCombobox
+              id={`fiscal-binding-profile-${targetId}`}
               className="hub-combobox--clientes"
               value={profileId}
               onChange={setProfileId}

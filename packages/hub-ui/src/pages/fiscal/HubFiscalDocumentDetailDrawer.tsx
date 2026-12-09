@@ -5,6 +5,8 @@ import {
   hubFiscalApi,
   type HubFiscalDocument,
   type HubFiscalEmitter,
+  type HubFiscalGetDocumentResponse,
+  type HubFiscalTimelineItem,
 } from '../../api/hubFiscalApi';
 import { HubSidePanel } from '../../components/HubSidePanel';
 import { useAlert } from '../../components/AlertProvider';
@@ -15,9 +17,20 @@ import {
   fiscalModelLabel,
   fiscalTransmissionLabel,
   formatFiscalCnpj,
+  formatFiscalCents,
   formatFiscalDate,
-  formatFiscalMoney,
+  formatFiscalTaxIdInput,
 } from './fiscalUiLabels';
+
+function fromResponse(res: HubFiscalGetDocumentResponse): HubFiscalDocument {
+  const raw = res.document;
+  return {
+    ...raw,
+    status: raw.display_status ?? raw.legal_status ?? raw.status ?? 'draft',
+    emitter_id: raw.emitter_id ?? raw.fiscal_emitter_id ?? null,
+    n_nfse: raw.n_nfse ?? raw.document_number ?? null,
+  };
+}
 
 type Props = {
   open: boolean;
@@ -40,11 +53,13 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
   const [busy, setBusy] = useState(false);
   const [doc, setDoc] = useState<HubFiscalDocument | null>(null);
   const [artifactKinds, setArtifactKinds] = useState<string[]>([]);
+  const [timeline, setTimeline] = useState<HubFiscalTimelineItem | null>(null);
 
   useEffect(() => {
     if (!open || !clinicId || !documentId) {
       setDoc(null);
       setArtifactKinds([]);
+      setTimeline(null);
       return;
     }
     let active = true;
@@ -53,13 +68,8 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
       .getDocument(clinicId, documentId)
       .then((res) => {
         if (!active) return;
-        const raw = res.document;
-        setDoc({
-          ...raw,
-          status: raw.legal_status ?? raw.status ?? 'draft',
-          emitter_id: raw.emitter_id ?? raw.fiscal_emitter_id ?? null,
-          n_nfse: raw.n_nfse ?? raw.document_number ?? null,
-        });
+        setDoc(fromResponse(res));
+        setTimeline(res.timeline ?? null);
         setArtifactKinds(
           (res.artifacts ?? [])
             .map((a) => String(a.artifact_kind ?? ''))
@@ -83,7 +93,8 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
 
   const emitter = emitters.find((e) => e.id === (doc?.emitter_id ?? doc?.fiscal_emitter_id));
   const isNfse = doc?.model === 'nfse';
-  const authorized = doc?.status === 'authorized';
+  const unitId = doc?.unit_id ?? null;
+  const hasAuthorizedXml = doc?.has_authorized_xml !== false && Boolean(doc?.access_key);
 
   const run = async (fn: () => Promise<void>, ok: string) => {
     if (!clinicId || !documentId) return;
@@ -92,11 +103,8 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
       await fn();
       showSuccess(ok);
       const refreshed = await hubFiscalApi.getDocument(clinicId, documentId);
-      setDoc({
-        ...refreshed.document,
-        status: refreshed.document.legal_status ?? refreshed.document.status ?? 'draft',
-        emitter_id: refreshed.document.emitter_id ?? refreshed.document.fiscal_emitter_id ?? null,
-      });
+      setDoc(fromResponse(refreshed));
+      setTimeline(refreshed.timeline ?? null);
       onChanged?.();
     } catch (e) {
       showError(e instanceof Error ? e.message : 'Falha na ação.');
@@ -110,7 +118,7 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
       open={open}
       onClose={onClose}
       title={doc ? fiscalDocumentNumberLabel(doc) : 'Documento fiscal'}
-      subtitle={doc ? `${fiscalModelLabel(doc.model)} · ${fiscalLegalStatusLabel(doc.status)}` : undefined}
+      subtitle={doc ? `${fiscalModelLabel(doc.model)} · ${doc.display_label ?? fiscalLegalStatusLabel(doc.status)}` : undefined}
       size="default"
       contentKey={documentId ?? 'closed'}
       footer={
@@ -123,10 +131,10 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
               <button
                 type="button"
                 className="hub-fiscal__btn-secondary"
-                disabled={busy || !clinicId}
+                disabled={busy || !clinicId || !unitId || !doc.access_key}
                 onClick={() =>
                   void run(
-                    () => hubFiscalApi.consultNfseHomolog(clinicId!, documentId!),
+                    () => hubFiscalApi.consultNfseHomolog(clinicId!, unitId!, documentId!).then(() => undefined),
                     'Consulta concluída.',
                   )
                 }
@@ -138,7 +146,7 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
             <button
               type="button"
               className="hub-fiscal__btn-primary"
-              disabled={busy || !clinicId}
+              disabled={busy || !clinicId || !hasAuthorizedXml}
               onClick={() =>
                 void run(
                   () => hubFiscalApi.downloadDocumentArtifact(clinicId!, documentId!, 'xml'),
@@ -153,8 +161,8 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
               <button
                 type="button"
                 className="hub-fiscal__btn-primary"
-                disabled={busy || !clinicId || !authorized}
-                title={!authorized ? 'Disponível após autorização' : undefined}
+                disabled={busy || !clinicId || !hasAuthorizedXml}
+                title={!hasAuthorizedXml ? 'Disponível para documentos autorizados pela SEFIN' : undefined}
                 onClick={() =>
                   void run(
                     () => hubFiscalApi.downloadDocumentArtifact(clinicId!, documentId!, 'danfse'),
@@ -164,6 +172,22 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
               >
                 <Download size={14} aria-hidden />
                 Baixar DANFSe
+              </button>
+            ) : null}
+            {doc.has_event_xml ? (
+              <button
+                type="button"
+                className="hub-fiscal__btn-secondary"
+                disabled={busy || !clinicId}
+                onClick={() =>
+                  void run(
+                    () => hubFiscalApi.downloadDocumentArtifact(clinicId!, documentId!, 'event'),
+                    'Download do XML do evento iniciado.',
+                  )
+                }
+              >
+                <Download size={14} aria-hidden />
+                XML do evento
               </button>
             ) : null}
           </div>
@@ -179,7 +203,7 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
           <div className="hub-fiscal__detail-block">
             <span className="hub-date-field__label">Situação</span>
             <span className={`hub-fiscal__badge hub-fiscal__badge--${fiscalLegalStatusTone(doc.status)}`}>
-              {fiscalLegalStatusLabel(doc.status)}
+              {doc.display_label ?? fiscalLegalStatusLabel(doc.status)}
             </span>
             {fiscalTransmissionLabel(doc.transmission_status) ? (
               <p className="hub-fiscal__list-item-sub" style={{ marginTop: 8 }}>
@@ -198,20 +222,42 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
               <dd>{fiscalDocumentNumberLabel(doc)}</dd>
             </div>
             <div>
-              <dt>Emitente</dt>
+              <dt>Tomador</dt>
               <dd>
-                {emitter?.legal_name ?? '—'}
-                {emitter?.cnpj ? (
+                {doc.tomador_name ?? '—'}
+                {doc.tomador_tax_id ? (
                   <>
                     <br />
-                    <span className="hub-clientes__muted">{formatFiscalCnpj(emitter.cnpj)}</span>
+                    <span className="hub-clientes__muted">{formatFiscalTaxIdInput(doc.tomador_tax_id)}</span>
                   </>
                 ) : null}
               </dd>
             </div>
             <div>
-              <dt>Valor</dt>
-              <dd>{formatFiscalMoney(doc.v_serv)}</dd>
+              <dt>Emitente</dt>
+              <dd>
+                {doc.emitter_legal_name ?? emitter?.legal_name ?? '—'}
+                {doc.emitter_cnpj ?? emitter?.cnpj ? (
+                  <>
+                    <br />
+                    <span className="hub-clientes__muted">{formatFiscalCnpj(doc.emitter_cnpj ?? emitter?.cnpj)}</span>
+                  </>
+                ) : null}
+              </dd>
+            </div>
+            <div>
+              <dt>Valor líquido</dt>
+              <dd>
+                {formatFiscalCents(doc.total_net_cents)}
+                {doc.total_discount_cents ? (
+                  <>
+                    <br />
+                    <span className="hub-clientes__muted">
+                      Desconto {formatFiscalCents(doc.total_discount_cents)}
+                    </span>
+                  </>
+                ) : null}
+              </dd>
             </div>
             <div>
               <dt>Emitido em</dt>
@@ -244,6 +290,26 @@ const HubFiscalDocumentDetailDrawer: React.FC<Props> = ({
               </div>
             ) : null}
           </dl>
+
+          {timeline?.events?.length ? (
+            <div className="hub-fiscal__detail-block">
+              <span className="hub-date-field__label">Histórico</span>
+              <ul className="hub-fiscal__list">
+                {timeline.events.map((ev) => (
+                  <li key={`${ev.code}-${ev.at ?? ''}`} className="hub-fiscal__list-item hub-fiscal__list-item--stack">
+                    <p className="hub-fiscal__list-item-title">{ev.label}</p>
+                    {ev.at || ev.detail ? (
+                      <p className="hub-fiscal__list-item-sub">
+                        {ev.at ? formatFiscalDate(ev.at) : null}
+                        {ev.at && ev.detail ? ' · ' : null}
+                        {ev.detail}
+                      </p>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </div>
       )}
     </HubSidePanel>

@@ -96,6 +96,21 @@ const RPC_GUIDANCE: Record<string, { status: number; message: string; actions: s
     message: 'Somente versões em rascunho podem ser liberadas.',
     actions: ['Crie uma nova versão para alterar os códigos.'],
   },
+  FISCAL_EMITTER_REGIME_CONFIG_MISMATCH: {
+    status: 422,
+    message: 'O regime tributário do emitente mudou e não corresponde mais à configuração aprovada.',
+    actions: ['Crie e aprove uma nova configuração tributária compatível com o regime atual do emitente.'],
+  },
+  FISCAL_CONFIG_NOT_DRAFT: {
+    status: 409,
+    message: 'Somente configurações em rascunho podem ser aprovadas.',
+    actions: ['Crie uma nova versão para alterar a configuração.'],
+  },
+  FISCAL_CONFIG_NOT_FOUND: {
+    status: 404,
+    message: 'Configuração não encontrada nesta clínica.',
+    actions: ['Atualize a página e selecione uma configuração do emitente.'],
+  },
   FISCAL_FILTER_INVALID: {
     status: 400,
     message: 'Filtro de documentos inválido.',
@@ -115,7 +130,8 @@ export function fiscalRpcError(message: string): Error {
     return new FiscalBlockedError(code, g.message, g.actions, g.status);
   }
   if (code) {
-    return new FiscalBlockedError(code, message, ['Revise os dados e tente novamente.'], 422);
+    const detail = message.slice(code.length).replace(/^:\s*/, '').trim() || message;
+    return new FiscalBlockedError(code, detail, ['Revise os dados e tente novamente.'], 422);
   }
   if (/violates foreign key constraint "fiscal_catalog_links_/.test(message)) {
     return new FiscalBlockedError(

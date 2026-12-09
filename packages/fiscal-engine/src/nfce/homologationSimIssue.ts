@@ -10,6 +10,7 @@
 
 import {
   buildNfceHomologationDraft,
+  normalizeNfceCnpj,
   NFCE_EVENT_CODES,
   type NfceBuildInput,
   type NfceCrt,
@@ -56,10 +57,12 @@ function digits(value: string): string {
  * Transmissão SEFAZ-SP real permanece fora de escopo até PoC 2 `--live`.
  */
 export function issueNfceHomologationSim(input: NfceHomologSimIssueInput): NfceHomologSimIssueResult {
-  const emitCnpj = digits(input.emitCnpj);
+  const emitCnpj = normalizeNfceCnpj(input.emitCnpj);
   const emitIe = digits(input.emitIe);
   const cMun = digits(input.cMun);
-  if (emitCnpj.length !== 14) throw new Error('CNPJ emitente deve ter 14 dígitos.');
+  if (!/^[0-9A-Z]{12}\d{2}$/.test(emitCnpj)) {
+    throw new Error('CNPJ do emitente deve ter 14 posições (12 letras/dígitos + 2 dígitos verificadores).');
+  }
   if (!emitIe) throw new Error('IE SP do emitente é obrigatória no rascunho NFC-e.');
   if (cMun.length !== 7) throw new Error('cMun (IBGE) deve ter 7 dígitos.');
 

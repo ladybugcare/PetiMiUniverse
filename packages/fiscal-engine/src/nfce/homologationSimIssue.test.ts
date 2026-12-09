@@ -57,6 +57,12 @@ describe('issueNfceHomologationSim', () => {
     assert.equal(result.contingencyDraft!.nNF, 42);
   });
 
+  it('preserva CNPJ alfanumérico do emitente (letras não são descartadas)', () => {
+    const result = issueNfceHomologationSim(base({ emitCnpj: '12.ABC.345/01DE-35' }));
+    assert.equal(result.draft.emitCnpj, '12ABC34501DE35');
+    assert.throws(() => issueNfceHomologationSim(base({ emitCnpj: '12.ABC.345/01DE' })), /CNPJ do emitente/);
+  });
+
   it('sem número reservado não monta contingência (não inventa nNF)', () => {
     assert.equal(issueNfceHomologationSim(base()).contingencyDraft, null);
   });

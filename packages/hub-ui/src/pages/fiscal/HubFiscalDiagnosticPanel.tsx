@@ -19,9 +19,12 @@ const HubFiscalDiagnosticPanel: React.FC<Props> = ({ status, extraLines = [] }) 
   const lines: Array<{ label: string; value: string }> = [
     { label: 'Ambiente', value: status?.environment ?? '—' },
     { label: 'Emissão em produção', value: 'Desabilitada' },
-    { label: 'Gate 0', value: status?.gate0_status === 'closed' ? 'Fechado' : String(status?.gate0_status ?? '—') },
     {
-      label: 'Integração operacional (Fatia 5)',
+      label: 'Liberação para produção',
+      value: status?.gate0_status === 'closed' ? 'Não liberada' : String(status?.gate0_status ?? '—'),
+    },
+    {
+      label: 'Integração com financeiro, caixa e estoque',
       value: gates?.operational_integration_approved ? 'Aprovada' : 'Bloqueada',
     },
     {
@@ -29,7 +32,7 @@ const HubFiscalDiagnosticPanel: React.FC<Props> = ({ status, extraLines = [] }) 
       value: gates?.certificate_vault_approved ? 'Aprovada' : 'Bloqueada',
     },
     {
-      label: 'Frente financeira G-03',
+      label: 'Ajustes financeiros pendentes',
       value: gates?.financial_g03_fix_approved ? 'Aprovada' : 'Isolada / não aprovada',
     },
     {

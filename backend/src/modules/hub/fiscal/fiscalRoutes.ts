@@ -30,6 +30,8 @@ import {
   postHubFiscalDocumentPlan,
   postHubFiscalEmitter,
   postHubFiscalHomologConfig,
+  listHubFiscalEmitterConfigs,
+  postHubFiscalEmitterConfigApprove,
   postHubFiscalNfseHomologCancel,
   postHubFiscalNfseHomologConsult,
   postHubFiscalNfseHomologLive,
@@ -180,6 +182,20 @@ router.post(
     next();
   },
   postHubFiscalUnitEmitterLink,
+);
+
+router.get(
+  '/emitter-configs',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.READ }),
+  listHubFiscalEmitterConfigs,
+);
+
+router.post(
+  '/emitter-configs/:configId/approve',
+  auth,
+  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CONFIG }),
+  postHubFiscalEmitterConfigApprove,
 );
 
 router.post(
