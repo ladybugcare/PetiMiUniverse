@@ -2,26 +2,7 @@
 -- Reproduz apenas as tabelas/colunas do Hub que as migrations 195–206 referenciam
 -- (tipos e nulabilidade conferidos no preprod).
 
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-    CREATE ROLE anon NOLOGIN;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-    CREATE ROLE authenticated NOLOGIN;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
-    CREATE ROLE service_role NOLOGIN BYPASSRLS;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticator') THEN
-    CREATE ROLE authenticator LOGIN NOINHERIT;
-  END IF;
-END $$;
-
-GRANT anon, authenticated, service_role TO authenticator;
-GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;
+-- Roles, grants e default privileges vêm de supabase-bootstrap.sql (aplicado antes).
 
 CREATE TABLE public.clinics (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -104,4 +85,19 @@ CREATE TABLE public.hub_inventory_items (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   deleted_at timestamptz
+);
+
+CREATE TABLE public.clinic_users (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL,
+  clinic_id uuid REFERENCES public.clinics(id),
+  unit_id uuid REFERENCES public.units(id),
+  role text NOT NULL DEFAULT 'CSTAFF',
+  operational_areas text[] NOT NULL DEFAULT '{}'::text[],
+  status text DEFAULT 'active',
+  user_type text DEFAULT 'clinic',
+  name text,
+  email text,
+  created_at timestamptz DEFAULT now(),
+  updated_at timestamptz DEFAULT now()
 );

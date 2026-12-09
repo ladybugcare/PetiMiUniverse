@@ -8,6 +8,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Pool } from 'pg';
 
@@ -105,6 +106,89 @@ describe('Migration 206 — PostgreSQL real', { skip }, () => {
 
   after(async () => {
     await pool?.end();
+  });
+
+  describe('paridade com o Supabase e superfície exposta pela API', () => {
+    const parity = JSON.parse(
+      readFileSync(path.resolve(__dirname, '../../../../../test/fiscal-pg/supabase-parity.json'), 'utf8'),
+    ) as {
+      roles: Record<string, { login: boolean; inherit: boolean; bypassrls: boolean }>;
+      authenticator_members: string[];
+      role_config: Record<string, string[]>;
+      default_acl_postgres_public: Record<string, string[]>;
+      auth_functions: string[];
+    };
+
+    it('roles, herança, timeouts, default privileges e auth.* iguais ao snapshot do preprod', async () => {
+      const roles = await q<{ rolname: string; rolcanlogin: boolean; rolinherit: boolean; rolbypassrls: boolean }>(
+        `select rolname, rolcanlogin, rolinherit, rolbypassrls from pg_roles where rolname = any($1)`,
+        [Object.keys(parity.roles)],
+      );
+      assert.deepEqual(
+        Object.fromEntries(
+          roles.map((r) => [r.rolname, { login: r.rolcanlogin, inherit: r.rolinherit, bypassrls: r.rolbypassrls }]),
+        ),
+        parity.roles,
+      );
+      const members = await q<{ rolname: string }>(
+        `select r.rolname from pg_auth_members am join pg_roles r on r.oid = am.roleid
+         join pg_roles m on m.oid = am.member where m.rolname = 'authenticator' order by 1`,
+      );
+      assert.deepEqual(members.map((m) => m.rolname), [...parity.authenticator_members].sort());
+      const cfg = await q<{ rolname: string; cfg: string[] }>(
+        `select rolname, array(select unnest(rolconfig) order by 1) cfg from pg_roles
+         where rolname = any($1) and rolconfig is not null`,
+        [Object.keys(parity.role_config)],
+      );
+      assert.deepEqual(Object.fromEntries(cfg.map((c) => [c.rolname, c.cfg])), parity.role_config);
+      const acl = await q<{ objtype: string; entries: string[] }>(
+        `select d.defaclobjtype::text objtype,
+                array(select regexp_replace(e::text, '/.*$', '') from unnest(d.defaclacl) e order by 1) entries
+         from pg_default_acl d join pg_namespace n on n.oid = d.defaclnamespace
+         where n.nspname = 'public' and pg_get_userbyid(d.defaclrole) = 'postgres'`,
+      );
+      assert.deepEqual(Object.fromEntries(acl.map((a) => [a.objtype, a.entries])), parity.default_acl_postgres_public);
+      const authFns = await q<{ sig: string }>(
+        `select format('%s(%s) %s', p.proname, pg_get_function_identity_arguments(p.oid), pg_get_function_result(p.oid)) sig
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'auth' and p.proname in ('uid', 'role', 'jwt') order by 1`,
+      );
+      assert.deepEqual(authFns.map((f) => f.sig), parity.auth_functions);
+    });
+
+    it('nenhuma função fiscal é executável por anon ou authenticated; RPCs hub_fiscal_* só por service_role', async () => {
+      const fns = await q<{ sig: string; anon: boolean; authn: boolean; svc: boolean; rpc: boolean }>(
+        `select p.oid::regprocedure::text sig,
+                has_function_privilege('anon', p.oid, 'EXECUTE') anon,
+                has_function_privilege('authenticated', p.oid, 'EXECUTE') authn,
+                has_function_privilege('service_role', p.oid, 'EXECUTE') svc,
+                p.proname like 'hub\\_fiscal\\_%' rpc
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public' and (p.proname like '%fiscal%')`,
+      );
+      assert.ok(fns.length >= 20, `esperava as funções fiscais, achou ${fns.length}`);
+      const exposed = fns.filter((f) => f.anon || f.authn).map((f) => f.sig);
+      assert.deepEqual(exposed, [], `expostas a anon/authenticated: ${exposed.join(', ')}`);
+      const rpcWithoutService = fns.filter((f) => f.rpc && !f.svc).map((f) => f.sig);
+      assert.deepEqual(rpcWithoutService, []);
+    });
+
+    it('tabelas, views e sequências fiscais sem privilégio para anon/authenticated e com RLS', async () => {
+      const rels = await q<{ relname: string; relkind: string; rls: boolean; anon: boolean; authn: boolean }>(
+        `select c.relname, c.relkind::text, c.relrowsecurity rls,
+                exists (select 1 from aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+                        where a.grantee = 'anon'::regrole) anon,
+                exists (select 1 from aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+                        where a.grantee = 'authenticated'::regrole) authn
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace
+         where n.nspname = 'public' and c.relname like 'fiscal%' and c.relkind in ('r', 'v', 'm', 'S')`,
+      );
+      assert.ok(rels.length >= 20, `esperava as relações fiscais, achou ${rels.length}`);
+      const exposed = rels.filter((r) => r.anon || r.authn).map((r) => `${r.relname}(${r.relkind})`);
+      assert.deepEqual(exposed, [], `com privilégio para anon/authenticated: ${exposed.join(', ')}`);
+      const withoutRls = rels.filter((r) => r.relkind === 'r' && !r.rls).map((r) => r.relname);
+      assert.deepEqual(withoutRls, []);
+    });
   });
 
   describe('dados legados preservados', () => {

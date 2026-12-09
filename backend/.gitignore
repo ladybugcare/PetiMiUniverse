@@ -1,1 +1,4 @@
 .vercel
+
+# Binários de teste baixados sob demanda (PostgREST fixado)
+.cache/

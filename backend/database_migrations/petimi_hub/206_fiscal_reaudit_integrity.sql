@@ -2281,3 +2281,42 @@ $$;
 
 REVOKE ALL ON FUNCTION public.hub_fiscal_approve_emitter_config(uuid, uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.hub_fiscal_approve_emitter_config(uuid, uuid, uuid) TO service_role;
+
+-- -----------------------------------------------------------------------------
+-- 16. Superfície da API: nada fiscal acessível por anon/authenticated
+-- -----------------------------------------------------------------------------
+-- No Supabase, os default privileges concedem ALL/EXECUTE diretamente a anon e authenticated;
+-- REVOKE ... FROM PUBLIC não remove esses grants. Sem isto, qualquer portador da chave pública
+-- chamaria as RPCs SECURITY DEFINER via /rest/v1/rpc (ignorando RLS). Só o backend
+-- (service_role) acessa o módulo fiscal. Inclui objetos das migrations 195–201.
+DO $$
+DECLARE
+  r record;
+BEGIN
+  FOR r IN
+    SELECT p.oid::regprocedure AS sig, p.proname
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname LIKE '%fiscal%'
+  LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', r.sig);
+    IF r.proname LIKE 'hub\_fiscal\_%' THEN
+      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', r.sig);
+    END IF;
+  END LOOP;
+
+  FOR r IN
+    SELECT c.oid::regclass AS rel, c.relkind
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname LIKE 'fiscal%' AND c.relkind IN ('r', 'v', 'm', 'S')
+  LOOP
+    EXECUTE format('REVOKE ALL ON %s FROM PUBLIC, anon, authenticated', r.rel);
+    IF r.relkind = 'S' THEN
+      EXECUTE format('GRANT USAGE, SELECT, UPDATE ON SEQUENCE %s TO service_role', r.rel);
+    ELSE
+      EXECUTE format('GRANT ALL ON %s TO service_role', r.rel);
+    END IF;
+    IF r.relkind = 'r' THEN
+      EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', r.rel);
+    END IF;
+  END LOOP;
+END $$;

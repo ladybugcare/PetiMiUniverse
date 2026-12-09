@@ -25,8 +25,9 @@ jobs:
     name: Fiscal (engine + backend)
     runs-on: ubuntu-latest
     services:
+      # Mesma série do Supabase (supabase/postgres 17.6.x); PostgREST fixado em backend/test/fiscal-pg/postgrest.sh.
       postgres:
-        image: postgres:17
+        image: postgres:17.6
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
@@ -69,7 +70,17 @@ jobs:
         run: npx jest --config jest.config.ts src/modules/hub/fiscal
         working-directory: backend
 
-      - name: Backend (node:test, inclui migrations fiscais em PostgreSQL real)
+      - name: Cache PostgREST fixado
+        uses: actions/cache@v4
+        with:
+          path: backend/.cache/postgrest
+          key: postgrest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend/test/fiscal-pg/postgrest.sh') }}
+
+      - name: PostgREST (versão e SHA-256 verificados)
+        run: ./test/fiscal-pg/postgrest.sh
+        working-directory: backend
+
+      - name: Backend (node:test, inclui migrations fiscais e HTTP → PostgREST → PostgreSQL)
         run: npm run test:node --workspace=backend
 
   backend:

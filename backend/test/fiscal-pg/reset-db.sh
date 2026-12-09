@@ -13,10 +13,11 @@ USER_NAME="${FISCAL_PG_USER:-postgres}"
 DB="${FISCAL_PG_DB:-fiscal_test}"
 PSQL_BIN="${PSQL:-$(command -v psql || echo /opt/homebrew/opt/libpq/bin/psql)}"
 
-psql_db() { "$PSQL_BIN" -X -q -v ON_ERROR_STOP=1 -h "$HOST" -p "$PORT" -U "$USER_NAME" "$@"; }
+psql_db() { PGOPTIONS="${PGOPTIONS:--c client_min_messages=warning}" "$PSQL_BIN" -X -q -v ON_ERROR_STOP=1 -h "$HOST" -p "$PORT" -U "$USER_NAME" "$@"; }
 
 psql_db -d postgres -c "DROP DATABASE IF EXISTS $DB WITH (FORCE)" -c "CREATE DATABASE $DB"
 
+psql_db -d "$DB" -f "$HERE/supabase-bootstrap.sql"
 psql_db -d "$DB" -f "$HERE/base-schema.sql"
 for f in \
   195_create_fiscal_emitters_unit_links_and_config.sql \

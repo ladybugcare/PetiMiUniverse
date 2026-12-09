@@ -14,6 +14,11 @@ if (files.length === 0) {
 const result = spawnSync(
   process.execPath,
   ['--import', 'tsx', '--import', './src/__tests__/setup.ts', '--test', ...files],
-  { cwd: BACKEND_ROOT, stdio: 'inherit' },
+  {
+    cwd: BACKEND_ROOT,
+    stdio: 'inherit',
+    // Sem os paths de stub de tipagem: em runtime o engine é o pacote ESM real, como em produção.
+    env: { ...process.env, TSX_TSCONFIG_PATH: path.join(BACKEND_ROOT, 'tsconfig.node-test.json') },
+  },
 );
 process.exit(result.status ?? 1);

@@ -1,0 +1,30 @@
+{
+  "source": "Supabase preprod (afstcbhcbrkvbihtjbww), PostgreSQL 17.11, consulta somente leitura em 2026-12-09",
+  "postgrest_version": "v13.0.7 (fixada pela Supabase CLI v2.54.11 em pkg/config/templates/Dockerfile)",
+  "roles": {
+    "anon": { "login": false, "inherit": true, "bypassrls": false },
+    "authenticated": { "login": false, "inherit": true, "bypassrls": false },
+    "service_role": { "login": false, "inherit": true, "bypassrls": true },
+    "authenticator": { "login": true, "inherit": false, "bypassrls": false }
+  },
+  "authenticator_members": ["anon", "authenticated", "service_role"],
+  "role_config": {
+    "anon": ["statement_timeout=3s"],
+    "authenticated": ["statement_timeout=8s"],
+    "authenticator": ["lock_timeout=8s", "statement_timeout=8s"]
+  },
+  "default_acl_postgres_public": {
+    "r": ["anon=arwdDxtm", "authenticated=arwdDxtm", "postgres=arwdDxtm", "service_role=arwdDxtm"],
+    "S": ["anon=rwU", "authenticated=rwU", "postgres=rwU", "service_role=rwU"],
+    "f": ["anon=X", "authenticated=X", "postgres=X", "service_role=X"]
+  },
+  "schema_usage": {
+    "public": ["anon", "authenticated", "service_role"],
+    "auth": ["anon", "authenticated", "service_role"],
+    "extensions": ["anon", "authenticated", "service_role"]
+  },
+  "auth_functions": ["jwt() jsonb", "role() text", "uid() uuid"],
+  "not_reproduced": [
+    "authenticator session_preload_libraries=supautils,safeupdate (extensões não disponíveis fora da imagem Supabase)"
+  ]
+}
