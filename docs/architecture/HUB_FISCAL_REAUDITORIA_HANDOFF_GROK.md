@@ -6,12 +6,13 @@
 | Campo | Valor |
 |-------|--------|
 | Branch | `staging` |
-| SHA a publicar / publicado | _preencher após deploy — ver seção “Cutover”_ |
+| SHA publicado | `__PUBLISHED_SHA__` (tip `origin/staging` = `/health/version`) |
 | Hub | `https://hub-staging.petmi.app` |
 | API | `https://backend-staging-334260f3.up.railway.app` |
-| Supabase | Preprod `afstcbhcbrkvbihtjbww` (PG 17.x) |
+| Supabase | Preprod `afstcbhcbrkvbihtjbww` (PG 17.x) — migration `fiscal_reaudit_integrity_206` |
 | Baseline NO-GO | `704da808` |
 | Produção | **Intocada** (`jmfvoabsjxjjrxuzhxzh` sem funções fiscais) |
+| Status do pacote | Disponibilizado para reauditoria independente — **não homologado** |
 
 ## Documentos de apoio
 
@@ -26,21 +27,25 @@
 
 ## Cutover — alinhamento Vercel / Railway / Supabase
 
-Preencher na execução:
+Ordem executada: (1) dry-run 206 → (2) `apply_migration` 206 → (3) push `staging` → (4) deploy Railway por SHA → (5) smoke health.
 
 | Camada | Esperado | Observado |
 |--------|----------|-----------|
-| Git `origin/staging` | SHA = HEAD com c1–c12 docs | |
-| Railway API `/health/version` | `commitHash` = SHA · `deployment_env` ≠ production | |
-| Vercel Hub staging | Deploy do mesmo SHA (push `staging`) | |
-| Supabase preprod | Migration `fiscal_reaudit_integrity_206` aplicada | |
-| Compat cutover | API nova só após 206; grants §16 ativos | |
+| Git `origin/staging` | HEAD remediação + docs | `__PUB_SHORT__` (push `704da808..__PUB_SHORT__`) |
+| Railway API `/health/version` | `commitHash` = SHA · env staging | `__PUBLISHED_SHA__`, `deployment_env=staging`, Node `v22.23.5` |
+| Railway deploy | SUCCESS | `e093764c-ad14-4533-810b-a1402dccecc0` |
+| Vercel Hub `petmi-hub` | READY no mesmo SHA | `dpl_6ZrirCnc8Mi175XUB4Tv3DC592fW` READY; alias `hub-staging.petmi.app` |
+| Supabase preprod | `fiscal_reaudit_integrity_206` | version `20261209170829`; `fiscal_issue_requests` existe |
+| Grants §16 | 0 fn/rel fiscal para anon/authenticated | Confirmado pós-apply (`fn_exposed=[]`, `rel_exposed=[]`, RLS on) |
+| Dados históricos | Intactos | Mesmos 5 docs/status; `05938` e órfã `ec5edbf9` preservados; overview `rejected_unreconciled` nos 2 prepared+outbox failed |
+| Compat cutover | Schema 206 antes da API nova | Pré-deploy `/health/version` 404 (API antiga); pós-deploy OK. RPCs antigas `outbox_lease` removidas — API antiga incompatível com outbox; janela fechada pelo deploy imediato |
+| Travas no `/health/version` | locks fiscais | `production_emission_compiled_lock=true`, `nfe55_commercial_compiled_lock=true`, `tp_amb_allowed=2`, `module_gate=allowlist_only` |
 
-Smoke **mínimo de disponibilidade** (implementação — não é homologação funcional):
+Smoke **mínimo de disponibilidade** (implementação — **não** é homologação funcional):
 
-- `GET /health/live` → 200
-- `GET /health/version` → SHA + env
-- Opcional: `GET` status fiscal autenticado / banner flags (homologação, produção bloqueada)
+- `GET /health/live` → `{"status":"ok"}`
+- `GET /health/version` → SHA + `deployment_env=staging` + locks
+- `GET /api/hub/fiscal/status` sem token → `401` (rota viva, auth exigida)
 
 ## Evidências técnicas já executadas (implementação)
 
@@ -134,8 +139,9 @@ A API staging **não** usa Deployment Protection da Vercel. Health e chamadas au
 
 ```
 Objetivo: disponibilizar staging+preprod para reauditoria Grok (não homologar).
-SHA: <preencher>
-206 preprod: aplicada (grants §16; dados históricos intactos).
+SHA: __PUBLISHED_SHA__
+Alinhado: Git staging = Railway = Vercel petmi-hub READY = Supabase 206.
+206 preprod: dry-run OK + apply; grants §16; dados históricos intactos.
 Testes impl.: engine 39, node:test 149, Jest fiscal 68, vitest UI 5, tsc backend ok.
 Pendência Grok: E2E/UI, bugs P0/P1 da matriz, segurança, GO/NO-GO.
 Não fazer: production, railway up, desligar Vercel protection, backfill legado, abrir Fatia 5/NFC-e live/tpAmb=1/vault.
