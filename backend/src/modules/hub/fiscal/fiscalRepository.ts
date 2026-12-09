@@ -10,6 +10,7 @@ import {
   computeHasValidTaxCodes,
   type FiscalTaxCodeFields,
 } from './fiscalTaxCodeValidation';
+import type { FiscalGuardianRecord, FiscalTomadorLookup } from './fiscalTomador';
 
 export { assertEmitterReadyForHomologation } from './fiscalEmitterValidation';
 
@@ -1129,6 +1130,24 @@ export async function listFiscalTaxProfileVersions(opts: {
   return (data ?? []) as Record<string, unknown>[];
 }
 
+function issColumns(
+  codes: FiscalTaxCodeFields,
+  opts: { onlyProvided?: boolean } = {},
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const toNumber = (v: unknown): number | null =>
+    v === null || v === undefined || String(v).trim() === '' ? null : Number(v);
+  for (const key of ['iss_trib_issqn', 'iss_tp_ret_issqn', 'iss_p_aliq'] as const) {
+    if (opts.onlyProvided && codes[key] === undefined) continue;
+    out[key] = toNumber(codes[key]);
+  }
+  for (const key of ['pis_cst', 'cofins_cst'] as const) {
+    if (opts.onlyProvided && codes[key] === undefined) continue;
+    out[key] = String(codes[key] ?? '').trim() || null;
+  }
+  return out;
+}
+
 export async function createFiscalTaxProfileVersion(opts: {
   clinicId: string;
   profileId: string;
@@ -1174,6 +1193,7 @@ export async function createFiscalTaxProfileVersion(opts: {
       cest: codes.cest?.trim() || null,
       cfop: codes.cfop?.trim() || null,
       csosn: codes.csosn?.trim() || null,
+      ...issColumns(codes),
       has_valid_tax_codes: false,
     })
     .select('*')
@@ -1223,6 +1243,11 @@ export async function approveFiscalTaxProfileVersion(opts: {
     cest: version.cest as string | null,
     cfop: version.cfop as string | null,
     csosn: version.csosn as string | null,
+    pis_cst: version.pis_cst as string | null,
+    cofins_cst: version.cofins_cst as string | null,
+    iss_trib_issqn: version.iss_trib_issqn as number | null,
+    iss_tp_ret_issqn: version.iss_tp_ret_issqn as number | null,
+    iss_p_aliq: version.iss_p_aliq as number | string | null,
   };
   assertCodesReadyForApproval(String(profile.target_model), codes);
 
@@ -1253,8 +1278,9 @@ export async function approveFiscalTaxProfileVersion(opts: {
         opts.accountantReference?.trim() ||
         (version.accountant_reference as string | null) ||
         null,
-      effective_from: version.effective_from ?? nowIso,
+      effective_from: nowIso,
       effective_until: null,
+      approved_at: nowIso,
     })
     .eq('clinic_id', opts.clinicId)
     .eq('id', opts.versionId)
@@ -1317,6 +1343,7 @@ export async function updateFiscalTaxProfileDraftVersion(opts: {
   setCode('cest', 'cest');
   setCode('cfop', 'cfop');
   setCode('csosn', 'csosn');
+  Object.assign(patch, issColumns(codes, { onlyProvided: true }));
   if (opts.accountantReference !== undefined) {
     patch.accountant_reference = opts.accountantReference?.trim() || null;
   }
@@ -1542,3 +1569,31 @@ export async function listFailedOutboxJobs(clinicId: string, limit = 30) {
   if (error) throw new Error(error.message);
   return data ?? [];
 }
+
+const GUARDIAN_TOMADOR_COLUMNS = 'id, client_kind, full_name, legal_name, tax_id';
+
+/** Busca de clientes para o tomador, sempre escopada pela clínica e sem excluídos. */
+export const fiscalTomadorLookup: FiscalTomadorLookup = {
+  async guardianById(clinicId, guardianId) {
+    const { data, error } = await supabaseAdmin
+      .from('hub_guardians')
+      .select(GUARDIAN_TOMADOR_COLUMNS)
+      .eq('clinic_id', clinicId)
+      .eq('id', guardianId)
+      .is('deleted_at', null)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return (data as FiscalGuardianRecord | null) ?? null;
+  },
+  async guardiansByTaxId(clinicId, taxIdVariants) {
+    const { data, error } = await supabaseAdmin
+      .from('hub_guardians')
+      .select(GUARDIAN_TOMADOR_COLUMNS)
+      .eq('clinic_id', clinicId)
+      .in('tax_id', taxIdVariants)
+      .is('deleted_at', null)
+      .limit(5);
+    if (error) throw new Error(error.message);
+    return (data ?? []) as FiscalGuardianRecord[];
+  },
+};

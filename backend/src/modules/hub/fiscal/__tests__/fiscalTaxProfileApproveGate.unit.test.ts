@@ -26,7 +26,7 @@ describe('aprovação explícita de perfil — gate', () => {
   it('não marca has_valid_tax_codes em rascunho mesmo com códigos', () => {
     const r = draftVersionGate({
       targetModel: 'nfse',
-      codes: { c_trib_nac: '010101' },
+      codes: { c_trib_nac: '010101', iss_trib_issqn: 1, iss_tp_ret_issqn: 1 },
       explicitApprove: false,
     });
     assert.equal(r.has_valid_tax_codes, false);

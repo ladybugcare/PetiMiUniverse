@@ -727,6 +727,11 @@ export const postHubFiscalTaxProfileVersion = async (req: Request, res: Response
         cest: body.cest,
         cfop: body.cfop,
         csosn: body.csosn,
+        pis_cst: body.pis_cst,
+        cofins_cst: body.cofins_cst,
+        iss_trib_issqn: body.iss_trib_issqn,
+        iss_tp_ret_issqn: body.iss_tp_ret_issqn,
+        iss_p_aliq: body.iss_p_aliq,
       },
     });
     return res.status(201).json({
@@ -799,6 +804,11 @@ export const patchHubFiscalTaxProfileDraftVersion = async (req: Request, res: Re
       'cest',
       'cfop',
       'csosn',
+      'pis_cst',
+      'cofins_cst',
+      'iss_trib_issqn',
+      'iss_tp_ret_issqn',
+      'iss_p_aliq',
     ] as const;
     const codes: Record<string, string | null | undefined> = {};
     for (const key of codeKeys) {

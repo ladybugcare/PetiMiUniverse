@@ -32,6 +32,13 @@ describe('brTaxId', () => {
     expect(isValidCnpj('11222333000181')).toBe(true);
   });
 
+  it('aceita CNPJ alfanumérico (cadastro de cliente PJ) e recusa DV errado', () => {
+    expect(normalizeBrTaxId('12.abc.345/01de-35')).toBe('12ABC34501DE35');
+    expect(isValidBrTaxId('12.ABC.345/01DE-35')).toBe(true);
+    expect(isValidBrTaxId('12ABC34501DE36')).toBe(false);
+    expect(isValidBrTaxId('12ABC34501DEAB')).toBe(false);
+  });
+
   it('valida telefone BR por quantidade de dígitos', () => {
     expect(isValidBrPhone('(11) 98888-8888')).toBe(true);
     expect(isValidBrPhone('(11) 3456-7890')).toBe(true);

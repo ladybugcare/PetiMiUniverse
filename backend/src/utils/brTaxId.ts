@@ -1,65 +1,49 @@
-/** Normaliza CPF/CNPJ para só dígitos. */
+/**
+ * Normaliza CPF/CNPJ: remove máscara e põe letras em maiúsculas
+ * (o CNPJ alfanumérico da IN RFB 2.229/2024 tem letras na raiz e na ordem).
+ */
 export function normalizeBrTaxId(raw: string | null | undefined): string {
   if (!raw) return '';
-  return String(raw).replace(/\D/g, '');
-}
-
-function allSameDigit(digits: string): boolean {
-  return /^(\d)\1+$/.test(digits);
+  return String(raw).replace(/[^0-9A-Za-z]/g, '').toUpperCase();
 }
 
 /** Valida CPF (11 dígitos + dígitos verificadores). */
 export function isValidCpf(raw: string | null | undefined): boolean {
-  const cpf = normalizeBrTaxId(raw);
-  if (cpf.length !== 11) return false;
-  if (allSameDigit(cpf)) return false;
-
-  let sum = 0;
-  for (let i = 1; i <= 9; i++) {
-    sum += parseInt(cpf.substring(i - 1, i), 10) * (11 - i);
-  }
-  let remainder = (sum * 10) % 11;
-  if (remainder === 10 || remainder === 11) remainder = 0;
-  if (remainder !== parseInt(cpf.substring(9, 10), 10)) return false;
-
-  sum = 0;
-  for (let i = 1; i <= 10; i++) {
-    sum += parseInt(cpf.substring(i - 1, i), 10) * (12 - i);
-  }
-  remainder = (sum * 10) % 11;
-  if (remainder === 10 || remainder === 11) remainder = 0;
-  return remainder === parseInt(cpf.substring(10, 11), 10);
+  const v = normalizeBrTaxId(raw);
+  if (!/^\d{11}$/.test(v)) return false;
+  if (/^(\d)\1{10}$/.test(v)) return false;
+  const dv = (len: number) => {
+    let sum = 0;
+    for (let i = 0; i < len; i++) sum += Number(v[i]) * (len + 1 - i);
+    const rest = (sum * 10) % 11;
+    return rest === 10 ? 0 : rest;
+  };
+  return dv(9) === Number(v[9]) && dv(10) === Number(v[10]);
 }
 
-/** Valida CNPJ (14 dígitos + dígitos verificadores). */
-export function isValidCnpj(raw: string | null | undefined): boolean {
-  const cnpj = normalizeBrTaxId(raw);
-  if (cnpj.length !== 14) return false;
-  if (allSameDigit(cnpj)) return false;
-
-  let length = cnpj.length - 2;
-  let numbers = cnpj.substring(0, length);
-  const digits = cnpj.substring(length);
+function cnpjMod11(base: string): number {
   let sum = 0;
-  let pos = length - 7;
-
-  for (let i = length; i >= 1; i--) {
-    sum += parseInt(numbers.charAt(length - i), 10) * pos--;
-    if (pos < 2) pos = 9;
+  let weight = 2;
+  for (let i = base.length - 1; i >= 0; i--) {
+    sum += (base.charCodeAt(i) - 48) * weight;
+    weight = weight === 9 ? 2 : weight + 1;
   }
-  let result = sum % 11 < 2 ? 0 : 11 - (sum % 11);
-  if (result !== parseInt(digits.charAt(0), 10)) return false;
+  const rest = sum % 11;
+  return rest < 2 ? 0 : 11 - rest;
+}
 
-  length += 1;
-  numbers = cnpj.substring(0, length);
-  sum = 0;
-  pos = length - 7;
-  for (let i = length; i >= 1; i--) {
-    sum += parseInt(numbers.charAt(length - i), 10) * pos--;
-    if (pos < 2) pos = 9;
-  }
-  result = sum % 11 < 2 ? 0 : 11 - (sum % 11);
-  return result === parseInt(digits.charAt(1), 10);
+/** DV do CNPJ a partir da base de 12 posições [0-9A-Z] (valor do caractere = ASCII − 48). */
+export function computeCnpjCheckDigits(base12: string): string {
+  const first = cnpjMod11(base12);
+  return `${first}${cnpjMod11(base12 + String(first))}`;
+}
+
+/** Valida CNPJ numérico ou alfanumérico (12 posições [0-9A-Z] + 2 DV numéricos). */
+export function isValidCnpj(raw: string | null | undefined): boolean {
+  const v = normalizeBrTaxId(raw);
+  if (!/^[0-9A-Z]{12}[0-9]{2}$/.test(v)) return false;
+  if (/^(\d)\1{13}$/.test(v)) return false;
+  return computeCnpjCheckDigits(v.slice(0, 12)) === v.slice(12);
 }
 
 /** CPF (11) ou CNPJ (14) com dígitos verificadores válidos. */
