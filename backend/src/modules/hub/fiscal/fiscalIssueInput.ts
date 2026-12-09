@@ -111,8 +111,8 @@ export type PlannedIssueItem = {
   resolve: CatalogTaxResolveResult;
 };
 
-/** Catálogo + perfis em lote + planejamento; itens bloqueados viram bloqueio com orientação. */
-export async function planIssueItems(opts: {
+/** Catálogo + perfis em lote + planejamento (prévia: itens bloqueados ficam em plan.blocked_items). */
+export async function buildIssuePlan(opts: {
   clinicId: string;
   ctx: FiscalEmissionContext;
   tomador: ResolvedFiscalTomador;
@@ -142,15 +142,23 @@ export async function planIssueItems(opts: {
     resolve: resolved.get(catalogTargetKey(targets[idx]!))!,
   }));
   const plan = planFiscalDocuments(planItems);
-  if (plan.blocked_items.length > 0) {
-    throw new FiscalBlockedError(
-      'FISCAL_ITEMS_BLOCKED',
-      `Emissão bloqueada para ${plan.blocked_items.length} item(ns).`,
-      plan.blocked_items.map((b) => `${planItems.find((p) => p.key === b.key)?.description}: ${b.reason}`),
-    );
-  }
   const byKey = new Map<string, PlannedIssueItem>(
     planItems.map((p, idx) => [p.key, { plan: p, input: opts.items[idx]!, resolve: p.resolve }]),
   );
-  return { catalog, plan, byKey, emitterId };
+  return { catalog, plan, byKey, emitterId, planItems };
+}
+
+/** Igual a buildIssuePlan, mas itens bloqueados viram bloqueio com orientação. */
+export async function planIssueItems(opts: Parameters<typeof buildIssuePlan>[0]) {
+  const built = await buildIssuePlan(opts);
+  if (built.plan.blocked_items.length > 0) {
+    throw new FiscalBlockedError(
+      'FISCAL_ITEMS_BLOCKED',
+      `Emissão bloqueada para ${built.plan.blocked_items.length} item(ns).`,
+      built.plan.blocked_items.map(
+        (b) => `${built.planItems.find((p) => p.key === b.key)?.description}: ${b.reason}`,
+      ),
+    );
+  }
+  return built;
 }

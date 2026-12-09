@@ -5,6 +5,7 @@
 
 import { supabaseAdmin } from '../../../config/supabase';
 import { assertEmitterReadyForHomologation } from './fiscalEmitterValidation';
+import { supabaseFiscalRpc } from './fiscalRpc';
 import {
   assertCodesReadyForApproval,
   computeHasValidTaxCodes,
@@ -197,45 +198,22 @@ export async function updateEmitterOnboardingStatus(opts: {
   return data as FiscalEmitterRow;
 }
 
-export async function createUnitEmitterLink(opts: {
+/**
+ * Vincula, troca ou encerra (fiscalEmitterId nulo) o emitente vigente da unidade, de forma
+ * atômica: encerra o vínculo atual e abre o novo na mesma transação (RPC serializada por unidade).
+ */
+export async function switchUnitEmitterLink(opts: {
   clinicId: string;
   unitId: string;
-  fiscalEmitterId: string;
-  effectiveFrom?: string;
+  fiscalEmitterId: string | null;
   createdByUserId?: string | null;
-}): Promise<Record<string, unknown>> {
-  // Garante unidade da mesma clínica (sem fallback)
-  const { data: unit, error: unitErr } = await supabaseAdmin
-    .from('units')
-    .select('id, clinic_id')
-    .eq('id', opts.unitId)
-    .eq('clinic_id', opts.clinicId)
-    .maybeSingle();
-  if (unitErr) throw new Error(unitErr.message);
-  if (!unit) throw new Error('Unidade não pertence à clínica (vínculo fiscal recusado).');
-
-  const { data: emitter, error: emErr } = await supabaseAdmin
-    .from('fiscal_emitters')
-    .select('id')
-    .eq('clinic_id', opts.clinicId)
-    .eq('id', opts.fiscalEmitterId)
-    .maybeSingle();
-  if (emErr) throw new Error(emErr.message);
-  if (!emitter) throw new Error('Emitente fiscal não encontrado nesta clínica.');
-
-  const { data, error } = await supabaseAdmin
-    .from('fiscal_unit_emitters')
-    .insert({
-      clinic_id: opts.clinicId,
-      unit_id: opts.unitId,
-      fiscal_emitter_id: opts.fiscalEmitterId,
-      effective_from: opts.effectiveFrom ?? new Date().toISOString(),
-      created_by_user_id: opts.createdByUserId ?? null,
-    })
-    .select('*')
-    .single();
-  if (error) throw new Error(error.message);
-  return data as Record<string, unknown>;
+}): Promise<{ changed: boolean; link: Record<string, unknown> | null; closed_link_id?: string | null }> {
+  return supabaseFiscalRpc('hub_fiscal_switch_unit_emitter', {
+    p_clinic_id: opts.clinicId,
+    p_unit_id: opts.unitId,
+    p_new_emitter_id: opts.fiscalEmitterId,
+    p_actor_user_id: opts.createdByUserId ?? null,
+  });
 }
 
 export async function listUnitEmitterLinks(clinicId: string, unitId?: string | null) {
@@ -287,7 +265,42 @@ export type UpsertCatalogLinkInput = {
   createdByUserId?: string | null;
 };
 
-/** Encerra vínculo vigente e cria o novo (idempotente se payload equivalente). */
+type CatalogLinkItem = {
+  target: 'service' | 'product' | 'group';
+  id: string;
+  binding_mode: 'specific' | 'defer';
+  fiscal_tax_profile_id: string | null;
+};
+
+async function upsertCatalogLinksAtomic(opts: {
+  clinicId: string;
+  fiscalEmitterId: string;
+  items: CatalogLinkItem[];
+  createdByUserId?: string | null;
+}): Promise<{ links: Record<string, unknown>[]; count: number; created: number; unchanged: number }> {
+  const res = await supabaseFiscalRpc<{ created: number; unchanged: number; count: number; link_ids: string[] }>(
+    'hub_fiscal_batch_upsert_catalog_links',
+    {
+      p_clinic_id: opts.clinicId,
+      p_fiscal_emitter_id: opts.fiscalEmitterId,
+      p_items: opts.items,
+      p_actor_user_id: opts.createdByUserId ?? null,
+    },
+  );
+  const links: Record<string, unknown>[] = [];
+  for (let i = 0; i < res.link_ids.length; i += 200) {
+    const { data, error } = await supabaseAdmin
+      .from('fiscal_catalog_links')
+      .select('*')
+      .eq('clinic_id', opts.clinicId)
+      .in('id', res.link_ids.slice(i, i + 200));
+    if (error) throw new Error(error.message);
+    links.push(...((data ?? []) as Record<string, unknown>[]));
+  }
+  return { links, count: res.count, created: res.created, unchanged: res.unchanged };
+}
+
+/** Encerra vínculo vigente e cria o novo na mesma transação (idempotente se payload equivalente). */
 export async function upsertCatalogTaxLink(input: UpsertCatalogLinkInput): Promise<Record<string, unknown>> {
   const targets = [
     input.hubServiceTypeId,
@@ -309,61 +322,22 @@ export async function upsertCatalogTaxLink(input: UpsertCatalogLinkInput): Promi
   if (input.bindingMode === 'defer' && !input.hubServiceTypeId && !input.hubInventoryItemId) {
     throw new Error('Adiar só se aplica a serviço ou produto.');
   }
-
-  const closeAt = new Date();
-  const closeIso = closeAt.toISOString();
-  // 1 ms depois do fechamento evita falso positivo no EXCLUDE gist em alguns hosts.
-  const openIso = new Date(closeAt.getTime() + 1).toISOString();
-  let existingQ = supabaseAdmin
-    .from('fiscal_catalog_links')
-    .select('*')
-    .eq('clinic_id', input.clinicId)
-    .eq('fiscal_emitter_id', input.fiscalEmitterId)
-    .is('effective_until', null)
-    .limit(1);
-  if (input.hubServiceTypeId) existingQ = existingQ.eq('hub_service_type_id', input.hubServiceTypeId);
-  if (input.hubInventoryItemId) existingQ = existingQ.eq('hub_inventory_item_id', input.hubInventoryItemId);
-  if (input.hubServiceGroupId) existingQ = existingQ.eq('hub_service_group_id', input.hubServiceGroupId);
-
-  const { data: existing, error: exErr } = await existingQ.maybeSingle();
-  if (exErr) throw new Error(exErr.message);
-
-  if (
-    existing &&
-    String(existing.binding_mode) === input.bindingMode &&
-    String(existing.fiscal_tax_profile_id ?? '') === String(input.fiscalTaxProfileId ?? '')
-  ) {
-    return existing as Record<string, unknown>;
-  }
-
-  if (existing?.id) {
-    const { error: closeErr } = await supabaseAdmin
-      .from('fiscal_catalog_links')
-      .update({ effective_until: closeIso, updated_at: closeIso })
-      .eq('clinic_id', input.clinicId)
-      .eq('id', existing.id);
-    if (closeErr) throw new Error(closeErr.message);
-  }
-
-  const { data, error } = await supabaseAdmin
-    .from('fiscal_catalog_links')
-    .insert({
-      clinic_id: input.clinicId,
-      fiscal_emitter_id: input.fiscalEmitterId,
-      fiscal_tax_profile_id: input.fiscalTaxProfileId ?? null,
-      binding_mode: input.bindingMode,
-      hub_service_type_id: input.hubServiceTypeId ?? null,
-      hub_inventory_item_id: input.hubInventoryItemId ?? null,
-      hub_service_group_id: input.hubServiceGroupId ?? null,
-      effective_from: openIso,
-      created_by_user_id: input.createdByUserId ?? null,
-    })
-    .select('*')
-    .single();
-  if (error) throw new Error(error.message);
-  return data as Record<string, unknown>;
+  const item: CatalogLinkItem = {
+    target: input.hubServiceTypeId ? 'service' : input.hubInventoryItemId ? 'product' : 'group',
+    id: String(input.hubServiceTypeId ?? input.hubInventoryItemId ?? input.hubServiceGroupId),
+    binding_mode: input.bindingMode,
+    fiscal_tax_profile_id: input.fiscalTaxProfileId ?? null,
+  };
+  const { links } = await upsertCatalogLinksAtomic({
+    clinicId: input.clinicId,
+    fiscalEmitterId: input.fiscalEmitterId,
+    items: [item],
+    createdByUserId: input.createdByUserId,
+  });
+  return links[0]!;
 }
 
+/** Associação em lote tudo-ou-nada: qualquer item inválido desfaz o lote inteiro. */
 export async function batchUpsertCatalogTaxLinks(opts: {
   clinicId: string;
   fiscalEmitterId: string;
@@ -371,38 +345,32 @@ export async function batchUpsertCatalogTaxLinks(opts: {
   hubServiceTypeIds?: string[];
   hubInventoryItemIds?: string[];
   createdByUserId?: string | null;
-}): Promise<{ links: Record<string, unknown>[]; count: number }> {
-  const serviceIds = opts.hubServiceTypeIds ?? [];
-  const productIds = opts.hubInventoryItemIds ?? [];
+}): Promise<{ links: Record<string, unknown>[]; count: number; created: number; unchanged: number }> {
+  const serviceIds = Array.from(new Set(opts.hubServiceTypeIds ?? []));
+  const productIds = Array.from(new Set(opts.hubInventoryItemIds ?? []));
   if (serviceIds.length + productIds.length === 0) {
     throw new Error('Informe ao menos um serviço ou produto para associação em lote.');
   }
-  const links: Record<string, unknown>[] = [];
-  for (const id of serviceIds) {
-    links.push(
-      await upsertCatalogTaxLink({
-        clinicId: opts.clinicId,
-        fiscalEmitterId: opts.fiscalEmitterId,
-        fiscalTaxProfileId: opts.fiscalTaxProfileId,
-        bindingMode: 'specific',
-        hubServiceTypeId: id,
-        createdByUserId: opts.createdByUserId,
-      }),
-    );
-  }
-  for (const id of productIds) {
-    links.push(
-      await upsertCatalogTaxLink({
-        clinicId: opts.clinicId,
-        fiscalEmitterId: opts.fiscalEmitterId,
-        fiscalTaxProfileId: opts.fiscalTaxProfileId,
-        bindingMode: 'specific',
-        hubInventoryItemId: id,
-        createdByUserId: opts.createdByUserId,
-      }),
-    );
-  }
-  return { links, count: links.length };
+  if (!opts.fiscalTaxProfileId) throw new Error('Perfil tributário é obrigatório na associação em lote.');
+  return upsertCatalogLinksAtomic({
+    clinicId: opts.clinicId,
+    fiscalEmitterId: opts.fiscalEmitterId,
+    createdByUserId: opts.createdByUserId,
+    items: [
+      ...serviceIds.map((id): CatalogLinkItem => ({
+        target: 'service',
+        id,
+        binding_mode: 'specific',
+        fiscal_tax_profile_id: opts.fiscalTaxProfileId,
+      })),
+      ...productIds.map((id): CatalogLinkItem => ({
+        target: 'product',
+        id,
+        binding_mode: 'specific',
+        fiscal_tax_profile_id: opts.fiscalTaxProfileId,
+      })),
+    ],
+  });
 }
 
 export async function getFiscalTaxCoverage(opts: {
@@ -679,6 +647,8 @@ export async function listFiscalTaxProfiles(opts: {
     FiscalTaxProfileRow & {
       current_version: Record<string, unknown> | null;
       has_approved_version: boolean;
+      scheduled_version: Record<string, unknown> | null;
+      versions_count: number;
     }
   >
 > {
@@ -690,26 +660,45 @@ export async function listFiscalTaxProfiles(opts: {
     .order('name', { ascending: true });
   if (error) throw new Error(error.message);
 
-  const out = [];
-  for (const p of (profiles ?? []) as FiscalTaxProfileRow[]) {
+  const rows = (profiles ?? []) as FiscalTaxProfileRow[];
+  const versionsByProfile = new Map<string, Record<string, unknown>[]>();
+  const ids = rows.map((p) => p.id);
+  for (let i = 0; i < ids.length; i += 200) {
     const { data: versions, error: vErr } = await supabaseAdmin
       .from('fiscal_tax_profile_versions')
       .select('*')
       .eq('clinic_id', opts.clinicId)
-      .eq('fiscal_tax_profile_id', p.id)
-      .order('version_no', { ascending: false })
-      .limit(5);
+      .in('fiscal_tax_profile_id', ids.slice(i, i + 200))
+      .order('version_no', { ascending: false });
     if (vErr) throw new Error(vErr.message);
-    const approved =
-      (versions ?? []).find((v) => String(v.approval_status) === 'approved') ?? null;
-    const latest = (versions ?? [])[0] ?? null;
-    out.push({
-      ...p,
-      current_version: (approved ?? latest) as Record<string, unknown> | null,
-      has_approved_version: Boolean(approved),
-    });
+    for (const v of (versions ?? []) as Record<string, unknown>[]) {
+      const key = String(v.fiscal_tax_profile_id);
+      const list = versionsByProfile.get(key) ?? [];
+      list.push(v);
+      versionsByProfile.set(key, list);
+    }
   }
-  return out;
+
+  const now = Date.now();
+  const inForce = (v: Record<string, unknown>) =>
+    String(v.approval_status) === 'approved' &&
+    Date.parse(String(v.effective_from)) <= now &&
+    (v.effective_until == null || Date.parse(String(v.effective_until)) > now);
+  return rows.map((p) => {
+    const versions = versionsByProfile.get(p.id) ?? [];
+    const approved = versions.find(inForce) ?? null;
+    const scheduled =
+      versions.find(
+        (v) => String(v.approval_status) === 'approved' && Date.parse(String(v.effective_from)) > now,
+      ) ?? null;
+    return {
+      ...p,
+      current_version: approved ?? versions[0] ?? null,
+      has_approved_version: Boolean(approved),
+      scheduled_version: scheduled,
+      versions_count: versions.length,
+    };
+  });
 }
 
 function normalizeProfileCode(raw: string): string {
@@ -869,6 +858,10 @@ export async function createFiscalTaxProfileVersion(opts: {
   };
 }
 
+/**
+ * Libera a versão (rascunho) de forma atômica: a anterior é encerrada na mesma transação.
+ * Vigência futura do rascunho é preservada; a anterior segue vigente até o início da nova.
+ */
 export async function approveFiscalTaxProfileVersion(opts: {
   clinicId: string;
   profileId: string;
@@ -898,7 +891,7 @@ export async function approveFiscalTaxProfileVersion(opts: {
     throw new Error('Somente versões em rascunho podem ser aprovadas.');
   }
 
-  const codes: FiscalTaxCodeFields = {
+  assertCodesReadyForApproval(String(profile.target_model), {
     c_trib_nac: version.c_trib_nac as string | null,
     c_trib_mun: version.c_trib_mun as string | null,
     nbs: version.nbs as string | null,
@@ -911,53 +904,20 @@ export async function approveFiscalTaxProfileVersion(opts: {
     iss_trib_issqn: version.iss_trib_issqn as number | null,
     iss_tp_ret_issqn: version.iss_tp_ret_issqn as number | null,
     iss_p_aliq: version.iss_p_aliq as number | string | null,
-  };
-  assertCodesReadyForApproval(String(profile.target_model), codes);
+  });
 
-  const nowIso = new Date().toISOString();
-  // Supersede outras aprovadas vigentes do mesmo perfil.
-  // CHECK 196: has_valid_tax_codes=true só com approval_status=approved —
-  // ao superseder, zera a flag (códigos permanecem no registro para auditoria).
-  const { error: superErr } = await supabaseAdmin
-    .from('fiscal_tax_profile_versions')
-    .update({
-      approval_status: 'superseded',
-      effective_until: nowIso,
-      has_valid_tax_codes: false,
-    })
-    .eq('clinic_id', opts.clinicId)
-    .eq('fiscal_tax_profile_id', opts.profileId)
-    .eq('approval_status', 'approved')
-    .is('effective_until', null);
-  if (superErr) throw new Error(superErr.message);
-
-  const { data: approved, error: aErr } = await supabaseAdmin
-    .from('fiscal_tax_profile_versions')
-    .update({
-      approval_status: 'approved',
-      has_valid_tax_codes: true,
-      approved_by_user_id: opts.approvedByUserId,
-      accountant_reference:
-        opts.accountantReference?.trim() ||
-        (version.accountant_reference as string | null) ||
-        null,
-      effective_from: nowIso,
-      effective_until: null,
-      approved_at: nowIso,
-    })
-    .eq('clinic_id', opts.clinicId)
-    .eq('id', opts.versionId)
-    .select('*')
-    .single();
-  if (aErr) throw new Error(aErr.message);
-
-  await supabaseAdmin
-    .from('fiscal_tax_profiles')
-    .update({ updated_at: nowIso })
-    .eq('clinic_id', opts.clinicId)
-    .eq('id', opts.profileId);
-
-  return approved as Record<string, unknown>;
+  const result = await supabaseFiscalRpc<{
+    version: Record<string, unknown>;
+    scheduled: boolean;
+    closed_version_ids: string[];
+  }>('hub_fiscal_approve_tax_profile_version', {
+    p_clinic_id: opts.clinicId,
+    p_profile_id: opts.profileId,
+    p_version_id: opts.versionId,
+    p_actor_user_id: opts.approvedByUserId,
+    p_accountant_reference: opts.accountantReference ?? null,
+  });
+  return { ...result.version, scheduled: result.scheduled, closed_version_ids: result.closed_version_ids };
 }
 
 /** Atualiza códigos de uma versão ainda em rascunho (antes da liberação). */

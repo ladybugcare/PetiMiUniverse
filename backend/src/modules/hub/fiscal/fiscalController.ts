@@ -15,7 +15,9 @@ import {
   type SimulationItemInput,
   type SimulationPaymentInput,
 } from './fiscalSimulation';
-import type { FiscalTomadorInput } from './fiscalTomador';
+import { resolveFiscalTomador, type FiscalTomadorInput } from './fiscalTomador';
+import { loadUnitEmissionContext } from './fiscalEmissionContext';
+import { buildIssuePlan, lineGrossCents, validateIssueItems } from './fiscalIssueInput';
 import { supabaseAdmin } from '../../../config/supabase';
 import {
   ALL_HUB_FISCAL_PERMISSIONS,
@@ -37,8 +39,8 @@ import {
   createFiscalTaxProfile,
   createFiscalTaxProfileVersion,
   createHomologConfigVersion,
-  createUnitEmitterLink,
   deleteFiscalTaxProfileIfNeverApproved,
+  fiscalTomadorLookup,
   updateFiscalEmitter,
   getFiscalTaxCoverage,
   listArtifactsForDocuments,
@@ -49,6 +51,7 @@ import {
   listFiscalTaxProfiles,
   listFiscalTaxProfileVersions,
   listUnitEmitterLinks,
+  switchUnitEmitterLink,
   resolveCatalogTaxProfile,
   updateEmitterOnboardingStatus,
   updateFiscalTaxProfileDraftVersion,
@@ -543,6 +546,7 @@ export const postHubFiscalCatalogTaxLink = async (req: Request, res: Response) =
       link,
     });
   } catch (e) {
+    if (isFiscalBlockedError(e)) return res.status(e.httpStatus).json(e.toJSON());
     return res.status(422).json({
       error: e instanceof Error ? e.message : 'Falha ao gravar vínculo tributário.',
       code: 'FISCAL_CATALOG_LINK_UPSERT_FAILED',
@@ -652,6 +656,15 @@ export const listHubFiscalTaxProfileVersions = async (req: Request, res: Respons
   }
 };
 
+/** Data (AAAA-MM-DD) de início de vigência no fuso de São Paulo; aceita até 366 dias à frente. */
+export function parseEffectiveFrom(raw: string, now: Date = new Date()): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const at = new Date(`${raw}T00:00:00-03:00`);
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== raw) return null;
+  if (at.getTime() - now.getTime() > 366 * 24 * 3600 * 1000) return null;
+  return at.toISOString();
+}
+
 export const postHubFiscalTaxProfileVersion = async (req: Request, res: Response) => {
   try {
     const ctx = req.fiscalContext!;
@@ -663,9 +676,20 @@ export const postHubFiscalTaxProfileVersion = async (req: Request, res: Response
         code: 'FISCAL_TAX_PROFILE_ID_REQUIRED',
       });
     }
+    let effectiveFrom: string | null = null;
+    if (body.effective_from != null && String(body.effective_from).trim() !== '') {
+      effectiveFrom = parseEffectiveFrom(String(body.effective_from).trim());
+      if (!effectiveFrom) {
+        return res.status(400).json({
+          error: 'Início de vigência inválido: use AAAA-MM-DD (até 1 ano à frente).',
+          code: 'FISCAL_TAX_PROFILE_EFFECTIVE_FROM_INVALID',
+        });
+      }
+    }
     const version = await createFiscalTaxProfileVersion({
       clinicId: ctx.clinicId,
       profileId,
+      effectiveFrom,
       accountantReference: body.accountant_reference
         ? String(body.accountant_reference)
         : null,
@@ -727,6 +751,7 @@ export const postHubFiscalTaxProfileVersionApprove = async (req: Request, res: R
       version,
     });
   } catch (e) {
+    if (isFiscalBlockedError(e)) return res.status(e.httpStatus).json(e.toJSON());
     return res.status(422).json({
       error: e instanceof Error ? e.message : 'Falha ao aprovar versão.',
       code: 'FISCAL_TAX_PROFILE_VERSION_APPROVE_FAILED',
@@ -915,6 +940,7 @@ export const postHubFiscalCatalogTaxLinksBatch = async (req: Request, res: Respo
       ...result,
     });
   } catch (e) {
+    if (isFiscalBlockedError(e)) return res.status(e.httpStatus).json(e.toJSON());
     return res.status(422).json({
       error: e instanceof Error ? e.message : 'Falha na associação em lote.',
       code: 'FISCAL_CATALOG_LINK_BATCH_FAILED',
@@ -922,88 +948,58 @@ export const postHubFiscalCatalogTaxLinksBatch = async (req: Request, res: Respo
   }
 };
 
-/** Prévia multi-item: resolve + planeja documentos (sem emitir, sem Fatia 5). */
+/**
+ * Prévia multi-item (sem emitir, sem Fatia 5). Mesma entrada da emissão: unidade validada pelo
+ * middleware, emitente/config da unidade, tomador cadastrado e itens do catálogo; perfis em lote.
+ */
 export const postHubFiscalDocumentPlan = async (req: Request, res: Response) => {
   try {
     const ctx = req.fiscalContext!;
-    const body = req.body ?? {};
-    const emitterId = String(body.emitter_id ?? body.fiscal_emitter_id ?? '').trim();
-    const emitterCmun = String(body.emitter_cmun ?? body.c_mun ?? '').trim();
-    const tomadorTaxId = String(body.tomador_tax_id ?? body.tomador_cpf ?? body.tomador_cnpj ?? '')
-      .replace(/\D/g, '');
-    const tomadorNome = String(body.tomador_nome ?? '').trim();
-    const itemsIn = Array.isArray(body.items) ? body.items : [];
-    if (!emitterId) {
-      return res.status(400).json({
-        error: 'Informe emitter_id.',
-        code: 'FISCAL_PLAN_EMITTER_REQUIRED',
-      });
+    if (!ctx.scopedUnitId) {
+      return res.status(400).json({ error: 'Informe a unidade (unit_id).', code: 'FISCAL_UNIT_ID_REQUIRED' });
     }
-    if (itemsIn.length === 0) {
-      return res.status(400).json({
-        error: 'Informe ao menos um item para o planejamento.',
-        code: 'FISCAL_PLAN_ITEMS_REQUIRED',
-      });
-    }
-
+    const parsed = parseSimulationBody((req.body ?? {}) as Record<string, unknown>);
+    validateIssueItems(parsed.items, 'FISCAL_PLAN_ITEM_INVALID');
+    const emission = await loadUnitEmissionContext(ctx.clinicId, ctx.scopedUnitId);
+    const tomador = await resolveFiscalTomador(ctx.clinicId, parsed.tomador, fiscalTomadorLookup);
     const asOf = new Date();
-    const plannedItems = [];
-    for (const raw of itemsIn) {
-      const key = String(raw.key ?? raw.id ?? '').trim();
-      const kind = String(raw.kind ?? '').trim() as 'service' | 'product';
-      const netCents = Number(raw.net_cents ?? raw.netCents);
-      const description = String(raw.description ?? raw.x_desc ?? '').trim() || key;
-      if (!key || (kind !== 'service' && kind !== 'product')) {
-        return res.status(400).json({
-          error: 'Cada item precisa de key e kind (service|product).',
-          code: 'FISCAL_PLAN_ITEM_INVALID',
-        });
-      }
-      const resolve = await resolveCatalogTaxProfile({
-        clinicId: ctx.clinicId,
-        fiscalEmitterId: emitterId,
-        asOf,
-        target:
-          kind === 'service'
-            ? { kind: 'service', hubServiceTypeId: String(raw.hub_service_type_id ?? key) }
-            : { kind: 'product', hubInventoryItemId: String(raw.hub_inventory_item_id ?? key) },
-      });
-      plannedItems.push({
-        key,
-        kind,
-        description,
-        netCents: Number.isFinite(netCents) ? Math.trunc(netCents) : NaN,
-        tomadorTaxIdDigits: tomadorTaxId,
-        tomadorNome,
-        emitterCmun,
-        resolve,
-      });
-    }
-
-    const plan = planFiscalDocuments(plannedItems);
-    const conservation_ok = assertPlanConservation(plannedItems, plan);
+    const { plan, planItems, byKey, emitterId } = await buildIssuePlan({
+      clinicId: ctx.clinicId,
+      ctx: emission,
+      tomador,
+      items: parsed.items,
+    });
+    const conservation_ok = assertPlanConservation(planItems, plan);
     return res.json({
       clinic_id: ctx.clinicId,
+      unit_id: ctx.scopedUnitId,
       emitter_id: emitterId,
       as_of: asOf.toISOString(),
       conservation_ok,
-      item_resolutions: plannedItems.map((i) => ({
-        key: i.key,
-        kind: i.kind,
-        outcome: i.resolve.outcome,
-        resolution_origin: i.resolve.resolution_origin,
-        binding_mode: i.resolve.binding_mode,
-        guidance: i.resolve.guidance,
-        profile_id: i.resolve.profile?.id ?? null,
-        version_id: i.resolve.version?.id ?? null,
-      })),
+      tomador: { kind: tomador.kind, name: tomador.name },
+      item_resolutions: planItems.map((i) => {
+        const input = byKey.get(i.key)!.input;
+        return {
+          key: i.key,
+          kind: i.kind,
+          catalog_id: input.id,
+          description: i.description,
+          quantity: input.quantity,
+          gross_cents: lineGrossCents(input),
+          discount_cents: input.discount_cents ?? 0,
+          net_cents: i.netCents,
+          outcome: i.resolve.outcome,
+          resolution_origin: i.resolve.resolution_origin,
+          binding_mode: i.resolve.binding_mode,
+          guidance: i.resolve.guidance,
+          profile_id: i.resolve.profile?.id ?? null,
+          version_id: i.resolve.version?.id ?? null,
+        };
+      }),
       ...plan,
     });
   } catch (e) {
-    return res.status(500).json({
-      error: e instanceof Error ? e.message : 'Erro no planejamento fiscal.',
-      code: 'FISCAL_DOCUMENT_PLAN_FAILED',
-    });
+    return sendReadError(res, e, 'FISCAL_DOCUMENT_PLAN_FAILED', 'postHubFiscalDocumentPlan');
   }
 };
 
@@ -1138,17 +1134,32 @@ export const patchHubFiscalEmitterOnboarding = async (req: Request, res: Respons
   }
 };
 
+/**
+ * POST /unit-emitter-links (alias /unit-links) — vincula, troca ou encerra o emitente da unidade.
+ * Corpo: fiscal_emitter_id (null encerra). A unidade é a validada pelo middleware.
+ */
 export const postHubFiscalUnitEmitterLink = async (req: Request, res: Response) => {
   try {
     const ctx = req.fiscalContext!;
-    const link = await createUnitEmitterLink({
+    if (!ctx.scopedUnitId) {
+      return res.status(400).json({ error: 'Informe a unidade (unit_id).', code: 'FISCAL_UNIT_ID_REQUIRED' });
+    }
+    const raw = req.body?.fiscal_emitter_id;
+    if (raw !== null && (typeof raw !== 'string' || !/^[0-9a-f-]{36}$/i.test(raw))) {
+      return res.status(400).json({
+        error: 'Informe o emitente (fiscal_emitter_id) ou null para encerrar o vínculo.',
+        code: 'FISCAL_UNIT_LINK_EMITTER_INVALID',
+      });
+    }
+    const result = await switchUnitEmitterLink({
       clinicId: ctx.clinicId,
-      unitId: String(req.body?.unit_id ?? ctx.scopedUnitId ?? ''),
-      fiscalEmitterId: String(req.body?.fiscal_emitter_id ?? ''),
+      unitId: ctx.scopedUnitId,
+      fiscalEmitterId: raw,
       createdByUserId: ctx.userId,
     });
-    return res.status(201).json({ link });
+    return res.status(result.changed ? 201 : 200).json(result);
   } catch (e) {
+    if (isFiscalBlockedError(e)) return res.status(e.httpStatus).json(e.toJSON());
     return res.status(422).json({
       error: e instanceof Error ? e.message : 'Falha ao vincular unidade.',
       code: 'FISCAL_UNIT_LINK_FAILED',

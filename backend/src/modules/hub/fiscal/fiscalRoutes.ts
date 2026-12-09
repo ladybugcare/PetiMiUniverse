@@ -242,7 +242,11 @@ router.post(
 router.post(
   '/document-plan',
   auth,
-  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.ISSUE }),
+  requireFiscalFoundationAccess({
+    permission: HUB_FISCAL_PERMISSIONS.ISSUE,
+    requireUnitId: true,
+    requireExplicitEmitterLink: true,
+  }),
   postHubFiscalDocumentPlan,
 );
 

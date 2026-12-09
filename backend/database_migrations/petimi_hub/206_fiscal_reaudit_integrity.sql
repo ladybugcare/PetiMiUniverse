@@ -2098,218 +2098,103 @@ REVOKE ALL ON FUNCTION public.hub_fiscal_status_counters(uuid, uuid) FROM PUBLIC
 GRANT EXECUTE ON FUNCTION public.hub_fiscal_status_counters(uuid, uuid) TO service_role;
 
 -- -----------------------------------------------------------------------------
--- 13. Listagem escopada (unidade, filtros, paginação e contadores no servidor)
+-- 14. Aprovação atômica de versão de perfil (com vigência futura)
 -- -----------------------------------------------------------------------------
--- status_group é derivado de display_status; needs_attention marca documentos que exigem ação
--- (evento em aberto ou cancelado/substituído sem o XML do evento). Os contadores usam os
--- mesmos filtros da lista, exceto a situação, para alimentar os chips da tela.
-CREATE OR REPLACE FUNCTION public.hub_fiscal_list_documents(
+-- Encerra a versão aprovada anterior e libera a nova na mesma transação, serializada
+-- por perfil. Vigência: max(effective_from do rascunho, now()). Com vigência futura, a
+-- anterior continua aprovada até a data de início da nova (sem lacuna de cobertura).
+-- Os códigos são revalidados pelo trigger trg_fiscal_tax_profile_version_guard.
+CREATE OR REPLACE FUNCTION public.hub_fiscal_approve_tax_profile_version(
   p_clinic_id uuid,
-  p_unit_id uuid,
-  p_filters jsonb,
-  p_limit integer,
-  p_offset integer
+  p_profile_id uuid,
+  p_version_id uuid,
+  p_actor_user_id uuid,
+  p_accountant_reference text DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
-STABLE
+SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-  v_filters jsonb := coalesce(p_filters, '{}'::jsonb);
-  v_model text := nullif(btrim(v_filters->>'model'), '');
-  v_status text := coalesce(nullif(btrim(v_filters->>'status'), ''), 'all');
-  v_emitter_raw text := nullif(btrim(v_filters->>'emitter_id'), '');
-  v_document_raw text := nullif(btrim(v_filters->>'document_id'), '');
-  v_from_raw text := nullif(btrim(v_filters->>'from'), '');
-  v_to_raw text := nullif(btrim(v_filters->>'to'), '');
-  v_q text := lower(nullif(btrim(v_filters->>'q'), ''));
-  v_q_digits text;
-  v_emitter uuid;
-  v_document uuid;
-  v_from date;
-  v_to date;
-  v_limit integer := least(greatest(coalesce(p_limit, 50), 0), 500);
-  v_offset integer := greatest(coalesce(p_offset, 0), 0);
-  v_result jsonb;
+  v_version public.fiscal_tax_profile_versions%ROWTYPE;
+  v_from timestamptz;
+  v_now timestamptz := now();
+  v_closed uuid[];
 BEGIN
-  IF p_clinic_id IS NULL THEN
-    RAISE EXCEPTION 'FISCAL_FILTER_INVALID: clinic_id' USING ERRCODE = 'check_violation';
-  END IF;
-  IF v_status NOT IN ('all', 'authorized', 'pending', 'cancelled', 'rejected', 'other') THEN
-    RAISE EXCEPTION 'FISCAL_FILTER_INVALID: status' USING ERRCODE = 'check_violation';
-  END IF;
-  IF v_model IS NOT NULL AND v_model NOT IN ('nfse', 'nfce', 'nfe') THEN
-    RAISE EXCEPTION 'FISCAL_FILTER_INVALID: model' USING ERRCODE = 'check_violation';
-  END IF;
-  IF v_emitter_raw IS NOT NULL THEN
-    IF v_emitter_raw !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
-      RAISE EXCEPTION 'FISCAL_FILTER_INVALID: emitter_id' USING ERRCODE = 'check_violation';
-    END IF;
-    v_emitter := v_emitter_raw::uuid;
-  END IF;
-  IF v_document_raw IS NOT NULL THEN
-    IF v_document_raw !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
-      RAISE EXCEPTION 'FISCAL_FILTER_INVALID: document_id' USING ERRCODE = 'check_violation';
-    END IF;
-    v_document := v_document_raw::uuid;
-  END IF;
-  IF v_from_raw IS NOT NULL THEN
-    IF v_from_raw !~ '^\d{4}-\d{2}-\d{2}$' THEN
-      RAISE EXCEPTION 'FISCAL_FILTER_INVALID: from' USING ERRCODE = 'check_violation';
-    END IF;
-    v_from := v_from_raw::date;
-  END IF;
-  IF v_to_raw IS NOT NULL THEN
-    IF v_to_raw !~ '^\d{4}-\d{2}-\d{2}$' THEN
-      RAISE EXCEPTION 'FISCAL_FILTER_INVALID: to' USING ERRCODE = 'check_violation';
-    END IF;
-    v_to := v_to_raw::date;
-  END IF;
-  IF v_from IS NOT NULL AND v_to IS NOT NULL AND v_from > v_to THEN
-    RAISE EXCEPTION 'FISCAL_FILTER_INVALID: period' USING ERRCODE = 'check_violation';
-  END IF;
-  v_q_digits := nullif(regexp_replace(coalesce(v_q, ''), '\D', '', 'g'), '');
-  IF v_q_digits IS NOT NULL AND length(v_q_digits) < 3 THEN
-    v_q_digits := NULL;
+  PERFORM 1 FROM public.fiscal_tax_profiles
+  WHERE clinic_id = p_clinic_id AND id = p_profile_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FISCAL_TAX_PROFILE_NOT_FOUND: perfil % não pertence à clínica', p_profile_id
+      USING ERRCODE = 'no_data_found';
   END IF;
 
-  WITH base AS (
-    SELECT
-      v.*,
-      e.legal_name AS emitter_legal_name,
-      e.cnpj AS emitter_cnpj,
-      CASE
-        WHEN v.display_status = 'authorized' THEN 'authorized'
-        WHEN v.display_status IN ('cancelled', 'superseded') THEN 'cancelled'
-        WHEN v.display_status IN ('rejected', 'denied') THEN 'rejected'
-        WHEN v.display_status IN ('draft', 'processing', 'unknown_outcome', 'rejected_unreconciled', 'contingency_issued')
-          THEN 'pending'
-        ELSE 'other'
-      END AS status_group,
-      (
-        v.event_status IN (
-          'cancel_queued', 'cancel_transmitting', 'cancel_unknown',
-          'substitute_queued', 'substitute_transmitting', 'substitute_unknown'
-        )
-        OR (v.legal_status IN ('cancelled', 'superseded') AND NOT v.has_event_xml)
-      ) AS needs_attention
-    FROM public.fiscal_documents_overview v
-    LEFT JOIN public.fiscal_emitters e
-      ON e.clinic_id = v.clinic_id AND e.id = v.fiscal_emitter_id
-    WHERE v.clinic_id = p_clinic_id
-      AND (p_unit_id IS NULL OR v.unit_id = p_unit_id)
-      AND (v_model IS NULL OR v.model = v_model)
-      AND (v_emitter IS NULL OR v.fiscal_emitter_id = v_emitter)
-      AND (v_document IS NULL OR v.id = v_document)
-      AND (v_from IS NULL OR (v.created_at AT TIME ZONE 'America/Sao_Paulo')::date >= v_from)
-      AND (v_to IS NULL OR (v.created_at AT TIME ZONE 'America/Sao_Paulo')::date <= v_to)
-      AND (
-        v_q IS NULL
-        OR position(v_q IN lower(coalesce(v.access_key, ''))) > 0
-        OR position(v_q IN lower(coalesce(v.n_nfse, ''))) > 0
-        OR position(v_q IN coalesce(v.document_number::text, '')) > 0
-        OR position(v_q IN lower(coalesce(v.tomador_name, ''))) > 0
-        OR position(v_q IN lower(coalesce(e.legal_name, ''))) > 0
-        OR position(v_q IN lower(coalesce(e.trade_name, ''))) > 0
-        OR (v_q_digits IS NOT NULL AND (
-          position(v_q_digits IN coalesce(v.tomador_tax_id, '')) > 0
-          OR position(v_q_digits IN coalesce(e.cnpj, '')) > 0
-          OR position(v_q_digits IN coalesce(v.access_key, '')) > 0
-        ))
-      )
-  ),
-  filtered AS (
-    SELECT * FROM base b
-    WHERE v_status = 'all'
-      OR (v_status = 'pending' AND (b.status_group = 'pending' OR b.needs_attention))
-      OR (v_status <> 'pending' AND b.status_group = v_status)
-  ),
-  page AS (
-    SELECT * FROM filtered
-    ORDER BY created_at DESC, id DESC
-    LIMIT v_limit OFFSET v_offset
-  )
-  SELECT jsonb_build_object(
-    'total', (SELECT count(*) FROM filtered),
-    'total_net_cents', (SELECT coalesce(sum(total_net_cents), 0) FROM filtered),
-    'limit', v_limit,
-    'offset', v_offset,
-    'counters', (
-      SELECT jsonb_build_object(
-        'all', count(*),
-        'authorized', count(*) FILTER (WHERE status_group = 'authorized'),
-        'pending', count(*) FILTER (WHERE status_group = 'pending' OR needs_attention),
-        'cancelled', count(*) FILTER (WHERE status_group = 'cancelled'),
-        'rejected', count(*) FILTER (WHERE status_group = 'rejected'),
-        'other', count(*) FILTER (WHERE status_group = 'other')
-      )
-      FROM base
-    ),
-    'documents', coalesce(
-      (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.created_at DESC, p.id DESC) FROM page p),
-      '[]'::jsonb
+  SELECT * INTO v_version FROM public.fiscal_tax_profile_versions
+  WHERE clinic_id = p_clinic_id AND fiscal_tax_profile_id = p_profile_id AND id = p_version_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FISCAL_TAX_PROFILE_VERSION_NOT_FOUND: versão % não encontrada', p_version_id
+      USING ERRCODE = 'no_data_found';
+  END IF;
+  IF v_version.approval_status <> 'draft' THEN
+    RAISE EXCEPTION 'FISCAL_TAX_PROFILE_VERSION_NOT_DRAFT: somente rascunhos podem ser aprovados'
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.fiscal_tax_profile_versions
+    WHERE clinic_id = p_clinic_id AND fiscal_tax_profile_id = p_profile_id
+      AND approval_status = 'approved' AND effective_from > v_now
+  ) THEN
+    RAISE EXCEPTION 'FISCAL_TAX_PROFILE_FUTURE_VERSION_PENDING: já existe versão aprovada com vigência futura'
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  v_from := GREATEST(v_version.effective_from, v_now);
+
+  IF v_from <= v_now THEN
+    WITH closed AS (
+      UPDATE public.fiscal_tax_profile_versions
+      SET approval_status = 'superseded', effective_until = v_now, has_valid_tax_codes = false
+      WHERE clinic_id = p_clinic_id AND fiscal_tax_profile_id = p_profile_id
+        AND approval_status = 'approved' AND effective_until IS NULL
+      RETURNING id
     )
-  )
-  INTO v_result;
+    SELECT array_agg(id) INTO v_closed FROM closed;
+  ELSE
+    WITH closed AS (
+      UPDATE public.fiscal_tax_profile_versions
+      SET effective_until = v_from
+      WHERE clinic_id = p_clinic_id AND fiscal_tax_profile_id = p_profile_id
+        AND approval_status = 'approved'
+        AND (effective_until IS NULL OR effective_until > v_from)
+      RETURNING id
+    )
+    SELECT array_agg(id) INTO v_closed FROM closed;
+  END IF;
 
-  RETURN v_result;
+  UPDATE public.fiscal_tax_profile_versions
+  SET approval_status = 'approved',
+      has_valid_tax_codes = true,
+      approved_by_user_id = p_actor_user_id,
+      approved_at = v_now,
+      accountant_reference = COALESCE(NULLIF(btrim(p_accountant_reference), ''), accountant_reference),
+      effective_from = v_from,
+      effective_until = NULL
+  WHERE id = p_version_id
+  RETURNING * INTO v_version;
+
+  UPDATE public.fiscal_tax_profiles SET updated_at = v_now
+  WHERE clinic_id = p_clinic_id AND id = p_profile_id;
+
+  RETURN jsonb_build_object(
+    'version', to_jsonb(v_version),
+    'scheduled', v_from > v_now,
+    'closed_version_ids', COALESCE(to_jsonb(v_closed), '[]'::jsonb)
+  );
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.hub_fiscal_list_documents(uuid, uuid, jsonb, integer, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.hub_fiscal_list_documents(uuid, uuid, jsonb, integer, integer) TO service_role;
-
--- Contadores do painel (/status), no mesmo escopo de unidade da listagem.
-CREATE OR REPLACE FUNCTION public.hub_fiscal_status_counters(p_clinic_id uuid, p_unit_id uuid)
-RETURNS jsonb
-LANGUAGE sql
-STABLE
-SET search_path = public
-AS $$
-  WITH docs AS (
-    SELECT (public.hub_fiscal_list_documents(p_clinic_id, p_unit_id, '{}'::jsonb, 0, 0))->'counters' AS c
-  )
-  SELECT jsonb_build_object(
-    'emitters_configured', (
-      SELECT count(DISTINCT e.id)
-      FROM public.fiscal_emitters e
-      WHERE e.clinic_id = p_clinic_id
-        AND e.onboarding_status IN ('homologation_ready', 'homologation_validated')
-        AND (
-          p_unit_id IS NULL
-          OR EXISTS (
-            SELECT 1 FROM public.fiscal_unit_emitters ue
-            WHERE ue.clinic_id = e.clinic_id AND ue.fiscal_emitter_id = e.id AND ue.unit_id = p_unit_id
-              AND ue.validity_period @> now()
-          )
-        )
-    ),
-    'documents_authorized', ((SELECT c FROM docs)->>'authorized')::bigint,
-    'documents_pending', ((SELECT c FROM docs)->>'pending')::bigint,
-    'documents_rejected', ((SELECT c FROM docs)->>'rejected')::bigint,
-    'pending_actions_open', (
-      SELECT count(*)
-      FROM public.fiscal_pending_actions pa
-      LEFT JOIN public.fiscal_obligations o
-        ON o.clinic_id = pa.clinic_id AND o.id = pa.obligation_id
-      LEFT JOIN public.fiscal_documents d
-        ON d.clinic_id = pa.clinic_id AND d.id = pa.document_id
-      LEFT JOIN public.fiscal_obligations od
-        ON od.clinic_id = d.clinic_id AND od.id = d.obligation_id
-      WHERE pa.clinic_id = p_clinic_id
-        AND pa.status = 'open'
-        AND (p_unit_id IS NULL OR coalesce(o.unit_id, od.unit_id) = p_unit_id)
-    ),
-    'external_documents_recorded', (
-      SELECT count(*)
-      FROM public.fiscal_documents_overview v
-      WHERE v.clinic_id = p_clinic_id
-        AND v.legal_status = 'externally_validated'
-        AND (p_unit_id IS NULL OR v.unit_id = p_unit_id)
-    )
-  );
-$$;
-
-REVOKE ALL ON FUNCTION public.hub_fiscal_status_counters(uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.hub_fiscal_status_counters(uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.hub_fiscal_approve_tax_profile_version(uuid, uuid, uuid, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.hub_fiscal_approve_tax_profile_version(uuid, uuid, uuid, uuid, text) TO service_role;

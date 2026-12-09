@@ -66,6 +66,36 @@ const RPC_GUIDANCE: Record<string, { status: number; message: string; actions: s
     message: 'Já existe evento registrado com XML diferente.',
     actions: ['Não sobrescreva evidências; investigue o documento com o time fiscal.'],
   },
+  FISCAL_UNIT_HAS_IN_FLIGHT_DOCUMENTS: {
+    status: 409,
+    message: 'A unidade tem emissões em andamento com o emitente atual.',
+    actions: ['Conclua ou recupere as emissões pendentes antes de trocar o emitente.'],
+  },
+  FISCAL_EMITTER_NOT_IN_CLINIC: {
+    status: 404,
+    message: 'Emitente não encontrado nesta clínica.',
+    actions: ['Selecione um emitente cadastrado na clínica.'],
+  },
+  FISCAL_UNIT_NOT_IN_CLINIC: {
+    status: 404,
+    message: 'Unidade não encontrada nesta clínica.',
+    actions: ['Selecione uma unidade da clínica.'],
+  },
+  FISCAL_BATCH_TOO_LARGE: {
+    status: 413,
+    message: 'Lote acima de 500 itens.',
+    actions: ['Divida a associação em lotes menores.'],
+  },
+  FISCAL_TAX_PROFILE_FUTURE_VERSION_PENDING: {
+    status: 409,
+    message: 'Já existe versão liberada com vigência futura para este perfil.',
+    actions: ['Aguarde o início da vigência agendada ou registre a nova versão depois dela.'],
+  },
+  FISCAL_TAX_PROFILE_VERSION_NOT_DRAFT: {
+    status: 409,
+    message: 'Somente versões em rascunho podem ser liberadas.',
+    actions: ['Crie uma nova versão para alterar os códigos.'],
+  },
   FISCAL_FILTER_INVALID: {
     status: 400,
     message: 'Filtro de documentos inválido.',
@@ -86,6 +116,14 @@ export function fiscalRpcError(message: string): Error {
   }
   if (code) {
     return new FiscalBlockedError(code, message, ['Revise os dados e tente novamente.'], 422);
+  }
+  if (/violates foreign key constraint "fiscal_catalog_links_/.test(message)) {
+    return new FiscalBlockedError(
+      'FISCAL_CATALOG_TARGET_NOT_FOUND',
+      'Serviço, produto ou grupo não encontrado nesta clínica.',
+      ['Atualize a lista e selecione itens do catálogo da clínica.'],
+      404,
+    );
   }
   if (/uniq_fiscal_documents_one_substitute/.test(message)) {
     return new FiscalBlockedError(

@@ -22,6 +22,7 @@ const UNIT_B1 = '4fe0c0bb-0000-4000-8000-00000000000c';
 const EMITTER_A = 'd6896eca-0000-4000-8000-0000000000e1';
 const EMITTER_A_FILIAL = 'd6896eca-0000-4000-8000-0000000000e2';
 const PROFILE_VET = '7a000000-0000-4000-8000-000000000001';
+const PROFILE_BT = '7a000000-0000-4000-8000-000000000002';
 const PROFILE_FILIAL = '7a000000-0000-4000-8000-000000000003';
 const SERVICE_CONS = '5e000000-0000-4000-8000-000000000001';
 const SERVICE_BANHO = '5e000000-0000-4000-8000-000000000002';
@@ -676,6 +677,86 @@ describe('Migration 206 — PostgreSQL real', { skip }, () => {
       await expectPgError(
         rpc('hub_fiscal_switch_unit_emitter', [CLINIC_B, UNIT_A2, null, null]),
         /FISCAL_UNIT_NOT_IN_CLINIC/,
+      );
+    });
+  });
+
+  describe('aprovação de versão de perfil (hub_fiscal_approve_tax_profile_version)', () => {
+    async function draft(profileId: string, versionNo: number, cTribNac: string, from: string) {
+      const [row] = await q<{ id: string }>(
+        `insert into fiscal_tax_profile_versions (clinic_id, fiscal_tax_profile_id, version_no, effective_from,
+           approval_status, c_trib_nac, has_valid_tax_codes, iss_trib_issqn, iss_tp_ret_issqn)
+         values ($1, $2, $3, ${from}, 'draft', $4, false, 1, 1) returning id`,
+        [CLINIC_A, profileId, versionNo, cTribNac],
+      );
+      return row.id;
+    }
+    const versions = (profileId: string) =>
+      q<{ version_no: number; approval_status: string; effective_from: Date; effective_until: Date | null }>(
+        `select version_no, approval_status, effective_from, effective_until
+         from fiscal_tax_profile_versions where fiscal_tax_profile_id = $1 order by version_no`,
+        [profileId],
+      );
+
+    it('falha na liberação desfaz tudo: a versão vigente continua aprovada', async () => {
+      const id = await draft(PROFILE_BT, 2, '1234', 'now()');
+      await expectPgError(
+        rpc('hub_fiscal_approve_tax_profile_version', [CLINIC_A, PROFILE_BT, id, null, null]),
+        /FISCAL_TAX_CODES_INVALID/,
+      );
+      const [v1, v2] = await versions(PROFILE_BT);
+      assert.equal(v1.approval_status, 'approved');
+      assert.equal(v1.effective_until, null);
+      assert.equal(v2.approval_status, 'draft');
+    });
+
+    it('liberação imediata encerra a anterior na mesma transação; vigência no passado vira agora', async () => {
+      const id = await draft(PROFILE_BT, 3, '050801', "now() - interval '5 days'");
+      const res = await rpc<{ scheduled: boolean; version: { effective_from: string } }>(
+        'hub_fiscal_approve_tax_profile_version',
+        [CLINIC_A, PROFILE_BT, id, null, 'Contador X'],
+      );
+      assert.equal(res.scheduled, false);
+      assert.ok(Date.now() - Date.parse(res.version.effective_from) < 60_000);
+      const list = await versions(PROFILE_BT);
+      assert.equal(list[0].approval_status, 'superseded');
+      assert.equal(list[2].approval_status, 'approved');
+      assert.equal(list.filter((v) => v.approval_status === 'approved').length, 1);
+      await expectPgError(
+        rpc('hub_fiscal_approve_tax_profile_version', [CLINIC_A, PROFILE_BT, id, null, null]),
+        /FISCAL_TAX_PROFILE_VERSION_NOT_DRAFT/,
+      );
+    });
+
+    it('vigência futura: anterior segue vigente até o início da nova, sem lacuna', async () => {
+      const id = await draft(PROFILE_VET, 2, '050801', "now() + interval '10 days'");
+      const res = await rpc<{ scheduled: boolean }>('hub_fiscal_approve_tax_profile_version', [
+        CLINIC_A, PROFILE_VET, id, null, null,
+      ]);
+      assert.equal(res.scheduled, true);
+      const [v1, v2] = await versions(PROFILE_VET);
+      assert.equal(v1.approval_status, 'approved');
+      assert.equal(v2.approval_status, 'approved');
+      assert.equal(v1.effective_until?.getTime(), v2.effective_from.getTime());
+      const inForce = await q<{ version_no: number }>(
+        `select version_no from fiscal_tax_profile_versions
+         where fiscal_tax_profile_id = $1 and approval_status = 'approved' and validity_period @> now()`,
+        [PROFILE_VET],
+      );
+      assert.deepEqual(inForce.map((r) => r.version_no), [1]);
+
+      const other = await draft(PROFILE_VET, 3, '050801', 'now()');
+      await expectPgError(
+        rpc('hub_fiscal_approve_tax_profile_version', [CLINIC_A, PROFILE_VET, other, null, null]),
+        /FISCAL_TAX_PROFILE_FUTURE_VERSION_PENDING/,
+      );
+    });
+
+    it('perfil de outra clínica é recusado', async () => {
+      const id = await draft(PROFILE_VET, 4, '050801', 'now()');
+      await expectPgError(
+        rpc('hub_fiscal_approve_tax_profile_version', [CLINIC_B, PROFILE_VET, id, null, null]),
+        /FISCAL_TAX_PROFILE_NOT_FOUND/,
       );
     });
   });
