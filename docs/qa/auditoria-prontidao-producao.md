@@ -905,3 +905,78 @@ Condições:
 4. O piloto ainda não deve desligar o sistema antigo no primeiro dia: o Dashboard mente, e o `main` não tem o restante.
 
 Nenhum P0/P1 novo foi introduzido pelas mudanças lidas. O P1-03 é o mesmo furo, não uma regressão.
+
+---
+
+## 11. Homologação em staging publicado — 9 de dezembro de 2026
+
+Fase de homologação contra o que está no ar. Sem mudança de produto, sem deploy, sem desligar a proteção da Vercel, sem tocar em `hub.petmi.app`. Nenhum dado de teste foi criado. A suíte Playwright não rodou.
+
+### Acesso
+
+O helper `apps/hub-web/e2e/helpers/etapaA/vercelProtection.ts` só injeta o bypass quando a URL é `hub-staging.petmi.app`, `hub.petmi.app` ou `*.vercel.app` (linhas 17–25). Fora isso, inclusive a API Railway, o pedido segue sem o header. O escopo está correto; não foi preciso alterar código.
+
+Variáveis que o helper lê, no ambiente deste agente:
+
+| Variável | Estado |
+| --- | --- |
+| `VERCEL_OIDC_TOKEN` | ausente |
+| `E2E_VERCEL_OIDC_TOKEN` | ausente |
+| `VERCEL_AUTOMATION_BYPASS_SECRET` | ausente |
+| `E2E_VERCEL_PROTECTION_BYPASS` | ausente |
+
+Pedido sem bypass a `https://hub-staging.petmi.app/`: **HTTP 302** para `https://vercel.com/sso-api` (caminho de autenticação da Vercel). O corpo cita autenticação da Vercel. Não houve teste de tela depois disso.
+
+Fallback previsto (front local no mesmo SHA, apontando para a API Railway publicada) **não foi iniciado**. Além do bypass, não há `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` nem conta de teste de staging neste ambiente. Sem isso o front local não autentica e não alcança caixa, agenda ou vacina. Não inventei usuário.
+
+### O que está publicado
+
+| Superfície | Evidência |
+| --- | --- |
+| API Railway `https://backend-staging-334260f3.up.railway.app` | `GET /health/live` → 200 `status=ok`, `service=petivet-api`. `GET /health/version` → 200, `commitHash=e742a9d3300da96491fa7f5d3f79998cd4cd7488`, `deployment_env=staging`, Node `v22.23.5`. `GET /api/hub/health` → 200, módulo Hub montado. |
+| SHA | Esse commit é a ponta de `origin/staging` no momento da leitura. O deploy Railway “PetMi / staging” no GitHub aponta o mesmo SHA (9 dez 2026, 17:27 UTC). |
+| Front `https://hub-staging.petmi.app` | SHA do domínio customizado **não lido**: a proteção responde 302 antes do HTML. O Preview mais recente no GitHub, no mesmo instante, é o mesmo `e742a9d3`. Não tratei isso como prova do alias. |
+| Travas fiscais no binário | No `/health/version`: `production_emission_compiled_lock=true`, `nfe55_commercial_compiled_lock=true`, `tp_amb_allowed=2`, `module_gate=allowlist_only`. Sem emissão, sem clínica. |
+
+Nenhum header de bypass foi enviado à Railway.
+
+### Migration 206
+
+Arquivo `backend/database_migrations/petimi_hub/206_fiscal_reaudit_integrity.sql` (no `staging`). É schema e funções da reauditoria fiscal (DEV-FISCAL-001, base citada `704da808`): status de documento e outbox, configuração NFS-e aprovada e imutável, numeração durável, `request_key` idempotente, lease de outbox por job, eventos com XML, artefatos imutáveis, troca de vínculo unidade–emitente e a view `fiscal_documents_overview`. O comentário do arquivo diz que não reescreve linhas históricas. Gate de produção, `tpAmb=1` e NFC-e ao vivo continuam fora.
+
+No projeto Supabase **PetMi Preprod** (`afstcbhcbrkvbihtjbww`), só leitura:
+
+- `supabase_migrations.schema_migrations` tem `version=20261209170829`, `name=fiscal_reaudit_integrity_206`.
+- Colunas novas em `fiscal_emitter_config_versions`: `nfse_op_simp_nac`, `nfse_reg_ap_trib_sn`, `nfse_reg_esp_trib`, `nfse_tot_trib_mode`, `nfse_p_tot_trib_sn`, `nfse_p_tot_trib_fed`, `nfse_p_tot_trib_est`, `nfse_p_tot_trib_mun`, `approved_at`, `created_by_user_id`.
+- Constraints: `fiscal_documents_legal_status_check`, `fiscal_documents_transmission_status_check`, `fiscal_outbox_jobs_status_check`, `fiscal_emitter_config_nfse_domains`.
+- Tabelas `fiscal_issue_requests`, `fiscal_numbering_sequences`, `fiscal_document_events`.
+- View `fiscal_documents_overview`.
+- Funções `hub_fiscal_prepare_issue_request`, `hub_fiscal_next_document_number`, `hub_fiscal_outbox_lease_job`, `hub_fiscal_record_transmission_outcome`, `trg_fiscal_emitter_config_approval_guard`.
+
+Não chamei essas funções (elas gravam). Emissão fiscal autenticada não foi exercida.
+
+**Status da 206: APLICADA no Preprod (schema).** Comportamento de emissão: BLOQUEIO, sem sessão.
+
+### P0/P1 no ar
+
+O SHA `e742a9d3` ainda contém o código revisto na seção 10 (lote obrigatório, classificação da série, `balance_amount`, sessão de caixa só em dinheiro, execução no caixa, presença única, permissões do Financeiro alinhadas). O P1-03, que em `3b3a36c0` ainda usava dia UTC e valor cheio, no SHA publicado passa por `summarizeDayOpsFinance`: `balanceDue`, unidade estrita e bounds `from`/`to` de America/Sao_Paulo (`hubDayOpsFinanceSummary.ts`). Isso é leitura do commit que a API declara. Não é um PASS de tela: ninguém entrou no Hub.
+
+| Item | Resultado | Evidência |
+| --- | --- | --- |
+| Acesso ao Hub publicado | BLOQUEIO | 302 para `vercel.com/sso-api`. Quatro variáveis do helper ausentes. |
+| Front local no mesmo SHA | BLOQUEIO | Sem `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` e sem conta de teste. Servidor local não foi subido. |
+| Migration 206 (schema Preprod) | PASS | Registro `fiscal_reaudit_integrity_206` e objetos listados acima. |
+| Migration 206 (emissão na API) | BLOQUEIO | Sem sessão. `/health/version` só mostra as travas compiladas. |
+| P0-01 Vacina sem lote | BLOQUEIO | Código no SHA; fluxo autenticado não executado. |
+| P0-02 Série + Leva e Traz | BLOQUEIO | Código no SHA; fluxo autenticado não executado. |
+| P0-03 Pagamentos pendentes | BLOQUEIO | Código no SHA; fluxo autenticado não executado. |
+| P1-01 Fechar turno | BLOQUEIO | Código no SHA; fluxo autenticado não executado. |
+| P1-02 PIX/cartão com sessão | BLOQUEIO | Código no SHA (`cash_session_id` só se o meio é dinheiro); fluxo não executado. |
+| P1-03 Dashboard “hoje” | BLOQUEIO | No SHA o cálculo novo está no fonte; o card não foi aberto. |
+| P1-04 Relatórios e dia SP | BLOQUEIO | `reportDayStartIso` está no SHA; relatório não foi aberto. |
+| P1-05 Encaixe duplicado | BLOQUEIO | Índices e `allow_duplicate_open` estão no SHA; segundo encaixe não foi tentado. |
+| P1-06 Papel Financeiro | BLOQUEIO | Mapas alinhados no SHA; UI do papel não foi aberta. |
+
+### Veredito desta fase
+
+**HOMOLOGAÇÃO DO FRONT PUBLICADO BLOQUEADA.** A API de staging que responde é a do SHA `e742a9d3` (`deployment_env=staging`) e a migration 206 está aplicada no Preprod. Isso não valida o comportamento dos P0/P1: falta o bypass da Vercel (ou, no fallback, URL e chave anônima do Supabase de staging mais uma conta de teste já existente). Até lá o veredito de operação continua o da seção 10 para o código, sem promoção a “validado em homologação”.
