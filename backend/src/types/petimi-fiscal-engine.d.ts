@@ -47,26 +47,11 @@ declare module '@petimi/fiscal-engine/outbox' {
 
 declare module '@petimi/fiscal-engine/nfse' {
   export type NfseHomologSimIssueInput = {
-    cnpj: string;
-    im?: string;
-    xNome: string;
-    cMun: string;
-    xMun?: string;
-    uf?: 'SP';
-    cep?: string;
-    cTribNac: string;
-    xDescServ: string;
-    vServ: string;
-    serie?: string;
-    nDPS?: string;
-    tomador: {
-      cpf?: string;
-      cnpj?: string;
-      xNome: string;
-    };
-    opSimpNac?: '1' | '2' | '3';
-    regApTribSN?: '1' | '2' | '3';
-    incluirIbsCbs?: boolean;
+    /** DPS resolvida pelo backend (fiscalNfseTaxResolution). */
+    dps: Record<string, unknown>;
+    prestadorNome: string;
+    municipioNome: string;
+    endereco: { xLgr: string; nro: string; xBairro: string; UF: string; CEP: string };
     clockIso?: string;
   };
 
@@ -82,8 +67,9 @@ declare module '@petimi/fiscal-engine/nfse' {
     dpsXmlByteLength: number;
     nfseXmlByteLength: number;
     nfseXml: string;
+    dpsXml20261124: string;
     schemaValidated20261124: true;
-    accountingPlaceholders: true;
+    accountingPlaceholders: false;
     gate0Status: 'closed';
   };
 
@@ -127,17 +113,23 @@ declare module '@petimi/fiscal-engine/nfce' {
     emitCnpj: string;
     emitIe: string;
     cMun: string;
-    serie?: number;
-    nNF?: number;
-    vItemCents?: number;
-    xProd?: string;
-    cProd?: string;
-    ncm?: string;
-    cfop?: string;
-    csosn?: string;
-    allowAccountingPlaceholders?: boolean;
-    tPag?: '01' | '03' | '04' | '17' | '18' | '99';
-    includeContingencyDraft?: boolean;
+    crt: '1' | '2' | '3' | '4';
+    serie: number;
+    nNF: number;
+    items: Array<{
+      cProd: string;
+      xProd: string;
+      ncm: string;
+      cfop: string;
+      csosn?: string;
+      cest?: string;
+      uCom: string;
+      qComMilli: number;
+      vUnComCents: number;
+      vDescCents?: number;
+    }>;
+    payments: Array<{ tPag: '01' | '03' | '04' | '17' | '18' | '99'; vPagCents: number }>;
+    contingencyNNF?: number;
   };
 
   export type NfceHomologSimIssueResult = {
@@ -150,7 +142,7 @@ declare module '@petimi/fiscal-engine/nfce' {
     contingencyDraft: unknown | null;
     eventCodes: Record<string, string>;
     governmentLive: false;
-    accountingPlaceholders: true;
+    accountingPlaceholders: false;
     poc2LiveStatus: 'blocked';
     gate0Status: 'closed';
     realCertificateUsed: false;

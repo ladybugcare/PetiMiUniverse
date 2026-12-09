@@ -53,6 +53,9 @@ function nfseCompatibilityKey(item: FiscalPlanItemInput): string {
     v?.c_trib_nac ?? '',
     v?.c_trib_mun ?? '',
     v?.nbs ?? '',
+    v?.iss_trib_issqn ?? '',
+    v?.iss_tp_ret_issqn ?? '',
+    v?.iss_p_aliq == null ? '' : Number(v.iss_p_aliq).toFixed(2),
   ].join('|');
 }
 

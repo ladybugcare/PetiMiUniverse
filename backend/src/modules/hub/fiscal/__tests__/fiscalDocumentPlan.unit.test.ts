@@ -34,6 +34,11 @@ function readyNfse(overrides?: Partial<CatalogTaxResolveResult['version']>): Cat
       cest: null,
       cfop: null,
       csosn: null,
+      pis_cst: null,
+      cofins_cst: null,
+      iss_trib_issqn: 1,
+      iss_tp_ret_issqn: 1,
+      iss_p_aliq: null,
       ...overrides,
     },
   };
@@ -66,6 +71,11 @@ function readyNfce(overrides?: Partial<CatalogTaxResolveResult['version']>): Cat
       cest: null,
       cfop: '5102',
       csosn: '102',
+      pis_cst: null,
+      cofins_cst: null,
+      iss_trib_issqn: null,
+      iss_tp_ret_issqn: null,
+      iss_p_aliq: null,
       ...overrides,
     },
   };
@@ -135,6 +145,39 @@ describe('planFiscalDocuments', () => {
     assert.equal(plan.documents.length, 2);
     assert.equal(plan.totals.nfse_count, 2);
     assert.equal(assertPlanConservation([a, b], plan), true);
+  });
+
+  it('separa NFS-e quando retenção ou alíquota do ISS divergem', () => {
+    const a = item({ key: 's1', kind: 'service', description: 'A', netCents: 1000, resolve: readyNfse() });
+    const b = item({
+      key: 's2',
+      kind: 'service',
+      description: 'B',
+      netCents: 1500,
+      resolve: readyNfse({ id: 'v9', iss_tp_ret_issqn: 2 }),
+    });
+    const c = item({
+      key: 's3',
+      kind: 'service',
+      description: 'C',
+      netCents: 500,
+      resolve: readyNfse({ id: 'v8', iss_p_aliq: '2.5' }),
+    });
+    const plan = planFiscalDocuments([a, b, c]);
+    assert.equal(plan.totals.nfse_count, 3);
+    assert.equal(assertPlanConservation([a, b, c], plan), true);
+  });
+
+  it('venda mista planeja NFS-e para serviços e um NFC-e multi-item para produtos', () => {
+    const plan = planFiscalDocuments([
+      item({ key: 's1', kind: 'service', description: 'Consulta', netCents: 15000, resolve: readyNfse() }),
+      item({ key: 'p1', kind: 'product', description: 'Ração', netCents: 5180, resolve: readyNfce() }),
+      item({ key: 'p2', kind: 'product', description: 'Vermífugo', netCents: 4000, resolve: readyNfce({ id: 'v3', csosn: '500' }) }),
+    ]);
+    assert.equal(plan.totals.nfse_count, 1);
+    assert.equal(plan.totals.nfce_count, 1);
+    assert.deepEqual(plan.documents.find((d) => d.model === 'nfce')!.item_keys, ['p1', 'p2']);
+    assert.equal(plan.totals.total_net_cents, 24180);
   });
 
   it('mantém produtos em um NFC-e e bloqueia pendentes', () => {

@@ -30,12 +30,11 @@ import {
   postHubFiscalDocumentPlan,
   postHubFiscalEmitter,
   postHubFiscalHomologConfig,
-  postHubFiscalNfceHomologSim,
   postHubFiscalNfseHomologCancel,
   postHubFiscalNfseHomologConsult,
   postHubFiscalNfseHomologLive,
   postHubFiscalNfseHomologRecover,
-  postHubFiscalNfseHomologSim,
+  postHubFiscalHomologSimulate,
   postHubFiscalNfseHomologSubstitute,
   deleteHubFiscalTaxProfile,
   patchHubFiscalTaxProfileDraftVersion,
@@ -50,19 +49,22 @@ const router = Router();
 const auth = authenticateUser;
 
 /** Mutações / emissão homologação — registradas antes do bloqueio genérico. */
-router.post(
+for (const path of [
+  '/homologation/simulate',
   '/homologation/nfse/issue-sim',
-  auth,
-  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.ISSUE }),
-  postHubFiscalNfseHomologSim,
-);
-
-router.post(
   '/homologation/nfce/issue-sim',
-  auth,
-  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.ISSUE }),
-  postHubFiscalNfceHomologSim,
-);
+]) {
+  router.post(
+    path,
+    auth,
+    requireFiscalFoundationAccess({
+      permission: HUB_FISCAL_PERMISSIONS.ISSUE,
+      requireUnitId: true,
+      requireExplicitEmitterLink: true,
+    }),
+    postHubFiscalHomologSimulate,
+  );
+}
 
 router.post(
   '/homologation/nfse/issue',

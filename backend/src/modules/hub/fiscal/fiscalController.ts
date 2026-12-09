@@ -9,6 +9,13 @@
  */
 
 import type { Request, Response } from 'express';
+import { isFiscalBlockedError } from './fiscalBlock';
+import {
+  simulateHomologationIssue,
+  type SimulationItemInput,
+  type SimulationPaymentInput,
+} from './fiscalSimulation';
+import type { FiscalTomadorInput } from './fiscalTomador';
 import { supabaseAdmin } from '../../../config/supabase';
 import {
   ALL_HUB_FISCAL_PERMISSIONS,
@@ -259,32 +266,45 @@ export const getHubFiscalEligibilityPreview = async (req: Request, res: Response
   }
 };
 
-type NfseHomologSimBody = {
-  clinic_id?: string;
-  unit_id?: string;
-  cnpj?: string;
-  im?: string;
-  x_nome?: string;
-  c_mun?: string;
-  x_mun?: string;
-  c_trib_nac?: string;
-  x_desc_serv?: string;
-  v_serv?: string;
-  serie?: string;
-  n_dps?: string;
-  tomador_cpf?: string;
-  tomador_cnpj?: string;
-  tomador_nome?: string;
-  op_simp_nac?: '1' | '2' | '3';
-};
+function parseSimulationBody(body: Record<string, unknown>): {
+  tomador: FiscalTomadorInput | null;
+  items: SimulationItemInput[];
+  payments: SimulationPaymentInput[] | undefined;
+} {
+  const t = (body.tomador ?? null) as Record<string, unknown> | null;
+  const items = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+  const payments = Array.isArray(body.payments)
+    ? (body.payments as Array<Record<string, unknown>>)
+    : undefined;
+  return {
+    tomador: t
+      ? {
+          hub_guardian_id: t.hub_guardian_id ? String(t.hub_guardian_id) : null,
+          tax_id: t.tax_id ? String(t.tax_id) : null,
+          name: t.name ? String(t.name) : null,
+        }
+      : null,
+    items: items.map((i) => ({
+      kind: i.kind === 'product' ? 'product' : i.kind === 'service' ? 'service' : (String(i.kind) as 'service'),
+      id: String(i.id ?? '').trim(),
+      quantity: Number(i.quantity ?? 1),
+      unit_price_cents: Number(i.unit_price_cents),
+      discount_cents: i.discount_cents == null ? 0 : Number(i.discount_cents),
+    })),
+    payments: payments?.map((p) => ({
+      t_pag: String(p.t_pag) as SimulationPaymentInput['t_pag'],
+      amount_cents: Number(p.amount_cents),
+    })),
+  };
+}
 
 /**
- * POST /api/hub/fiscal/homologation/nfse/issue-sim
+ * POST /api/hub/fiscal/homologation/simulate (alias: nfse/issue-sim, nfce/issue-sim)
  *
- * Emite NFS-e contra `@sinete/sefaz-sim` (certs sintéticos). Resultado efêmero —
- * sem gravar em `fiscal_*`, financeiro, caixa ou estoque. Sem Fatia 5.
+ * Simula a emissão em homologação contra `@sinete/sefaz-sim` (certificados sintéticos).
+ * Emitente, configuração aprovada, códigos e descrições vêm do banco; nada é persistido.
  */
-export const postHubFiscalNfseHomologSim = async (req: Request, res: Response) => {
+export const postHubFiscalHomologSimulate = async (req: Request, res: Response) => {
   try {
     const ctx = req.fiscalContext!;
     if (ctx.feature.fiscalEnvironment !== 'homologation' || ctx.feature.tpAmb !== 2) {
@@ -293,116 +313,28 @@ export const postHubFiscalNfseHomologSim = async (req: Request, res: Response) =
         code: 'FISCAL_HOMOLOG_ONLY',
       });
     }
-
-    const body = (req.body ?? {}) as NfseHomologSimBody;
-    const cnpj = String(body.cnpj ?? '').trim();
-    const xNome = String(body.x_nome ?? '').trim();
-    const cMun = String(body.c_mun ?? '').trim();
-    const cTribNac = String(body.c_trib_nac ?? '').trim();
-    const xDescServ = String(body.x_desc_serv ?? '').trim();
-    const vServ = String(body.v_serv ?? '').trim();
-    const tomadorNome = String(body.tomador_nome ?? '').trim();
-    const tomadorCpf = body.tomador_cpf ? String(body.tomador_cpf).trim() : undefined;
-    const tomadorCnpj = body.tomador_cnpj ? String(body.tomador_cnpj).trim() : undefined;
-
-    if (!cnpj || !xNome || !cMun || !cTribNac || !xDescServ || !vServ || !tomadorNome) {
-      return res.status(400).json({
-        error:
-          'Campos obrigatórios: cnpj, x_nome, c_mun, c_trib_nac, x_desc_serv, v_serv, tomador_nome (+ tomador_cpf ou tomador_cnpj).',
-        code: 'FISCAL_HOMOLOG_VALIDATION',
-      });
+    if (!ctx.scopedUnitId) {
+      return res.status(400).json({ error: 'Informe a unidade (unit_id).', code: 'FISCAL_UNIT_ID_REQUIRED' });
     }
-    if (!tomadorCpf && !tomadorCnpj) {
-      return res.status(400).json({
-        error: 'Informe tomador_cpf ou tomador_cnpj.',
-        code: 'FISCAL_HOMOLOG_VALIDATION',
-      });
-    }
-
-    // Import dinâmico: pacote ESM do motor; evita acoplar o Jest CJS ao grafo sinete.
-    const { issueNfseHomologationSim } = await import('@petimi/fiscal-engine/nfse');
-    const result = await issueNfseHomologationSim({
-      cnpj,
-      im: body.im ? String(body.im).trim() : undefined,
-      xNome,
-      cMun,
-      xMun: body.x_mun ? String(body.x_mun).trim() : undefined,
-      cTribNac,
-      xDescServ,
-      vServ,
-      serie: body.serie ? String(body.serie).trim() : undefined,
-      nDPS: body.n_dps ? String(body.n_dps).trim() : undefined,
-      tomador: {
-        cpf: tomadorCpf,
-        cnpj: tomadorCnpj,
-        xNome: tomadorNome,
-      },
-      opSimpNac: body.op_simp_nac,
+    const parsed = parseSimulationBody((req.body ?? {}) as Record<string, unknown>);
+    const result = await simulateHomologationIssue({
+      clinicId: ctx.clinicId,
+      unitId: ctx.scopedUnitId,
+      ...parsed,
     });
-
     return res.status(201).json({
-      clinic_id: ctx.clinicId,
-      scoped_unit_id: ctx.scopedUnitId,
+      ...result,
       issued_by_user_id: ctx.userId,
       authorization: 'DEV-FISCAL-001',
       fatia_5_operational_integration: false,
       finance_caixa_estoque_touched: false,
       real_certificate_used: false,
-      ...result,
-      // Evita payload enorme no cliente por padrão; UI pede include_xml se necessário.
-      nfseXml: undefined,
-      nfse_xml_preview_available: true,
-      nfse_xml_included: false,
     });
   } catch (e) {
-    const message = e instanceof Error ? e.message : 'Falha na emissão simulada de NFS-e.';
-    console.error('[postHubFiscalNfseHomologSim]', message);
-    return res.status(422).json({
-      error: message,
-      code: 'FISCAL_HOMOLOG_SIM_ISSUE_FAILED',
-    });
-  }
-};
-
-export const postHubFiscalNfceHomologSim = async (req: Request, res: Response) => {
-  try {
-    const ctx = req.fiscalContext!;
-    if (ctx.feature.fiscalEnvironment !== 'homologation' || ctx.feature.tpAmb !== 2) {
-      return res.status(403).json({
-        error: 'Emissão fiscal só é permitida em ambiente de homologação (tpAmb=2).',
-        code: 'FISCAL_HOMOLOG_ONLY',
-      });
-    }
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const { issueNfceHomologationSim } = await import('@petimi/fiscal-engine/nfce');
-    const result = issueNfceHomologationSim({
-      emitCnpj: String(body.cnpj ?? body.emit_cnpj ?? ''),
-      emitIe: String(body.ie ?? body.emit_ie ?? ''),
-      cMun: String(body.c_mun ?? ''),
-      serie: body.serie != null ? Number(body.serie) : undefined,
-      nNF: body.n_nf != null ? Number(body.n_nf) : undefined,
-      vItemCents: body.v_item_cents != null ? Number(body.v_item_cents) : undefined,
-      xProd: body.x_prod != null ? String(body.x_prod) : undefined,
-      cProd: body.c_prod != null ? String(body.c_prod) : undefined,
-      ncm: body.ncm != null ? String(body.ncm) : undefined,
-      cfop: body.cfop != null ? String(body.cfop) : undefined,
-      csosn: body.csosn != null ? String(body.csosn) : undefined,
-      allowAccountingPlaceholders: body.allow_accounting_placeholders === true,
-      tPag: body.t_pag as '01' | '03' | '04' | '17' | '18' | '99' | undefined,
-      includeContingencyDraft: body.include_contingency !== false,
-    });
-    return res.status(201).json({
-      clinic_id: ctx.clinicId,
-      authorization: 'DEV-FISCAL-001',
-      fatia_5_operational_integration: false,
-      finance_caixa_estoque_touched: false,
-      real_certificate_used: false,
-      ...result,
-    });
-  } catch (e) {
-    const message = e instanceof Error ? e.message : 'Falha na emissão simulada de NFC-e.';
-    console.error('[postHubFiscalNfceHomologSim]', message);
-    return res.status(422).json({ error: message, code: 'FISCAL_HOMOLOG_NFCE_SIM_FAILED' });
+    if (isFiscalBlockedError(e)) return res.status(e.httpStatus).json(e.toJSON());
+    const message = e instanceof Error ? e.message : 'Falha na simulação fiscal.';
+    console.error('[postHubFiscalHomologSimulate]', message);
+    return res.status(422).json({ error: message, code: 'FISCAL_HOMOLOG_SIM_ISSUE_FAILED' });
   }
 };
 

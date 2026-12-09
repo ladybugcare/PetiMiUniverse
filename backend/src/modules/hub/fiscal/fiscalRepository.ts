@@ -11,6 +11,12 @@ import {
   type FiscalTaxCodeFields,
 } from './fiscalTaxCodeValidation';
 import type { FiscalGuardianRecord, FiscalTomadorLookup } from './fiscalTomador';
+import {
+  catalogTargetKey,
+  resolveCatalogTaxProfiles,
+  type CatalogTaxResolveResult,
+  type CatalogTaxResolveTarget,
+} from './fiscalCatalogTaxResolver';
 
 export { assertEmitterReadyForHomologation } from './fiscalEmitterValidation';
 
@@ -244,221 +250,15 @@ export async function listUnitEmitterLinks(clinicId: string, unitId?: string | n
   return data ?? [];
 }
 
-export type CatalogTaxResolveTarget =
-  | { kind: 'service'; hubServiceTypeId: string }
-  | { kind: 'product'; hubInventoryItemId: string };
-
-export type TaxResolutionOrigin =
-  | 'service_specific'
-  | 'service_group_default'
-  | 'inventory_item'
-  | 'fee_kind'
-  | 'manual_avulso';
-
-export type CatalogTaxResolveResult = {
-  outcome:
-    | 'ready'
-    | 'missing_link'
-    | 'missing_profile'
-    | 'unapproved'
-    | 'invalid_codes'
-    | 'deferred'
-    | 'tables_unavailable';
-  guidance: string;
-  fatia_5_operational_integration: false;
-  resolution_origin: TaxResolutionOrigin | null;
-  hub_service_group_id: string | null;
-  binding_mode: 'inherit' | 'specific' | 'defer' | null;
-  profile: {
-    id: string;
-    code: string;
-    name: string;
-    profile_kind: string;
-    target_model: string;
-  } | null;
-  version: {
-    id: string;
-    version_no: number;
-    approval_status: string;
-    has_valid_tax_codes: boolean;
-    c_trib_nac: string | null;
-    c_trib_mun: string | null;
-    nbs: string | null;
-    ncm: string | null;
-    cest: string | null;
-    cfop: string | null;
-    csosn: string | null;
-  } | null;
-};
-
-type LinkRow = {
-  id: string;
-  fiscal_tax_profile_id: string | null;
-  hub_service_type_id: string | null;
-  hub_inventory_item_id: string | null;
-  hub_service_group_id: string | null;
-  binding_mode: string | null;
-  fiscal_emitter_id: string;
-};
-
-async function loadApprovedVersion(opts: {
-  clinicId: string;
-  profileId: string;
-  fiscalEmitterId: string;
-  origin: TaxResolutionOrigin;
-  hubServiceGroupId?: string | null;
-  bindingMode: 'inherit' | 'specific' | 'defer';
-}): Promise<CatalogTaxResolveResult> {
-  const base: Omit<CatalogTaxResolveResult, 'outcome' | 'guidance'> = {
-    fatia_5_operational_integration: false,
-    resolution_origin: opts.origin,
-    hub_service_group_id: opts.hubServiceGroupId ?? null,
-    binding_mode: opts.bindingMode,
-    profile: null,
-    version: null,
-  };
-
-  const { data: profile, error: profileErr } = await supabaseAdmin
-    .from('fiscal_tax_profiles')
-    .select('id, code, name, profile_kind, target_model, fiscal_emitter_id')
-    .eq('clinic_id', opts.clinicId)
-    .eq('id', opts.profileId)
-    .maybeSingle();
-  if (profileErr) throw new Error(profileErr.message);
-  if (!profile) {
-    return {
-      ...base,
-      outcome: 'missing_profile',
-      guidance: 'O vínculo aponta para um perfil fiscal inexistente. Revise em Configurações fiscais.',
-      resolution_origin: null,
-    };
-  }
-  if (String(profile.fiscal_emitter_id) !== opts.fiscalEmitterId) {
-    return {
-      ...base,
-      outcome: 'missing_profile',
-      guidance:
-        'O perfil tributário pertence a outro emitente. Selecione o emitente correto ou reassocie o perfil.',
-      resolution_origin: null,
-    };
-  }
-
-  const profileSummary = {
-    id: String(profile.id),
-    code: String(profile.code),
-    name: String(profile.name),
-    profile_kind: String(profile.profile_kind),
-    target_model: String(profile.target_model),
-  };
-
-  const nowIso = new Date().toISOString();
-  const { data: version, error: versionErr } = await supabaseAdmin
-    .from('fiscal_tax_profile_versions')
-    .select(
-      'id, version_no, approval_status, has_valid_tax_codes, c_trib_nac, c_trib_mun, nbs, ncm, cest, cfop, csosn, effective_from, effective_until',
-    )
-    .eq('clinic_id', opts.clinicId)
-    .eq('fiscal_tax_profile_id', profile.id)
-    .eq('approval_status', 'approved')
-    .lte('effective_from', nowIso)
-    .or(`effective_until.is.null,effective_until.gt.${nowIso}`)
-    .order('version_no', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (versionErr) throw new Error(versionErr.message);
-
-  if (!version) {
-    return {
-      ...base,
-      outcome: 'unapproved',
-      guidance:
-        'Há perfil vinculado, mas nenhuma versão aprovada e vigente. Cadastre/aprove uma versão com códigos válidos.',
-      profile: profileSummary,
-      resolution_origin: null,
-    };
-  }
-
-  const versionSummary = {
-    id: String(version.id),
-    version_no: Number(version.version_no),
-    approval_status: String(version.approval_status),
-    has_valid_tax_codes: Boolean(version.has_valid_tax_codes),
-    c_trib_nac: (version.c_trib_nac as string | null) ?? null,
-    c_trib_mun: (version.c_trib_mun as string | null) ?? null,
-    nbs: (version.nbs as string | null) ?? null,
-    ncm: (version.ncm as string | null) ?? null,
-    cest: (version.cest as string | null) ?? null,
-    cfop: (version.cfop as string | null) ?? null,
-    csosn: (version.csosn as string | null) ?? null,
-  };
-
-  if (!version.has_valid_tax_codes) {
-    return {
-      ...base,
-      outcome: 'invalid_codes',
-      guidance:
-        'A versão aprovada do perfil não tem códigos tributários válidos. Complete o parecer contábil antes de emitir.',
-      profile: profileSummary,
-      version: versionSummary,
-      resolution_origin: null,
-    };
-  }
-
-  return {
-    ...base,
-    outcome: 'ready',
-    guidance: 'Perfil tributário vigente e aprovado — códigos aplicados somente leitura na emissão.',
-    profile: profileSummary,
-    version: versionSummary,
-  };
-}
-
-async function findActiveLink(opts: {
-  clinicId: string;
-  fiscalEmitterId: string;
-  hubServiceTypeId?: string;
-  hubInventoryItemId?: string;
-  hubServiceGroupId?: string;
-  asOf?: Date;
-}): Promise<{ link: LinkRow | null; tablesUnavailable: boolean }> {
-  const asOfIso = (opts.asOf ?? new Date()).toISOString();
-  let q = supabaseAdmin
-    .from('fiscal_catalog_links')
-    .select(
-      'id, fiscal_tax_profile_id, hub_service_type_id, hub_inventory_item_id, hub_service_group_id, binding_mode, fiscal_emitter_id',
-    )
-    .eq('clinic_id', opts.clinicId)
-    .eq('fiscal_emitter_id', opts.fiscalEmitterId)
-    .lte('effective_from', asOfIso)
-    .or(`effective_until.is.null,effective_until.gt.${asOfIso}`)
-    .order('effective_from', { ascending: false })
-    .limit(1);
-
-  if (opts.hubServiceTypeId) q = q.eq('hub_service_type_id', opts.hubServiceTypeId);
-  if (opts.hubInventoryItemId) q = q.eq('hub_inventory_item_id', opts.hubInventoryItemId);
-  if (opts.hubServiceGroupId) q = q.eq('hub_service_group_id', opts.hubServiceGroupId);
-
-  const { data, error } = await q.maybeSingle();
-  if (error) {
-    // Evita casar "line 1, column N" de erros PostgREST com /column/i genérico.
-    if (
-      /does not exist|schema cache|could not find the table|could not find the ['"]?fiscal_catalog_links/i.test(
-        error.message,
-      )
-    ) {
-      return { link: null, tablesUnavailable: true };
-    }
-    throw new Error(error.message);
-  }
-  return { link: (data as LinkRow | null) ?? null, tablesUnavailable: false };
-}
+export type {
+  CatalogTaxResolveResult,
+  CatalogTaxResolveTarget,
+  TaxResolutionOrigin,
+} from './fiscalCatalogTaxResolver';
 
 /**
- * Resolve perfil tributário (G-02) com hierarquia:
- * 1) vínculo específico do serviço/produto (sem fallback se inválido)
- * 2) defer explícito bloqueia herança
- * 3) default de grupo+emitente (somente serviços, se não houver específico)
- * Não inventa códigos. Não altera cadastros.
+ * Resolve perfil tributário (G-02) de um item. Mesma hierarquia da resolução em
+ * lote (fiscalCatalogTaxResolver). Não inventa códigos. Não altera cadastros.
  */
 export async function resolveCatalogTaxProfile(opts: {
   clinicId: string;
@@ -467,153 +267,13 @@ export async function resolveCatalogTaxProfile(opts: {
   /** Instantâneo da emissão — revalidação no backend. */
   asOf?: Date;
 }): Promise<CatalogTaxResolveResult> {
-  const empty = {
-    fatia_5_operational_integration: false as const,
-    resolution_origin: null,
-    hub_service_group_id: null,
-    binding_mode: null,
-    profile: null,
-    version: null,
-  };
-
-  if (opts.target.kind === 'product') {
-    const { link, tablesUnavailable } = await findActiveLink({
-      clinicId: opts.clinicId,
-      fiscalEmitterId: opts.fiscalEmitterId,
-      hubInventoryItemId: opts.target.hubInventoryItemId,
-      asOf: opts.asOf,
-    });
-    if (tablesUnavailable) {
-      return {
-        ...empty,
-        outcome: 'tables_unavailable',
-        guidance:
-          'Perfis tributários ainda não estão disponíveis neste ambiente. Configure-os após liberação contábil — sem códigos provisórios.',
-      };
-    }
-    if (!link) {
-      return {
-        ...empty,
-        outcome: 'missing_link',
-        guidance:
-          'Este produto não tem perfil tributário vinculado. Em Configurações fiscais, associe um perfil aprovado ao item do inventário.',
-      };
-    }
-    if (link.binding_mode === 'defer' || !link.fiscal_tax_profile_id) {
-      return {
-        ...empty,
-        outcome: 'deferred',
-        binding_mode: 'defer',
-        guidance:
-          'A tributação deste produto foi marcada para configurar depois. Associe um perfil aprovado antes de emitir.',
-      };
-    }
-    return loadApprovedVersion({
-      clinicId: opts.clinicId,
-      profileId: link.fiscal_tax_profile_id,
-      fiscalEmitterId: opts.fiscalEmitterId,
-      origin: 'inventory_item',
-      bindingMode: 'specific',
-    });
-  }
-
-  // --- serviço ---
-  const { link: serviceLink, tablesUnavailable } = await findActiveLink({
+  const results = await resolveCatalogTaxProfiles({
     clinicId: opts.clinicId,
     fiscalEmitterId: opts.fiscalEmitterId,
-    hubServiceTypeId: opts.target.hubServiceTypeId,
+    targets: [opts.target],
     asOf: opts.asOf,
   });
-  if (tablesUnavailable) {
-    return {
-      ...empty,
-      outcome: 'tables_unavailable',
-      guidance:
-        'Perfis tributários ainda não estão disponíveis neste ambiente. Configure-os após liberação contábil — sem códigos provisórios.',
-    };
-  }
-
-  if (serviceLink) {
-    if (serviceLink.binding_mode === 'defer' || !serviceLink.fiscal_tax_profile_id) {
-      return {
-        ...empty,
-        outcome: 'deferred',
-        binding_mode: 'defer',
-        guidance:
-          'Este serviço está marcado para configurar tributação depois — a herança do grupo fica bloqueada de propósito. Associe um perfil aprovado ou remova o adiamento.',
-      };
-    }
-    // Específico inválido NÃO cai no grupo
-    return loadApprovedVersion({
-      clinicId: opts.clinicId,
-      profileId: serviceLink.fiscal_tax_profile_id,
-      fiscalEmitterId: opts.fiscalEmitterId,
-      origin: 'service_specific',
-      bindingMode: 'specific',
-    });
-  }
-
-  // Sem vínculo de serviço → tenta default do grupo (herança explícita do emitente)
-  const { data: serviceType, error: stErr } = await supabaseAdmin
-    .from('hub_service_types')
-    .select('id, service_group')
-    .eq('clinic_id', opts.clinicId)
-    .eq('id', opts.target.hubServiceTypeId)
-    .maybeSingle();
-  if (stErr) throw new Error(stErr.message);
-  const groupSlug = (serviceType?.service_group as string | null)?.trim() || null;
-  if (!groupSlug) {
-    return {
-      ...empty,
-      outcome: 'missing_link',
-      binding_mode: 'inherit',
-      guidance:
-        'Este serviço não tem grupo nem perfil tributário. Defina o grupo e um padrão aprovado por emitente, ou um perfil específico.',
-    };
-  }
-
-  const { data: group, error: gErr } = await supabaseAdmin
-    .from('hub_service_groups')
-    .select('id, slug')
-    .eq('clinic_id', opts.clinicId)
-    .eq('slug', groupSlug)
-    .maybeSingle();
-  if (gErr) throw new Error(gErr.message);
-  if (!group?.id) {
-    return {
-      ...empty,
-      outcome: 'missing_link',
-      binding_mode: 'inherit',
-      guidance:
-        'Grupo operacional do serviço não encontrado. Cadastre o grupo ou vincule um perfil específico ao serviço.',
-    };
-  }
-
-  const { link: groupLink } = await findActiveLink({
-    clinicId: opts.clinicId,
-    fiscalEmitterId: opts.fiscalEmitterId,
-    hubServiceGroupId: String(group.id),
-    asOf: opts.asOf,
-  });
-  if (!groupLink?.fiscal_tax_profile_id) {
-    return {
-      ...empty,
-      outcome: 'missing_link',
-      binding_mode: 'inherit',
-      hub_service_group_id: String(group.id),
-      guidance:
-        'Não há perfil tributário padrão aprovado para este grupo e emitente. Configure o padrão do grupo ou um perfil específico do serviço.',
-    };
-  }
-
-  return loadApprovedVersion({
-    clinicId: opts.clinicId,
-    profileId: groupLink.fiscal_tax_profile_id,
-    fiscalEmitterId: opts.fiscalEmitterId,
-    origin: 'service_group_default',
-    hubServiceGroupId: String(group.id),
-    bindingMode: 'inherit',
-  });
+  return results.get(catalogTargetKey(opts.target))!;
 }
 
 export type UpsertCatalogLinkInput = {
@@ -784,6 +444,15 @@ export async function getFiscalTaxCoverage(opts: {
   if (sErr) throw new Error(sErr.message);
   if (pErr) throw new Error(pErr.message);
 
+  const resolved = await resolveCatalogTaxProfiles({
+    clinicId: opts.clinicId,
+    fiscalEmitterId: opts.fiscalEmitterId,
+    targets: [
+      ...(services ?? []).map((s) => ({ kind: 'service' as const, hubServiceTypeId: String(s.id) })),
+      ...(products ?? []).map((p) => ({ kind: 'product' as const, hubInventoryItemId: String(p.id) })),
+    ],
+  });
+
   const serviceStats = {
     total: (services ?? []).length,
     ready_specific: 0,
@@ -793,11 +462,7 @@ export async function getFiscalTaxCoverage(opts: {
     invalid: 0,
   };
   for (const s of services ?? []) {
-    const r = await resolveCatalogTaxProfile({
-      clinicId: opts.clinicId,
-      fiscalEmitterId: opts.fiscalEmitterId,
-      target: { kind: 'service', hubServiceTypeId: String(s.id) },
-    });
+    const r = resolved.get(`service:${String(s.id)}`)!;
     if (r.outcome === 'ready' && r.resolution_origin === 'service_specific') serviceStats.ready_specific += 1;
     else if (r.outcome === 'ready' && r.resolution_origin === 'service_group_default') {
       serviceStats.ready_inherited += 1;
@@ -815,11 +480,7 @@ export async function getFiscalTaxCoverage(opts: {
     invalid: 0,
   };
   for (const p of products ?? []) {
-    const r = await resolveCatalogTaxProfile({
-      clinicId: opts.clinicId,
-      fiscalEmitterId: opts.fiscalEmitterId,
-      target: { kind: 'product', hubInventoryItemId: String(p.id) },
-    });
+    const r = resolved.get(`product:${String(p.id)}`)!;
     if (r.outcome === 'ready') productStats.ready += 1;
     else if (r.outcome === 'deferred') productStats.deferred += 1;
     else if (r.outcome === 'unapproved' || r.outcome === 'invalid_codes' || r.outcome === 'missing_profile') {
@@ -927,16 +588,17 @@ export async function listFiscalTaxCatalogStatus(opts: {
     if (opts.groupSlug) sq = sq.eq('service_group', opts.groupSlug);
     const { data: services, error: sErr } = await sq;
     if (sErr) throw new Error(sErr.message);
-    for (const s of services ?? []) {
-      if (qNorm) {
-        const hay = `${s.name ?? ''} ${s.code ?? ''} ${s.service_group ?? ''}`.toLowerCase();
-        if (!hay.includes(qNorm)) continue;
-      }
-      const r = await resolveCatalogTaxProfile({
-        clinicId: opts.clinicId,
-        fiscalEmitterId: opts.fiscalEmitterId,
-        target: { kind: 'service', hubServiceTypeId: String(s.id) },
-      });
+    const filtered = (services ?? []).filter((s) => {
+      if (!qNorm) return true;
+      return `${s.name ?? ''} ${s.code ?? ''} ${s.service_group ?? ''}`.toLowerCase().includes(qNorm);
+    });
+    const resolved = await resolveCatalogTaxProfiles({
+      clinicId: opts.clinicId,
+      fiscalEmitterId: opts.fiscalEmitterId,
+      targets: filtered.map((s) => ({ kind: 'service' as const, hubServiceTypeId: String(s.id) })),
+    });
+    for (const s of filtered) {
+      const r = resolved.get(`service:${String(s.id)}`)!;
       if (opts.outcome && r.outcome !== opts.outcome) continue;
       items.push({
         id: String(s.id),
@@ -965,16 +627,17 @@ export async function listFiscalTaxCatalogStatus(opts: {
       .order('name', { ascending: true })
       .limit(limit);
     if (pErr) throw new Error(pErr.message);
-    for (const p of products ?? []) {
-      if (qNorm) {
-        const hay = `${p.name ?? ''} ${p.store_sku ?? ''}`.toLowerCase();
-        if (!hay.includes(qNorm)) continue;
-      }
-      const r = await resolveCatalogTaxProfile({
-        clinicId: opts.clinicId,
-        fiscalEmitterId: opts.fiscalEmitterId,
-        target: { kind: 'product', hubInventoryItemId: String(p.id) },
-      });
+    const filtered = (products ?? []).filter((p) => {
+      if (!qNorm) return true;
+      return `${p.name ?? ''} ${p.store_sku ?? ''}`.toLowerCase().includes(qNorm);
+    });
+    const resolved = await resolveCatalogTaxProfiles({
+      clinicId: opts.clinicId,
+      fiscalEmitterId: opts.fiscalEmitterId,
+      targets: filtered.map((p) => ({ kind: 'product' as const, hubInventoryItemId: String(p.id) })),
+    });
+    for (const p of filtered) {
+      const r = resolved.get(`product:${String(p.id)}`)!;
       if (opts.outcome && r.outcome !== opts.outcome) continue;
       items.push({
         id: String(p.id),

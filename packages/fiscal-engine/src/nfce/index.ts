@@ -1,12 +1,15 @@
 export {
   buildNfceHomologationDraft,
+  centsToTsDec2V2,
   NFCE_EVENT_CODES,
+  nfceItemGrossCents,
   type NfceBuildInput,
+  type NfceCrt,
   type NfceDocumentDraft,
+  type NfceDraftItem,
   type NfceEventCode,
   type NfceItemInput,
   type NfcePaymentMethodCandidate,
-  type NfceTaxPlaceholderStatus,
 } from './builder.js';
 
 export {

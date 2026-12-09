@@ -88,10 +88,11 @@ describe('guards de transporte', () => {
 });
 
 describe('NFC-e draft homologação', () => {
-  it('monta rascunho tpAmb=2 e marca placeholders contábeis', () => {
+  it('monta rascunho tpAmb=2 e sinaliza pagamento pendente de parecer', () => {
     const draft = buildNfceHomologationDraft({
       serie: 1,
       nNF: 10,
+      crt: '1',
       emitCnpj: '12.345.678/0001-99',
       emitIe: '123456789',
       cMun: '3550308',
@@ -103,12 +104,11 @@ describe('NFC-e draft homologação', () => {
           cfop: '5102',
           csosn: '102',
           uCom: 'UN',
-          qCom: '1',
-          vUnCom: '89.9',
-          taxPlaceholderStatus: 'pending_accountant_approval',
+          qComMilli: 1000,
+          vUnComCents: 8990,
         },
       ],
-      payments: [{ tPag: '17', vPagCents: 8990 }],
+      payments: [{ tPag: '99', vPagCents: 8990 }],
     });
     assert.equal(draft.tpAmb, 2);
     assert.equal(draft.modelo, '65');

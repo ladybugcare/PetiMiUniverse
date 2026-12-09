@@ -4,17 +4,23 @@ export type NfceHomologSimIssueInput = {
   emitCnpj: string;
   emitIe: string;
   cMun: string;
-  serie?: number;
-  nNF?: number;
-  vItemCents?: number;
-  xProd?: string;
-  cProd?: string;
-  ncm?: string;
-  cfop?: string;
-  csosn?: string;
-  allowAccountingPlaceholders?: boolean;
-  tPag?: '01' | '03' | '04' | '17' | '18' | '99';
-  includeContingencyDraft?: boolean;
+  crt: '1' | '2' | '3' | '4';
+  serie: number;
+  nNF: number;
+  items: Array<{
+    cProd: string;
+    xProd: string;
+    ncm: string;
+    cfop: string;
+    csosn?: string;
+    cest?: string;
+    uCom: string;
+    qComMilli: number;
+    vUnComCents: number;
+    vDescCents?: number;
+  }>;
+  payments: Array<{ tPag: '01' | '03' | '04' | '17' | '18' | '99'; vPagCents: number }>;
+  contingencyNNF?: number;
 };
 
 export type NfceHomologSimIssueResult = {
@@ -27,7 +33,7 @@ export type NfceHomologSimIssueResult = {
   contingencyDraft: unknown | null;
   eventCodes: Record<string, string>;
   governmentLive: false;
-  accountingPlaceholders: true;
+  accountingPlaceholders: false;
   poc2LiveStatus: 'blocked';
   gate0Status: 'closed';
   realCertificateUsed: false;

@@ -40,8 +40,12 @@ describe('reparo de rascunho de perfil tributário', () => {
     assert.equal(canDeleteProfile(['draft'], 1).ok, false);
   });
 
-  it('após completar cTribNac o draft fica pronto para approve', () => {
+  it('após completar cTribNac e o ISS (tributação + retenção) o draft fica pronto para approve', () => {
     assert.equal(computeHasValidTaxCodes('nfse', { c_trib_nac: null }), false);
-    assert.equal(computeHasValidTaxCodes('nfse', { c_trib_nac: '050801' }), true);
+    assert.equal(computeHasValidTaxCodes('nfse', { c_trib_nac: '050801' }), false);
+    assert.equal(
+      computeHasValidTaxCodes('nfse', { c_trib_nac: '050801', iss_trib_issqn: 1, iss_tp_ret_issqn: 1 }),
+      true,
+    );
   });
 });

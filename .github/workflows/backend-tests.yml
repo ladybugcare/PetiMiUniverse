@@ -56,6 +56,11 @@ jobs:
       - name: fiscal-engine (node:test)
         run: npm test --workspace=@petimi/fiscal-engine
 
+      - name: Build fiscal-contracts + fiscal-engine (dist usado pelo backend)
+        run: |
+          npm run build --workspace=@petimi/fiscal-contracts
+          npm run build --workspace=@petimi/fiscal-engine
+
       - name: Typecheck backend
         run: npx tsc --noEmit -p tsconfig.json
         working-directory: backend
