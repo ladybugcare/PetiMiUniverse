@@ -24,6 +24,19 @@ export {
 } from './nfseAdapter.js';
 
 export {
+  transmitirDpsAssinada,
+  recuperarEventoNfse,
+  cancelarNfse,
+  criarSessaoNfseHomologacao,
+  criarSessaoNfseSimHomologacao,
+  type SessaoNfseHomologacao,
+  type DpsAssinadaComId,
+  type DesfechoTransmissao,
+  type DesfechoCancelamento,
+  type EventoNfse,
+} from './transmissao.js';
+
+export {
   issueNfseHomologationSim,
   type NfseHomologSimIssueInput,
   type NfseHomologSimIssueResult,

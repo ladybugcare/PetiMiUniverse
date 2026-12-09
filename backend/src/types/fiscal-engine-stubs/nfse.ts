@@ -89,3 +89,94 @@ export function assertDanfsePdfCompliance(_opts: {
 }
 
 export const DANFSE_COMPAT_NOTES_20261124: readonly string[] = [];
+
+export type DpsAssinadaComId = { idDps45: string; idConsulta42: string; xml: string };
+
+/** `cliente` é o ClienteNfse do sinete (opaco para o CJS). */
+export type SessaoNfseHomologacao = {
+  cliente: unknown;
+  relogio: { agora: () => Date };
+  leiaute: '20261124' | 'sim-20260727';
+  titularCnpj: string;
+  montarEAssinar(dados: Record<string, unknown>): Promise<DpsAssinadaComId>;
+};
+
+export type DesfechoTransmissao =
+  | {
+      tipo: 'autorizado';
+      chaveAcesso: string;
+      nNFSe: string | null;
+      xml: string;
+      cStat: string | null;
+      xMotivo: string | null;
+      recuperado: boolean;
+    }
+  | { tipo: 'recusado'; cStat: string; xMotivo: string }
+  | { tipo: 'desconhecido'; motivo: string }
+  | { tipo: 'divergente'; chaveAcesso: string; motivo: string };
+
+export type EventoNfse = {
+  tpEvento: string;
+  nSeqEvento: number;
+  xml: string;
+  id: string;
+  dhProc: string | null;
+};
+
+export type DesfechoCancelamento =
+  | { tipo: 'registrado'; evento: EventoNfse; cStat: string | null; xMotivo: string | null; recuperado: boolean }
+  | { tipo: 'recusado'; cStat: string; xMotivo: string }
+  | { tipo: 'desconhecido'; motivo: string };
+
+export async function transmitirDpsAssinada(
+  _cliente: unknown,
+  _xml: string,
+  _opcoes: { tentativaAnteriorPodeTerChegado: boolean },
+): Promise<DesfechoTransmissao> {
+  throw new Error('fiscal-engine stub: somente tipagem do build CJS');
+}
+
+export async function recuperarEventoNfse(
+  _cliente: unknown,
+  _chave: string,
+  _tpEvento: '101101' | '105102',
+  _nSeqEvento?: number,
+): Promise<EventoNfse | null> {
+  throw new Error('fiscal-engine stub: somente tipagem do build CJS');
+}
+
+export async function cancelarNfse(
+  _cliente: unknown,
+  _pedido: { chave: string; cMotivo: '1' | '2' | '9'; xMotivo: string; autorCnpj: string },
+): Promise<DesfechoCancelamento> {
+  throw new Error('fiscal-engine stub: somente tipagem do build CJS');
+}
+
+export function criarSessaoNfseHomologacao(_opcoes: {
+  cliente: unknown;
+  relogio: { agora: () => Date };
+  assinador: unknown;
+  titularCnpj: string;
+}): SessaoNfseHomologacao {
+  throw new Error('fiscal-engine stub: somente tipagem do build CJS');
+}
+
+export async function criarSessaoNfseSimHomologacao(_opcoes: {
+  cnpj: string;
+  prestadorNome: string;
+  municipio: { cMun: string; nome: string };
+  endereco: { xLgr: string; nro: string; xBairro: string; UF: string; CEP: string };
+  servicos: Array<{ codigo: string; descricao: string; aliquota: string }>;
+  clockIso?: string;
+  interceptor?: unknown;
+}): Promise<SessaoNfseHomologacao> {
+  throw new Error('fiscal-engine stub: somente tipagem do build CJS');
+}
+
+export function normalizarIdDpsConsulta(_id: string): { idDps45: string; idConsulta42: string } {
+  throw new Error('fiscal-engine stub: somente tipagem do build CJS');
+}
+
+export function criarClienteNfseAdaptado(_opcoes: Record<string, unknown>): unknown {
+  throw new Error('fiscal-engine stub: somente tipagem do build CJS');
+}

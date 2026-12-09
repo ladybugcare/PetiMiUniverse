@@ -4,6 +4,7 @@
  * Sem vault, sem log de senha, path obrigatoriamente fora do Git.
  */
 
+import type { SessaoNfseHomologacao } from '@petimi/fiscal-engine/nfse';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -65,49 +66,33 @@ export function readHomologPfxPassword(): string {
   );
 }
 
-export type EphemeralNfseSession = {
-  cliente: {
-    autorizar: (dps: string) => Promise<unknown>;
-    consultar: (chave: string) => Promise<unknown>;
-    cancelar: (pedido: {
-      chave: string;
-      cMotivo: string;
-      xMotivo: string;
-      autor?: { CNPJ?: string; CPF?: string };
-    }) => Promise<unknown>;
-    pdf: (nfseXml: string) => Uint8Array;
-  };
-  assinador: unknown;
-  relogio: { agora: () => Date };
-};
-
-/** Abre PFX em memória e monta cliente NFS-e (homologação) com trava de transporte. */
-export async function openEphemeralHomologNfseSession(): Promise<EphemeralNfseSession> {
+/** Abre o A1 de homologação em memória e monta a sessão NFS-e (leiaute 20261124) com trava de transporte. */
+export async function openEphemeralHomologNfseSession(): Promise<SessaoNfseHomologacao> {
   const pfxPath = requireHomologPfxPathOutsideRepo();
   const password = readHomologPfxPassword();
 
-  const [{ abrirPfx }, { criarTransporteNode }, engine, nfse] = await Promise.all([
+  const [{ abrirPfx }, { criarTransporteNode }, security, nfse] = await Promise.all([
     import('sinete/cert'),
     import('sinete/transport'),
-    import('@petimi/fiscal-engine'),
+    import('@petimi/fiscal-engine/security'),
     import('@petimi/fiscal-engine/nfse'),
   ]);
 
   const relogio = { agora: () => new Date() };
   const pfxBytes = new Uint8Array(fs.readFileSync(pfxPath));
   const aberto = await abrirPfx(pfxBytes, { senha: password, relogio });
+  const titularCnpj = String(aberto.identidade?.cnpj ?? '');
+  if (!titularCnpj) {
+    throw new Error('Certificado A1 de homologação sem CNPJ titular.');
+  }
   const assinador = await aberto.assinador();
   const pem = aberto.tlsPem();
   const transporteBruto = criarTransporteNode({
     identidade: { tipo: 'pem', cadeia: pem.cadeia, chave: pem.chave },
     timeoutMs: 30_000,
   });
-  const transporte = {
-    async enviar(req: { url: string; body?: string }) {
-      engine.assertHomologationOnlyTransport(req.url, req.body, 'homologation_live');
-      return transporteBruto.enviar(req as never);
-    },
-  };
+  // Trava em todo envio: host da allowlist de homologação e nenhum <tpAmb>1</tpAmb> no corpo.
+  const transporte = security.wrapWithProductionGuard(transporteBruto, 'homologation_live');
 
   const cliente = nfse.criarClienteNfseAdaptado({
     transporte: transporte as never,
@@ -117,11 +102,5 @@ export async function openEphemeralHomologNfseSession(): Promise<EphemeralNfseSe
     verAplic: 'PetMiHubFiscal 0.1',
   });
 
-  return { cliente, assinador, relogio };
-}
-
-/** Alias usado por consult/cancel/PDF (não precisa do assinador). */
-export async function openEphemeralHomologNfseClient() {
-  const session = await openEphemeralHomologNfseSession();
-  return { cliente: session.cliente, disposeHint: 'ephemeral_in_memory' as const };
+  return nfse.criarSessaoNfseHomologacao({ cliente, relogio, assinador, titularCnpj });
 }

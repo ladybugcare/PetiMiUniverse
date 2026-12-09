@@ -556,15 +556,43 @@ describe('Migration 206 — PostgreSQL real', { skip }, () => {
         /FISCAL_SUBSTITUTION_ORIGINAL_NOT_AUTHORIZED/,
       );
 
+      await expectPgError(
+        rpc('hub_fiscal_prepare_issue_request', [
+          CLINIC_A, UNIT_A1, 'req-subst-sem-motivo', 'h', null, 'substitute',
+          JSON.stringify([nfseDoc([line(1000)], { supersedes_document_id: orig.document_id })]),
+        ]),
+        /^FISCAL_SUBSTITUTION_REASON_INVALID/,
+      );
+      await expectPgError(
+        rpc('hub_fiscal_prepare_issue_request', [
+          CLINIC_A, UNIT_A1, 'req-subst-99-sem-texto', 'h', null, 'substitute',
+          JSON.stringify([
+            nfseDoc([line(1000)], { supersedes_document_id: orig.document_id, substitution: { reason_code: '99' } }),
+          ]),
+        ]),
+        /fiscal_documents_substitution_reason_check/,
+      );
+
+      const motivo = { reason_code: '99', reason_text: 'Correcao de descricao do servico' };
       const subst = await rpc<{ documents: Array<{ document_id: string }> }>('hub_fiscal_prepare_issue_request', [
         CLINIC_A, UNIT_A1, 'req-subst-000001', 'h-s1', null, 'substitute',
-        JSON.stringify([nfseDoc([line(1000)], { supersedes_document_id: orig.document_id })]),
+        JSON.stringify([nfseDoc([line(1000)], { supersedes_document_id: orig.document_id, substitution: motivo })]),
       ]);
       assert.equal(subst.documents.length, 1);
+      const ctx = await rpc<{
+        document: { substitution_reason_code: string; supersedes_document_id: string };
+        original: { access_key: string };
+        config: { id: string } | null;
+        lines: unknown[];
+      }>('hub_fiscal_document_transmission_context', [CLINIC_A, subst.documents[0].document_id]);
+      assert.equal(ctx.document.substitution_reason_code, '99');
+      assert.equal(ctx.original.access_key, '35130092623122910001000010000000002086277777777');
+      assert.ok(ctx.config?.id, 'contexto traz a versão de configuração aprovada usada no preparo');
+      assert.equal(ctx.lines.length, 1);
       await expectPgError(
         rpc('hub_fiscal_prepare_issue_request', [
           CLINIC_A, UNIT_A1, 'req-subst-000002', 'h-s2', null, 'substitute',
-          JSON.stringify([nfseDoc([line(1000)], { supersedes_document_id: orig.document_id })]),
+          JSON.stringify([nfseDoc([line(1000)], { supersedes_document_id: orig.document_id, substitution: motivo })]),
         ]),
         /uniq_fiscal_documents_one_substitute/,
       );

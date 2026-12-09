@@ -5,119 +5,31 @@
  * unidade, itens do catálogo, quantidades, valores, descontos, pagamentos e tomador.
  */
 
-import { supabaseAdmin } from '../../../config/supabase';
 import { FiscalBlockedError } from './fiscalBlock';
-import {
-  catalogTargetKey,
-  resolveCatalogTaxProfiles,
-  type CatalogTaxResolveTarget,
-} from './fiscalCatalogTaxResolver';
-import { planFiscalDocuments, type FiscalPlanItemInput } from './fiscalDocumentPlan';
 import { loadUnitEmissionContext, peekNextDocumentNumber, type FiscalEmissionContext } from './fiscalEmissionContext';
+import {
+  lineGrossCents,
+  planIssueItems,
+  quantityMilli,
+  validateIssueItems,
+  type FiscalIssueItemInput,
+} from './fiscalIssueInput';
 import { resolveNfseDps, type NfseDocumentLine } from './fiscalNfseTaxResolution';
 import { fiscalTomadorLookup } from './fiscalRepository';
 import { resolveFiscalTomador, type FiscalTomadorInput } from './fiscalTomador';
 
-export type SimulationItemInput = {
-  kind: 'service' | 'product';
-  id: string;
-  /** Quantidade (até 3 casas decimais). */
-  quantity: number;
-  unit_price_cents: number;
-  discount_cents?: number;
-};
+export type SimulationItemInput = FiscalIssueItemInput;
 
 export type SimulationPaymentInput = {
   t_pag: '01' | '03' | '04' | '17' | '18' | '99';
   amount_cents: number;
 };
 
-type CatalogEntry = { name: string; code: string | null };
-
-const NFCE_CRT_BY_REGIME: Record<string, Array<'1' | '2' | '3' | '4'>> = {
+export const NFCE_CRT_BY_REGIME: Record<string, Array<'1' | '2' | '3' | '4'>> = {
   simples_me_epp: ['1', '2'],
   simples_mei: ['4'],
   normal: ['3'],
 };
-
-function quantityMilli(q: number): number {
-  return Math.round(q * 1000);
-}
-
-function lineGrossCents(item: SimulationItemInput): number {
-  return Math.round((quantityMilli(item.quantity) * item.unit_price_cents) / 1000);
-}
-
-function validateItems(items: SimulationItemInput[]): void {
-  const problems: string[] = [];
-  if (items.length === 0) problems.push('informe ao menos um item');
-  if (items.length > 100) problems.push('no máximo 100 itens por simulação');
-  items.forEach((it, i) => {
-    const n = i + 1;
-    if (it.kind !== 'service' && it.kind !== 'product') problems.push(`item ${n}: tipo inválido`);
-    if (!it.id) problems.push(`item ${n}: selecione um item do catálogo`);
-    if (!Number.isFinite(it.quantity) || it.quantity <= 0 || quantityMilli(it.quantity) !== it.quantity * 1000) {
-      problems.push(`item ${n}: quantidade inválida (até 3 casas decimais)`);
-    }
-    if (!Number.isSafeInteger(it.unit_price_cents) || it.unit_price_cents <= 0) {
-      problems.push(`item ${n}: valor unitário inválido`);
-    }
-    const d = it.discount_cents ?? 0;
-    if (!Number.isSafeInteger(d) || d < 0 || d >= lineGrossCents(it)) {
-      problems.push(`item ${n}: desconto deve ser menor que o valor do item`);
-    }
-  });
-  if (problems.length > 0) {
-    throw new FiscalBlockedError('FISCAL_SIM_INVALID_ITEMS', `Itens inválidos: ${problems.join('; ')}.`, [
-      'Revise itens, quantidades, valores e descontos.',
-    ], 400);
-  }
-}
-
-async function loadCatalogEntries(
-  clinicId: string,
-  items: SimulationItemInput[],
-): Promise<Map<string, CatalogEntry>> {
-  const out = new Map<string, CatalogEntry>();
-  const serviceIds = Array.from(new Set(items.filter((i) => i.kind === 'service').map((i) => i.id)));
-  const productIds = Array.from(new Set(items.filter((i) => i.kind === 'product').map((i) => i.id)));
-  const [svc, prod] = await Promise.all([
-    serviceIds.length
-      ? supabaseAdmin
-          .from('hub_service_types')
-          .select('id, name, code')
-          .eq('clinic_id', clinicId)
-          .is('deleted_at', null)
-          .in('id', serviceIds)
-      : Promise.resolve({ data: [], error: null }),
-    productIds.length
-      ? supabaseAdmin
-          .from('hub_inventory_items')
-          .select('id, name, store_sku')
-          .eq('clinic_id', clinicId)
-          .is('deleted_at', null)
-          .in('id', productIds)
-      : Promise.resolve({ data: [], error: null }),
-  ]);
-  if (svc.error) throw new Error(svc.error.message);
-  if (prod.error) throw new Error(prod.error.message);
-  for (const s of (svc.data ?? []) as Array<{ id: string; name: string; code: string | null }>) {
-    out.set(`service:${s.id}`, { name: String(s.name ?? '').trim(), code: s.code ?? null });
-  }
-  for (const p of (prod.data ?? []) as Array<{ id: string; name: string; store_sku: string | null }>) {
-    out.set(`product:${p.id}`, { name: String(p.name ?? '').trim(), code: p.store_sku ?? null });
-  }
-  const missing = items.filter((i) => !out.has(`${i.kind}:${i.id}`));
-  if (missing.length > 0) {
-    throw new FiscalBlockedError(
-      'FISCAL_SIM_ITEM_NOT_FOUND',
-      `${missing.length} item(ns) não pertencem ao catálogo ativo desta clínica.`,
-      ['Selecione serviços e produtos cadastrados na clínica.'],
-      404,
-    );
-  }
-  return out;
-}
 
 function simRegistry(ctx: FiscalEmissionContext) {
   const e = ctx.emitter;
@@ -155,39 +67,15 @@ export async function simulateHomologationIssue(opts: {
   items: SimulationItemInput[];
   payments?: SimulationPaymentInput[];
 }) {
-  validateItems(opts.items);
+  validateIssueItems(opts.items, 'FISCAL_SIM_INVALID_ITEMS');
   const ctx = await loadUnitEmissionContext(opts.clinicId, opts.unitId);
-  const emitterId = String(ctx.emitter.id);
   const tomador = await resolveFiscalTomador(opts.clinicId, opts.tomador, fiscalTomadorLookup);
-  const catalog = await loadCatalogEntries(opts.clinicId, opts.items);
-
-  const targets: CatalogTaxResolveTarget[] = opts.items.map((i) =>
-    i.kind === 'service'
-      ? { kind: 'service', hubServiceTypeId: i.id }
-      : { kind: 'product', hubInventoryItemId: i.id },
-  );
-  const resolved = await resolveCatalogTaxProfiles({ clinicId: opts.clinicId, fiscalEmitterId: emitterId, targets });
-
-  const planItems: FiscalPlanItemInput[] = opts.items.map((it, idx) => ({
-    key: `item-${idx + 1}`,
-    kind: it.kind,
-    description: catalog.get(`${it.kind}:${it.id}`)!.name,
-    netCents: lineGrossCents(it) - (it.discount_cents ?? 0),
-    tomadorTaxIdDigits: tomador.taxId,
-    tomadorNome: tomador.name,
-    emitterCmun: String(ctx.emitter.address_cmun ?? ''),
-    resolve: resolved.get(catalogTargetKey(targets[idx]!))!,
-  }));
-  const plan = planFiscalDocuments(planItems);
-  if (plan.blocked_items.length > 0) {
-    throw new FiscalBlockedError(
-      'FISCAL_SIM_ITEMS_BLOCKED',
-      `Emissão bloqueada para ${plan.blocked_items.length} item(ns).`,
-      plan.blocked_items.map((b) => `${planItems.find((p) => p.key === b.key)?.description}: ${b.reason}`),
-    );
-  }
-
-  const byKey = new Map(planItems.map((p, idx) => [p.key, { plan: p, input: opts.items[idx]! }]));
+  const { catalog, plan, byKey, emitterId } = await planIssueItems({
+    clinicId: opts.clinicId,
+    ctx,
+    tomador,
+    items: opts.items,
+  });
   const results: Array<Record<string, unknown>> = [];
 
   const nfseDocs = plan.documents.filter((d) => d.model === 'nfse');

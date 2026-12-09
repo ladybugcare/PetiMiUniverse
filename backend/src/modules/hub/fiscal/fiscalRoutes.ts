@@ -34,6 +34,7 @@ import {
   postHubFiscalNfseHomologConsult,
   postHubFiscalNfseHomologLive,
   postHubFiscalNfseHomologRecover,
+  postHubFiscalNfseHomologRecoverEvent,
   postHubFiscalHomologSimulate,
   postHubFiscalNfseHomologSubstitute,
   deleteHubFiscalTaxProfile,
@@ -80,29 +81,51 @@ router.post(
 router.post(
   '/homologation/nfse/:documentId/consult',
   auth,
-  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.ISSUE }),
+  requireFiscalFoundationAccess({
+    permission: HUB_FISCAL_PERMISSIONS.ISSUE,
+    requireUnitId: true,
+  }),
   postHubFiscalNfseHomologConsult,
 );
 
 router.post(
   '/homologation/nfse/:documentId/recover',
   auth,
-  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.ISSUE }),
+  requireFiscalFoundationAccess({
+    permission: HUB_FISCAL_PERMISSIONS.ISSUE,
+    requireUnitId: true,
+  }),
   postHubFiscalNfseHomologRecover,
 );
 
 router.post(
   '/homologation/nfse/:documentId/cancel',
   auth,
-  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.CANCEL }),
+  requireFiscalFoundationAccess({
+    permission: HUB_FISCAL_PERMISSIONS.CANCEL,
+    requireUnitId: true,
+  }),
   postHubFiscalNfseHomologCancel,
 );
 
 router.post(
   '/homologation/nfse/:documentId/substitute',
   auth,
-  requireFiscalFoundationAccess({ permission: HUB_FISCAL_PERMISSIONS.ISSUE }),
+  requireFiscalFoundationAccess({
+    permission: HUB_FISCAL_PERMISSIONS.ISSUE,
+    requireUnitId: true,
+  }),
   postHubFiscalNfseHomologSubstitute,
+);
+
+router.post(
+  '/homologation/nfse/:documentId/recover-event',
+  auth,
+  requireFiscalFoundationAccess({
+    permission: HUB_FISCAL_PERMISSIONS.ISSUE,
+    requireUnitId: true,
+  }),
+  postHubFiscalNfseHomologRecoverEvent,
 );
 
 router.post(

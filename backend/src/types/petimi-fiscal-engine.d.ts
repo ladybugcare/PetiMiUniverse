@@ -106,6 +106,67 @@ declare module '@petimi/fiscal-engine/nfse' {
     hasSubstHint: boolean;
   };
   export const DANFSE_COMPAT_NOTES_20261124: readonly string[];
+
+  export type DpsAssinadaComId = { idDps45: string; idConsulta42: string; xml: string };
+  export type SessaoNfseHomologacao = {
+    cliente: unknown;
+    relogio: { agora: () => Date };
+    leiaute: '20261124' | 'sim-20260727';
+    titularCnpj: string;
+    montarEAssinar(dados: Record<string, unknown>): Promise<DpsAssinadaComId>;
+  };
+  export type DesfechoTransmissao =
+    | {
+        tipo: 'autorizado';
+        chaveAcesso: string;
+        nNFSe: string | null;
+        xml: string;
+        cStat: string | null;
+        xMotivo: string | null;
+        recuperado: boolean;
+      }
+    | { tipo: 'recusado'; cStat: string; xMotivo: string }
+    | { tipo: 'desconhecido'; motivo: string }
+    | { tipo: 'divergente'; chaveAcesso: string; motivo: string };
+  export type EventoNfse = { tpEvento: string; nSeqEvento: number; xml: string; id: string; dhProc: string | null };
+  export type DesfechoCancelamento =
+    | { tipo: 'registrado'; evento: EventoNfse; cStat: string | null; xMotivo: string | null; recuperado: boolean }
+    | { tipo: 'recusado'; cStat: string; xMotivo: string }
+    | { tipo: 'desconhecido'; motivo: string };
+  export function transmitirDpsAssinada(
+    cliente: unknown,
+    xml: string,
+    opcoes: { tentativaAnteriorPodeTerChegado: boolean },
+  ): Promise<DesfechoTransmissao>;
+  export function recuperarEventoNfse(
+    cliente: unknown,
+    chave: string,
+    tpEvento: '101101' | '105102',
+    nSeqEvento?: number,
+  ): Promise<EventoNfse | null>;
+  export function cancelarNfse(
+    cliente: unknown,
+    pedido: { chave: string; cMotivo: '1' | '2' | '9'; xMotivo: string; autorCnpj: string },
+  ): Promise<DesfechoCancelamento>;
+  export function criarSessaoNfseHomologacao(opcoes: {
+    cliente: unknown;
+    relogio: { agora: () => Date };
+    assinador: unknown;
+    titularCnpj: string;
+  }): SessaoNfseHomologacao;
+  export function criarSessaoNfseSimHomologacao(opcoes: {
+    cnpj: string;
+    prestadorNome: string;
+    municipio: { cMun: string; nome: string };
+    endereco: { xLgr: string; nro: string; xBairro: string; UF: string; CEP: string };
+    servicos: Array<{ codigo: string; descricao: string; aliquota: string }>;
+    clockIso?: string;
+    interceptor?: unknown;
+  }): Promise<SessaoNfseHomologacao>;
+  export function montarDps20261124(
+    dados: Record<string, unknown>,
+    opcoes: { ambiente: 'homologacao'; tempo: unknown; verAplic?: string },
+  ): Promise<{ ok: true; valor: { id: string; xml: string } } | { ok: false; ocorrencias: unknown[] }>;
 }
 
 declare module '@petimi/fiscal-engine/nfce' {

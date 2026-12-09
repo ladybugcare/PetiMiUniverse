@@ -9,7 +9,7 @@
  */
 
 import type { Request, Response } from 'express';
-import { isFiscalBlockedError } from './fiscalBlock';
+import { FiscalBlockedError, isFiscalBlockedError } from './fiscalBlock';
 import {
   simulateHomologationIssue,
   type SimulationItemInput,
@@ -60,14 +60,18 @@ import {
 } from './fiscalRepository';
 import { assertPlanConservation, planFiscalDocuments } from './fiscalDocumentPlan';
 import { decodeInlineArtifactPath } from './fiscalOutboxRepository';
+import { randomUUID } from 'node:crypto';
+import { consultNfseHomologationLive, loadDocumentArtifactBytes } from './fiscalHomologationLive';
+import { openEphemeralHomologNfseSession } from './fiscalEphemeralA1';
 import {
-  cancelNfseHomologationLive,
-  consultNfseHomologationLive,
-  issueNfseHomologationLiveEphemeral,
-  loadDocumentArtifactBytes,
-  recoverNfseHomologationUnknown,
-  substituteNfseHomologationLive,
-} from './fiscalHomologationLive';
+  cancelHomologationDocument,
+  issueHomologationRequest,
+  recoverHomologationDocumentEvent,
+  retryHomologationDocument,
+  substituteHomologationDocument,
+  type FiscalIssueDeps,
+} from './fiscalIssueOrchestrator';
+import { supabaseFiscalRpc } from './fiscalRpc';
 
 export const getHubFiscalStatus = async (req: Request, res: Response) => {
   const ctx = req.fiscalContext!;
@@ -1200,210 +1204,174 @@ export const getHubFiscalDocument = async (req: Request, res: Response) => {
   }
 };
 
+const WORKER_ID = `api-${process.pid}-${randomUUID().slice(0, 8)}`;
+
+async function liveIssueDeps(): Promise<FiscalIssueDeps> {
+  const engine = await import('@petimi/fiscal-engine/nfse');
+  return {
+    rpc: supabaseFiscalRpc,
+    engine,
+    openSession: openEphemeralHomologNfseSession,
+    workerId: WORKER_ID,
+  };
+}
+
+/** Rotas live: homologação (tpAmb=2) e unidade validada pelo middleware. */
+function liveScope(req: Request, res: Response): { clinicId: string; unitId: string; userId: string } | null {
+  const ctx = req.fiscalContext!;
+  if (ctx.feature.fiscalEnvironment !== 'homologation' || ctx.feature.tpAmb !== 2) {
+    res.status(403).json({ error: 'Operação live só em homologação (tpAmb=2).', code: 'FISCAL_HOMOLOG_ONLY' });
+    return null;
+  }
+  if (!ctx.scopedUnitId) {
+    res.status(400).json({ error: 'Informe a unidade (unit_id).', code: 'FISCAL_UNIT_ID_REQUIRED' });
+    return null;
+  }
+  return { clinicId: ctx.clinicId, unitId: ctx.scopedUnitId, userId: ctx.userId };
+}
+
+function sendLiveError(res: Response, e: unknown, code: string, tag: string) {
+  if (isFiscalBlockedError(e)) return res.status(e.httpStatus).json(e.toJSON());
+  const message = e instanceof Error ? e.message : 'Falha na operação fiscal.';
+  console.error(`[${tag}]`, message);
+  return res.status(500).json({ error: message, code });
+}
+
+const LIVE_FLAGS = {
+  authorization: 'DEV-FISCAL-001',
+  environment: 'homologation',
+  tp_amb: 2,
+  fatia_5_operational_integration: false,
+  finance_caixa_estoque_touched: false,
+  vault_used: false,
+  gate0_status: 'closed',
+} as const;
+
+/**
+ * POST /homologation/nfse/issue — emissão NFS-e (homologação) orquestrada no backend.
+ * Corpo: request_key (idempotência), tomador, items do catálogo. Emitente, regime, ISS,
+ * códigos e numeração vêm do banco.
+ */
 export const postHubFiscalNfseHomologLive = async (req: Request, res: Response) => {
+  const scope = liveScope(req, res);
+  if (!scope) return;
   try {
-    const ctx = req.fiscalContext!;
-    if (ctx.feature.fiscalEnvironment !== 'homologation' || ctx.feature.tpAmb !== 2) {
-      return res.status(403).json({
-        error: 'Emissão live só em homologação (tpAmb=2).',
-        code: 'FISCAL_HOMOLOG_ONLY',
-      });
-    }
-    const unitId = String(req.body?.unit_id ?? ctx.scopedUnitId ?? '');
-    if (!unitId) {
-      return res.status(400).json({
-        error: 'unit_id explícito é obrigatório para emissão live.',
-        code: 'FISCAL_UNIT_ID_REQUIRED',
-      });
-    }
-    const fiscalEmitterId = String(req.body?.fiscal_emitter_id ?? req.body?.emitter_id ?? '');
-    const hubServiceTypeId = String(req.body?.hub_service_type_id ?? '').trim();
-    let cTribNac = String(req.body?.c_trib_nac ?? '');
-    let taxSnapshot: Record<string, unknown> | null = null;
-
-    // Revalidação G-02 no backend (não confia só no client)
-    if (hubServiceTypeId && fiscalEmitterId) {
-      const tax = await resolveCatalogTaxProfile({
-        clinicId: ctx.clinicId,
-        fiscalEmitterId,
-        asOf: new Date(),
-        target: { kind: 'service', hubServiceTypeId },
-      });
-      if (tax.outcome !== 'ready' || !tax.version?.c_trib_nac) {
-        return res.status(422).json({
-          error: tax.guidance || 'Perfil tributário indisponível na revalidação da emissão.',
-          code: 'FISCAL_CATALOG_TAX_REVALIDATION_FAILED',
-          outcome: tax.outcome,
-          resolution_origin: tax.resolution_origin,
-          binding_mode: tax.binding_mode,
-        });
-      }
-      cTribNac = tax.version.c_trib_nac;
-      taxSnapshot = {
-        resolution_origin: tax.resolution_origin,
-        binding_mode: tax.binding_mode,
-        hub_service_group_id: tax.hub_service_group_id,
-        fiscal_tax_profile_id: tax.profile?.id ?? null,
-        fiscal_tax_profile_version_id: tax.version.id,
-        c_trib_nac: tax.version.c_trib_nac,
-        c_trib_mun: tax.version.c_trib_mun,
-        nbs: tax.version.nbs,
-      };
-    }
-
-    const result = await issueNfseHomologationLiveEphemeral({
-      clinicId: ctx.clinicId,
-      unitId,
-      fiscalEmitterId,
-      cnpj: String(req.body?.cnpj ?? ''),
-      im: req.body?.im,
-      xNome: String(req.body?.x_nome ?? ''),
-      cMun: String(req.body?.c_mun ?? ''),
-      cTribNac,
-      xDescServ: String(req.body?.x_desc_serv ?? ''),
-      vServ: String(req.body?.v_serv ?? ''),
-      tomador: {
-        cpf: req.body?.tomador_cpf,
-        cnpj: req.body?.tomador_cnpj,
-        xNome: String(req.body?.tomador_nome ?? ''),
-      },
-      serie: req.body?.serie,
-      nDPS: req.body?.n_dps,
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const parsed = parseSimulationBody(body);
+    const result = await issueHomologationRequest(await liveIssueDeps(), {
+      clinicId: scope.clinicId,
+      unitId: scope.unitId,
+      actorUserId: scope.userId,
+      requestKey: String(body.request_key ?? ''),
+      tomador: parsed.tomador,
+      items: parsed.items,
     });
-    return res.status(201).json({
-      clinic_id: ctx.clinicId,
-      authorization: 'DEV-FISCAL-001',
-      fatia_5_operational_integration: false,
-      finance_caixa_estoque_touched: false,
-      tax_revalidation: taxSnapshot,
-      ...result,
-    });
+    return res.status(result.replayed ? 200 : 201).json({ ...LIVE_FLAGS, clinic_id: scope.clinicId, ...result });
   } catch (e) {
-    const message = e instanceof Error ? e.message : 'Falha na emissão live de NFS-e.';
-    console.error('[postHubFiscalNfseHomologLive]', message);
-    return res.status(422).json({ error: message, code: 'FISCAL_HOMOLOG_LIVE_ISSUE_FAILED' });
+    return sendLiveError(res, e, 'FISCAL_HOMOLOG_LIVE_ISSUE_FAILED', 'postHubFiscalNfseHomologLive');
   }
 };
 
 export const postHubFiscalNfseHomologConsult = async (req: Request, res: Response) => {
+  const scope = liveScope(req, res);
+  if (!scope) return;
   try {
-    const ctx = req.fiscalContext!;
-    if (ctx.feature.fiscalEnvironment !== 'homologation' || ctx.feature.tpAmb !== 2) {
-      return res.status(403).json({
-        error: 'Consulta live só em homologação (tpAmb=2).',
-        code: 'FISCAL_HOMOLOG_ONLY',
-      });
-    }
     const documentId = String(req.params.documentId ?? '');
-    const result = await consultNfseHomologationLive({
-      clinicId: ctx.clinicId,
-      documentId,
-    });
+    await assertDocumentInUnit(scope.clinicId, scope.unitId, documentId);
+    const result = await consultNfseHomologationLive({ clinicId: scope.clinicId, documentId });
     return res.json(result);
   } catch (e) {
-    const message = e instanceof Error ? e.message : 'Falha na consulta live.';
-    console.error('[postHubFiscalNfseHomologConsult]', message);
-    return res.status(422).json({ error: message, code: 'FISCAL_HOMOLOG_CONSULT_FAILED' });
+    return sendLiveError(res, e, 'FISCAL_HOMOLOG_CONSULT_FAILED', 'postHubFiscalNfseHomologConsult');
   }
 };
 
+/** POST /homologation/nfse/:documentId/recover — retomada individual (consulta antes de reenviar). */
 export const postHubFiscalNfseHomologRecover = async (req: Request, res: Response) => {
+  const scope = liveScope(req, res);
+  if (!scope) return;
   try {
-    const ctx = req.fiscalContext!;
-    if (ctx.feature.fiscalEnvironment !== 'homologation' || ctx.feature.tpAmb !== 2) {
-      return res.status(403).json({
-        error: 'Recuperação live só em homologação (tpAmb=2).',
-        code: 'FISCAL_HOMOLOG_ONLY',
-      });
-    }
-    const documentId = String(req.params.documentId ?? '');
-    const result = await recoverNfseHomologationUnknown({
-      clinicId: ctx.clinicId,
-      documentId,
+    const result = await retryHomologationDocument(await liveIssueDeps(), {
+      clinicId: scope.clinicId,
+      unitId: scope.unitId,
+      documentId: String(req.params.documentId ?? ''),
+      actorUserId: scope.userId,
     });
-    return res.json({
-      ...result,
-      newIdentityCreated: false,
-      fatia_5_operational_integration: false,
-      finance_caixa_estoque_touched: false,
-    });
+    return res.json({ ...LIVE_FLAGS, new_identity_created: false, document: result });
   } catch (e) {
-    const message = e instanceof Error ? e.message : 'Falha na recuperação UNKNOWN.';
-    console.error('[postHubFiscalNfseHomologRecover]', message);
-    return res.status(422).json({ error: message, code: 'FISCAL_HOMOLOG_RECOVER_FAILED' });
+    return sendLiveError(res, e, 'FISCAL_HOMOLOG_RECOVER_FAILED', 'postHubFiscalNfseHomologRecover');
   }
 };
 
+/** POST /homologation/nfse/:documentId/cancel — corpo: reason_code (1|2|9), reason. */
 export const postHubFiscalNfseHomologCancel = async (req: Request, res: Response) => {
+  const scope = liveScope(req, res);
+  if (!scope) return;
   try {
-    const ctx = req.fiscalContext!;
-    if (ctx.feature.fiscalEnvironment !== 'homologation' || ctx.feature.tpAmb !== 2) {
-      return res.status(403).json({
-        error: 'Cancelamento live só em homologação (tpAmb=2).',
-        code: 'FISCAL_HOMOLOG_ONLY',
-      });
-    }
-    const documentId = String(req.params.documentId ?? '');
-    const reason = String(req.body?.reason ?? '').trim();
-    if (!reason) {
-      return res.status(400).json({
-        error: 'Informe reason para cancelamento.',
-        code: 'FISCAL_CANCEL_REASON_REQUIRED',
-      });
-    }
-    const result = await cancelNfseHomologationLive({
-      clinicId: ctx.clinicId,
-      documentId,
-      reason,
-      cnpjAutor: req.body?.cnpj_autor,
+    const result = await cancelHomologationDocument(await liveIssueDeps(), {
+      clinicId: scope.clinicId,
+      unitId: scope.unitId,
+      documentId: String(req.params.documentId ?? ''),
+      actorUserId: scope.userId,
+      reasonCode: String(req.body?.reason_code ?? ''),
+      reasonText: String(req.body?.reason ?? ''),
     });
-    return res.json(result);
+    return res.json({ ...LIVE_FLAGS, document: result });
   } catch (e) {
-    const message = e instanceof Error ? e.message : 'Falha no cancelamento live.';
-    console.error('[postHubFiscalNfseHomologCancel]', message);
-    return res.status(422).json({ error: message, code: 'FISCAL_HOMOLOG_CANCEL_FAILED' });
+    return sendLiveError(res, e, 'FISCAL_HOMOLOG_CANCEL_FAILED', 'postHubFiscalNfseHomologCancel');
   }
 };
 
+/** POST /homologation/nfse/:documentId/substitute — corpo: request_key, reason_code (01-05|99), reason. */
 export const postHubFiscalNfseHomologSubstitute = async (req: Request, res: Response) => {
+  const scope = liveScope(req, res);
+  if (!scope) return;
   try {
-    const ctx = req.fiscalContext!;
-    if (ctx.feature.fiscalEnvironment !== 'homologation' || ctx.feature.tpAmb !== 2) {
-      return res.status(403).json({
-        error: 'Substituição live só em homologação (tpAmb=2).',
-        code: 'FISCAL_HOMOLOG_ONLY',
-      });
-    }
-    const documentId = String(req.params.documentId ?? '');
-    const reason = String(req.body?.reason ?? '').trim();
-    if (reason.length < 15) {
-      return res.status(400).json({
-        error: 'Motivo da substituição deve ter ao menos 15 caracteres.',
-        code: 'FISCAL_SUBSTITUTE_REASON_REQUIRED',
-      });
-    }
-    const result = await substituteNfseHomologationLive({
-      clinicId: ctx.clinicId,
-      documentId,
-      reason,
-      serie: req.body?.serie,
-      nDPS: req.body?.n_dps,
-      vServ: req.body?.v_serv,
-      xDescServ: req.body?.x_desc_serv,
+    const reason = req.body?.reason == null ? null : String(req.body.reason);
+    const result = await substituteHomologationDocument(await liveIssueDeps(), {
+      clinicId: scope.clinicId,
+      unitId: scope.unitId,
+      actorUserId: scope.userId,
+      requestKey: String(req.body?.request_key ?? ''),
+      documentId: String(req.params.documentId ?? ''),
+      reasonCode: String(req.body?.reason_code ?? ''),
+      reasonText: reason,
     });
-    return res.status(201).json({
-      clinic_id: ctx.clinicId,
-      authorization: 'DEV-FISCAL-001',
-      fatia_5_operational_integration: false,
-      finance_caixa_estoque_touched: false,
-      ...result,
-    });
+    return res
+      .status(result.replayed ? 200 : 201)
+      .json({ ...LIVE_FLAGS, clinic_id: scope.clinicId, supersedes: String(req.params.documentId ?? ''), ...result });
   } catch (e) {
-    const message = e instanceof Error ? e.message : 'Falha na substituição live.';
-    console.error('[postHubFiscalNfseHomologSubstitute]', message);
-    return res.status(422).json({ error: message, code: 'FISCAL_HOMOLOG_SUBSTITUTE_FAILED' });
+    return sendLiveError(res, e, 'FISCAL_HOMOLOG_SUBSTITUTE_FAILED', 'postHubFiscalNfseHomologSubstitute');
   }
 };
+
+/** POST /homologation/nfse/:documentId/recover-event — anexa o XML original do evento (SEFIN). */
+export const postHubFiscalNfseHomologRecoverEvent = async (req: Request, res: Response) => {
+  const scope = liveScope(req, res);
+  if (!scope) return;
+  try {
+    const result = await recoverHomologationDocumentEvent(await liveIssueDeps(), {
+      clinicId: scope.clinicId,
+      unitId: scope.unitId,
+      documentId: String(req.params.documentId ?? ''),
+      actorUserId: scope.userId,
+    });
+    return res.json({ ...LIVE_FLAGS, document: result });
+  } catch (e) {
+    return sendLiveError(res, e, 'FISCAL_HOMOLOG_EVENT_RECOVER_FAILED', 'postHubFiscalNfseHomologRecoverEvent');
+  }
+};
+
+async function assertDocumentInUnit(clinicId: string, unitId: string, documentId: string): Promise<void> {
+  const ctx = await supabaseFiscalRpc<{ unit_id: string } | null>('hub_fiscal_document_transmission_context', {
+    p_clinic_id: clinicId,
+    p_document_id: documentId,
+  });
+  if (!ctx || ctx.unit_id !== unitId) {
+    throw new FiscalBlockedError('FISCAL_DOCUMENT_NOT_FOUND', 'Documento não encontrado nesta unidade.', [
+      'Confira a unidade selecionada.',
+    ], 404);
+  }
+}
 
 export const listHubFiscalEvents = async (req: Request, res: Response) => {
   try {
@@ -1524,12 +1492,13 @@ export const getHubFiscalDocumentArtifact = async (req: Request, res: Response) 
     const ctx = req.fiscalContext!;
     const documentId = String(req.params.documentId ?? '');
     const kindRaw = String(req.params.kind ?? '').toLowerCase();
-    if (kindRaw !== 'xml' && kindRaw !== 'danfse') {
+    if (kindRaw !== 'xml' && kindRaw !== 'danfse' && kindRaw !== 'event') {
       return res.status(400).json({
-        error: 'kind deve ser xml ou danfse.',
+        error: 'kind deve ser xml, danfse ou event.',
         code: 'FISCAL_ARTIFACT_KIND_INVALID',
       });
     }
+    if (ctx.scopedUnitId) await assertDocumentInUnit(ctx.clinicId, ctx.scopedUnitId, documentId);
     const file = await loadDocumentArtifactBytes({
       clinicId: ctx.clinicId,
       documentId,
@@ -1539,6 +1508,7 @@ export const getHubFiscalDocumentArtifact = async (req: Request, res: Response) 
     res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
     return res.send(file.bytes);
   } catch (e) {
+    if (isFiscalBlockedError(e)) return res.status(e.httpStatus).json(e.toJSON());
     const message = e instanceof Error ? e.message : 'Falha ao baixar artefato.';
     console.error('[getHubFiscalDocumentArtifact]', message);
     return res.status(422).json({ error: message, code: 'FISCAL_ARTIFACT_DOWNLOAD_FAILED' });

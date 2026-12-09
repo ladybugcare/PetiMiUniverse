@@ -513,6 +513,7 @@ CREATE TABLE IF NOT EXISTS public.fiscal_issue_requests (
   documents_expected integer NOT NULL CHECK (documents_expected BETWEEN 1 AND 50),
   status text NOT NULL DEFAULT 'prepared'
     CHECK (status IN ('prepared', 'processing', 'completed', 'partially_failed', 'failed')),
+  emitter_config_version_id uuid NOT NULL,
   created_by_user_id uuid,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -538,7 +539,23 @@ ALTER TABLE public.fiscal_documents
   ADD COLUMN IF NOT EXISTS tomador_name text,
   ADD COLUMN IF NOT EXISTS last_cstat text,
   ADD COLUMN IF NOT EXISTS last_xmotivo text,
-  ADD COLUMN IF NOT EXISTS n_nfse text;
+  ADD COLUMN IF NOT EXISTS n_nfse text,
+  ADD COLUMN IF NOT EXISTS substitution_reason_code text,
+  ADD COLUMN IF NOT EXISTS substitution_reason_text text;
+
+ALTER TABLE public.fiscal_documents
+  DROP CONSTRAINT IF EXISTS fiscal_documents_substitution_reason_check;
+ALTER TABLE public.fiscal_documents
+  ADD CONSTRAINT fiscal_documents_substitution_reason_check CHECK (
+    (supersedes_document_id IS NULL AND substitution_reason_code IS NULL AND substitution_reason_text IS NULL)
+    OR (supersedes_document_id IS NOT NULL AND issue_request_id IS NULL)
+    OR (
+      supersedes_document_id IS NOT NULL
+      AND substitution_reason_code IN ('01', '02', '03', '04', '05', '99')
+      AND (substitution_reason_text IS NULL OR length(substitution_reason_text) BETWEEN 15 AND 255)
+      AND (substitution_reason_code <> '99' OR substitution_reason_text IS NOT NULL)
+    )
+  );
 
 ALTER TABLE public.fiscal_documents
   DROP CONSTRAINT IF EXISTS fiscal_documents_tomador_check;
@@ -621,6 +638,7 @@ DECLARE
   v_req public.fiscal_issue_requests%ROWTYPE;
   v_emitter_id uuid;
   v_serie text;
+  v_config_id uuid;
   v_doc jsonb;
   v_line jsonb;
   v_idx integer;
@@ -673,7 +691,7 @@ BEGIN
       USING ERRCODE = 'check_violation';
   END IF;
 
-  SELECT nfse_serie INTO v_serie
+  SELECT nfse_serie, id INTO v_serie, v_config_id
   FROM public.fiscal_emitter_config_versions
   WHERE clinic_id = p_clinic_id AND fiscal_emitter_id = v_emitter_id
     AND environment = 'homologation' AND approval_status = 'approved'
@@ -686,10 +704,10 @@ BEGIN
   -- Corrida com a mesma chave: o segundo aguarda o commit do primeiro e devolve o mesmo pedido.
   INSERT INTO public.fiscal_issue_requests (
     clinic_id, unit_id, fiscal_emitter_id, environment, request_key, request_hash,
-    request_kind, documents_expected, status, created_by_user_id
+    request_kind, documents_expected, status, created_by_user_id, emitter_config_version_id
   ) VALUES (
     p_clinic_id, p_unit_id, v_emitter_id, 'homologation', p_request_key, p_request_hash,
-    p_request_kind, jsonb_array_length(p_documents), 'prepared', p_actor_user_id
+    p_request_kind, jsonb_array_length(p_documents), 'prepared', p_actor_user_id, v_config_id
   )
   ON CONFLICT (clinic_id, request_key) DO NOTHING
   RETURNING * INTO v_req;
@@ -739,6 +757,10 @@ BEGIN
         WHERE o.clinic_id = p_clinic_id AND o.id = v_orig.obligation_id AND o.unit_id = p_unit_id
       ) THEN
         RAISE EXCEPTION 'FISCAL_SUBSTITUTION_UNIT_MISMATCH' USING ERRCODE = 'check_violation';
+      END IF;
+      IF COALESCE(v_doc#>>'{substitution,reason_code}', '') NOT IN ('01', '02', '03', '04', '05', '99') THEN
+        RAISE EXCEPTION 'FISCAL_SUBSTITUTION_REASON_INVALID: cMotivo 01-05 ou 99'
+          USING ERRCODE = 'check_violation';
       END IF;
     ELSIF v_supersedes IS NOT NULL THEN
       RAISE EXCEPTION 'FISCAL_REQUEST_KIND_MISMATCH' USING ERRCODE = 'check_violation';
@@ -820,11 +842,14 @@ BEGIN
       clinic_id, obligation_id, snapshot_id, fiscal_emitter_id, environment, model,
       serie, document_number, legal_status, transmission_status, event_status, is_live,
       supersedes_document_id, issue_request_id, request_doc_index,
+      substitution_reason_code, substitution_reason_text,
       hub_guardian_id, tomador_kind, tomador_tax_id, tomador_name
     ) VALUES (
       p_clinic_id, v_obligation_id, v_snapshot_id, v_emitter_id, 'homologation', 'nfse',
       v_serie, v_number::text, 'prepared', 'queued', 'none', true,
       v_supersedes, v_req.id, v_idx,
+      NULLIF(v_doc#>>'{substitution,reason_code}', ''),
+      NULLIF(v_doc#>>'{substitution,reason_text}', ''),
       NULLIF(v_doc#>>'{tomador,hub_guardian_id}', '')::uuid,
       NULLIF(v_doc#>>'{tomador,kind}', ''),
       NULLIF(v_doc#>>'{tomador,tax_id}', ''),
@@ -971,6 +996,108 @@ $$;
 
 REVOKE ALL ON FUNCTION public.hub_fiscal_attach_signed_dps(uuid, uuid, text, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.hub_fiscal_attach_signed_dps(uuid, uuid, text, text, text, text) TO service_role;
+
+/**
+ * Contexto de transmissão de UM documento, todo do banco: documento, linhas congeladas
+ * do snapshot, emitente, a versão de configuração aprovada usada no preparo, DPS
+ * assinada (se já houver), job e chave da NFS-e substituída. Nada vem da requisição.
+ */
+CREATE OR REPLACE FUNCTION public.hub_fiscal_document_transmission_context(
+  p_clinic_id uuid,
+  p_document_id uuid
+)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT jsonb_build_object(
+    'document', jsonb_build_object(
+      'id', d.id,
+      'issue_request_id', d.issue_request_id,
+      'request_doc_index', d.request_doc_index,
+      'serie', d.serie,
+      'document_number', d.document_number,
+      'legal_status', d.legal_status,
+      'transmission_status', d.transmission_status,
+      'access_key', d.access_key,
+      'dps_id_42', d.dps_id_42,
+      'dps_id_45', d.dps_id_45,
+      'tomador_kind', d.tomador_kind,
+      'tomador_tax_id', d.tomador_tax_id,
+      'tomador_name', d.tomador_name,
+      'hub_guardian_id', d.hub_guardian_id,
+      'supersedes_document_id', d.supersedes_document_id,
+      'substitution_reason_code', d.substitution_reason_code,
+      'substitution_reason_text', d.substitution_reason_text
+    ),
+    'unit_id', o.unit_id,
+    'emitter', (
+      SELECT to_jsonb(e) - 'created_at' - 'updated_at'
+      FROM public.fiscal_emitters e
+      WHERE e.clinic_id = d.clinic_id AND e.id = d.fiscal_emitter_id
+    ),
+    'config', (
+      SELECT to_jsonb(c)
+      FROM public.fiscal_emitter_config_versions c
+      WHERE c.clinic_id = d.clinic_id AND c.id = r.emitter_config_version_id
+    ),
+    'lines', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'line_id', l.line_id,
+        'description', l.description,
+        'quantity', l.quantity,
+        'gross_cents', l.gross_cents,
+        'item_discount_cents', l.item_discount_cents,
+        'header_discount_cents', l.header_discount_cents,
+        'net_cents', l.net_cents,
+        'fiscal_tax_profile_version_id', l.fiscal_tax_profile_version_id,
+        'tax_resolution_origin', l.tax_resolution_origin,
+        'tax_codes_json', l.tax_codes_json
+      ) ORDER BY l.sort_order)
+      FROM public.fiscal_allocation_snapshot_lines l
+      WHERE l.clinic_id = d.clinic_id AND l.snapshot_id = d.snapshot_id
+    ), '[]'::jsonb),
+    'signed_dps', (
+      SELECT jsonb_build_object('storage_path', a.storage_path, 'sha256_hex', a.sha256_hex)
+      FROM public.fiscal_document_artifacts a
+      WHERE a.clinic_id = d.clinic_id AND a.document_id = d.id AND a.artifact_kind = 'signed_xml'
+      ORDER BY a.created_at
+      LIMIT 1
+    ),
+    'job', (
+      SELECT jsonb_build_object(
+        'id', j.id, 'status', j.status, 'attempt_no', j.attempt_no,
+        'fencing_token', j.fencing_token, 'lease_expires_at', j.lease_expires_at
+      )
+      FROM public.fiscal_outbox_jobs j
+      WHERE j.clinic_id = d.clinic_id AND j.document_id = d.id AND j.kind = 'transmit_document'
+      ORDER BY j.created_at
+      LIMIT 1
+    ),
+    'original', (
+      SELECT jsonb_build_object('id', od.id, 'access_key', od.access_key, 'legal_status', od.legal_status)
+      FROM public.fiscal_documents od
+      WHERE od.clinic_id = d.clinic_id AND od.id = d.supersedes_document_id
+    ),
+    'substitute', (
+      SELECT jsonb_build_object('id', sd.id, 'access_key', sd.access_key, 'legal_status', sd.legal_status)
+      FROM public.fiscal_documents sd
+      WHERE sd.clinic_id = d.clinic_id AND sd.supersedes_document_id = d.id
+        AND sd.legal_status NOT IN ('rejected', 'denied')
+      ORDER BY sd.created_at DESC
+      LIMIT 1
+    )
+  )
+  FROM public.fiscal_documents d
+  JOIN public.fiscal_obligations o ON o.clinic_id = d.clinic_id AND o.id = d.obligation_id
+  LEFT JOIN public.fiscal_issue_requests r ON r.clinic_id = d.clinic_id AND r.id = d.issue_request_id
+  WHERE d.clinic_id = p_clinic_id AND d.id = p_document_id;
+$$;
+
+REVOKE ALL ON FUNCTION public.hub_fiscal_document_transmission_context(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.hub_fiscal_document_transmission_context(uuid, uuid) TO service_role;
 
 -- -----------------------------------------------------------------------------
 -- 7. Lease por job + clínica (o lease global FIFO deixa de existir)
@@ -1439,11 +1566,11 @@ AS $$
 BEGIN
   IF (NEW.clinic_id, NEW.obligation_id, NEW.snapshot_id, NEW.fiscal_emitter_id, NEW.environment,
       NEW.model, NEW.serie, NEW.document_number, NEW.issue_request_id, NEW.request_doc_index,
-      NEW.created_at)
+      NEW.substitution_reason_code, NEW.substitution_reason_text, NEW.created_at)
      IS DISTINCT FROM
      (OLD.clinic_id, OLD.obligation_id, OLD.snapshot_id, OLD.fiscal_emitter_id, OLD.environment,
       OLD.model, OLD.serie, OLD.document_number, OLD.issue_request_id, OLD.request_doc_index,
-      OLD.created_at) THEN
+      OLD.substitution_reason_code, OLD.substitution_reason_text, OLD.created_at) THEN
     RAISE EXCEPTION 'FISCAL_DOCUMENT_IDENTITY_IMMUTABLE' USING ERRCODE = 'check_violation';
   END IF;
 
