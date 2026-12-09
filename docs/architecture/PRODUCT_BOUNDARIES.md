@@ -28,7 +28,7 @@ Este documento define **o que pertence a cada domínio**, quem é dono dos dados
 - Infraestrutura de notificações (canal, templates, deduplicação).
 - Audit log de ações sensíveis.
 - Upload/armazenamento de arquivos (políticas por contexto).
-- Feature flags / entitlements por organização (quando implementado).
+- Feature flags / entitlements por organização (quando implementado). Ver modelo comercial consolidado do Hub em [`COMMERCIAL_MODEL.md`](./COMMERCIAL_MODEL.md) (planos, módulos, Extensões, entitlements vs RBAC).
 - Webhooks e integrações genéricas (ex.: pagamento, WhatsApp) como **conectores**, não regras de negócio de módulo.
 
 ### Não inclui

@@ -1,5 +1,7 @@
 # Runbook — Parceiros Fundadores e cobrança Hub
 
+Modelo comercial consolidado (planos, Extensões, Fundadores): [`COMMERCIAL_MODEL.md`](./COMMERCIAL_MODEL.md).
+
 ## Princípios
 
 1. **Nunca** iniciar cobrança Mercado Pago automaticamente ao expirar `beta_free_until`.
