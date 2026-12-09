@@ -24,6 +24,21 @@ jobs:
   fiscal:
     name: Fiscal (engine + backend)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      FISCAL_PG_URL: postgres://postgres@localhost:5432/fiscal_test
+      PSQL: psql
     steps:
       - uses: actions/checkout@v4
 
@@ -49,7 +64,7 @@ jobs:
         run: npx jest --config jest.config.ts src/modules/hub/fiscal
         working-directory: backend
 
-      - name: Backend (node:test)
+      - name: Backend (node:test, inclui migrations fiscais em PostgreSQL real)
         run: npm run test:node --workspace=backend
 
   backend:
