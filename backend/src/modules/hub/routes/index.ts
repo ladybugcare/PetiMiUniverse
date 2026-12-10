@@ -167,8 +167,16 @@ import {
 import { getHubSessionContext } from '../hubSessionController.js';
 import {
   getHubSubscriptionMe,
+  getHubSubscriptionPayments,
   getHubSubscriptionPlans,
+  getHubSubscriptionProposals,
+  postHubBillingInboxPoll,
+  postHubBillingInboxReprocess,
+  postHubBillingReconcile,
+  postHubSubscriptionCancel,
   postHubSubscriptionCheckout,
+  postHubSubscriptionProposalAccept,
+  postHubSubscriptionStartTrial,
   postHubSubscriptionSync,
 } from '../hubSubscriptionController.js';
 import {
@@ -641,8 +649,24 @@ router.post('/onboarding/clinic', authenticateUser, postHubOnboardingClinic);
 router.get('/session/context', authenticateUser, getHubSessionContext);
 router.get('/subscription/plans', authenticateUser, getHubSubscriptionPlans);
 router.get('/subscription', authenticateUser, getHubSubscriptionMe);
+router.get('/subscription/payments', authenticateUser, getHubSubscriptionPayments);
+router.get('/subscription/proposals', authenticateUser, getHubSubscriptionProposals);
+router.post(
+  '/subscription/proposals/:id/accept',
+  authenticateUser,
+  postHubSubscriptionProposalAccept,
+);
 router.post('/subscription/checkout', authenticateUser, postHubSubscriptionCheckout);
+router.post('/subscription/start-trial', authenticateUser, postHubSubscriptionStartTrial);
+router.post('/subscription/cancel', authenticateUser, postHubSubscriptionCancel);
 router.post('/subscription/sync', authenticateUser, postHubSubscriptionSync);
+router.post('/subscription/billing-inbox/poll', postHubBillingInboxPoll);
+router.post('/subscription/billing-reconcile', postHubBillingReconcile);
+router.post(
+  '/subscription/billing-inbox/:id/reprocess',
+  authenticateUser,
+  postHubBillingInboxReprocess,
+);
 
 /** Petmi Recebe (add-on cobrança online) */
 router.get('/recebe/status', authenticateUser, requirePermission('hub.recebe.read'), getRecebeStatus);

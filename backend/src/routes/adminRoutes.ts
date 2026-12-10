@@ -1,6 +1,6 @@
 // backend/src/routes/adminRoutes.ts
 import express from 'express';
-import { authenticateUser } from '../middleware/authMiddleware';
+import { authenticateUser, verifyAdmin } from '../middleware/authMiddleware';
 import { statsLimiter } from '../middleware/rateLimiter.js';
 
 // Controllers de usuários
@@ -19,8 +19,12 @@ import { getAllActiveUnits } from '../controllers/adminController';
 // Controllers de documentos
 import { getVetDocument } from '../controllers/admin/getVetDocument';
 import {
+  getAdminClinicCommercialProposals,
   getAdminClinicSubscription,
   patchAdminClinicSubscription,
+  postAdminClinicAccessGrant,
+  postAdminClinicCommercialProposal,
+  postAdminExtendClinicTrial,
 } from '../controllers/admin/adminClinicSubscriptionController';
 import {
   adminGetRecebeGrant,
@@ -72,10 +76,45 @@ router.get('/pending-units', authenticateUser, getPendingUnits);
 router.get('/units', authenticateUser, getAllActiveUnits);
 
 // Assinatura SaaS Hub (Beta / planos) por clínica
-router.get('/clinics/:clinicId/subscription', authenticateUser, getAdminClinicSubscription);
-router.patch('/clinics/:clinicId/subscription', authenticateUser, patchAdminClinicSubscription);
-router.get('/clinics/:clinicId/recebe', authenticateUser, adminGetRecebeGrant);
-router.put('/clinics/:clinicId/recebe', authenticateUser, adminUpsertRecebeGrant);
+// SaaS billing / Fundador: autenticação + autorização de plataforma (verifyAdmin).
+router.get(
+  '/clinics/:clinicId/subscription',
+  authenticateUser,
+  verifyAdmin,
+  getAdminClinicSubscription,
+);
+router.patch(
+  '/clinics/:clinicId/subscription',
+  authenticateUser,
+  verifyAdmin,
+  patchAdminClinicSubscription,
+);
+router.post(
+  '/clinics/:clinicId/subscription/access-grant',
+  authenticateUser,
+  verifyAdmin,
+  postAdminClinicAccessGrant,
+);
+router.get(
+  '/clinics/:clinicId/subscription/proposals',
+  authenticateUser,
+  verifyAdmin,
+  getAdminClinicCommercialProposals,
+);
+router.post(
+  '/clinics/:clinicId/subscription/proposals',
+  authenticateUser,
+  verifyAdmin,
+  postAdminClinicCommercialProposal,
+);
+router.post(
+  '/clinics/:clinicId/subscription/extend-trial',
+  authenticateUser,
+  verifyAdmin,
+  postAdminExtendClinicTrial,
+);
+router.get('/clinics/:clinicId/recebe', authenticateUser, verifyAdmin, adminGetRecebeGrant);
+router.put('/clinics/:clinicId/recebe', authenticateUser, verifyAdmin, adminUpsertRecebeGrant);
 
 // Aprovar ou rejeitar unidade
 router.patch('/units/:id/review', authenticateUser, reviewUnit);

@@ -6,16 +6,22 @@ import './hub-onboarding-page.css';
 import {
   formatPlanPrice,
   hubSubscriptionApi,
+  type HubBillingPayment,
+  type HubCommercialProposal,
   type HubPaidPlan,
   type HubSubscriptionMe,
+  type SoloPrimaryModule,
 } from '../services/hubSubscriptionApi';
 import {
   HUB_PLAN_HIGHLIGHT,
   hubPlanPeopleLine,
   hubPlanUnitLine,
   mergeLaunchPaidPlans,
+  SOLO_PRIMARY_MODULE_LABELS,
 } from '../constants/hubLaunchPlans';
 import HubPlanCompareTable from '../components/HubPlanCompareTable';
+
+const SOLO_MODULES = Object.keys(SOLO_PRIMARY_MODULE_LABELS) as SoloPrimaryModule[];
 
 const HubAssinaturaPage: React.FC = () => {
   const { showError } = useAlert();
@@ -24,6 +30,10 @@ const HubAssinaturaPage: React.FC = () => {
   const [paying, setPaying] = useState(false);
   const [data, setData] = useState<HubSubscriptionMe | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [soloModule, setSoloModule] = useState<SoloPrimaryModule>('clinic');
+  const [payments, setPayments] = useState<HubBillingPayment[]>([]);
+  const [proposals, setProposals] = useState<HubCommercialProposal[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
 
   const paidPlans = useMemo(
     () => mergeLaunchPaidPlans(data?.paid_plans ?? []),
@@ -40,6 +50,18 @@ const HubAssinaturaPage: React.FC = () => {
       if (currentSlug && catalog.some((p) => p.slug === currentSlug)) return currentSlug;
       return null;
     });
+    if (me.can_manage_billing) {
+      try {
+        const [payRes, propRes] = await Promise.all([
+          hubSubscriptionApi.payments(),
+          hubSubscriptionApi.proposals(),
+        ]);
+        setPayments(payRes.payments || []);
+        setProposals(propRes.proposals || []);
+      } catch {
+        /* histórico/propostas opcionais se migration ausente */
+      }
+    }
     return me;
   };
 
@@ -72,7 +94,11 @@ const HubAssinaturaPage: React.FC = () => {
     if (!selected) return;
     setPaying(true);
     try {
-      const res = await hubSubscriptionApi.checkout(selected);
+      const onTrial = data?.subscription?.status === 'trialing';
+      const res = await hubSubscriptionApi.checkout(selected, {
+        primaryModule: selected === 'vet_solo' ? soloModule : undefined,
+        financialAuthorization: onTrial ? true : undefined,
+      });
       window.location.assign(res.init_point);
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Não foi possível abrir o Mercado Pago');
@@ -80,13 +106,63 @@ const HubAssinaturaPage: React.FC = () => {
     }
   };
 
+  const startTrial = async () => {
+    setBusy('trial');
+    try {
+      await hubSubscriptionApi.startTrial();
+      await load();
+    } catch (e: unknown) {
+      showError((e as Error)?.message || 'Não foi possível iniciar o trial');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const cancelSub = async () => {
+    if (!window.confirm('Cancelar a assinatura? O acesso segue até o fim do período já pago.')) return;
+    setBusy('cancel');
+    try {
+      await hubSubscriptionApi.cancel();
+      await load();
+    } catch (e: unknown) {
+      showError((e as Error)?.message || 'Não foi possível cancelar');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const acceptProposal = async (id: string) => {
+    if (
+      !window.confirm(
+        'Aceitar a proposta com autorização financeira? Isso aplica o valor negociado do plano base. A cobrança no Mercado Pago só ocorre no checkout.',
+      )
+    ) {
+      return;
+    }
+    setBusy(`proposal:${id}`);
+    try {
+      await hubSubscriptionApi.acceptProposal(id);
+      await load();
+    } catch (e: unknown) {
+      showError((e as Error)?.message || 'Não foi possível aceitar a proposta');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const sub = data?.subscription;
   const onBeta = Boolean(sub && (sub.is_beta || sub.status === 'beta' || sub.base_plan_slug === 'beta'));
+  const onTrial = sub?.status === 'trialing';
   const checkoutOpen = Boolean(data?.mercado_pago_configured);
-  const preview = Boolean(data && (onBeta || !checkoutOpen));
+  const preview = Boolean(data && (onBeta || !checkoutOpen) && !onTrial);
   const selectedPlan = paidPlans.find((plan) => plan.slug === selected) ?? null;
   const selectedIsCurrent = Boolean(selected && selected === sub?.base_plan_slug && sub?.status === 'active');
   const notice = preview ? null : subscriptionNotice(sub);
+  const canStartTrial =
+    data?.can_manage_billing &&
+    sub &&
+    !onBeta &&
+    !['active', 'past_due', 'trialing'].includes(sub.status);
 
   return (
     <div className="hub-clientes hub-assinatura">
@@ -94,8 +170,8 @@ const HubAssinaturaPage: React.FC = () => {
         <h1 className="hub-clientes__title">Plano do PetMi Hub</h1>
         {!loading ? (
           <p className="hub-clientes__subtitle">
-            Vet Solo cobre clínica. Essencial, Expansão e Rede incluem a operação pet completa. O que muda
-            entre eles é o porte: unidades e pessoas na equipe.
+            Solo inclui um módulo à escolha. Essencial, Expansão e Rede cobrem a operação completa — o que
+            muda é o porte (unidades e equipe).
           </p>
         ) : null}
       </header>
@@ -103,6 +179,69 @@ const HubAssinaturaPage: React.FC = () => {
       {loading ? <p>Carregando planos…</p> : null}
 
       {!loading && notice ? <p className="hub-assinatura__notice">{notice}</p> : null}
+
+      {!loading && data && canStartTrial ? (
+        <div className="hub-assinatura__actions" style={{ marginBottom: '1rem' }}>
+          <button
+            type="button"
+            className="pet-wizard__btn pet-wizard__btn--primary"
+            disabled={busy === 'trial'}
+            onClick={() => {
+              void startTrial();
+            }}
+          >
+            {busy === 'trial' ? 'Iniciando…' : 'Começar trial de 30 dias (Essencial)'}
+          </button>
+          <p className="hub-assinatura__note">Sem cartão. Um trial por estabelecimento.</p>
+        </div>
+      ) : null}
+
+      {!loading && data && onTrial ? (
+        <p className="hub-assinatura__notice">
+          Trial ativo. Você pode contratar agora com autorização financeira — a cobrança só começa após o
+          fim do período de avaliação.
+        </p>
+      ) : null}
+
+      {!loading && data?.can_manage_billing && proposals.some((p) => p.status === 'sent') ? (
+        <section className="hub-assinatura__later-block" style={{ marginBottom: '1.25rem' }}>
+          <h2 className="hub-clientes__title" style={{ fontSize: '1.1rem' }}>
+            Propostas comerciais
+          </h2>
+          {proposals
+            .filter((p) => p.status === 'sent')
+            .map((p) => (
+              <article key={p.id} className="hub-assinatura__later-note" style={{ marginTop: '0.75rem' }}>
+                <strong>
+                  {p.title} · v{p.version}
+                </strong>
+                {p.notes ? <p>{p.notes}</p> : null}
+                <ul>
+                  {(p.items || []).map((it) => (
+                    <li key={`${it.item_kind}:${it.item_key}`}>
+                      {it.display_name}
+                      {it.is_gratuity
+                        ? ' (cortesia)'
+                        : it.unit_price_cents != null
+                          ? ` — ${formatPlanPrice(it.unit_price_cents)}`
+                          : ''}
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className="pet-wizard__btn pet-wizard__btn--primary"
+                  disabled={busy === `proposal:${p.id}`}
+                  onClick={() => {
+                    void acceptProposal(p.id);
+                  }}
+                >
+                  {busy === `proposal:${p.id}` ? 'Aceitando…' : 'Aceitar com autorização financeira'}
+                </button>
+              </article>
+            ))}
+        </section>
+      ) : null}
 
       {!loading && data ? (
         <div className="hub-assinatura__catalog">
@@ -157,6 +296,30 @@ const HubAssinaturaPage: React.FC = () => {
             </div>
           </div>
 
+          {!preview && selected === 'vet_solo' ? (
+            <div className="hub-assinatura__actions" role="radiogroup" aria-label="Módulo incluso no Solo">
+              <p className="hub-assinatura__note">Escolha o módulo incluso no Solo:</p>
+              {SOLO_MODULES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={soloModule === m}
+                  className={[
+                    'pet-wizard__btn',
+                    soloModule === m ? 'pet-wizard__btn--primary' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  style={{ marginRight: '0.5rem', marginBottom: '0.5rem' }}
+                  onClick={() => setSoloModule(m)}
+                >
+                  {SOLO_PRIMARY_MODULE_LABELS[m]}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           {preview ? null : (
             <div className="hub-assinatura__actions">
               {!data.can_checkout ? (
@@ -176,9 +339,16 @@ const HubAssinaturaPage: React.FC = () => {
                     ? 'Abrindo Mercado Pago…'
                     : selectedIsCurrent
                       ? 'Este já é o plano da clínica'
-                      : selectedPlan
-                        ? `Assinar ${selectedPlan.name}`
-                        : 'Escolha um plano pago'}
+                      : onTrial && selectedPlan
+                        ? `Contratar ${selectedPlan.name} (cobrança após o trial)`
+                        : selectedPlan
+                          ? `Assinar ${selectedPlan.name}${
+                              sub?.negotiated_plan_slug === selectedPlan.slug &&
+                              sub?.chargeable_monthly_cents != null
+                                ? ` por ${formatPlanPrice(sub.chargeable_monthly_cents)}`
+                                : ''
+                            }`
+                          : 'Escolha um plano pago'}
                 </button>
               )}
               {data.can_checkout && selectedPlan && sub?.status === 'active' && !selectedIsCurrent ? (
@@ -186,8 +356,40 @@ const HubAssinaturaPage: React.FC = () => {
                   O plano atual continua até o Mercado Pago autorizar esta troca.
                 </p>
               ) : null}
+              {data.can_manage_billing &&
+              sub &&
+              ['active', 'past_due', 'pending_payment', 'trialing'].includes(sub.status) ? (
+                <button
+                  type="button"
+                  className="pet-wizard__btn"
+                  style={{ marginLeft: '0.75rem' }}
+                  disabled={busy === 'cancel'}
+                  onClick={() => {
+                    void cancelSub();
+                  }}
+                >
+                  {busy === 'cancel' ? 'Cancelando…' : 'Cancelar assinatura'}
+                </button>
+              ) : null}
             </div>
           )}
+
+          {data.can_manage_billing && payments.length > 0 ? (
+            <section style={{ marginTop: '1.5rem' }}>
+              <h2 className="hub-clientes__title" style={{ fontSize: '1.1rem' }}>
+                Histórico de cobranças
+              </h2>
+              <ul className="hub-assinatura__note">
+                {payments.slice(0, 12).map((p) => (
+                  <li key={p.id}>
+                    {new Date(p.created_at).toLocaleDateString('pt-BR')} —{' '}
+                    {formatPlanPrice(p.amount_cents)} · {p.payment_outcome || p.status}
+                    {p.period_applied ? ' · período aplicado' : ''}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           <HubPlanCompareTable
             className="hub-assinatura__compare"
@@ -201,10 +403,26 @@ const HubAssinaturaPage: React.FC = () => {
 
 function subscriptionNotice(sub: HubSubscriptionMe['subscription']): string | null {
   if (!sub || sub.status === 'beta' || sub.is_beta) return null;
+  if (sub.notice_code === 'renewal_grace') {
+    return 'Renovação em atraso — tolerância com acesso completo. Regularize o pagamento.';
+  }
   if (sub.status === 'pending_payment') return 'Pagamento pendente no Mercado Pago.';
-  if (sub.status === 'past_due') return 'Pagamento em atraso.';
+  if (sub.status === 'past_due') {
+    return sub.access_mode === 'read_history'
+      ? 'Pagamento em atraso: acesso limitado à continuidade operacional.'
+      : 'Pagamento em atraso — período de tolerância ativo.';
+  }
   if (sub.status === 'canceled') return 'Assinatura cancelada. Escolha um plano para voltar.';
-  if (sub.status === 'trialing') return 'Período de teste.';
+  if (sub.status === 'trialing') {
+    return 'Período de avaliação (Essencial). Contrate quando quiser — sem cobrança antes do fim do trial.';
+  }
+  if (
+    sub.chargeable_monthly_cents != null &&
+    sub.override_monthly_cents != null &&
+    sub.chargeable_monthly_cents === sub.override_monthly_cents
+  ) {
+    return `Condição negociada: ${formatPlanPrice(sub.chargeable_monthly_cents)}/mês no plano atual.`;
+  }
   if (sub.status === 'active' && sub.current_period_end) {
     return `Próxima cobrança em ${new Date(sub.current_period_end).toLocaleDateString('pt-BR')}.`;
   }
@@ -229,8 +447,8 @@ function BetaHighlight() {
             com valor diferenciado em relação aos planos públicos.
           </p>
           <p className="hub-assinatura__beta-copy">
-            Antes de qualquer cobrança, enviaremos sua proposta com antecedência. Você poderá escolher
-            seu plano e só seguirá se fizer sentido para sua operação.
+            Antes de qualquer cobrança, enviaremos sua proposta com antecedência. Você poderá aceitar as
+            condições negociadas e só seguirá se fizer sentido para sua operação.
           </p>
         </div>
       </article>

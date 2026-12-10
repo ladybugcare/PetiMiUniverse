@@ -1,6 +1,15 @@
 import type { NextFunction, Request, Response } from 'express';
 import { PlanEntitlementError } from '../../utils/errors.js';
 import {
+  assertContinuityEntity,
+  decideCommercialMutation,
+  type ContinuityEntityKind,
+} from './hubCommercialAccess.js';
+import {
+  isNewOperationBlockedUnderEnforce,
+  resolveContinuityBinding,
+} from './hubContinuityRoutes.js';
+import {
   countClinicActiveUsers,
   countClinicUnits,
   getClinicEntitlementSnapshot,
@@ -22,6 +31,17 @@ export type EntitlementCheckOptions = {
   mutating?: boolean;
   /** Permite escrita clínica/caixa durante soft_lock (graça past_due). */
   allowSoftLockWrite?: boolean;
+  /**
+   * Continuidade: quando commercial_restriction=continuity_only (suspended),
+   * exige entidade operacional ativa. Não é allowlist de path.
+   */
+  continuity?: {
+    kind: ContinuityEntityKind;
+    /** Extrai id do request (body/params/query). */
+    idFrom: (req: Request) => string | null | undefined;
+  };
+  /** Se true, rota de regularização de assinatura — não bloqueia por entitlement comercial. */
+  billingRegularization?: boolean;
 };
 
 function clinicIdFromRequest(req: Request): string | null {
@@ -104,17 +124,62 @@ export async function assertCanInviteUser(clinicId: string): Promise<void> {
 
 export async function assertHubEntitlement(
   clinicId: string,
-  opts: EntitlementCheckOptions,
+  opts: EntitlementCheckOptions & {
+    continuityEntityId?: string | null;
+    forceDenyNewOperation?: boolean;
+  },
 ): Promise<HubEntitlementSnapshot> {
   const snap = await loadEntitlements(clinicId);
 
+  // Regularização de assinatura: não bloqueia por soft_lock/suspended/read_history.
+  if (opts.billingRegularization) {
+    return snap;
+  }
+
   if (opts.mutating) {
-    // Soft write só com flag explícita (não inferir por module).
-    // soft_lock + allowSoftLockWrite: ops do dia; sem flag: bloqueia (catálogo/capacidade).
-    // read_history / canceled: sempre bloqueia mutações.
-    assertAccessAllowsMutation(snap, {
-      allowSoftLockWrite: Boolean(opts.allowSoftLockWrite) && snap.access_mode === 'soft_lock',
+    const enforce = process.env.HUB_CONTINUITY_ENFORCE === '1';
+    const hasBinding = Boolean(opts.continuity && opts.continuityEntityId);
+    // Nova op classificada no inventário: sob enforce + continuity_only → deny sem fail-open.
+    if (
+      enforce &&
+      snap.commercial_restriction === 'continuity_only' &&
+      opts.forceDenyNewOperation &&
+      !hasBinding
+    ) {
+      throw new PlanEntitlementError(
+        'Não é permitido iniciar uma nova operação com o contrato encerrado ou suspenso. Conclua o que já está em andamento ou regularize a assinatura.',
+        'NEW_OPERATION_BLOCKED',
+        { access_mode: snap.access_mode, status: snap.status },
+      );
+    }
+    const decision = decideCommercialMutation({
+      accessMode: snap.access_mode,
+      restriction: snap.commercial_restriction ?? null,
+      allowSoftLockWrite: Boolean(opts.allowSoftLockWrite),
+      hasContinuityBinding: hasBinding,
+      enforceContinuity: enforce,
     });
+    if (decision === 'check_continuity_entity' && opts.continuity && opts.continuityEntityId) {
+      await assertContinuityEntity({
+        clinicId,
+        kind: opts.continuity.kind,
+        entityId: opts.continuityEntityId,
+      });
+    } else if (decision === 'deny_new_or_catalog') {
+      throw new PlanEntitlementError(
+        snap.commercial_restriction === 'continuity_only'
+          ? 'O contrato está encerrado ou suspenso. Só é possível concluir operações já em andamento.'
+          : snap.access_mode === 'read_history'
+            ? 'Sua assinatura está restrita. Reative o plano para alterar dados.'
+            : 'Sua assinatura está pendente ou em atraso. Regularize o pagamento para continuar.',
+        snap.commercial_restriction === 'continuity_only'
+          ? 'CONTINUITY_ENTITY_REQUIRED'
+          : snap.access_mode === 'read_history'
+            ? 'PLAN_READ_HISTORY'
+            : 'PLAN_SOFT_LOCK',
+        { access_mode: snap.access_mode, status: snap.status },
+      );
+    }
   }
 
   if (opts.module) assertModuleEnabled(snap, opts.module);
@@ -134,7 +199,18 @@ export function requireHubEntitlement(opts: EntitlementCheckOptions) {
       if (!clinicId) {
         return res.status(400).json({ error: 'clinic_id não fornecido', code: 'VALIDATION_ERROR' });
       }
-      await assertHubEntitlement(clinicId, opts);
+      const declared = opts.continuity?.idFrom(req);
+      const inferred = declared ? null : resolveContinuityBinding(req);
+      const continuityEntityId = declared ?? inferred?.entityId ?? null;
+      const continuity = opts.continuity ?? (inferred
+        ? { kind: inferred.kind, idFrom: () => inferred.entityId }
+        : undefined);
+      await assertHubEntitlement(clinicId, {
+        ...opts,
+        continuity,
+        continuityEntityId,
+        forceDenyNewOperation: isNewOperationBlockedUnderEnforce(req),
+      });
       next();
     } catch (e) {
       if (e instanceof PlanEntitlementError) {

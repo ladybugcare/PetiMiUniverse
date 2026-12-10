@@ -1,43 +1,55 @@
 # Runbook — Parceiros Fundadores e cobrança Hub
 
+Modelo canônico: [COMMERCIAL_MODEL.md](./COMMERCIAL_MODEL.md).
+
 ## Princípios
 
-1. **Nunca** iniciar cobrança Mercado Pago automaticamente ao expirar `beta_free_until`.
-2. Preço especial de fundador = **`override_monthly_cents`** (centavos/mês).
-3. **`beta_discount_percent`** é legado: permanece no admin para histórico, **não** entra no cálculo do checkout.
-4. Comunicação comercial e aceite do CADMIN vêm **antes** do checkout.
+1. **Nunca** iniciar cobrança Mercado Pago automaticamente ao expirar `beta_free_until` / trial.
+2. Fundador ≠ trial ≠ beta de catálogo público. Origem de direito: `founder_beta`.
+3. Condições especiais **por item** (plano, módulos, extensões, capacidade) via **proposta comercial** versionada + aceite CADMIN.
+4. Aceite da proposta deve permitir **contratação efetiva** do plano base pelo valor negociado (grava `override_monthly_cents` / composição no snapshot), não apenas registrar a proposta.
+5. Preservar benefícios existentes; novos itens exigem previsão no acordo + aceite + autorização financeira.
+6. Não eliminar benefícios automaticamente em upgrades; não estender a novos itens sem previsão.
+7. **`beta_discount_percent`** é legado: histórico apenas; **não** entra no checkout.
+8. Recebe permanece piloto Matilha — **não** liberar automaticamente para Fundadores.
 
 ## Campos em `clinic_hub_subscriptions`
 
 | Campo | Uso |
 |-------|-----|
-| `is_beta` / `status=beta` | Acesso Fundador/Beta; sem teto de porte |
+| `is_beta` / `status=beta` | Acesso Fundador/Beta; sem teto de porte enquanto grant ativo |
 | `beta_free_until` | Fim do período gratuito (comunicar antes) |
-| `override_monthly_cents` | Valor cobrado no MP quando houver checkout |
-| `beta_notes` | Registro da oferta (ex.: “Fundador R$ 99 até 2026-12”) |
+| `override_monthly_cents` | Valor cobrado no MP no checkout (preço negociado aceito) |
+| `beta_notes` | Registro da oferta (legado / notas livres) |
+| `access_grant_origin` | `founder_beta` \| `trial` \| … |
+| Propostas | `hub_platform_commercial_proposals` (+ items) — fonte de composição aceita |
 
-## Fluxo operacional
+## Fluxo operacional (propostas)
 
-1. Admin em `/admin` → clínica → **Gerenciar Fundador**.
-2. Definir `beta_free_until` e, se aplicável, `override_monthly_cents`.
-3. Registrar a oferta em `beta_notes`.
-4. Contato comercial comunica a condição e o prazo.
-5. Após o prazo (ou quando o cliente escolher): CADMIN acessa `/hub/assinatura` e inicia checkout.
-6. O charge usa `chargeAmountCents(preço_plano, override_monthly_cents)`.
+1. Admin cria/envia proposta com itens (plano base obrigatório para contratação; demais categorias estruturadas).
+2. CADMIN visualiza e **aceita** → snapshot de composição + `override_monthly_cents` do plano base negociado.
+3. Checkout MP usa o valor negociado aceito; autorização financeira explícita no checkout.
+4. Benefícios não previstos no acordo **não** são herdados automaticamente.
+
+## Fluxo legado (ainda válido)
+
+1. Admin → **Gerenciar Fundador**: `beta_free_until` + `override_monthly_cents` + notas.
+2. CADMIN inicia checkout em `/hub/assinatura` quando aplicável.
+3. Charge: `chargeAmountCents(preço_plano, override_monthly_cents)`.
 
 ## Go-live do catálogo pago
 
-1. Rodar migration `140_alter_hub_platform_plans_vet_solo_config.sql`.
-2. Confirmar enforcement (limites + módulos) em staging.
-3. Definir `HUB_SUBSCRIPTION_MODE=catalog` no backend (só depois das Fases 2–3 estáveis).
-4. Manter clínicas `is_beta=true` sem cobrança até conversão manual.
+1. Confirmar enforcement (limites + módulos) em staging.
+2. `HUB_SUBSCRIPTION_MODE=catalog` só após Fases estáveis + decisão explícita.
+3. Manter clínicas Fundador sem cobrança automática até conversão com aceite.
 
-## Soft-lock / inadimplência
+## Acesso / inadimplência
 
 | Status | Comportamento |
 |--------|----------------|
-| `pending_payment` | Soft-lock; banner; sem novos users/units |
-| `past_due` | Graça `HUB_PAST_DUE_GRACE_DAYS` (default 7) depois `read_history` |
-| `canceled` | Históricos; reativação via checkout |
+| `pending_payment` (nunca pago) | Soft-lock; banner |
+| `past_due` na graça | **full** + banner (`HUB_PAST_DUE_GRACE_DAYS`, default 7) |
+| Pós-graça / suspended / canceled | Continuidade / read_history |
+| Trial | full Essencial-equivalente; contratação antecipada **sem cobrança** antes do fim do trial |
 
-Variável opcional: `HUB_PAST_DUE_GRACE_DAYS=7`.
+Variável opcional: `HUB_PAST_DUE_GRACE_DAYS=7`. Continuidade: `HUB_CONTINUITY_ENFORCE` off até homologação.

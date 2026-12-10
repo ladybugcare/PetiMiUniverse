@@ -18,6 +18,10 @@ Este diretório documenta a estratégia oficial para evoluir o monorepo **PetiMi
 | [HUB_EPIC1_MANUAL_QA.md](./HUB_EPIC1_MANUAL_QA.md) | Checklist de QA manual do Epic 1 (tutores / `hub_guardians`) |
 | [HUB_SIGNUP_FIRST_ADMIN_AND_UNIT.md](./HUB_SIGNUP_FIRST_ADMIN_AND_UNIT.md) | **Backlog:** visão de cadastro no Hub — pessoa como admin, depois primeira unidade (vs. signup Vet centrado na empresa) |
 | [HUB_QUOTES_AND_PROSPECTS.md](./HUB_QUOTES_AND_PROSPECTS.md) | Orçamentos e contatos (prospects) sem «falso cliente»; API `/api/hub/prospects` e `/api/hub/quotes` + UI Hub em `/hub/orcamentos` |
+| [COMMERCIAL_MODEL.md](./COMMERCIAL_MODEL.md) | Modelo comercial SaaS Hub: planos, módulos, capacidade, trial, Fundadores, disponibilidade (canônico) |
+| [HUB_PLATFORM_SUBSCRIPTION_PLAN.md](./HUB_PLATFORM_SUBSCRIPTION_PLAN.md) | Planos/assinatura Hub — schema, entitlements, fases técnicas |
+| [HUB_FOUNDER_BILLING_RUNBOOK.md](./HUB_FOUNDER_BILLING_RUNBOOK.md) | Runbook Parceiros Fundadores + propostas/aceite |
+| [HUB_PLATFORM_BILLING_PHASE1B_INVARIANTS.md](./HUB_PLATFORM_BILLING_PHASE1B_INVARIANTS.md) | Invariantes billing platform (vigência, graça, trial, continuidade) |
 | [HUB_FINANCIAL_MODEL.md](./HUB_FINANCIAL_MODEL.md) | Modelo financeiro Hub: recebíveis, fluxo «Gerar cobrança», sem cobrança, orçamentos, caixa; `payment_link` = baixa manual; Petmi Recebe / Payment Intent (add-on); comissões |
 | [ADR_HUB_RECEBE_INFINITEPAY.md](./ADR_HUB_RECEBE_INFINITEPAY.md) | ADR Petmi Recebe + InfinitePay |
 | [HUB_RECEBE_FOUNDER_RUNBOOK.md](./HUB_RECEBE_FOUNDER_RUNBOOK.md) | Runbook fundador Recebe (sem sandbox) |

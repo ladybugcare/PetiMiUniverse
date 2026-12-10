@@ -4,8 +4,8 @@ import type { HubPaidPlan } from '../services/hubSubscriptionApi';
 export const HUB_LAUNCH_PAID_PLANS: HubPaidPlan[] = [
   {
     slug: 'vet_solo',
-    name: 'Vet Solo',
-    description: 'Veterinário independente — agenda, clientes e clínica.',
+    name: 'Solo',
+    description: 'Core + um módulo operacional à escolha.',
     max_units: 1,
     max_users: 2,
     monthly_price_cents: 6900,
@@ -41,10 +41,17 @@ export const HUB_LAUNCH_PAID_PLANS: HubPaidPlan[] = [
 ];
 
 export const HUB_PLAN_HIGHLIGHT: Record<string, string> = {
-  vet_solo: 'Clínica',
+  vet_solo: '1 módulo incluso',
   solo: 'Operação completa',
   growth: 'Multiunidade',
   network: 'Rede',
+};
+
+export const SOLO_PRIMARY_MODULE_LABELS: Record<string, string> = {
+  clinic: 'Clínica Veterinária',
+  grooming: 'Banho e Tosa',
+  boarding: 'Hotel & Creche',
+  pickup: 'Leva e Traz',
 };
 
 /** Garante os 4 planos na vitrine mesmo se o banco ainda não tiver a migration 140. */

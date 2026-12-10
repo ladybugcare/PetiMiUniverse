@@ -395,6 +395,20 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 
 205. **`205_hub_comanda_settlement.sql`** — Settle atômico da comanda: `settlement_id`/`payment_transaction_id` em `hub_payments`, `settlement_effects_pending_at` em `hub_comandas`, `hub_comanda_settlement_state_hash`, `hub_settle_comanda`, `hub_apply_comanda_items_change`, `hub_set_comanda_status`, `hub_reverse_payment_transaction`, locks de comanda no allocate Recebe, UNIQUE de saldos de pacote por comanda. Executar depois de 194 e 204.
 
+207. **`207_hub_platform_checkout_intents.sql`** — Fase 1A billing SaaS: `hub_platform_checkout_intents` (+ `entitlements_snapshot`) + `hub_platform_preapprovals`, claim atômico `hub_platform_claim_checkout_intent` (SECURITY DEFINER + `search_path=public`, EXECUTE só service_role), RLS sem policies para anon, partial unique de intent em voo, backfill não destrutivo. **Não** gera cobrança nem altera Fundadores. Executar depois de 119. Distinto de `hub_payment_intents` (Recebe).
+
+208. **`208_hub_platform_billing_webhook_inbox.sql`** — Fase 1B: inbox MP SaaS, events, espelho de cobranças (`hub_platform_billing_payments`) com idempotência de vigência por `billing_period_key`. RLS service_role. Executar depois de 207. Distinto de `hub_payment_webhook_inbox` (Recebe).
+
+209. **`209_hub_platform_billing_reconcile_and_audit.sql`** — Claim atômico da inbox (`hub_platform_claim_billing_inbox_item`), audit (`correlation_id`/`from_state`/`to_state`), `payment_outcome` (estorno/chargeback), `competence_source`, versão de status remoto no preapproval. Executar depois de 208.
+
+210. **`210_hub_platform_access_grant_and_suspended.sql`** — Origem de acesso (`access_grant_*`), status `suspended`, `commercial_effects_status` nos pagamentos, `lease_generation` na inbox. Executar depois de 209. Não ativa restrições para clientes existentes.
+
+211. **`211_hub_platform_contract_snapshots.sql`** — Snapshot contratual append-only + backfill v1. Procedência de preço (`price_provenance`); catálogo só como `catalog_hint_cents`. Ponteiros `current_contract_snapshot_id` / `pending_contract_snapshot_id`. Não cobra. Executar depois de 210.
+
+212. **`212_hub_platform_contract_lifecycle_and_lease_rpc.sql`** — Verificações de preço auditáveis + RPC `hub_platform_apply_period_with_lease` (fence atômico lease↔vigência). Executar depois de 211.
+
+213. **`213_hub_platform_commercial_proposals.sql`** — Propostas comerciais versionadas + itens (plano/módulo/extensão/capacidade). Aceite CADMIN aplica valor negociado sem cobrança MP automática. Executar depois de 212.
+
 ### Fiscal — rascunhos aguardando aprovação (`pending_approval_fiscal/`)
 
 > **NÃO APLICAR** até GO formal de `ADR-F02` / `ADR-F03`. Numeração reservada **195–198** para não colidir com G-03 (194/199).

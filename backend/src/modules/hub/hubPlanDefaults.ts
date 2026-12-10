@@ -2,6 +2,50 @@
 export const ALL_HUB_MODULES = ['hub_core', 'clinic', 'grooming', 'boarding'] as const;
 export type HubModuleSlug = (typeof ALL_HUB_MODULES)[number];
 
+/** Módulo incluso à escolha no Solo (`vet_solo`). pickup = Leva e Traz (área operacional). */
+export const SOLO_PRIMARY_MODULE_OPTIONS = ['clinic', 'grooming', 'boarding', 'pickup'] as const;
+export type SoloPrimaryModule = (typeof SOLO_PRIMARY_MODULE_OPTIONS)[number];
+
+export const TRIAL_DURATION_DAYS = 30;
+/** Trial = experiência Essencial: quatro módulos + Core, 5 usuários, 1 unidade. */
+export const TRIAL_ESSENCIAL_MODULES: HubModuleSlug[] = ['hub_core', 'clinic', 'grooming', 'boarding'];
+export const ESSENCIAL_PLAN_SLUG = 'solo';
+
+export function isSoloPrimaryModule(value: string): value is SoloPrimaryModule {
+  return (SOLO_PRIMARY_MODULE_OPTIONS as readonly string[]).includes(value);
+}
+
+/** Entitlements do Solo conforme módulo primário incluso (add-ons pagos fora do MVP). */
+export function entitlementsForSoloPrimary(primary: SoloPrimaryModule): {
+  enabled_modules: HubModuleSlug[];
+  disabled_operational_areas: string[];
+} {
+  const allAreas = ['banho_tosa', 'hotel_creche', 'leva_traz', 'recepcao'];
+  if (primary === 'clinic') {
+    return {
+      enabled_modules: ['hub_core', 'clinic'],
+      disabled_operational_areas: allAreas.filter((a) => a !== 'recepcao'), // recepção segue desligada no Solo
+    };
+  }
+  if (primary === 'grooming') {
+    return {
+      enabled_modules: ['hub_core', 'grooming'],
+      disabled_operational_areas: allAreas.filter((a) => a !== 'banho_tosa'),
+    };
+  }
+  if (primary === 'boarding') {
+    return {
+      enabled_modules: ['hub_core', 'boarding'],
+      disabled_operational_areas: allAreas.filter((a) => a !== 'hotel_creche'),
+    };
+  }
+  // pickup / Leva e Traz
+  return {
+    enabled_modules: ['hub_core'],
+    disabled_operational_areas: allAreas.filter((a) => a !== 'leva_traz'),
+  };
+}
+
 /** Config comercial espelhada na migration 140 (`hub_platform_plans.plan_config`). */
 export type HubPlanConfig = {
   default_modules: HubModuleSlug[];
@@ -83,9 +127,9 @@ export type LaunchPaidPlanSeed = {
 export const LAUNCH_PAID_CATALOG: LaunchPaidPlanSeed[] = [
   {
     slug: 'vet_solo',
-    name: 'Vet Solo',
+    name: 'Solo',
     description:
-      'Veterinário independente ou volante — agenda, clientes e clínica. 1 área de atendimento e até 2 usuários.',
+      'Mensalidade com Core e um módulo operacional à escolha (Clínica, Banho e Tosa, Hotel & Creche ou Leva e Traz). 1 unidade.',
     max_units: 1,
     max_users: 2,
     monthly_price_cents: 6900,

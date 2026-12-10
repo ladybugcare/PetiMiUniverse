@@ -342,4 +342,23 @@ if (process.env.HUB_RECEBE_ENABLED === 'true' && process.env.NODE_ENV !== 'test'
   }, Math.max(5000, intervalMs)).unref?.();
 }
 
+// Hub SaaS billing — poll inbox + conciliação independente (Fase 1B). Requer MERCADOPAGO_ACCESS_TOKEN.
+if (process.env.MERCADOPAGO_ACCESS_TOKEN && process.env.NODE_ENV !== 'test') {
+  const intervalMs = Number(process.env.HUB_PLATFORM_BILLING_INBOX_POLL_MS || 15000);
+  setInterval(() => {
+    void import('./modules/hub/hubPlatformBillingProcessor.js')
+      .then(({ pollPlatformBillingInbox }) => pollPlatformBillingInbox(5, 'interval'))
+      .catch((e) => console.warn('[hub-billing] inbox poll', e));
+  }, Math.max(5000, intervalMs)).unref?.();
+
+  const reconcileMs = Number(process.env.HUB_PLATFORM_BILLING_RECONCILE_MS || 300000);
+  setInterval(() => {
+    void import('./modules/hub/hubPlatformBillingProcessor.js')
+      .then(({ runPlatformBillingReconcileSweep }) =>
+        runPlatformBillingReconcileSweep({ limit: 25, actorType: 'reconcile' }),
+      )
+      .catch((e) => console.warn('[hub-billing] reconcile sweep', e));
+  }, Math.max(60000, reconcileMs)).unref?.();
+}
+
 export default app;

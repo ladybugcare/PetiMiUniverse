@@ -88,15 +88,19 @@ Regra: `hasPermission(user, perm) AND organizationHasModule/planArea(org) AND ca
 
 ### Matriz comercial (lançamento)
 
+Canônico: [COMMERCIAL_MODEL.md](./COMMERCIAL_MODEL.md).
+
 | Slug | Nome | Preço | Units | Users | Módulos |
 |------|------|-------|-------|-------|---------|
-| `vet_solo` | Vet Solo | R$ 69 | 1 | 2 | hub_core + clinic |
+| `vet_solo` | Solo | R$ 69 | 1 | 2 | hub_core + **1 módulo à escolha** |
 | `solo` | Essencial | R$ 149 | 1 | 5 | todos |
 | `growth` | Expansão | R$ 297 | 3 | 20 | todos |
 | `network` | Rede | R$ 497 | 10 | 50 | todos |
-| `beta` | Fundador | R$ 0 | sem teto | sem teto | todos |
+| `beta` | Fundador (legado) | R$ 0 | sem teto | sem teto | todos |
 
-Pickup / recepção: não são SKUs; desligados no Vet Solo via `plan_config.disabled_operational_areas`. Estoque permanece no core.
+Solo: módulo incluso via `primary_module` no checkout (`clinic` \| `grooming` \| `boarding` \| `pickup`). Add-ons/capacidade/extensões: preço no COMMERCIAL_MODEL; cobrança fora do MVP.
+
+MVP: trial 30d Essencial-equivalente; graça `past_due` = full; propostas Fundador com aceite + `override_monthly_cents`; continuidade com `HUB_CONTINUITY_ENFORCE` off até homologação.
 
 ### Migração Beta → pago
 

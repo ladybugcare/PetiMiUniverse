@@ -10,9 +10,14 @@ export type HubPaidPlan = {
   sort_order: number;
 };
 
+export type SoloPrimaryModule = 'clinic' | 'grooming' | 'boarding' | 'pickup';
+
+/** Visão operacional (colaborador) ou comercial (CADMIN). */
 export type HubSubscriptionMe = {
   mercado_pago_configured: boolean;
   can_checkout: boolean;
+  can_sync?: boolean;
+  can_manage_billing?: boolean;
   mode: 'beta_only' | 'catalog';
   paid_plans: HubPaidPlan[];
   subscription: {
@@ -20,14 +25,56 @@ export type HubSubscriptionMe = {
     is_beta: boolean;
     base_plan_slug: string | null;
     enabled_modules: string[];
-    beta_free_until: string | null;
-    plan_name: string | null;
-    monthly_price_cents: number | null;
+    access_mode: string;
+    commercial_restriction?: string | null;
+    notice_code?: string | null;
     max_units: number | null;
     max_users: number | null;
-    current_period_end: string | null;
-    mp_preapproval_id: string | null;
+    usage?: { units: number; users: number };
+    limits_exceeded?: { units: boolean; users: boolean };
+    /** Só CADMIN */
+    beta_free_until?: string | null;
+    plan_name?: string | null;
+    monthly_price_cents?: number | null;
+    override_monthly_cents?: number | null;
+    chargeable_monthly_cents?: number | null;
+    negotiated_plan_slug?: string | null;
+    current_period_end?: string | null;
+    access_grant_expires_at?: string | null;
+    access_grant_origin?: string | null;
+    has_mercadopago_link?: boolean;
+    /** @deprecated não expor mp_preapproval_id */
+    mp_preapproval_id?: string | null;
   } | null;
+};
+
+export type HubBillingPayment = {
+  id: string;
+  amount_cents: number;
+  currency: string;
+  status: string;
+  payment_outcome: string | null;
+  billing_period_key: string | null;
+  period_applied: boolean;
+  created_at: string;
+  has_mp_payment: boolean;
+};
+
+export type HubCommercialProposal = {
+  id: string;
+  version: number;
+  status: string;
+  title: string;
+  notes: string | null;
+  expires_at: string | null;
+  items?: Array<{
+    item_kind: string;
+    item_key: string;
+    display_name: string;
+    included: boolean;
+    unit_price_cents: number | null;
+    is_gratuity: boolean;
+  }>;
 };
 
 export function formatPlanPrice(cents: number | null | undefined): string {
@@ -40,17 +87,82 @@ export const hubSubscriptionApi = {
     return apiRequest('/api/hub/subscription') as Promise<HubSubscriptionMe>;
   },
 
-  checkout(planSlug: string) {
+  checkout(
+    planSlug: string,
+    opts?: {
+      idempotencyKey?: string;
+      primaryModule?: SoloPrimaryModule;
+      financialAuthorization?: boolean;
+    },
+  ) {
+    const key =
+      opts?.idempotencyKey ||
+      (typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? `hub_checkout_${crypto.randomUUID().replace(/-/g, '')}`
+        : `hub_checkout_${Date.now()}_${Math.random().toString(36).slice(2)}`);
+    const body: Record<string, unknown> = {
+      plan_slug: planSlug,
+      idempotency_key: key,
+    };
+    if (opts?.primaryModule) body.primary_module = opts.primaryModule;
+    if (opts?.financialAuthorization) body.financial_authorization = true;
     return apiRequest('/api/hub/subscription/checkout', {
       method: 'POST',
-      body: JSON.stringify({ plan_slug: planSlug }),
-    }) as Promise<{ init_point: string; preapproval_id: string }>;
+      body: JSON.stringify(body),
+      headers: { 'Idempotency-Key': key },
+    }) as Promise<{
+      init_point: string;
+      preapproval_id: string;
+      checkout_intent_id?: string;
+      reused?: boolean;
+      external_reference?: string;
+    }>;
   },
 
+  startTrial() {
+    return apiRequest('/api/hub/subscription/start-trial', { method: 'POST' }) as Promise<{
+      subscription: HubSubscriptionMe['subscription'];
+    }>;
+  },
+
+  cancel(reason?: string) {
+    return apiRequest('/api/hub/subscription/cancel', {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {}),
+    }) as Promise<{ subscription: HubSubscriptionMe['subscription'] }>;
+  },
+
+  payments() {
+    return apiRequest('/api/hub/subscription/payments') as Promise<{ payments: HubBillingPayment[] }>;
+  },
+
+  proposals() {
+    return apiRequest('/api/hub/subscription/proposals') as Promise<{
+      proposals: HubCommercialProposal[];
+    }>;
+  },
+
+  acceptProposal(proposalId: string) {
+    return apiRequest(`/api/hub/subscription/proposals/${proposalId}/accept`, {
+      method: 'POST',
+      body: JSON.stringify({ financial_authorization: true }),
+    }) as Promise<{
+      proposal: HubCommercialProposal;
+      subscription: HubSubscriptionMe['subscription'];
+    }>;
+  },
+
+  /** Somente CADMIN — backend rejeita colaborador. */
   sync() {
     return apiRequest('/api/hub/subscription/sync', { method: 'POST' }) as Promise<{
       synced: boolean;
-      subscription: { status: string; is_beta: boolean; base_plan_slug: string | null } | null;
+      notice_code?: string;
+      subscription: {
+        status: string;
+        is_beta: boolean;
+        base_plan_slug: string | null;
+        access_mode?: string;
+      } | null;
     }>;
   },
 };

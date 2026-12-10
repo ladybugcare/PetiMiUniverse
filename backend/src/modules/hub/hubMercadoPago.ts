@@ -60,20 +60,36 @@ function webhookUrl(): string | undefined {
 
 export async function createMercadoPagoPreapproval(input: {
   reason: string;
-  clinicId: string;
+  /** Referência imutável do checkout intent (Fase 1A). Legado antigo usava clinic_id. */
+  externalReference: string;
   payerEmail: string;
   amountReais: number;
   backUrl: string;
+  /**
+   * Início da cobrança recorrente.
+   * Contratação antecipada no trial: deve ser >= fim do trial (sem cobrança antes da expiração).
+   */
+  billingStartAt?: Date | string | null;
 }): Promise<MercadoPagoPreapproval> {
   const token = mercadoPagoAccessToken();
   if (!token) {
     throw new Error('MERCADOPAGO_ACCESS_TOKEN não configurado');
   }
+  const externalReference = String(input.externalReference || '').trim();
+  if (!externalReference) {
+    throw new Error('external_reference do checkout é obrigatório');
+  }
 
-  const start = new Date(Date.now() + 60_000).toISOString();
+  const minStart = Date.now() + 60_000;
+  let startMs = minStart;
+  if (input.billingStartAt) {
+    const parsed = new Date(input.billingStartAt).getTime();
+    if (!Number.isNaN(parsed)) startMs = Math.max(parsed, minStart);
+  }
+  const start = new Date(startMs).toISOString();
   const body: Record<string, unknown> = {
     reason: input.reason.slice(0, 256),
-    external_reference: input.clinicId,
+    external_reference: externalReference,
     payer_email: input.payerEmail,
     back_url: input.backUrl,
     status: 'pending',
@@ -130,4 +146,85 @@ export async function fetchMercadoPagoPreapproval(id: string): Promise<MercadoPa
     throw new Error(data.message || `Mercado Pago respondeu ${res.status}`);
   }
   return data;
+}
+
+/** Cancela recorrência no MP (best-effort). Não lança se já estiver cancelled. */
+export async function cancelMercadoPagoPreapproval(id: string): Promise<void> {
+  const token = mercadoPagoAccessToken();
+  if (!token) throw new Error('MERCADOPAGO_ACCESS_TOKEN não configurado');
+  const res = await fetch(`${MP_API}/preapproval/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ status: 'cancelled' }),
+  });
+  if (res.ok) return;
+  const data = (await res.json().catch(() => ({}))) as { message?: string; status?: string };
+  const msg = String(data.message || '').toLowerCase();
+  if (msg.includes('cancelled') || msg.includes('canceled') || data.status === 'cancelled') return;
+  throw new Error(data.message || `Mercado Pago respondeu ${res.status} ao cancelar`);
+}
+
+export type MercadoPagoAuthorizedPayment = {
+  id: string | number;
+  preapproval_id?: string;
+  status?: string;
+  transaction_amount?: number;
+  currency_id?: string;
+  payment?: { id?: string | number; status?: string } | null;
+  debit_date?: string | null;
+  date_created?: string | null;
+};
+
+/** Busca faturas/cobranças autorizadas de uma assinatura (GET /authorized_payments/search). */
+export async function searchMercadoPagoAuthorizedPayments(input: {
+  preapprovalId: string;
+  limit?: number;
+}): Promise<MercadoPagoAuthorizedPayment[]> {
+  const token = mercadoPagoAccessToken();
+  if (!token) throw new Error('MERCADOPAGO_ACCESS_TOKEN não configurado');
+  const params = new URLSearchParams({
+    preapproval_id: input.preapprovalId,
+    limit: String(input.limit ?? 20),
+  });
+  const res = await fetch(`${MP_API}/authorized_payments/search?${params}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    results?: MercadoPagoAuthorizedPayment[];
+    message?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.message || `Mercado Pago authorized_payments ${res.status}`);
+  }
+  return Array.isArray(data.results) ? data.results : [];
+}
+
+export async function fetchMercadoPagoAuthorizedPayment(
+  id: string,
+): Promise<MercadoPagoAuthorizedPayment> {
+  const token = mercadoPagoAccessToken();
+  if (!token) throw new Error('MERCADOPAGO_ACCESS_TOKEN não configurado');
+  const res = await fetch(`${MP_API}/authorized_payments/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await res.json().catch(() => ({}))) as MercadoPagoAuthorizedPayment & {
+    message?: string;
+  };
+  if (!res.ok || data.id == null) {
+    throw new Error(data.message || `Mercado Pago authorized_payment ${res.status}`);
+  }
+  return data;
+}
+
+/** Pagamento individual aprovado? */
+export function isAuthorizedPaymentApproved(row: MercadoPagoAuthorizedPayment): boolean {
+  const st = String(row.status || '').toLowerCase();
+  const paySt = String(row.payment?.status || '').toLowerCase();
+  if (paySt === 'approved') return true;
+  // Alguns payloads usam processed + payment approved; processed sozinho não basta.
+  if (st === 'processed' && (paySt === 'approved' || paySt === 'accredited')) return true;
+  return false;
 }

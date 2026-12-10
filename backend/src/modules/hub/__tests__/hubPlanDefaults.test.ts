@@ -8,11 +8,16 @@ import { computeAccessMode, chargeAmountCents } from '../hubSubscriptionService.
 import type { ClinicHubSubscriptionRow } from '../hubSubscriptionService.js';
 
 describe('hubPlanDefaults', () => {
-  it('Vet Solo só libera hub_core e clinic', () => {
+  it('Solo (vet_solo) seed default: hub_core + clinic (módulo incluso escolhido no checkout)', () => {
     expect(defaultModulesForPlanSlug('vet_solo').sort()).toEqual(['clinic', 'hub_core']);
     expect(PLAN_CONFIG_BY_SLUG.vet_solo.disabled_operational_areas).toEqual(
       expect.arrayContaining(['banho_tosa', 'hotel_creche', 'leva_traz', 'recepcao']),
     );
+  });
+
+  it('catálogo display Solo (não Vet Solo)', () => {
+    const merged = mergePaidLaunchCatalog([]);
+    expect(merged.find((p) => p.slug === 'vet_solo')?.name).toBe('Solo');
   });
 
   it('Essencial inclui todos os módulos', () => {

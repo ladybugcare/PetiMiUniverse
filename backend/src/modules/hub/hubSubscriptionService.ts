@@ -1,16 +1,39 @@
 import { supabaseAdmin } from '../../config/supabase.js';
 import {
   ALL_HUB_MODULES,
+  ESSENCIAL_PLAN_SLUG,
   PAST_DUE_GRACE_DAYS,
+  TRIAL_DURATION_DAYS,
+  TRIAL_ESSENCIAL_MODULES,
   defaultModulesForPlanSlug,
+  entitlementsForSoloPrimary,
+  isSoloPrimaryModule,
   mergePaidLaunchCatalog,
   parsePlanConfig,
   type HubModuleSlug,
   type HubPlanConfig,
+  type SoloPrimaryModule,
 } from './hubPlanDefaults.js';
+import {
+  cancelMercadoPagoPreapproval,
+  mercadoPagoConfigured,
+} from './hubMercadoPago.js';
+import {
+  computeAccessModeFromCommercialState,
+  resolveAccessGrantOrigin,
+  subscriptionUserFacingNotice,
+  type HubAccessGrantOrigin,
+  type HubCommercialRestriction,
+} from './hubCommercialAccess.js';
+import {
+  appendAccessOriginHistory,
+  draftContractedFromIntent,
+  insertContractSnapshot,
+} from './hubContractSnapshot.js';
 
 export { ALL_HUB_MODULES, type HubModuleSlug };
 export { VET_SOLO_PLAN_SLUG, VET_SOLO_PLAN_ID } from './hubPlanDefaults.js';
+export type { HubAccessGrantOrigin, HubCommercialRestriction };
 
 export const BETA_PLAN_SLUG = 'beta';
 export const BETA_PLAN_ID = 'a1000000-0000-4000-8000-000000000001';
@@ -21,7 +44,8 @@ export type HubSubscriptionStatus =
   | 'active'
   | 'past_due'
   | 'canceled'
-  | 'pending_payment';
+  | 'pending_payment'
+  | 'suspended';
 
 export type HubAccessMode = 'full' | 'soft_lock' | 'read_history';
 
@@ -43,6 +67,14 @@ export type ClinicHubSubscriptionRow = {
   mp_preapproval_id?: string | null;
   pending_plan_id?: string | null;
   current_period_end?: string | null;
+  access_grant_origin?: HubAccessGrantOrigin | null;
+  access_grant_reason?: string | null;
+  access_grant_actor_user_id?: string | null;
+  access_grant_expires_at?: string | null;
+  access_grant_conditions?: Record<string, unknown> | null;
+  access_grant_granted_at?: string | null;
+  current_contract_snapshot_id?: string | null;
+  pending_contract_snapshot_id?: string | null;
   hub_platform_plans?: {
     slug: string;
     name: string;
@@ -66,6 +98,9 @@ export type HubSubscriptionSessionPayload = {
   limits_exceeded: { units: boolean; users: boolean };
   access_mode: HubAccessMode;
   plan_config: HubPlanConfig | null;
+  access_grant_origin?: HubAccessGrantOrigin | null;
+  commercial_restriction?: HubCommercialRestriction;
+  notice_code?: string | null;
 };
 
 export type HubEntitlementSnapshot = {
@@ -77,6 +112,8 @@ export type HubEntitlementSnapshot = {
   max_units: number | null;
   max_users: number | null;
   access_mode: HubAccessMode;
+  commercial_restriction?: HubCommercialRestriction;
+  access_grant_origin?: HubAccessGrantOrigin | null;
 };
 
 export type HubPlatformPlanPublic = {
@@ -104,11 +141,14 @@ const ACTIVE_STATUSES = new Set<HubSubscriptionStatus>(['beta', 'trialing', 'act
 const PLAN_EMBED =
   'hub_platform_plans!clinic_hub_subscriptions_base_plan_id_fkey';
 
+const GRANT_COLS =
+  'access_grant_origin, access_grant_reason, access_grant_actor_user_id, access_grant_expires_at, access_grant_conditions, access_grant_granted_at';
+
 const LEGACY_SUBSCRIPTION_SELECT =
   `id, clinic_id, base_plan_id, status, is_beta, beta_free_until, beta_discount_percent, override_monthly_cents, beta_notes, enabled_modules, started_at, canceled_at, created_at, updated_at, ${PLAN_EMBED}(slug, name, max_units, max_users)`;
 
 const SUBSCRIPTION_SELECT =
-  `id, clinic_id, base_plan_id, status, is_beta, beta_free_until, beta_discount_percent, override_monthly_cents, beta_notes, enabled_modules, started_at, canceled_at, created_at, updated_at, mp_preapproval_id, pending_plan_id, current_period_end, ${PLAN_EMBED}(slug, name, max_units, max_users, monthly_price_cents, plan_config)`;
+  `id, clinic_id, base_plan_id, status, is_beta, beta_free_until, beta_discount_percent, override_monthly_cents, beta_notes, enabled_modules, started_at, canceled_at, created_at, updated_at, mp_preapproval_id, pending_plan_id, current_period_end, current_contract_snapshot_id, pending_contract_snapshot_id, ${GRANT_COLS}, ${PLAN_EMBED}(slug, name, max_units, max_users, monthly_price_cents, plan_config)`;
 
 function missingMercadoPagoColumns(error: { message?: string } | null): boolean {
   const msg = error?.message || '';
@@ -116,7 +156,10 @@ function missingMercadoPagoColumns(error: { message?: string } | null): boolean 
     msg.includes('mp_preapproval_id') ||
     msg.includes('pending_plan_id') ||
     msg.includes('current_period_end') ||
-    msg.includes('pending_payment')
+    msg.includes('pending_payment') ||
+    msg.includes('access_grant_') ||
+    msg.includes('current_contract_snapshot_id') ||
+    msg.includes('pending_contract_snapshot_id')
   );
 }
 
@@ -166,22 +209,81 @@ function mapSubscriptionRow(data: Record<string, unknown>): ClinicHubSubscriptio
 
 export function resolvePlanConfig(sub: ClinicHubSubscriptionRow | null): HubPlanConfig {
   const slug = sub?.hub_platform_plans?.slug ?? null;
-  return parsePlanConfig(slug, sub?.hub_platform_plans?.plan_config);
+  const base = parsePlanConfig(slug, sub?.hub_platform_plans?.plan_config);
+  if (!sub) return base;
+
+  // Trial Essencial-equivalente: operação completa.
+  if (sub.status === 'trialing' && sub.access_grant_origin === 'trial') {
+    return {
+      ...base,
+      default_modules: [...TRIAL_ESSENCIAL_MODULES],
+      locked_modules: false,
+      disabled_operational_areas: [],
+      unit_label: 'unidade',
+    };
+  }
+
+  // Solo: módulo incluso escolhido (não usa só o seed fixo clinic).
+  const primaryRaw = sub.access_grant_conditions?.solo_primary_module;
+  if (slug === 'vet_solo' && typeof primaryRaw === 'string' && isSoloPrimaryModule(primaryRaw)) {
+    const solo = entitlementsForSoloPrimary(primaryRaw);
+    return {
+      ...base,
+      default_modules: solo.enabled_modules,
+      locked_modules: true,
+      disabled_operational_areas: solo.disabled_operational_areas,
+    };
+  }
+  return base;
+}
+
+export function trialExpiresAtIso(from = new Date(), days = TRIAL_DURATION_DAYS): string {
+  const d = new Date(from.getTime());
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString();
+}
+
+/** Cobrança adiada: se trial ainda válido, retorna o instante em que a cobrança pode começar. */
+export function deferredBillingStartForSubscription(
+  sub: ClinicHubSubscriptionRow | null | undefined,
+  now = Date.now(),
+): string | null {
+  if (!sub || sub.status !== 'trialing') return null;
+  const exp = sub.access_grant_expires_at || sub.beta_free_until;
+  if (!exp) return null;
+  const t = new Date(exp).getTime();
+  if (Number.isNaN(t) || t <= now) return null;
+  return new Date(t).toISOString();
 }
 
 export function computeAccessMode(sub: ClinicHubSubscriptionRow): HubAccessMode {
-  if (sub.is_beta || ACTIVE_STATUSES.has(sub.status)) return 'full';
-  if (sub.status === 'pending_payment') return 'soft_lock';
-  if (sub.status === 'canceled') return 'read_history';
-  if (sub.status === 'past_due') {
-    const anchor = sub.current_period_end || sub.updated_at;
-    const start = new Date(anchor).getTime();
-    if (Number.isNaN(start)) return 'soft_lock';
-    const graceMs = PAST_DUE_GRACE_DAYS * 24 * 60 * 60 * 1000;
-    if (Date.now() <= start + graceMs) return 'soft_lock';
-    return 'read_history';
-  }
-  return 'soft_lock';
+  return computeCommercialAccess(sub).access_mode;
+}
+
+export function computeCommercialAccess(sub: ClinicHubSubscriptionRow): {
+  access_mode: HubAccessMode;
+  commercial_restriction: HubCommercialRestriction;
+  access_grant_origin: HubAccessGrantOrigin | null;
+} {
+  const origin = resolveAccessGrantOrigin({
+    is_beta: sub.is_beta,
+    status: sub.status,
+    access_grant_origin: sub.access_grant_origin,
+    mp_preapproval_id: sub.mp_preapproval_id,
+  });
+  const resolved = computeAccessModeFromCommercialState({
+    status: sub.status,
+    is_beta: sub.is_beta,
+    access_grant_origin: origin,
+    access_grant_expires_at: sub.access_grant_expires_at,
+    current_period_end: sub.current_period_end,
+    updated_at: sub.updated_at,
+    pastDueGraceDays: PAST_DUE_GRACE_DAYS,
+  });
+  return {
+    ...resolved,
+    access_grant_origin: origin,
+  };
 }
 
 export async function countClinicUnits(clinicId: string): Promise<number> {
@@ -244,22 +346,38 @@ export async function createBetaSubscription(
   if (existing) return existing;
 
   const now = new Date().toISOString();
-  const { data, error } = await supabaseAdmin
+  const baseInsert = {
+    clinic_id: clinicId,
+    base_plan_id: BETA_PLAN_ID,
+    status: 'beta' as const,
+    is_beta: true,
+    beta_free_until: null,
+    beta_notes: options?.notes ?? 'Programa Beta (pré-MVP)',
+    enabled_modules: [...ALL_HUB_MODULES],
+    started_at: now,
+    created_at: now,
+    updated_at: now,
+  };
+  let { data, error } = await supabaseAdmin
     .from('clinic_hub_subscriptions')
     .insert({
-      clinic_id: clinicId,
-      base_plan_id: BETA_PLAN_ID,
-      status: 'beta',
-      is_beta: true,
-      beta_free_until: null,
-      beta_notes: options?.notes ?? 'Programa Beta (pré-MVP)',
-      enabled_modules: [...ALL_HUB_MODULES],
-      started_at: now,
-      created_at: now,
-      updated_at: now,
+      ...baseInsert,
+      access_grant_origin: 'founder_beta',
+      access_grant_reason: options?.notes ?? 'Programa Beta / Parceiro Fundador',
+      access_grant_granted_at: now,
     })
     .select(LEGACY_SUBSCRIPTION_SELECT)
     .single();
+
+  if (error && missingMercadoPagoColumns(error)) {
+    const legacy = await supabaseAdmin
+      .from('clinic_hub_subscriptions')
+      .insert(baseInsert)
+      .select(LEGACY_SUBSCRIPTION_SELECT)
+      .single();
+    data = legacy.data;
+    error = legacy.error;
+  }
 
   if (error) {
     if (error.code === '23505') {
@@ -275,12 +393,8 @@ export async function createBetaSubscription(
 
 export async function getEnabledModules(clinicId: string): Promise<string[]> {
   const sub = await getClinicSubscription(clinicId);
-  if (!sub || !ACTIVE_STATUSES.has(sub.status)) {
-    if (sub && (sub.status === 'past_due' || sub.status === 'pending_payment')) {
-      return normalizeModules(sub.enabled_modules);
-    }
-    return ['hub_core'];
-  }
+  if (!sub) return ['hub_core'];
+  // Direitos adquiridos permanecem para continuidade mesmo após encerramento comercial.
   return normalizeModules(sub.enabled_modules);
 }
 
@@ -295,6 +409,31 @@ export async function organizationHasModule(
 export async function isSubscriptionActive(clinicId: string): Promise<boolean> {
   const sub = await getClinicSubscription(clinicId);
   return Boolean(sub && ACTIVE_STATUSES.has(sub.status));
+}
+
+async function loadCurrentContractSnapshotModules(snapshotId: string | null | undefined): Promise<{
+  enabled_modules: string[] | null;
+  max_units: number | null;
+  max_users: number | null;
+  plan_slug: string | null;
+} | null> {
+  if (!snapshotId) return null;
+  const { data, error } = await supabaseAdmin
+    .from('hub_platform_contract_snapshots')
+    .select('enabled_modules, max_units, max_users, plan_slug, lifecycle_role')
+    .eq('id', snapshotId)
+    .maybeSingle();
+  if (error || !data) return null;
+  // Quote pendente nunca concede — só current pointer (já filtrado pelo caller).
+  const modules = Array.isArray(data.enabled_modules)
+    ? normalizeModules(data.enabled_modules as string[])
+    : null;
+  return {
+    enabled_modules: modules,
+    max_units: data.max_units != null ? Number(data.max_units) : null,
+    max_users: data.max_users != null ? Number(data.max_users) : null,
+    plan_slug: data.plan_slug ? String(data.plan_slug) : null,
+  };
 }
 
 export async function getClinicEntitlementSnapshot(
@@ -315,15 +454,37 @@ export async function getClinicEntitlementSnapshot(
   }
   const cfg = resolvePlanConfig(sub);
   const plan = sub.hub_platform_plans;
+  const commercial = computeCommercialAccess(sub);
+  const fromSnap = await loadCurrentContractSnapshotModules(sub.current_contract_snapshot_id);
+  const enabled_modules =
+    fromSnap?.enabled_modules?.length
+      ? fromSnap.enabled_modules
+      : normalizeModules(sub.enabled_modules);
+  // Snapshot vigente (ex.: proposta aceita com capacidade) prevalece mesmo em Fundador.
+  // Sem snapshot: Fundador/beta segue sem teto.
+  const max_units =
+    fromSnap?.max_units != null
+      ? fromSnap.max_units
+      : sub.is_beta
+        ? null
+        : (plan?.max_units ?? null);
+  const max_users =
+    fromSnap?.max_users != null
+      ? fromSnap.max_users
+      : sub.is_beta
+        ? null
+        : (plan?.max_users ?? null);
   return {
     status: sub.status,
     is_beta: sub.is_beta,
-    base_plan_slug: plan?.slug ?? null,
-    enabled_modules: normalizeModules(sub.enabled_modules),
+    base_plan_slug: fromSnap?.plan_slug || plan?.slug || null,
+    enabled_modules,
     disabled_operational_areas: cfg.disabled_operational_areas,
-    max_units: sub.is_beta ? null : (plan?.max_units ?? null),
-    max_users: sub.is_beta ? null : (plan?.max_users ?? null),
-    access_mode: computeAccessMode(sub),
+    max_units,
+    max_users,
+    access_mode: commercial.access_mode,
+    commercial_restriction: commercial.commercial_restriction,
+    access_grant_origin: commercial.access_grant_origin,
   };
 }
 
@@ -333,8 +494,28 @@ export async function toSessionSubscriptionPayloadAsync(
   if (!sub) return null;
   const plan = sub.hub_platform_plans;
   const cfg = resolvePlanConfig(sub);
-  const max_units = sub.is_beta ? null : (plan?.max_units ?? null);
-  const max_users = sub.is_beta ? null : (plan?.max_users ?? null);
+  const fromSnap = await loadCurrentContractSnapshotModules(sub.current_contract_snapshot_id);
+  const enabled_modules =
+    fromSnap?.enabled_modules?.length
+      ? fromSnap.enabled_modules
+      : normalizeModules(sub.enabled_modules);
+  const max_units =
+    fromSnap?.max_units != null
+      ? fromSnap.max_units
+      : sub.is_beta
+        ? null
+        : (plan?.max_units ?? null);
+  const max_users =
+    fromSnap?.max_users != null
+      ? fromSnap.max_users
+      : sub.is_beta
+        ? null
+        : (plan?.max_users ?? null);
+  const commercial = computeCommercialAccess(sub);
+  const notice = subscriptionUserFacingNotice({
+    status: sub.status,
+    access_mode: commercial.access_mode,
+  });
   const [units, users] = await Promise.all([
     countClinicUnits(sub.clinic_id),
     countClinicActiveUsers(sub.clinic_id),
@@ -342,8 +523,8 @@ export async function toSessionSubscriptionPayloadAsync(
   return {
     status: sub.status,
     is_beta: sub.is_beta,
-    base_plan_slug: plan?.slug ?? null,
-    enabled_modules: normalizeModules(sub.enabled_modules),
+    base_plan_slug: fromSnap?.plan_slug || plan?.slug || null,
+    enabled_modules,
     beta_free_until: sub.beta_free_until,
     disabled_operational_areas: cfg.disabled_operational_areas,
     max_units,
@@ -353,8 +534,11 @@ export async function toSessionSubscriptionPayloadAsync(
       units: max_units != null && units > max_units,
       users: max_users != null && users > max_users,
     },
-    access_mode: computeAccessMode(sub),
+    access_mode: commercial.access_mode,
     plan_config: cfg,
+    access_grant_origin: commercial.access_grant_origin,
+    commercial_restriction: commercial.commercial_restriction,
+    notice_code: notice?.code ?? null,
   };
 }
 
@@ -537,6 +721,44 @@ export function chargeAmountCents(
   return planCents;
 }
 
+/**
+ * Override/preço negociado só vale para o plano ao qual foi amarrado.
+ * Evita aplicar valor de proposta Fundador a qualquer SKU no checkout.
+ */
+export function overrideCentsForPlanSlug(
+  planSlug: string,
+  sub: Pick<
+    ClinicHubSubscriptionRow,
+    'override_monthly_cents' | 'access_grant_conditions' | 'hub_platform_plans'
+  >,
+): number | null {
+  const override = sub.override_monthly_cents;
+  if (override == null || override < 0) return null;
+  const conditions = sub.access_grant_conditions || {};
+  const negotiatedSlug =
+    typeof conditions.negotiated_plan_slug === 'string'
+      ? conditions.negotiated_plan_slug.trim()
+      : '';
+  if (conditions.accepted_proposal_id || negotiatedSlug) {
+    if (!negotiatedSlug || negotiatedSlug !== planSlug) return null;
+    return override;
+  }
+  const baseSlug = sub.hub_platform_plans?.slug || null;
+  if (baseSlug && baseSlug !== planSlug) return null;
+  return override;
+}
+
+export function chargeAmountCentsForSubscription(
+  planSlug: string,
+  planCents: number,
+  sub: Pick<
+    ClinicHubSubscriptionRow,
+    'override_monthly_cents' | 'access_grant_conditions' | 'hub_platform_plans'
+  >,
+): number {
+  return chargeAmountCents(planCents, overrideCentsForPlanSlug(planSlug, sub));
+}
+
 /** Clínica nova escolhe um plano pago: fica pendente até o Mercado Pago autorizar. */
 export async function createPendingPlanSubscription(
   clinicId: string,
@@ -577,6 +799,7 @@ export async function createPendingPlanSubscription(
 /**
  * Aponta a assinatura para o plano escolhido e devolve o valor em centavos.
  * Plano beta/ativo só troca de verdade quando o pagamento for autorizado.
+ * Fase 1A: NÃO zera mp_preapproval_id (preserva vínculo/histórico; ver hubPlatformCheckout).
  */
 export async function stagePlanCheckout(
   clinicId: string,
@@ -592,9 +815,9 @@ export async function stagePlanCheckout(
   const now = new Date().toISOString();
   const updates: Record<string, unknown> = {
     updated_at: now,
-    mp_preapproval_id: null,
   };
   if (switchingLive) {
+    // Contrato vigente preservado; plano alvo só em pending_plan_id.
     updates.pending_plan_id = plan.id;
   } else {
     updates.base_plan_id = plan.id;
@@ -613,7 +836,11 @@ export async function stagePlanCheckout(
     throw error;
   }
 
-  const amountCents = chargeAmountCents(plan.monthly_price_cents!, sub.override_monthly_cents);
+  const amountCents = chargeAmountCentsForSubscription(
+    plan.slug,
+    plan.monthly_price_cents!,
+    sub,
+  );
   return { planName: plan.name, amountCents, payerReady: sub };
 }
 
@@ -665,13 +892,28 @@ export async function applyMercadoPagoPreapproval(input: {
   } | null;
 
   if (!row && input.externalReference) {
-    const { data: byClinic, error: clinicErr } = await supabaseAdmin
-      .from('clinic_hub_subscriptions')
-      .select('id, clinic_id, status, mp_preapproval_id, pending_plan_id, base_plan_id')
-      .eq('clinic_id', input.externalReference)
-      .maybeSingle();
-    if (clinicErr) throw clinicErr;
-    row = (byClinic as typeof row) ?? null;
+    // Fase 1A: external_reference pode ser hub_sub_intent_* (não clinic_id).
+    let clinicIdFromRef: string | null = null;
+    try {
+      const { resolveClinicIdFromExternalReference } = await import('./hubPlatformCheckout.js');
+      clinicIdFromRef = await resolveClinicIdFromExternalReference(input.externalReference);
+    } catch {
+      clinicIdFromRef = null;
+    }
+    const clinicKey =
+      clinicIdFromRef ||
+      (/^[0-9a-f-]{36}$/i.test(String(input.externalReference).trim())
+        ? String(input.externalReference).trim()
+        : null);
+    if (clinicKey) {
+      const { data: byClinic, error: clinicErr } = await supabaseAdmin
+        .from('clinic_hub_subscriptions')
+        .select('id, clinic_id, status, mp_preapproval_id, pending_plan_id, base_plan_id')
+        .eq('clinic_id', clinicKey)
+        .maybeSingle();
+      if (clinicErr) throw clinicErr;
+      row = (byClinic as typeof row) ?? null;
+    }
   }
   if (!row) return;
   if (row.mp_preapproval_id && row.mp_preapproval_id !== input.preapprovalId) return;
@@ -680,8 +922,87 @@ export async function applyMercadoPagoPreapproval(input: {
   const mpStatus = input.status.toLowerCase();
 
   if (mpStatus === 'authorized') {
-    const nextPlanId = row.pending_plan_id || row.base_plan_id;
+    // Preferir plano do checkout intent (fonte imutável) sobre pending_plan_id mutável.
+    let nextPlanId = row.pending_plan_id || row.base_plan_id;
+    let modulesFromIntent: string[] | null = null;
+    if (input.externalReference) {
+      const { data: intentRow } = await supabaseAdmin
+        .from('hub_platform_checkout_intents')
+        .select('plan_id, entitlements_snapshot')
+        .eq('external_reference', input.externalReference)
+        .maybeSingle();
+      if (intentRow?.plan_id) {
+        nextPlanId = String(intentRow.plan_id);
+        const snap = intentRow.entitlements_snapshot as { enabled_modules?: string[] } | null;
+        if (Array.isArray(snap?.enabled_modules) && snap!.enabled_modules!.length) {
+          modulesFromIntent = snap!.enabled_modules!.map(String);
+        }
+      }
+    }
     const slug = await planSlugById(nextPlanId);
+    const { data: prior } = await supabaseAdmin
+      .from('clinic_hub_subscriptions')
+      .select(
+        'access_grant_origin, access_grant_reason, access_grant_conditions, pending_contract_snapshot_id, override_monthly_cents',
+      )
+      .eq('id', row.id)
+      .maybeSingle();
+
+    // Promove intent_quote → contracted via INSERT (append-only), não UPDATE do snapshot.
+    let contractedSnapshotId: string | null = null;
+    const pendingId = prior?.pending_contract_snapshot_id
+      ? String(prior.pending_contract_snapshot_id)
+      : null;
+    if (pendingId) {
+      const { data: quoteRow } = await supabaseAdmin
+        .from('hub_platform_contract_snapshots')
+        .select('*')
+        .eq('id', pendingId)
+        .maybeSingle();
+      if (quoteRow && String(quoteRow.lifecycle_role) === 'intent_quote') {
+        contractedSnapshotId = await insertContractSnapshot(
+          draftContractedFromIntent({
+            quote: {
+              clinicId: row.clinic_id,
+              subscriptionId: row.id,
+              planId: String(quoteRow.plan_id || nextPlanId),
+              planSlug: String(quoteRow.plan_slug || slug || ''),
+              planName: String(quoteRow.plan_name || ''),
+              amountCents:
+                quoteRow.amount_cents != null ? Number(quoteRow.amount_cents) : null,
+              priceProvenance: (quoteRow.price_provenance as never) || 'provider_confirmed',
+              priceVerificationStatus: 'verified',
+              catalogHintCents:
+                quoteRow.catalog_hint_cents != null
+                  ? Number(quoteRow.catalog_hint_cents)
+                  : null,
+              currency: 'BRL',
+              billingPeriod: 'month',
+              enabledModules: Array.isArray(quoteRow.enabled_modules)
+                ? (quoteRow.enabled_modules as string[])
+                : modulesFromIntent || defaultModulesForPlanSlug(slug),
+              planConfig: (quoteRow.plan_config as Record<string, unknown>) || null,
+              maxUnits: quoteRow.max_units != null ? Number(quoteRow.max_units) : null,
+              maxUsers: quoteRow.max_users != null ? Number(quoteRow.max_users) : null,
+              specialConditions:
+                (quoteRow.special_conditions as Record<string, unknown>) || {},
+              accessGrantOrigin: 'paid_contract',
+              revenueEligible: false,
+              checkoutIntentId: quoteRow.checkout_intent_id
+                ? String(quoteRow.checkout_intent_id)
+                : null,
+              mpPreapprovalId: null,
+              lifecycleRole: 'intent_quote',
+              source: 'checkout_intent',
+              legacyReview: false,
+            },
+            mpPreapprovalId: input.preapprovalId,
+            previousSnapshotId: pendingId,
+          }),
+        );
+      }
+    }
+
     const { error } = await supabaseAdmin
       .from('clinic_hub_subscriptions')
       .update({
@@ -691,8 +1012,26 @@ export async function applyMercadoPagoPreapproval(input: {
         pending_plan_id: null,
         mp_preapproval_id: input.preapprovalId,
         current_period_end: input.nextPaymentDate || addOneMonth(new Date()),
-        enabled_modules: defaultModulesForPlanSlug(slug),
+        enabled_modules: modulesFromIntent || defaultModulesForPlanSlug(slug),
         canceled_at: null,
+        access_grant_origin: 'paid_contract',
+        access_grant_reason: 'Ativação via cobrança Mercado Pago aprovada',
+        access_grant_granted_at: now,
+        access_grant_actor_user_id: null,
+        access_grant_conditions: appendAccessOriginHistory(
+          (prior?.access_grant_conditions as Record<string, unknown> | null) ?? null,
+          {
+            origin: (prior?.access_grant_origin as string | null) ?? row.status,
+            reason: (prior?.access_grant_reason as string | null) ?? null,
+            at: now,
+          },
+        ),
+        ...(contractedSnapshotId
+          ? {
+              current_contract_snapshot_id: contractedSnapshotId,
+              pending_contract_snapshot_id: null,
+            }
+          : {}),
         updated_at: now,
       })
       .eq('id', row.id);
@@ -727,7 +1066,8 @@ export type PatchClinicSubscriptionInput = {
   override_monthly_cents?: number | null;
   beta_notes?: string | null;
   enabled_modules?: string[];
-  status?: HubSubscriptionStatus;
+  /** Não use status=active para cortesia — use grantAdminCommercialAccess. */
+  status?: Exclude<HubSubscriptionStatus, 'active'> | 'past_due' | 'canceled' | 'pending_payment' | 'suspended' | 'beta' | 'trialing';
 };
 
 export async function patchClinicSubscription(
@@ -747,6 +1087,8 @@ export async function patchClinicSubscription(
     updates.is_beta = patch.is_beta;
     if (patch.is_beta && patch.status === undefined) {
       updates.status = 'beta';
+      updates.access_grant_origin = 'founder_beta';
+      updates.access_grant_granted_at = new Date().toISOString();
     }
   }
   if (patch.beta_free_until !== undefined) updates.beta_free_until = patch.beta_free_until;
@@ -760,7 +1102,14 @@ export async function patchClinicSubscription(
   if (patch.enabled_modules !== undefined) {
     updates.enabled_modules = normalizeModules(patch.enabled_modules);
   }
-  if (patch.status !== undefined) updates.status = patch.status;
+  if (patch.status !== undefined) {
+    if (patch.status === ('active' as HubSubscriptionStatus)) {
+      throw new HubPlanError(
+        'Não use status=active para conceder acesso. Use a concessão administrativa (cortesia/contrato especial) ou aguarde cobrança aprovada.',
+      );
+    }
+    updates.status = patch.status;
+  }
 
   const { data, error } = await supabaseAdmin
     .from('clinic_hub_subscriptions')
@@ -775,4 +1124,326 @@ export async function patchClinicSubscription(
   }
 
   return mapSubscriptionRow(data as Record<string, unknown>);
+}
+
+/**
+ * Concede acesso comercial SEM pagamento.
+ * Não cria hub_platform_billing_payments, não marca period_applied, não simula receita.
+ */
+export async function grantAdminCommercialAccess(input: {
+  clinicId: string;
+  actorUserId: string;
+  origin: 'admin_courtesy' | 'special_contract' | 'founder_beta' | 'trial';
+  reason: string;
+  expiresAt?: string | null;
+  conditions?: Record<string, unknown>;
+  enabledModules?: string[];
+}): Promise<ClinicHubSubscriptionRow> {
+  let sub = await getClinicSubscription(input.clinicId);
+  if (!sub) {
+    sub = await createBetaSubscription(input.clinicId, { notes: 'Criada via concessão admin' });
+  }
+
+  const now = new Date().toISOString();
+  const status: HubSubscriptionStatus =
+    input.origin === 'founder_beta'
+      ? 'beta'
+      : input.origin === 'trial'
+        ? 'trialing'
+        : 'trialing'; // cortesia/especial: trialing = acesso sem status active pago
+
+  const updates: Record<string, unknown> = {
+    status,
+    is_beta: input.origin === 'founder_beta',
+    access_grant_origin: input.origin,
+    access_grant_reason: input.reason.slice(0, 2000),
+    access_grant_actor_user_id: input.actorUserId,
+    access_grant_expires_at: input.expiresAt ?? null,
+    access_grant_conditions: {
+      ...appendAccessOriginHistory(sub.access_grant_conditions, {
+        origin: sub.access_grant_origin ?? sub.status,
+        reason: sub.access_grant_reason,
+        at: now,
+      }),
+      ...(input.conditions || {}),
+      revenue_eligible: false,
+      simulated_payment: false,
+    },
+    access_grant_granted_at: now,
+    canceled_at: null,
+    updated_at: now,
+  };
+  if (input.enabledModules) {
+    updates.enabled_modules = normalizeModules(input.enabledModules);
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('clinic_hub_subscriptions')
+    .update(updates)
+    .eq('clinic_id', input.clinicId)
+    .select(SUBSCRIPTION_SELECT)
+    .single();
+
+  if (error) {
+    // Fallback se colunas de grant ainda não existem no ambiente.
+    if (missingMercadoPagoColumns(error)) {
+      const legacy = await supabaseAdmin
+        .from('clinic_hub_subscriptions')
+        .update({
+          status,
+          is_beta: input.origin === 'founder_beta',
+          beta_notes: `[${input.origin}] ${input.reason}`.slice(0, 2000),
+          canceled_at: null,
+          updated_at: now,
+        })
+        .eq('clinic_id', input.clinicId)
+        .select(LEGACY_SUBSCRIPTION_SELECT)
+        .single();
+      if (legacy.error) throw legacy.error;
+      return mapSubscriptionRow(legacy.data as Record<string, unknown>);
+    }
+    throw error;
+  }
+
+  await supabaseAdmin.from('hub_platform_billing_events').insert({
+    clinic_id: input.clinicId,
+    subscription_id: sub.id,
+    event_type: 'admin_access_grant',
+    details_sanitized: {
+      origin: input.origin,
+      reason: input.reason.slice(0, 500),
+      expires_at: input.expiresAt ?? null,
+      revenue_eligible: false,
+    },
+    actor_type: 'admin',
+    correlation_id: `admin_grant:${input.clinicId}:${now}`,
+    from_state: sub.status,
+    to_state: status,
+  });
+
+  return mapSubscriptionRow(data as Record<string, unknown>);
+}
+
+async function resolveEssencialPlanId(): Promise<string> {
+  const { data, error } = await supabaseAdmin
+    .from('hub_platform_plans')
+    .select('id')
+    .eq('slug', ESSENCIAL_PLAN_SLUG)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data?.id) {
+    throw new HubPlanError('Plano Essencial (solo) não encontrado no catálogo.');
+  }
+  return String(data.id);
+}
+
+function alreadyConsumedTrial(sub: ClinicHubSubscriptionRow): boolean {
+  if (sub.access_grant_origin === 'trial') return true;
+  const hist = sub.access_grant_conditions?.origin_history;
+  if (Array.isArray(hist)) {
+    return hist.some((h) => h && typeof h === 'object' && (h as { origin?: string }).origin === 'trial');
+  }
+  const flag = sub.access_grant_conditions?.trial_consumed;
+  return flag === true;
+}
+
+/**
+ * Trial self-serve (CADMIN): 30 dias, Essencial-equivalente, sem cartão.
+ * Um trial por estabelecimento elegível. Sem conversão automática.
+ */
+export async function startClinicTrial(input: {
+  clinicId: string;
+  actorUserId: string;
+}): Promise<ClinicHubSubscriptionRow> {
+  let sub = await getClinicSubscription(input.clinicId);
+  if (!sub) {
+    sub = await createPendingPlanSubscription(input.clinicId, ESSENCIAL_PLAN_SLUG);
+  }
+
+  if (sub.status === 'active' || sub.status === 'past_due') {
+    throw new HubPlanError('Estabelecimento com assinatura paga não pode iniciar trial.');
+  }
+  if (sub.status === 'trialing' && sub.access_grant_origin === 'trial') {
+    throw new HubPlanError('Já existe um trial ativo para este estabelecimento.');
+  }
+  if (alreadyConsumedTrial(sub)) {
+    throw new HubPlanError('Este estabelecimento já utilizou o período de avaliação.');
+  }
+  // Fundador ativo: não inicia trial paralelo (benefício distinto).
+  if (sub.is_beta || sub.status === 'beta') {
+    throw new HubPlanError('Parceiro Fundador não inicia trial — use a proposta comercial ou o checkout.');
+  }
+
+  const essencialPlanId = await resolveEssencialPlanId();
+  const expiresAt = trialExpiresAtIso();
+  const now = new Date().toISOString();
+
+  const updates: Record<string, unknown> = {
+    status: 'trialing',
+    is_beta: false,
+    base_plan_id: essencialPlanId,
+    pending_plan_id: null,
+    enabled_modules: [...TRIAL_ESSENCIAL_MODULES],
+    access_grant_origin: 'trial',
+    access_grant_reason: 'Trial 30 dias — experiência Essencial',
+    access_grant_actor_user_id: input.actorUserId,
+    access_grant_expires_at: expiresAt,
+    access_grant_granted_at: now,
+    access_grant_conditions: {
+      ...appendAccessOriginHistory(sub.access_grant_conditions, {
+        origin: sub.access_grant_origin ?? sub.status,
+        reason: sub.access_grant_reason,
+        at: now,
+      }),
+      trial_consumed: true,
+      trial_started_at: now,
+      trial_ends_at: expiresAt,
+      revenue_eligible: false,
+      esencial_equivalent: true,
+    },
+    canceled_at: null,
+    updated_at: now,
+  };
+
+  const { data, error } = await supabaseAdmin
+    .from('clinic_hub_subscriptions')
+    .update(updates)
+    .eq('clinic_id', input.clinicId)
+    .select(SUBSCRIPTION_SELECT)
+    .single();
+  if (error) throw error;
+
+  await supabaseAdmin.from('hub_platform_billing_events').insert({
+    clinic_id: input.clinicId,
+    subscription_id: sub.id,
+    event_type: 'trial_started',
+    details_sanitized: {
+      expires_at: expiresAt,
+      modules: TRIAL_ESSENCIAL_MODULES,
+      revenue_eligible: false,
+    },
+    actor_type: 'clinic',
+    correlation_id: `trial:${input.clinicId}:${now}`,
+    from_state: sub.status,
+    to_state: 'trialing',
+  });
+
+  return mapSubscriptionRow(data as Record<string, unknown>);
+}
+
+/** Prorrogação administrativa de trial (auditoria obrigatória). */
+export async function extendClinicTrial(input: {
+  clinicId: string;
+  actorUserId: string;
+  newExpiresAt: string;
+  reason: string;
+}): Promise<ClinicHubSubscriptionRow> {
+  const sub = await getClinicSubscription(input.clinicId);
+  if (!sub || sub.status !== 'trialing' || sub.access_grant_origin !== 'trial') {
+    throw new HubPlanError('Só é possível prorrogar um trial ativo.');
+  }
+  const exp = new Date(input.newExpiresAt).getTime();
+  if (Number.isNaN(exp) || exp <= Date.now()) {
+    throw new HubPlanError('A nova data de expiração do trial deve ser futura.');
+  }
+  const now = new Date().toISOString();
+  const { data, error } = await supabaseAdmin
+    .from('clinic_hub_subscriptions')
+    .update({
+      access_grant_expires_at: new Date(exp).toISOString(),
+      access_grant_conditions: {
+        ...(sub.access_grant_conditions || {}),
+        trial_extended_at: now,
+        trial_extension_reason: input.reason.slice(0, 2000),
+        trial_extension_actor: input.actorUserId,
+        trial_ends_at: new Date(exp).toISOString(),
+      },
+      updated_at: now,
+    })
+    .eq('clinic_id', input.clinicId)
+    .select(SUBSCRIPTION_SELECT)
+    .single();
+  if (error) throw error;
+
+  await supabaseAdmin.from('hub_platform_billing_events').insert({
+    clinic_id: input.clinicId,
+    subscription_id: sub.id,
+    event_type: 'trial_extended',
+    details_sanitized: {
+      new_expires_at: new Date(exp).toISOString(),
+      reason: input.reason.slice(0, 500),
+    },
+    actor_type: 'admin',
+    correlation_id: `trial_ext:${input.clinicId}:${now}`,
+    from_state: 'trialing',
+    to_state: 'trialing',
+  });
+
+  return mapSubscriptionRow(data as Record<string, unknown>);
+}
+
+/**
+ * Cancelamento CADMIN: encerra recorrência MP se houver; acesso full até current_period_end se período pago.
+ */
+export async function cancelClinicSubscription(input: {
+  clinicId: string;
+  actorUserId: string;
+  reason?: string;
+}): Promise<ClinicHubSubscriptionRow> {
+  const sub = await getClinicSubscription(input.clinicId);
+  if (!sub) throw new HubPlanError('Assinatura não encontrada.');
+  if (sub.status === 'canceled') {
+    throw new HubPlanError('Assinatura já está cancelada.');
+  }
+
+  if (sub.mp_preapproval_id && mercadoPagoConfigured()) {
+    try {
+      await cancelMercadoPagoPreapproval(sub.mp_preapproval_id);
+    } catch (e) {
+      console.warn('[hubSubscription] cancel MP', (e as Error).message);
+      throw new HubPlanError(
+        `Não foi possível cancelar a recorrência no Mercado Pago: ${(e as Error).message}`,
+      );
+    }
+  }
+
+  const now = new Date().toISOString();
+  const { data, error } = await supabaseAdmin
+    .from('clinic_hub_subscriptions')
+    .update({
+      status: 'canceled',
+      canceled_at: now,
+      updated_at: now,
+      access_grant_conditions: {
+        ...(sub.access_grant_conditions || {}),
+        canceled_by_user_id: input.actorUserId,
+        cancel_reason: (input.reason || '').slice(0, 2000) || null,
+        cancel_requested_at: now,
+      },
+    })
+    .eq('clinic_id', input.clinicId)
+    .select(SUBSCRIPTION_SELECT)
+    .single();
+  if (error) throw error;
+
+  await supabaseAdmin.from('hub_platform_billing_events').insert({
+    clinic_id: input.clinicId,
+    subscription_id: sub.id,
+    event_type: 'subscription_canceled',
+    details_sanitized: {
+      reason: (input.reason || '').slice(0, 500) || null,
+      had_mp: Boolean(sub.mp_preapproval_id),
+      current_period_end: sub.current_period_end ?? null,
+    },
+    actor_type: 'clinic',
+    correlation_id: `cancel:${input.clinicId}:${now}`,
+    from_state: sub.status,
+    to_state: 'canceled',
+  });
+
+  return mapSubscriptionRow(data as Record<string, unknown>);
+}
+
+export function resolveSoloCheckoutModules(primary: SoloPrimaryModule): string[] {
+  return entitlementsForSoloPrimary(primary).enabled_modules;
 }

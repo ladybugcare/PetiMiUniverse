@@ -1,0 +1,407 @@
+/**
+ * Propostas comerciais (Fundadores / condições por item).
+ * Aceite CADMIN = contratação efetiva do plano base pelo valor negociado
+ * (override_monthly_cents + snapshot), sem iniciar cobrança MP sozinho.
+ */
+import { supabaseAdmin } from '../../config/supabase.js';
+import {
+  draftProposalAcceptedSnapshot,
+  insertContractSnapshot,
+} from './hubContractSnapshot.js';
+import {
+  getClinicSubscription,
+  HubPlanError,
+  createPendingPlanSubscription,
+} from './hubSubscriptionService.js';
+import { defaultModulesForPlanSlug } from './hubPlanDefaults.js';
+
+export type ProposalStatus = 'draft' | 'sent' | 'accepted' | 'superseded' | 'expired' | 'withdrawn';
+export type ProposalItemKind =
+  | 'plan_base'
+  | 'module'
+  | 'extension'
+  | 'capacity_user'
+  | 'capacity_unit'
+  | 'other';
+
+export type ProposalItemInput = {
+  item_kind: ProposalItemKind;
+  item_key: string;
+  display_name: string;
+  included?: boolean;
+  quantity?: number;
+  unit_price_cents?: number | null;
+  is_gratuity?: boolean;
+  conditions?: Record<string, unknown>;
+  sort_order?: number;
+};
+
+export type CommercialProposalRow = {
+  id: string;
+  clinic_id: string;
+  version: number;
+  status: ProposalStatus;
+  title: string;
+  notes: string | null;
+  created_by_user_id: string | null;
+  sent_at: string | null;
+  expires_at: string | null;
+  accepted_at: string | null;
+  accepted_by_user_id: string | null;
+  financial_authorization_at: string | null;
+  resulting_snapshot_id: string | null;
+  items?: ProposalItemRow[];
+};
+
+export type ProposalItemRow = {
+  id: string;
+  proposal_id: string;
+  item_kind: ProposalItemKind;
+  item_key: string;
+  display_name: string;
+  included: boolean;
+  quantity: number;
+  unit_price_cents: number | null;
+  is_gratuity: boolean;
+  conditions: Record<string, unknown>;
+  sort_order: number;
+};
+
+async function nextVersion(clinicId: string): Promise<number> {
+  const { data, error } = await supabaseAdmin
+    .from('hub_platform_commercial_proposals')
+    .select('version')
+    .eq('clinic_id', clinicId)
+    .order('version', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error && !String(error.message || '').includes('hub_platform_commercial_proposals')) {
+    throw error;
+  }
+  return (data?.version ? Number(data.version) : 0) + 1;
+}
+
+export async function createCommercialProposal(input: {
+  clinicId: string;
+  actorUserId: string;
+  title?: string;
+  notes?: string | null;
+  expiresAt?: string | null;
+  items: ProposalItemInput[];
+  send?: boolean;
+}): Promise<CommercialProposalRow> {
+  if (!input.items.length) {
+    throw new HubPlanError('A proposta precisa de ao menos um item.');
+  }
+  const hasPlan = input.items.some((i) => i.item_kind === 'plan_base' && i.included !== false);
+  if (!hasPlan) {
+    throw new HubPlanError('A proposta precisa de um item plan_base incluso para contratação efetiva.');
+  }
+
+  const version = await nextVersion(input.clinicId);
+  const now = new Date().toISOString();
+  const status: ProposalStatus = input.send ? 'sent' : 'draft';
+
+  const { data: proposal, error } = await supabaseAdmin
+    .from('hub_platform_commercial_proposals')
+    .insert({
+      clinic_id: input.clinicId,
+      version,
+      status,
+      title: (input.title || 'Proposta comercial').slice(0, 200),
+      notes: input.notes ?? null,
+      created_by_user_id: input.actorUserId,
+      sent_at: input.send ? now : null,
+      expires_at: input.expiresAt ?? null,
+      created_at: now,
+      updated_at: now,
+    })
+    .select('*')
+    .single();
+
+  if (error) {
+    if (String(error.message || '').includes('hub_platform_commercial_proposals')) {
+      throw new HubPlanError('Migration 213 (propostas comerciais) ainda não aplicada neste ambiente.');
+    }
+    throw error;
+  }
+
+  const itemRows = input.items.map((it, idx) => ({
+    proposal_id: proposal.id,
+    item_kind: it.item_kind,
+    item_key: it.item_key.trim(),
+    display_name: it.display_name.trim(),
+    included: it.included !== false,
+    quantity: it.quantity ?? 1,
+    unit_price_cents: it.is_gratuity ? 0 : (it.unit_price_cents ?? null),
+    is_gratuity: Boolean(it.is_gratuity),
+    conditions: it.conditions || {},
+    sort_order: it.sort_order ?? idx,
+  }));
+
+  const { data: items, error: itemsErr } = await supabaseAdmin
+    .from('hub_platform_commercial_proposal_items')
+    .insert(itemRows)
+    .select('*');
+  if (itemsErr) throw itemsErr;
+
+  return {
+    ...(proposal as CommercialProposalRow),
+    items: (items || []) as ProposalItemRow[],
+  };
+}
+
+export async function listCommercialProposalsForClinic(
+  clinicId: string,
+): Promise<CommercialProposalRow[]> {
+  const { data, error } = await supabaseAdmin
+    .from('hub_platform_commercial_proposals')
+    .select('*')
+    .eq('clinic_id', clinicId)
+    .order('version', { ascending: false });
+  if (error) {
+    if (String(error.message || '').includes('hub_platform_commercial_proposals')) return [];
+    throw error;
+  }
+  const proposals = (data || []) as CommercialProposalRow[];
+  if (!proposals.length) return [];
+  const ids = proposals.map((p) => p.id);
+  const { data: items, error: itemsErr } = await supabaseAdmin
+    .from('hub_platform_commercial_proposal_items')
+    .select('*')
+    .in('proposal_id', ids)
+    .order('sort_order', { ascending: true });
+  if (itemsErr) throw itemsErr;
+  const byProp = new Map<string, ProposalItemRow[]>();
+  for (const it of (items || []) as ProposalItemRow[]) {
+    const list = byProp.get(it.proposal_id) || [];
+    list.push(it);
+    byProp.set(it.proposal_id, list);
+  }
+  return proposals.map((p) => ({ ...p, items: byProp.get(p.id) || [] }));
+}
+
+export async function getCommercialProposal(
+  proposalId: string,
+  clinicId?: string,
+): Promise<CommercialProposalRow | null> {
+  let q = supabaseAdmin
+    .from('hub_platform_commercial_proposals')
+    .select('*')
+    .eq('id', proposalId);
+  if (clinicId) q = q.eq('clinic_id', clinicId);
+  const { data, error } = await q.maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const { data: items, error: itemsErr } = await supabaseAdmin
+    .from('hub_platform_commercial_proposal_items')
+    .select('*')
+    .eq('proposal_id', proposalId)
+    .order('sort_order', { ascending: true });
+  if (itemsErr) throw itemsErr;
+  return { ...(data as CommercialProposalRow), items: (items || []) as ProposalItemRow[] };
+}
+
+/**
+ * Aceite CADMIN: aplica preço negociado do plan_base + composição.
+ * Não cria cobrança MP. Exige financialAuthorization.
+ */
+export async function acceptCommercialProposal(input: {
+  proposalId: string;
+  clinicId: string;
+  actorUserId: string;
+  financialAuthorization: boolean;
+}): Promise<{ proposal: CommercialProposalRow; subscriptionId: string }> {
+  if (!input.financialAuthorization) {
+    throw new HubPlanError(
+      'O aceite da proposta exige autorização financeira explícita do administrador da clínica.',
+    );
+  }
+
+  const proposal = await getCommercialProposal(input.proposalId, input.clinicId);
+  if (!proposal) throw new HubPlanError('Proposta não encontrada.');
+  if (proposal.status !== 'sent' && proposal.status !== 'draft') {
+    throw new HubPlanError(`Proposta não está disponível para aceite (status=${proposal.status}).`);
+  }
+  if (proposal.expires_at && new Date(proposal.expires_at).getTime() < Date.now()) {
+    await supabaseAdmin
+      .from('hub_platform_commercial_proposals')
+      .update({ status: 'expired', updated_at: new Date().toISOString() })
+      .eq('id', proposal.id);
+    throw new HubPlanError('Esta proposta expirou.');
+  }
+
+  const planItem = (proposal.items || []).find(
+    (i) => i.item_kind === 'plan_base' && i.included,
+  );
+  if (!planItem) {
+    throw new HubPlanError('Proposta sem plano base incluso — não é possível contratar.');
+  }
+
+  const planSlug = planItem.item_key.trim();
+  const { data: plan, error: planErr } = await supabaseAdmin
+    .from('hub_platform_plans')
+    .select('id, slug, name, monthly_price_cents, max_units, max_users')
+    .eq('slug', planSlug)
+    .maybeSingle();
+  if (planErr) throw planErr;
+  if (!plan?.id || plan.slug === 'beta') {
+    throw new HubPlanError('Plano base da proposta indisponível no catálogo.');
+  }
+
+  const negotiatedCents = planItem.is_gratuity
+    ? 0
+    : planItem.unit_price_cents != null
+      ? planItem.unit_price_cents
+      : plan.monthly_price_cents;
+
+  if (negotiatedCents == null || negotiatedCents < 0) {
+    throw new HubPlanError('Valor negociado do plano base inválido.');
+  }
+
+  // Módulos inclusos na proposta (não estende benefícios não previstos).
+  const moduleItems = (proposal.items || []).filter((i) => i.item_kind === 'module' && i.included);
+  const enabledFromProposal = moduleItems.map((i) => i.item_key.trim()).filter(Boolean);
+  const enabledModules = enabledFromProposal.length
+    ? Array.from(new Set(['hub_core', ...enabledFromProposal]))
+    : defaultModulesForPlanSlug(planSlug);
+
+  // Capacidade prevista no acordo: base do plano + quantidade dos itens inclusos.
+  // Extensões (ex.: Recebe) NÃO são liberadas automaticamente — só registradas.
+  const extraUsers = (proposal.items || [])
+    .filter((i) => i.item_kind === 'capacity_user' && i.included)
+    .reduce((sum, i) => sum + Math.max(0, Number(i.quantity) || 0), 0);
+  const extraUnits = (proposal.items || [])
+    .filter((i) => i.item_kind === 'capacity_unit' && i.included)
+    .reduce((sum, i) => sum + Math.max(0, Number(i.quantity) || 0), 0);
+  const baseUsers = plan.max_users != null ? Number(plan.max_users) : null;
+  const baseUnits = plan.max_units != null ? Number(plan.max_units) : null;
+  const maxUsers =
+    baseUsers != null || extraUsers > 0 ? (baseUsers ?? 0) + extraUsers : null;
+  const maxUnits =
+    baseUnits != null || extraUnits > 0 ? (baseUnits ?? 0) + extraUnits : null;
+  const extensionPlaceholders = (proposal.items || [])
+    .filter((i) => i.item_kind === 'extension' && i.included)
+    .map((i) => ({ key: i.item_key, gratuity: i.is_gratuity, unit_price_cents: i.unit_price_cents }));
+
+  let sub = await getClinicSubscription(input.clinicId);
+  if (!sub) {
+    sub = await createPendingPlanSubscription(input.clinicId, planSlug);
+  }
+
+  const now = new Date().toISOString();
+  // Preserva benefícios Fundador existentes; não remove automaticamente.
+  const keepFounder = Boolean(sub.is_beta || sub.access_grant_origin === 'founder_beta');
+
+  const snapId = await insertContractSnapshot(
+    draftProposalAcceptedSnapshot({
+      clinicId: input.clinicId,
+      subscriptionId: sub.id,
+      planId: String(plan.id),
+      planSlug,
+      planName: String(plan.name || planSlug),
+      amountCents: negotiatedCents,
+      enabledModules,
+      actorUserId: input.actorUserId,
+      reason: `Aceite proposta ${proposal.id} v${proposal.version}`,
+      proposalId: proposal.id,
+      accessGrantOrigin: keepFounder ? 'founder_beta' : 'special_contract',
+      maxUnits,
+      maxUsers,
+    }),
+  );
+
+  const updates: Record<string, unknown> = {
+    base_plan_id: plan.id,
+    pending_plan_id: null,
+    override_monthly_cents: negotiatedCents,
+    enabled_modules: enabledModules,
+    updated_at: now,
+    access_grant_conditions: {
+      ...(sub.access_grant_conditions || {}),
+      accepted_proposal_id: proposal.id,
+      accepted_proposal_version: proposal.version,
+      negotiated_plan_slug: planSlug,
+      negotiated_plan_cents: negotiatedCents,
+      capacity_max_units: maxUnits,
+      capacity_max_users: maxUsers,
+      extension_placeholders: extensionPlaceholders,
+      // Extensões registradas não liberam add-on (Recebe etc.) sem fluxo próprio.
+      extensions_auto_enabled: false,
+      proposal_items: (proposal.items || []).map((i) => ({
+        kind: i.item_kind,
+        key: i.item_key,
+        included: i.included,
+        quantity: i.quantity,
+        unit_price_cents: i.unit_price_cents,
+        is_gratuity: i.is_gratuity,
+      })),
+      // Não estende benefícios a novos itens sem previsão — só o que está na proposta.
+      benefits_locked_to_proposal: true,
+    },
+  };
+  if (snapId) {
+    updates.current_contract_snapshot_id = snapId;
+    updates.pending_contract_snapshot_id = null;
+  }
+  if (keepFounder) {
+    updates.is_beta = true;
+    updates.access_grant_origin = 'founder_beta';
+    if (sub.status === 'beta' || sub.status === 'trialing') {
+      updates.status = sub.status;
+    }
+  }
+
+  const { error: upErr } = await supabaseAdmin
+    .from('clinic_hub_subscriptions')
+    .update(updates)
+    .eq('clinic_id', input.clinicId);
+  if (upErr) throw upErr;
+
+  // Supersede outras sent/draft da clínica.
+  await supabaseAdmin
+    .from('hub_platform_commercial_proposals')
+    .update({ status: 'superseded', updated_at: now })
+    .eq('clinic_id', input.clinicId)
+    .in('status', ['draft', 'sent'])
+    .neq('id', proposal.id);
+
+  const { data: accepted, error: accErr } = await supabaseAdmin
+    .from('hub_platform_commercial_proposals')
+    .update({
+      status: 'accepted',
+      accepted_at: now,
+      accepted_by_user_id: input.actorUserId,
+      financial_authorization_at: now,
+      resulting_snapshot_id: snapId,
+      updated_at: now,
+    })
+    .eq('id', proposal.id)
+    .select('*')
+    .single();
+  if (accErr) throw accErr;
+
+  await supabaseAdmin.from('hub_platform_billing_events').insert({
+    clinic_id: input.clinicId,
+    subscription_id: sub.id,
+    event_type: 'commercial_proposal_accepted',
+    details_sanitized: {
+      proposal_id: proposal.id,
+      version: proposal.version,
+      plan_slug: planSlug,
+      negotiated_cents: negotiatedCents,
+      snapshot_id: snapId,
+      revenue_started: false,
+    },
+    actor_type: 'clinic',
+    correlation_id: `proposal_accept:${proposal.id}`,
+    from_state: sub.status,
+    to_state: keepFounder ? sub.status : sub.status,
+  });
+
+  const fresh = await getCommercialProposal(proposal.id, input.clinicId);
+  return {
+    proposal: fresh || ({ ...(accepted as CommercialProposalRow), items: proposal.items } as CommercialProposalRow),
+    subscriptionId: sub.id,
+  };
+}
