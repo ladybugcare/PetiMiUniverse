@@ -374,28 +374,32 @@
 }
 
 .hub-assinatura .pet-wizard__btn--primary,
-.hub-assinatura__modal-footer .pet-wizard__btn--primary {
+.hub-assinatura__modal-footer .pet-wizard__btn--primary,
+.hub-assinatura__checkout-drawer-footer .pet-wizard__btn--primary {
   background: #b36b4d;
   border-color: #b36b4d;
   color: #fff;
 }
 
 .hub-assinatura .pet-wizard__btn--primary:hover:not(:disabled),
-.hub-assinatura__modal-footer .pet-wizard__btn--primary:hover:not(:disabled) {
+.hub-assinatura__modal-footer .pet-wizard__btn--primary:hover:not(:disabled),
+.hub-assinatura__checkout-drawer-footer .pet-wizard__btn--primary:hover:not(:disabled) {
   background: #9a5a40;
   border-color: #9a5a40;
   color: #fff;
 }
 
 .hub-assinatura .pet-wizard__btn--outline,
-.hub-assinatura__modal-footer .pet-wizard__btn--outline {
+.hub-assinatura__modal-footer .pet-wizard__btn--outline,
+.hub-assinatura__checkout-drawer-footer .pet-wizard__btn--outline {
   border-color: #b36b4d;
   color: #b36b4d;
   background: #fff;
 }
 
 .hub-assinatura .pet-wizard__btn--outline:hover:not(:disabled),
-.hub-assinatura__modal-footer .pet-wizard__btn--outline:hover:not(:disabled) {
+.hub-assinatura__modal-footer .pet-wizard__btn--outline:hover:not(:disabled),
+.hub-assinatura__checkout-drawer-footer .pet-wizard__btn--outline:hover:not(:disabled) {
   background: rgba(179, 107, 77, 0.08);
 }
 
@@ -408,7 +412,8 @@
 }
 
 .hub-assinatura .pet-wizard__btn--primary:disabled,
-.hub-assinatura__modal-footer .pet-wizard__btn--primary:disabled {
+.hub-assinatura__modal-footer .pet-wizard__btn--primary:disabled,
+.hub-assinatura__checkout-drawer-footer .pet-wizard__btn--primary:disabled {
   background: #d9d2cb;
   border-color: #d9d2cb;
   color: #9a938d;
@@ -2368,17 +2373,31 @@
   flex-wrap: wrap;
   gap: 10px;
   justify-content: flex-end;
+  align-items: center;
   width: 100%;
 }
 
 .hub-assinatura__checkout-drawer-actions .pet-wizard__btn {
-  min-height: 40px;
+  min-height: 44px;
+  flex: 1 1 auto;
+  justify-content: center;
+  /* Portal: tokens --pw-* do wizard não existem aqui. */
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hub-assinatura__checkout-drawer-actions .pet-wizard__btn--primary {
+  flex: 1.4 1 auto;
+  min-width: 12rem;
 }
 
 .hub-side-panel__footer:has(.hub-assinatura__checkout-drawer-footer) {
+  display: block;
   align-items: stretch;
   justify-content: stretch;
   background: #fff;
+  overflow: visible;
 }
 
 @media (max-width: 900px) {
