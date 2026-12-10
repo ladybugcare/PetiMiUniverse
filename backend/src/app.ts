@@ -210,7 +210,16 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Cron-Secret'],
+    // Idempotency-Key: checkout Hub SaaS (FE envia header + body; sem isto o preflight passa
+    // mas o browser bloqueia o POST — sintoma "Não foi possível conectar ao servidor").
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Requested-With',
+      'X-Cron-Secret',
+      'Idempotency-Key',
+      'X-Idempotency-Key',
+    ],
     exposedHeaders: ['Content-Range', 'X-Content-Range'],
     maxAge: 86400, // 24h
   })
