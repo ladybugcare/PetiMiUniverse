@@ -736,14 +736,54 @@ function ProposalCard({
   busy: boolean;
   onAccept: () => void;
 }) {
+  // Extensões ainda não contratáveis ficam fora da UI comercial.
   const items = (proposal.items || []).filter((i) => i.included && i.item_kind !== 'extension');
   const planItem = items.find((i) => i.item_kind === 'plan_base');
   const modules = items.filter((i) => i.item_kind === 'module');
   const capacities = items.filter(
     (i) => i.item_kind === 'capacity_user' || i.item_kind === 'capacity_unit',
   );
-  const gratuities = items.filter((i) => i.is_gratuity && i.item_kind !== 'plan_base');
-  const includedPaid = items.filter((i) => !i.is_gratuity && i.item_kind !== 'plan_base');
+  const others = items.filter(
+    (i) => !['plan_base', 'module', 'capacity_user', 'capacity_unit'].includes(i.item_kind),
+  );
+  // Composição do plano (módulos) ≠ cortesias extras (capacidade/outros com is_gratuity).
+  const includedBenefits = [
+    ...modules.map((m) => ({
+      key: `m-${m.item_key}`,
+      label: m.display_name,
+      qty: m.quantity,
+    })),
+    ...capacities
+      .filter((c) => !c.is_gratuity)
+      .map((c) => ({
+        key: `c-${c.item_key}`,
+        label: c.display_name,
+        qty: c.quantity,
+      })),
+    ...others
+      .filter((o) => !o.is_gratuity)
+      .map((o) => ({
+        key: `o-${o.item_kind}-${o.item_key}`,
+        label: o.display_name,
+        qty: o.quantity,
+      })),
+  ];
+  const gratuities = [
+    ...capacities
+      .filter((c) => c.is_gratuity)
+      .map((c) => ({
+        key: `g-c-${c.item_key}`,
+        label: c.display_name,
+        qty: c.quantity,
+      })),
+    ...others
+      .filter((o) => o.is_gratuity)
+      .map((o) => ({
+        key: `g-o-${o.item_kind}-${o.item_key}`,
+        label: o.display_name,
+        qty: o.quantity,
+      })),
+  ];
 
   const planSlug = planItem?.item_key || '';
   const catalog = paidPlans.find((p) => p.slug === planSlug);
@@ -804,30 +844,16 @@ function ProposalCard({
         <div>
           <h4 className="hub-assinatura__subhead">Incluso no plano</h4>
           <ul className="hub-assinatura__checklist">
-            {modules.length === 0 && includedPaid.length === 0 ? (
+            {includedBenefits.length === 0 ? (
               <li>Composição padrão do plano {commercialPlanDisplayName(planSlug)}</li>
-            ) : null}
-            {modules
-              .filter((m) => !m.is_gratuity)
-              .map((m) => (
-                <li key={`m-${m.item_key}`}>{m.display_name}</li>
-              ))}
-            {includedPaid
-              .filter((i) => i.item_kind !== 'module')
-              .map((i) => (
-                <li key={`p-${i.item_kind}-${i.item_key}`}>
-                  {i.display_name}
-                  {i.quantity && i.quantity > 1 ? ` · qtd. ${i.quantity}` : ''}
+            ) : (
+              includedBenefits.map((b) => (
+                <li key={b.key}>
+                  {b.label}
+                  {b.qty && b.qty > 1 ? ` · qtd. ${b.qty}` : ''}
                 </li>
-              ))}
-            {capacities
-              .filter((c) => !c.is_gratuity)
-              .map((c) => (
-                <li key={`c-${c.item_key}`}>
-                  {c.display_name}
-                  {c.quantity ? ` · +${c.quantity}` : ''}
-                </li>
-              ))}
+              ))
+            )}
           </ul>
         </div>
         <div>
@@ -837,9 +863,9 @@ function ProposalCard({
           ) : (
             <ul className="hub-assinatura__checklist hub-assinatura__checklist--gift">
               {gratuities.map((g) => (
-                <li key={`g-${g.item_kind}-${g.item_key}`}>
-                  {g.display_name}
-                  {g.quantity && g.quantity > 1 ? ` · qtd. ${g.quantity}` : ''}
+                <li key={g.key}>
+                  {g.label}
+                  {g.qty && g.qty > 1 ? ` · qtd. ${g.qty}` : ''}
                 </li>
               ))}
             </ul>

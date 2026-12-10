@@ -19,13 +19,8 @@ function isPublicAuthEndpoint(endpoint: string): boolean {
 
 /** Static `import.meta.env.*` keys so Vite can inject (see supabase.ts). */
 export const getApiBaseUrl = (): string => {
-  if (typeof process !== 'undefined' && process.env) {
-    const p =
-      process.env.VITE_API_URL ||
-      process.env.REACT_APP_API_URL ||
-      process.env.EXPO_PUBLIC_API_URL;
-    if (p) return String(p);
-  }
+  // Preferir import.meta.env (Vite). process.env pode herdar REACT_APP_* de .env.local
+  // e sobrescrever o modo (ex.: staging) incorretamente no browser.
   try {
     const u =
       import.meta.env.VITE_API_URL ||
@@ -34,6 +29,13 @@ export const getApiBaseUrl = (): string => {
     if (u) return String(u);
   } catch {
     /* non-Vite */
+  }
+  if (typeof process !== 'undefined' && process.env) {
+    const p =
+      process.env.VITE_API_URL ||
+      process.env.REACT_APP_API_URL ||
+      process.env.EXPO_PUBLIC_API_URL;
+    if (p) return String(p);
   }
   return 'http://localhost:3000';
 };

@@ -355,7 +355,8 @@
   align-items: stretch;
   gap: 22px;
   min-height: 0;
-  max-width: 1120px;
+  /* Ocupa a coluna do shell (sem faixa vazia à direita em monitores largos). */
+  max-width: none;
   width: 100%;
   box-sizing: border-box;
   padding-bottom: 48px;
