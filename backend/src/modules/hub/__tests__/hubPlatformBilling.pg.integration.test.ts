@@ -93,8 +93,8 @@ describePg('hub platform billing (PostgreSQL isolado)', () => {
       'hub_platform_commercial_proposal_items',
     ];
     for (const t of tables) {
-      const r = await client.query(`SELECT to_regclass($1) AS reg`, [`public.${t}`]);
-      expect(r.rows[0].reg).toBe(`public.${t}`);
+      const r = await client.query(`SELECT to_regclass($1)::text AS reg`, [`public.${t}`]);
+      expect(String(r.rows[0].reg || '')).toContain(t);
     }
   });
 
