@@ -14,6 +14,7 @@ import {
   createPendingPlanSubscription,
 } from './hubSubscriptionService.js';
 import { defaultModulesForPlanSlug } from './hubPlanDefaults.js';
+import { isFounderProgramMember, withFounderProgramMember } from './hubFounderProgram.js';
 
 /**
  * Pós-aceite da proposta: não cobra sozinho.
@@ -346,8 +347,8 @@ export async function acceptCommercialProposal(input: {
   }
 
   const now = new Date().toISOString();
-  // Preserva benefícios Fundador existentes; não remove automaticamente.
-  const keepFounder = Boolean(sub.is_beta || sub.access_grant_origin === 'founder_beta');
+  // Preserva participação no Programa Fundadores; limites vêm do snapshot/contrato.
+  const keepFounder = isFounderProgramMember(sub);
 
   const courtesyItems = (proposal.items || [])
     .filter((i) => i.included && i.is_gratuity)
@@ -369,7 +370,7 @@ export async function acceptCommercialProposal(input: {
       actorUserId: input.actorUserId,
       reason: `Aceite proposta ${proposal.id} v${proposal.version}`,
       proposalId: proposal.id,
-      accessGrantOrigin: keepFounder ? 'founder_beta' : 'special_contract',
+      accessGrantOrigin: 'special_contract',
       maxUnits,
       maxUsers,
       catalogHintCents:
@@ -388,39 +389,40 @@ export async function acceptCommercialProposal(input: {
     override_monthly_cents: negotiatedCents,
     enabled_modules: enabledModules,
     updated_at: now,
-    access_grant_conditions: {
-      ...(sub.access_grant_conditions || {}),
-      accepted_proposal_id: proposal.id,
-      accepted_proposal_version: proposal.version,
-      negotiated_plan_slug: planSlug,
-      negotiated_plan_cents: negotiatedCents,
-      capacity_max_units: maxUnits,
-      capacity_max_users: maxUsers,
-      extension_placeholders: extensionPlaceholders,
-      // Extensões registradas não liberam add-on (Recebe etc.) sem fluxo próprio.
-      extensions_auto_enabled: false,
-      proposal_items: (proposal.items || []).map((i) => ({
-        kind: i.item_kind,
-        key: i.item_key,
-        included: i.included,
-        quantity: i.quantity,
-        unit_price_cents: i.unit_price_cents,
-        is_gratuity: i.is_gratuity,
-      })),
-      // Não estende benefícios a novos itens sem previsão — só o que está na proposta.
-      benefits_locked_to_proposal: true,
-    },
+    access_grant_origin: 'special_contract',
+    access_grant_conditions: withFounderProgramMember(
+      {
+        ...(sub.access_grant_conditions || {}),
+        accepted_proposal_id: proposal.id,
+        accepted_proposal_version: proposal.version,
+        negotiated_plan_slug: planSlug,
+        negotiated_plan_cents: negotiatedCents,
+        capacity_max_units: maxUnits,
+        capacity_max_users: maxUsers,
+        extension_placeholders: extensionPlaceholders,
+        // Extensões registradas não liberam add-on (Recebe etc.) sem fluxo próprio.
+        extensions_auto_enabled: false,
+        proposal_items: (proposal.items || []).map((i) => ({
+          kind: i.item_kind,
+          key: i.item_key,
+          included: i.included,
+          quantity: i.quantity,
+          unit_price_cents: i.unit_price_cents,
+          is_gratuity: i.is_gratuity,
+        })),
+        // Não estende benefícios a novos itens sem previsão — só o que está na proposta.
+        benefits_locked_to_proposal: true,
+      },
+      keepFounder,
+    ),
   };
   if (snapId) {
     updates.current_contract_snapshot_id = snapId;
     updates.pending_contract_snapshot_id = null;
   }
-  if (keepFounder) {
+  // Aceite com capacidade contratada: não reativa is_beta (senão bypassa limites).
+  if (keepFounder && (sub.status === 'beta' || sub.status === 'trialing') && maxUsers == null) {
     updates.is_beta = true;
-    updates.access_grant_origin = 'founder_beta';
-    if (sub.status === 'beta' || sub.status === 'trialing') {
-      updates.status = sub.status;
-    }
   }
 
   // Aceite não inicia cobrança MP, mas reabre assinatura encerrada para o passo de autorização.

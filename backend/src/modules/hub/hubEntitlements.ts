@@ -10,8 +10,10 @@ import {
   resolveContinuityBinding,
 } from './hubContinuityRoutes.js';
 import {
-  countClinicActiveUsers,
-  countClinicUnits,
+  assertUnitCapacityAvailable,
+  assertUserCapacityAvailable,
+} from './hubCapacity.js';
+import {
   getClinicEntitlementSnapshot,
   type HubAccessMode,
   type HubEntitlementSnapshot,
@@ -94,32 +96,20 @@ export function assertAccessAllowsMutation(
 
 export async function assertCanCreateUnit(clinicId: string): Promise<void> {
   const snap = await loadEntitlements(clinicId);
-  if (snap.is_beta) return;
   assertAccessAllowsMutation(snap, {});
-  if (snap.max_units == null) return;
-  const units = await countClinicUnits(clinicId);
-  if (units >= snap.max_units) {
-    throw new PlanEntitlementError(
-      `Seu plano permite até ${snap.max_units} unidade(s). Faça upgrade para criar outra.`,
-      'PLAN_LIMIT_UNITS',
-      { max_units: snap.max_units, usage: units, plan: snap.base_plan_slug },
-    );
-  }
+  // Ilimitado só quando não há teto contratado (snapshot/plano); is_beta sozinho não bypassa snapshot.
+  if (snap.max_units == null && snap.is_beta) return;
+  await assertUnitCapacityAvailable(clinicId);
 }
 
-export async function assertCanInviteUser(clinicId: string): Promise<void> {
+export async function assertCanInviteUser(
+  clinicId: string,
+  personKey?: string | null,
+): Promise<void> {
   const snap = await loadEntitlements(clinicId);
-  if (snap.is_beta) return;
   assertAccessAllowsMutation(snap, {});
-  if (snap.max_users == null) return;
-  const users = await countClinicActiveUsers(clinicId);
-  if (users >= snap.max_users) {
-    throw new PlanEntitlementError(
-      `Seu plano permite até ${snap.max_users} usuário(s). Faça upgrade para convidar mais pessoas.`,
-      'PLAN_LIMIT_USERS',
-      { max_users: snap.max_users, usage: users, plan: snap.base_plan_slug },
-    );
-  }
+  if (snap.max_users == null && snap.is_beta) return;
+  await assertUserCapacityAvailable(clinicId, personKey);
 }
 
 export async function assertHubEntitlement(

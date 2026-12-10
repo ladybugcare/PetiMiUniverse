@@ -353,7 +353,11 @@ const HubAssinaturaPage: React.FC = () => {
 
   const sub = data?.subscription;
   const isFounder = Boolean(
-    sub && (sub.access_grant_origin === 'founder_beta' || sub.is_beta || sub.status === 'beta'),
+    sub &&
+      (sub.founder_program_member ||
+        sub.access_grant_origin === 'founder_beta' ||
+        sub.is_beta ||
+        sub.status === 'beta'),
   );
   const onTrial = sub?.status === 'trialing';
   const checkoutEligible = Boolean(
@@ -750,21 +754,36 @@ function MinhaAssinaturaTab({
               <li>
                 <Users size={16} strokeWidth={1.75} aria-hidden />
                 <span>
-                  {sub.usage
-                    ? `${sub.usage.users} ${sub.usage.users === 1 ? 'usuário' : 'usuários'} em uso`
-                    : sub.max_users != null
-                      ? `Até ${sub.max_users} usuários`
-                      : 'Usuários sob consulta'}
+                  {(() => {
+                    const cap = sub.capacity_users;
+                    const max = sub.max_users;
+                    const active = cap?.active_seats ?? sub.usage?.users;
+                    const reserved = cap?.reserved_seats ?? 0;
+                    const available = cap?.available_seats;
+                    const exceeded = Boolean(cap?.exceeded || sub.limits_exceeded?.users);
+                    if (max == null && active == null) return 'Usuários sob consulta';
+                    const parts = [
+                      active != null ? `${active} ativo${active === 1 ? '' : 's'}` : null,
+                      reserved > 0 ? `${reserved} reserva${reserved === 1 ? '' : 's'}` : null,
+                      max != null ? `limite ${max}` : 'sem limite contratado',
+                      available != null ? `${available} disponível${available === 1 ? '' : 'is'}` : null,
+                    ].filter(Boolean);
+                    return `${parts.join(' · ')}${exceeded ? ' · acima do contratado' : ''}`;
+                  })()}
                 </span>
               </li>
               <li>
                 <Building2 size={16} strokeWidth={1.75} aria-hidden />
                 <span>
-                  {sub.usage
-                    ? `${sub.usage.units} ${sub.usage.units === 1 ? 'unidade' : 'unidades'} em uso`
-                    : sub.max_units != null
-                      ? `Até ${sub.max_units} unidades`
-                      : 'Unidades sob consulta'}
+                  {sub.usage && sub.max_units != null
+                    ? `${sub.usage.units} de ${sub.max_units} unidade${sub.max_units === 1 ? '' : 's'}${
+                        sub.limits_exceeded?.units ? ' · acima do contratado' : ''
+                      }`
+                    : sub.usage
+                      ? `${sub.usage.units} ${sub.usage.units === 1 ? 'unidade' : 'unidades'} em uso`
+                      : sub.max_units != null
+                        ? `Até ${sub.max_units} unidades`
+                        : 'Unidades sob consulta'}
                 </span>
               </li>
             </ul>

@@ -39,6 +39,13 @@ const HubStaffPage: React.FC = () => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMode, setDrawerMode] = useState<DrawerMode>('create');
   const [editingStaff, setEditingStaff] = useState<HubStaffMember | null>(null);
+  const [userCapacity, setUserCapacity] = useState<{
+    maxUsers: number | null;
+    activeSeats: number;
+    reservedSeats: number;
+    availableSeats: number | null;
+    exceeded: boolean;
+  } | null>(null);
 
   const loadStaff = useCallback(async () => {
     if (!clinicId) return;
@@ -60,16 +67,39 @@ const HubStaffPage: React.FC = () => {
   const loadRefs = useCallback(async () => {
     if (!clinicId) return;
     try {
-      const [stRes, unitsRes, mapRes] = await Promise.all([
+      const [stRes, unitsRes, mapRes, subRes] = await Promise.all([
         hubServiceTypesApi.list(clinicId, true, false),
         apiRequest(`/units/clinic/${encodeURIComponent(clinicId)}?activeOnly=true`) as Promise<{
           units: { id: string; name: string }[];
         }>,
         hubServiceGroupsApi.getJobMappings(clinicId).catch(() => ({ mappings: {} as GroupJobMappings })),
+        apiRequest('/api/hub/subscription').catch(() => null) as Promise<{
+          subscription?: {
+            max_users?: number | null;
+            capacity_users?: {
+              active_seats: number;
+              reserved_seats: number;
+              available_seats: number | null;
+              exceeded: boolean;
+            };
+          } | null;
+        } | null>,
       ]);
       setServiceTypes((stRes.service_types || []).filter((t) => t.active && !t.deleted_at));
       setJobMappings(mapRes.mappings ?? {});
       setUnits((unitsRes.units || []).map((u) => ({ id: u.id, name: u.name || 'Unidade' })));
+      const cap = subRes?.subscription?.capacity_users;
+      setUserCapacity(
+        cap
+          ? {
+              maxUsers: subRes?.subscription?.max_users ?? null,
+              activeSeats: cap.active_seats,
+              reservedSeats: cap.reserved_seats,
+              availableSeats: cap.available_seats,
+              exceeded: cap.exceeded,
+            }
+          : null,
+      );
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Erro ao carregar serviços / unidades');
     }
@@ -170,6 +200,28 @@ const HubStaffPage: React.FC = () => {
             <div className="hub-servicos__metric-card__text">
               <div className="hub-servicos__metric-label">Com acesso Hub</div>
               <div className="hub-servicos__metric-value">{loading ? '—' : metrics.withAccess}</div>
+            </div>
+          </div>
+          <div className="hub-servicos__metric-card">
+            <div className="hub-servicos__metric-card__text">
+              <div className="hub-servicos__metric-label">Capacidade Hub</div>
+              <div className="hub-servicos__metric-value">
+                {userCapacity == null
+                  ? '—'
+                  : userCapacity.maxUsers == null
+                    ? 'Ilimitada'
+                    : `${userCapacity.activeSeats}+${userCapacity.reservedSeats}/${userCapacity.maxUsers}`}
+              </div>
+              {userCapacity?.exceeded ? (
+                <div className="hub-clientes__muted" style={{ fontSize: 12, marginTop: 4 }}>
+                  Acima do contratado — novos acessos bloqueados
+                </div>
+              ) : userCapacity && userCapacity.availableSeats != null ? (
+                <div className="hub-clientes__muted" style={{ fontSize: 12, marginTop: 4 }}>
+                  {userCapacity.availableSeats} vaga{userCapacity.availableSeats === 1 ? '' : 's'}{' '}
+                  disponível{userCapacity.availableSeats === 1 ? '' : 'is'}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>
@@ -401,7 +453,11 @@ const HubStaffPage: React.FC = () => {
           serviceTypes={serviceTypes}
           jobMappings={jobMappings}
           units={units}
-          onSaved={loadStaff}
+          userCapacity={userCapacity}
+          onSaved={async () => {
+            await loadStaff();
+            await loadRefs();
+          }}
         />
       ) : null}
     </div>

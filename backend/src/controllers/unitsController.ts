@@ -3,6 +3,8 @@ import { supabase, supabaseAdmin } from '../config/supabase';
 import { checkPermission, checkClinicAccess } from '../middleware/authMiddleware';
 import { createAuditLog, extractRequestMetadata } from '../utils/auditLog';
 import { normalizeCNPJ } from '../utils/cnpjUtils';
+import { assertCanCreateUnit } from '../modules/hub/hubEntitlements.js';
+import { PlanEntitlementError } from '../utils/errors.js';
 
 interface UnitBody {
   clinic_id: string;
@@ -48,6 +50,15 @@ export const createUnit = async (req: Request<{}, {}, UnitBody>, res: Response) 
     const hasPermission = await checkPermission(user_id, clinic_id, 'unit.create');
     if (!hasPermission) {
       return res.status(403).json({ error: 'Sem permissão para criar unidades' });
+    }
+
+    try {
+      await assertCanCreateUnit(clinic_id);
+    } catch (e) {
+      if (e instanceof PlanEntitlementError) {
+        return res.status(403).json({ error: e.message, code: e.code, details: e.details });
+      }
+      throw e;
     }
 
     // Verificar se nickname é único para esta clínica

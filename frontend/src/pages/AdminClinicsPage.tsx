@@ -636,6 +636,14 @@ const AdminClinicsPage: React.FC = () => {
                     </div>
                     <div style={styles.detailRow}>
                       <strong>Beta:</strong> {subscription.is_beta ? 'Sim' : 'Não'}
+                      <br />
+                      <strong>Programa Fundador:</strong>{' '}
+                      {subscription.founder_program_member ||
+                      subscription.is_beta ||
+                      subscription.access_grant_origin === 'founder_beta' ||
+                      subscription.status === 'beta'
+                        ? 'Sim'
+                        : 'Não'}
                     </div>
                     <div style={styles.detailRow}>
                       <strong>Grátis até:</strong>{' '}

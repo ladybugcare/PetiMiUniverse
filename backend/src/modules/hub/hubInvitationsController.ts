@@ -163,6 +163,15 @@ export const signupFromHubInvitation = asyncHandler(async (req: Request, res: Re
     });
   }
 
+  try {
+    await assertCanInviteUser(String(invitation.clinic_id), email);
+  } catch (e) {
+    if (e instanceof PlanEntitlementError) {
+      return res.status(403).json({ error: e.message, code: e.code, details: e.details });
+    }
+    throw e;
+  }
+
   const hubWebUrl = resolveHubWebUrlForSignup();
   const emailRedirectTo = `${hubWebUrl}/email-confirmed`;
   const isLocalEnv = hubWebUrl.includes('localhost') || hubWebUrl.includes('127.0.0.1');
@@ -343,7 +352,8 @@ export const acceptHubInvitation = asyncHandler(async (req: Request, res: Respon
     sameClinic && String(sameClinic.status || '').toLowerCase() === 'active';
   if (!alreadyActiveHere) {
     try {
-      await assertCanInviteUser(clinicId);
+      const inviteEmail = String(invitation.email || '').trim().toLowerCase() || null;
+      await assertCanInviteUser(clinicId, inviteEmail);
     } catch (e) {
       if (e instanceof PlanEntitlementError) {
         return res.status(403).json({ error: e.message, code: e.code, details: e.details });

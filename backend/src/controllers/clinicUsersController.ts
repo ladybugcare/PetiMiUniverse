@@ -5,6 +5,8 @@ import { createAuditLog, extractRequestMetadata } from '../utils/auditLog';
 import { generateInvitationToken, sendInvitationEmail } from '../utils/emailService';
 import { getRoleDisplayName } from '../utils/permissions';
 import { createNotification } from './notificationsController';
+import { assertCanInviteUser } from '../modules/hub/hubEntitlements.js';
+import { PlanEntitlementError } from '../utils/errors.js';
 
 interface InviteUserBody {
   email: string;
@@ -23,6 +25,15 @@ export const inviteUser = async (req: Request<{}, {}, InviteUserBody>, res: Resp
     const hasPermission = await checkPermission(invited_by, clinic_id, 'user.invite');
     if (!hasPermission) {
       return res.status(403).json({ error: 'Sem permissão para convidar usuários' });
+    }
+
+    try {
+      await assertCanInviteUser(clinic_id, email);
+    } catch (e) {
+      if (e instanceof PlanEntitlementError) {
+        return res.status(403).json({ error: e.message, code: e.code, details: e.details });
+      }
+      throw e;
     }
 
     // Check if user already exists in this unit
@@ -161,6 +172,18 @@ export const acceptInvitation = async (req: Request, res: Response) => {
         .eq('token', token);
 
       return res.status(400).json({ error: 'Convite expirado' });
+    }
+
+    try {
+      await assertCanInviteUser(
+        invitation.clinic_id,
+        String(invitation.email || '').trim().toLowerCase() || null,
+      );
+    } catch (e) {
+      if (e instanceof PlanEntitlementError) {
+        return res.status(403).json({ error: e.message, code: e.code, details: e.details });
+      }
+      throw e;
     }
 
     // Create clinic_user relationship

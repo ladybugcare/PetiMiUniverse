@@ -26,6 +26,7 @@ export type HubSubscriptionMe = {
   subscription: {
     status: string;
     is_beta: boolean;
+    founder_program_member?: boolean;
     base_plan_slug: string | null;
     enabled_modules: string[];
     access_mode: string;
@@ -34,6 +35,13 @@ export type HubSubscriptionMe = {
     max_units: number | null;
     max_users: number | null;
     usage?: { units: number; users: number };
+    capacity_users?: {
+      active_seats: number;
+      reserved_seats: number;
+      consumed_seats: number;
+      available_seats: number | null;
+      exceeded: boolean;
+    };
     limits_exceeded?: { units: boolean; users: boolean };
     /** Só CADMIN */
     beta_free_until?: string | null;

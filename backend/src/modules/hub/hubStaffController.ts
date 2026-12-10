@@ -352,6 +352,20 @@ export const createHubStaff = async (req: Request, res: Response) => {
     }
     const specialties =
       d.specialties === undefined ? [] : await normalizeStaffSpecialtiesForStorage(d.specialties);
+    if (d.has_hub_access) {
+      try {
+        await assertCanInviteUser(
+          d.clinic_id,
+          hubEmailNorm || emailNorm || null,
+        );
+      } catch (e) {
+        if (e instanceof PlanEntitlementError) {
+          return res.status(403).json({ error: e.message, code: e.code, details: e.details });
+        }
+        throw e;
+      }
+    }
+
     const insertRow = {
       clinic_id: d.clinic_id,
       full_name: d.full_name,
@@ -436,6 +450,31 @@ export const patchHubStaff = async (req: Request, res: Response) => {
         return res.status(403).json({ error: e.message, code: e.code, details: e.details });
       }
       throw e;
+    }
+
+    {
+      const nextHasAccess =
+        d.has_hub_access !== undefined ? Boolean(d.has_hub_access) : Boolean(staff.has_hub_access);
+      const enablingHubAccess = nextHasAccess && !Boolean(staff.has_hub_access);
+      const changingHubEmail = nextHasAccess && d.hub_access_email !== undefined;
+      if (enablingHubAccess || changingHubEmail) {
+        const personKey =
+          (d.hub_access_email !== undefined
+            ? d.hub_access_email === ''
+              ? null
+              : String(d.hub_access_email)
+            : ((staff.hub_access_email as string | null) || null)) ||
+          ((staff.email as string | null) || null) ||
+          `staff:${idParsed.data}`;
+        try {
+          await assertCanInviteUser(clinic_id, personKey);
+        } catch (e) {
+          if (e instanceof PlanEntitlementError) {
+            return res.status(403).json({ error: e.message, code: e.code, details: e.details });
+          }
+          throw e;
+        }
+      }
     }
 
     // Auto-lockout: só bloqueia se o próprio CADMIN for se rebaixar / tirar o acesso Hub
@@ -785,7 +824,7 @@ export const linkHubStaffAccount = async (req: Request, res: Response) => {
     }
 
     try {
-      await assertCanInviteUser(clinic_id);
+      await assertCanInviteUser(clinic_id, email);
     } catch (e) {
       if (e instanceof PlanEntitlementError) {
         return res.status(403).json({ error: e.message, code: e.code, details: e.details });
@@ -831,15 +870,6 @@ export const inviteHubStaff = async (req: Request, res: Response) => {
       return res.status(403).json({ error: 'Sem permissão para enviar convite (requer convite de usuários e convite de equipe)' });
     }
 
-    try {
-      await assertCanInviteUser(clinic_id);
-    } catch (e) {
-      if (e instanceof PlanEntitlementError) {
-        return res.status(403).json({ error: e.message, code: e.code, details: e.details });
-      }
-      throw e;
-    }
-
     const { data: row, error: loadErr } = await supabaseAdmin
       .from('hub_staff_members')
       .select(STAFF_SELECT)
@@ -852,6 +882,15 @@ export const inviteHubStaff = async (req: Request, res: Response) => {
     if (!row.has_hub_access) return res.status(400).json({ error: 'Profissional sem acesso ao Hub — active «Tem acesso» primeiro' });
     const email = (row.hub_access_email as string | null)?.trim();
     if (!email) return res.status(400).json({ error: 'Defina o e-mail de acesso antes de convidar' });
+
+    try {
+      await assertCanInviteUser(clinic_id, email);
+    } catch (e) {
+      if (e instanceof PlanEntitlementError) {
+        return res.status(403).json({ error: e.message, code: e.code, details: e.details });
+      }
+      throw e;
+    }
     const role = row.hub_access_role as Role | null;
     if (!role) return res.status(400).json({ error: 'Defina o perfil de acesso antes de convidar' });
     const unit_id = row.default_unit_id as string | null;

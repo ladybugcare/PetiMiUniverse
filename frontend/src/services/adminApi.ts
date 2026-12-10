@@ -100,6 +100,8 @@ export interface ClinicHubSubscription {
   clinic_id: string;
   status: string;
   is_beta: boolean;
+  founder_program_member?: boolean;
+  access_grant_origin?: string | null;
   beta_free_until: string | null;
   beta_discount_percent: number | null;
   override_monthly_cents: number | null;

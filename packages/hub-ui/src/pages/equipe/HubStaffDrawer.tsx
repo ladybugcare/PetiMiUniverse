@@ -55,6 +55,14 @@ import '../pets/pets-page.css';
 import './equipe-page.css';
 import './equipe-drawer.css';
 
+export type HubUserCapacityInfo = {
+  maxUsers: number | null;
+  activeSeats: number;
+  reservedSeats: number;
+  availableSeats: number | null;
+  exceeded: boolean;
+};
+
 export type HubStaffDrawerProps = {
   open: boolean;
   onClose: () => void;
@@ -66,6 +74,8 @@ export type HubStaffDrawerProps = {
   serviceTypes: HubServiceType[];
   jobMappings: GroupJobMappings;
   units: { id: string; name: string }[];
+  /** Capacidade de acessos Hub; null = ainda carregando / ilimitado desconhecido. */
+  userCapacity?: HubUserCapacityInfo | null;
   onSaved: () => void | Promise<void>;
 };
 
@@ -88,9 +98,18 @@ const HubStaffDrawer: React.FC<HubStaffDrawerProps> = ({
   serviceTypes,
   jobMappings,
   units,
+  userCapacity = null,
   onSaved,
 }) => {
   const { showError, showSuccess } = useAlert();
+  const hubAccessAtCapacity = Boolean(
+    userCapacity &&
+      userCapacity.maxUsers != null &&
+      (userCapacity.exceeded ||
+        (userCapacity.availableSeats != null && userCapacity.availableSeats <= 0)),
+  );
+  /** Já tem acesso: pode manter; só bloqueia conceder novo quando no teto. */
+  const blockNewHubAccess = hubAccessAtCapacity && !Boolean(staff?.has_hub_access);
 
   // Detectar se o usuário está editando seu próprio perfil comparando clinic_user_id.
   const myClinicUserId = useMemo(() => {
@@ -1237,7 +1256,21 @@ const HubStaffDrawer: React.FC<HubStaffDrawerProps> = ({
                 <button
                   type="button"
                   className={`hub-equipe__section-toggle${form.has_hub_access ? ' hub-equipe__section-toggle--on' : ''}`}
-                  onClick={() => setForm((f) => ({ ...f, has_hub_access: !f.has_hub_access }))}
+                  onClick={() => {
+                    if (!form.has_hub_access && blockNewHubAccess) {
+                      showError(
+                        userCapacity?.maxUsers != null
+                          ? `Limite de ${userCapacity.maxUsers} acessos ao Hub atingido (${userCapacity.activeSeats} ativos` +
+                              (userCapacity.reservedSeats > 0
+                                ? `, ${userCapacity.reservedSeats} reserva(s)`
+                                : '') +
+                              '). Desative um acesso ou aguarde regularização. Cadastro sem acesso ao Hub continua liberado.'
+                          : 'Capacidade de acessos ao Hub esgotada neste estabelecimento.',
+                      );
+                      return;
+                    }
+                    setForm((f) => ({ ...f, has_hub_access: !f.has_hub_access }));
+                  }}
                   aria-pressed={form.has_hub_access}
                   disabled={!canWrite}
                 >

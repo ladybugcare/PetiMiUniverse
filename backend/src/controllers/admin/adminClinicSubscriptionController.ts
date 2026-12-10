@@ -16,6 +16,7 @@ import {
   createCommercialProposal,
   listCommercialProposalsForClinic,
 } from '../../modules/hub/hubCommercialProposals.js';
+import { isFounderProgramMember } from '../../modules/hub/hubFounderProgram.js';
 
 const MODULE_SET = new Set<string>(ALL_HUB_MODULES);
 
@@ -63,6 +64,7 @@ function serializeSubscription(sub: Awaited<ReturnType<typeof getClinicSubscript
     clinic_id: sub.clinic_id,
     status: sub.status,
     is_beta: sub.is_beta,
+    founder_program_member: isFounderProgramMember(sub),
     beta_free_until: sub.beta_free_until,
     beta_discount_percent: sub.beta_discount_percent,
     override_monthly_cents: sub.override_monthly_cents,

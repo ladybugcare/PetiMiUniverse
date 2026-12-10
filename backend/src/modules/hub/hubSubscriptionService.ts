@@ -30,6 +30,10 @@ import {
   draftContractedFromIntent,
   insertContractSnapshot,
 } from './hubContractSnapshot.js';
+import { getUserCapacitySnapshot } from './hubCapacity.js';
+import { isFounderProgramMember, withFounderProgramMember } from './hubFounderProgram.js';
+
+export { isFounderProgramMember } from './hubFounderProgram.js';
 
 export { ALL_HUB_MODULES, type HubModuleSlug };
 export { VET_SOLO_PLAN_SLUG, VET_SOLO_PLAN_ID } from './hubPlanDefaults.js';
@@ -88,6 +92,8 @@ export type ClinicHubSubscriptionRow = {
 export type HubSubscriptionSessionPayload = {
   status: HubSubscriptionStatus;
   is_beta: boolean;
+  /** Participação no Programa Parceiros Fundadores (persistente). */
+  founder_program_member: boolean;
   base_plan_slug: string | null;
   enabled_modules: string[];
   beta_free_until: string | null;
@@ -95,6 +101,14 @@ export type HubSubscriptionSessionPayload = {
   max_units: number | null;
   max_users: number | null;
   usage: { units: number; users: number };
+  /** Assentos: ativos + reservas (convite/staff Hub), dedupe por pessoa. */
+  capacity_users?: {
+    active_seats: number;
+    reserved_seats: number;
+    consumed_seats: number;
+    available_seats: number | null;
+    exceeded: boolean;
+  };
   limits_exceeded: { units: boolean; users: boolean };
   access_mode: HubAccessMode;
   plan_config: HubPlanConfig | null;
@@ -365,6 +379,9 @@ export async function createBetaSubscription(
       access_grant_origin: 'founder_beta',
       access_grant_reason: options?.notes ?? 'Programa Beta / Parceiro Fundador',
       access_grant_granted_at: now,
+      access_grant_conditions: withFounderProgramMember({
+        revenue_eligible: false,
+      }),
     })
     .select(LEGACY_SUBSCRIPTION_SELECT)
     .single();
@@ -516,23 +533,35 @@ export async function toSessionSubscriptionPayloadAsync(
     status: sub.status,
     access_mode: commercial.access_mode,
   });
-  const [units, users] = await Promise.all([
+  const [units, capacity] = await Promise.all([
     countClinicUnits(sub.clinic_id),
-    countClinicActiveUsers(sub.clinic_id),
+    getUserCapacitySnapshot(sub.clinic_id),
   ]);
+  const effectiveMaxUsers = capacity.max_users != null ? capacity.max_users : max_users;
+  const users = capacity.active_seats;
   return {
     status: sub.status,
     is_beta: sub.is_beta,
+    founder_program_member: isFounderProgramMember(sub),
     base_plan_slug: fromSnap?.plan_slug || plan?.slug || null,
     enabled_modules,
     beta_free_until: sub.beta_free_until,
     disabled_operational_areas: cfg.disabled_operational_areas,
     max_units,
-    max_users,
+    max_users: effectiveMaxUsers,
     usage: { units, users },
+    capacity_users: {
+      active_seats: capacity.active_seats,
+      reserved_seats: capacity.reserved_seats,
+      consumed_seats: capacity.consumed_seats,
+      available_seats: capacity.available_seats,
+      exceeded: capacity.exceeded,
+    },
     limits_exceeded: {
       units: max_units != null && units > max_units,
-      users: max_users != null && users > max_users,
+      users:
+        effectiveMaxUsers != null &&
+        (capacity.exceeded || capacity.consumed_seats > effectiveMaxUsers),
     },
     access_mode: commercial.access_mode,
     plan_config: cfg,
@@ -555,6 +584,7 @@ export function toSessionSubscriptionPayload(
   return {
     status: sub.status,
     is_beta: sub.is_beta,
+    founder_program_member: isFounderProgramMember(sub),
     base_plan_slug: plan?.slug ?? null,
     enabled_modules: normalizeModules(sub.enabled_modules),
     beta_free_until: sub.beta_free_until,
@@ -1040,6 +1070,14 @@ export async function applyMercadoPagoPreapproval(input: {
       priorComposition.preserveFounder ||
       Boolean(prior?.is_beta) ||
       prior?.access_grant_origin === 'founder_beta';
+    const founderMember =
+      keepFounder ||
+      isFounderProgramMember({
+        is_beta: prior?.is_beta,
+        status: row.status,
+        access_grant_origin: prior?.access_grant_origin as string | null,
+        access_grant_conditions: priorConditions,
+      });
 
     // Promove intent_quote → contracted via INSERT (append-only), não UPDATE do snapshot.
     let contractedSnapshotId: string | null = null;
@@ -1097,11 +1135,9 @@ export async function applyMercadoPagoPreapproval(input: {
                 ...(priorComposition.applies ? priorComposition.specialConditions : {}),
                 payment_confirmed: true,
               },
-              accessGrantOrigin: keepFounder
-                ? 'founder_beta'
-                : priorComposition.applies
-                  ? 'special_contract'
-                  : 'paid_contract',
+              accessGrantOrigin: priorComposition.applies
+                ? 'special_contract'
+                : 'paid_contract',
               revenueEligible: false,
               checkoutIntentId: quoteRow.checkout_intent_id
                 ? String(quoteRow.checkout_intent_id)
@@ -1127,42 +1163,44 @@ export async function applyMercadoPagoPreapproval(input: {
         : null) ||
       defaultModulesForPlanSlug(slug);
 
+    // Pago: is_beta deixa de bypassar limites; participação Fundador permanece na flag.
     const { error } = await supabaseAdmin
       .from('clinic_hub_subscriptions')
       .update({
         status: 'active',
-        is_beta: keepFounder,
+        is_beta: false,
         base_plan_id: nextPlanId,
         pending_plan_id: null,
         mp_preapproval_id: input.preapprovalId,
         current_period_end: input.nextPaymentDate || addOneMonth(new Date()),
         enabled_modules: resolvedEnabled,
         canceled_at: null,
-        access_grant_origin: keepFounder
-          ? 'founder_beta'
-          : priorComposition.applies
-            ? 'special_contract'
-            : 'paid_contract',
+        access_grant_origin: priorComposition.applies
+          ? 'special_contract'
+          : 'paid_contract',
         access_grant_reason: 'Ativação via cobrança Mercado Pago aprovada',
         access_grant_granted_at: now,
         access_grant_actor_user_id: null,
-        access_grant_conditions: appendAccessOriginHistory(
-          {
-            ...(priorConditions || {}),
-            ...(priorComposition.applies
-              ? {
-                  capacity_max_users: priorComposition.maxUsers,
-                  capacity_max_units: priorComposition.maxUnits,
-                  benefits_locked_to_proposal: true,
-                }
-              : {}),
-            revenue_started: true,
-          },
-          {
-            origin: (prior?.access_grant_origin as string | null) ?? row.status,
-            reason: (prior?.access_grant_reason as string | null) ?? null,
-            at: now,
-          },
+        access_grant_conditions: withFounderProgramMember(
+          appendAccessOriginHistory(
+            {
+              ...(priorConditions || {}),
+              ...(priorComposition.applies
+                ? {
+                    capacity_max_users: priorComposition.maxUsers,
+                    capacity_max_units: priorComposition.maxUnits,
+                    benefits_locked_to_proposal: true,
+                  }
+                : {}),
+              revenue_started: true,
+            },
+            {
+              origin: (prior?.access_grant_origin as string | null) ?? row.status,
+              reason: (prior?.access_grant_reason as string | null) ?? null,
+              at: now,
+            },
+          ),
+          founderMember,
         ),
         ...(contractedSnapshotId
           ? {
@@ -1290,6 +1328,8 @@ export async function grantAdminCommercialAccess(input: {
         ? 'trialing'
         : 'trialing'; // cortesia/especial: trialing = acesso sem status active pago
 
+  const founderMember =
+    input.origin === 'founder_beta' || isFounderProgramMember(sub);
   const updates: Record<string, unknown> = {
     status,
     is_beta: input.origin === 'founder_beta',
@@ -1297,16 +1337,19 @@ export async function grantAdminCommercialAccess(input: {
     access_grant_reason: input.reason.slice(0, 2000),
     access_grant_actor_user_id: input.actorUserId,
     access_grant_expires_at: input.expiresAt ?? null,
-    access_grant_conditions: {
-      ...appendAccessOriginHistory(sub.access_grant_conditions, {
-        origin: sub.access_grant_origin ?? sub.status,
-        reason: sub.access_grant_reason,
-        at: now,
-      }),
-      ...(input.conditions || {}),
-      revenue_eligible: false,
-      simulated_payment: false,
-    },
+    access_grant_conditions: withFounderProgramMember(
+      {
+        ...appendAccessOriginHistory(sub.access_grant_conditions, {
+          origin: sub.access_grant_origin ?? sub.status,
+          reason: sub.access_grant_reason,
+          at: now,
+        }),
+        ...(input.conditions || {}),
+        revenue_eligible: false,
+        simulated_payment: false,
+      },
+      founderMember,
+    ),
     access_grant_granted_at: now,
     canceled_at: null,
     updated_at: now,
