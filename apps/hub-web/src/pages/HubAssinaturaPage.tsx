@@ -4,6 +4,7 @@ import {
   Award,
   Building2,
   Calendar,
+  CalendarX2,
   Car,
   Check,
   CheckCircle2,
@@ -157,7 +158,7 @@ function stripMercadoPagoReturnParams(searchParams: URLSearchParams): URLSearchP
 }
 
 const HubAssinaturaPage: React.FC = () => {
-  const { showError, showSuccess, showConfirm } = useAlert();
+  const { showError, showSuccess } = useAlert();
   const [params, setParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -167,6 +168,7 @@ const HubAssinaturaPage: React.FC = () => {
   const [soloModule, setSoloModule] = useState<SoloPrimaryModule>('clinic');
   const [payments, setPayments] = useState<HubBillingPayment[]>([]);
   const [proposals, setProposals] = useState<HubCommercialProposal[]>([]);
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [review, setReview] = useState<ReviewState | null>(null);
   const [paymentAuth, setPaymentAuth] = useState(false);
@@ -322,32 +324,23 @@ const HubAssinaturaPage: React.FC = () => {
     }
   };
 
-  const cancelSub = () => {
-    const ends = sub?.current_period_end ? formatDate(sub.current_period_end) : null;
-    showConfirm(
-      ends
-        ? `Cancelar a renovação automática? A recorrência no Mercado Pago será encerrada agora. Contrato, preço, módulos e capacidade seguem até ${ends}. Não há próxima cobrança e não aplicamos tolerância de inadimplência neste cancelamento.`
-        : 'Cancelar a renovação automática? A recorrência no Mercado Pago será encerrada. O acesso segue conforme a vigência já paga — sem próxima cobrança.',
-      () => {
-        void (async () => {
-          setBusy('cancel');
-          try {
-            await hubSubscriptionApi.cancel();
-            await load();
-            showSuccess(
-              ends
-                ? `Renovação desativada. Acesso permanece até ${ends}.`
-                : 'Assinatura em encerramento. Renovação automática desativada.',
-            );
-          } catch (e: unknown) {
-            showError((e as Error)?.message || 'Não foi possível cancelar');
-          } finally {
-            setBusy(null);
-          }
-        })();
-      },
-      'Confirmar cancelamento',
-    );
+  const confirmCancelSub = async () => {
+    const ends = sub?.current_period_end ? formatDateLong(sub.current_period_end) : null;
+    setBusy('cancel');
+    try {
+      await hubSubscriptionApi.cancel();
+      setCancelModalOpen(false);
+      await load();
+      showSuccess(
+        ends
+          ? `Renovação desativada. Você continua com acesso integral até ${ends}.`
+          : 'Assinatura em encerramento. Renovação automática desativada.',
+      );
+    } catch (e: unknown) {
+      showError((e as Error)?.message || 'Não foi possível cancelar');
+    } finally {
+      setBusy(null);
+    }
   };
 
   const openAcceptModal = (proposal: HubCommercialProposal) => {
@@ -485,7 +478,7 @@ const HubAssinaturaPage: React.FC = () => {
 
       {!loading && !loadError && data ? (
         <>
-          {notice ? (
+          {notice && phase !== 'closing' ? (
             <p className={`hub-assinatura__notice hub-assinatura__notice--${notice.tone}`}>{notice.text}</p>
           ) : null}
 
@@ -512,7 +505,12 @@ const HubAssinaturaPage: React.FC = () => {
               canManage={Boolean(data.can_manage_billing)}
               checkoutEligible={checkoutEligible}
               hasMpLink={Boolean(sub?.has_mercadopago_link)}
-              onCancel={cancelSub}
+              onCancel={() => setCancelModalOpen(true)}
+              onReactivate={() => {
+                const slug = sub?.negotiated_plan_slug || sub?.base_plan_slug || 'solo';
+                setActiveTab('planos');
+                openReviewForPlan(slug);
+              }}
               onStartTrial={() => {
                 void startTrial();
               }}
@@ -612,6 +610,25 @@ const HubAssinaturaPage: React.FC = () => {
           void confirmAcceptProposal();
         }}
       />
+
+      <CancelSubscriptionModal
+        open={cancelModalOpen}
+        busy={busy === 'cancel'}
+        isFounder={isFounder}
+        planName={
+          sub
+            ? commercialPlanDisplayName(sub.negotiated_plan_slug || sub.base_plan_slug, sub.plan_name)
+            : '—'
+        }
+        monthlyCents={
+          sub?.chargeable_monthly_cents ?? sub?.override_monthly_cents ?? sub?.monthly_price_cents ?? null
+        }
+        accessUntil={sub?.current_period_end ?? null}
+        onKeep={() => setCancelModalOpen(false)}
+        onConfirm={() => {
+          void confirmCancelSub();
+        }}
+      />
     </div>
   );
 };
@@ -633,6 +650,7 @@ function MinhaAssinaturaTab({
   checkoutEligible,
   hasMpLink,
   onCancel,
+  onReactivate,
   onStartTrial,
   onGoProposals,
   onGoPlans,
@@ -652,6 +670,7 @@ function MinhaAssinaturaTab({
   checkoutEligible: boolean;
   hasMpLink: boolean;
   onCancel: () => void;
+  onReactivate: () => void;
   onStartTrial: () => void;
   onGoProposals: () => void;
   onGoPlans: () => void;
@@ -726,30 +745,143 @@ function MinhaAssinaturaTab({
       ? highlightView.planName
       : commercialPlanDisplayName(sub.negotiated_plan_slug || sub.base_plan_slug, sub.plan_name) ||
         (isFounder ? 'Parceiro Fundador' : onTrial ? 'Trial ativo' : 'Assinatura');
+
+  if (isClosing) {
+    const catalogPlanUsers =
+      paidPlans.find((p) => p.slug === (sub.negotiated_plan_slug || sub.base_plan_slug))?.max_users ??
+      null;
+    const contractedUsers = sub.max_users;
+    const courtesyUsers =
+      contractedUsers != null && catalogPlanUsers != null && contractedUsers > catalogPlanUsers
+        ? contractedUsers - catalogPlanUsers
+        : 0;
+    const includedUsers =
+      contractedUsers != null
+        ? Math.max(contractedUsers - courtesyUsers, 0)
+        : catalogPlanUsers;
+    const usedUsers = sub.capacity_users?.active_seats ?? sub.usage?.users ?? null;
+    const usedUnits = sub.usage?.units ?? null;
+
+    return (
+      <div className="hub-assinatura__tab-body">
+        <div className="hub-assinatura__closing-banner" role="status">
+          <Calendar size={18} strokeWidth={1.75} aria-hidden />
+          <div>
+            <strong>Sua assinatura não será renovada</strong>
+            <p>
+              {accessEnds
+                ? `Você poderá continuar utilizando todos os recursos contratados até ${formatDateLong(accessEnds)}.`
+                : 'Você mantém os recursos contratados até o fim da vigência já paga.'}
+            </p>
+          </div>
+        </div>
+
+        <article className="hub-assinatura__card hub-assinatura__card--closing">
+          <header className="hub-assinatura__closing-head">
+            <div>
+              <h2 className="hub-assinatura__card-title">{planTitle}</h2>
+              {isFounder ? (
+                <p className="hub-assinatura__closing-founder">Parceiro Fundador</p>
+              ) : null}
+            </div>
+            <span className="hub-assinatura__pill hub-assinatura__pill--closing">Em encerramento</span>
+          </header>
+
+          <dl className="hub-assinatura__closing-facts">
+            <div>
+              <dt>Última mensalidade paga</dt>
+              <dd>{formatPlanPrice(priceCents)}</dd>
+            </div>
+            <div>
+              <dt>Acesso garantido até</dt>
+              <dd>{accessEnds ? formatDate(accessEnds) : 'Fim da vigência paga'}</dd>
+            </div>
+            <div>
+              <dt>Próxima cobrança</dt>
+              <dd>Nenhuma programada</dd>
+            </div>
+            <div>
+              <dt>Renovação automática</dt>
+              <dd>Desativada</dd>
+            </div>
+          </dl>
+
+          <ul className="hub-assinatura__closing-capacity">
+            <li>
+              <Users size={16} strokeWidth={1.75} aria-hidden />
+              <div>
+                <strong>
+                  {usedUsers != null && contractedUsers != null
+                    ? `${usedUsers} de ${contractedUsers} em uso`
+                    : contractedUsers != null
+                      ? `Até ${contractedUsers} usuários`
+                      : 'Usuários sob consulta'}
+                </strong>
+                {includedUsers != null && courtesyUsers > 0 ? (
+                  <span>
+                    {includedUsers} inclusos no plano + {courtesyUsers} em cortesia
+                  </span>
+                ) : null}
+              </div>
+            </li>
+            <li>
+              <Building2 size={16} strokeWidth={1.75} aria-hidden />
+              <div>
+                <strong>
+                  {usedUnits != null && sub.max_units != null
+                    ? `${usedUnits} de ${sub.max_units} unidade${sub.max_units === 1 ? '' : 's'}`
+                    : sub.max_units != null
+                      ? `Até ${sub.max_units} unidade${sub.max_units === 1 ? '' : 's'}`
+                      : 'Unidades sob consulta'}
+                </strong>
+              </div>
+            </li>
+            <li>
+              <LayoutGrid size={16} strokeWidth={1.75} aria-hidden />
+              <div>
+                <strong>
+                  {caps.length === 1
+                    ? '1 módulo disponível'
+                    : `${caps.length} módulos disponíveis`}
+                </strong>
+              </div>
+            </li>
+          </ul>
+
+          {canManage ? (
+            <div className="hub-assinatura__closing-cta">
+              <button
+                type="button"
+                className="pet-wizard__btn pet-wizard__btn--primary"
+                onClick={onReactivate}
+              >
+                Reativar assinatura
+              </button>
+              <p>Continue com o PetMi sem interrupções na sua operação</p>
+            </div>
+          ) : null}
+        </article>
+      </div>
+    );
+  }
+
   const planSub = awaitingPayment
     ? 'Proposta aceita — falta autorizar o pagamento.'
-    : isClosing
-      ? accessEnds
-        ? `Em encerramento — acesso até ${formatDate(accessEnds)}. Renovação automática desativada.`
-        : 'Em encerramento — renovação automática desativada.'
-      : isEnded
-        ? 'Contrato encerrado. Histórico e continuidade preservados.'
-        : isFounder
-          ? 'Parceiro Fundador — condição comercial vigente.'
-          : onTrial
-            ? 'Período de avaliação — experiência Essencial.'
-            : shortStatus(sub, isFounder, onTrial);
-  const pillOk =
-    onTrial || sub.status === 'active' || isClosing || (isFounder && !awaitingPayment && !isEnded);
+    : isEnded
+      ? 'Contrato encerrado. Histórico e continuidade preservados.'
+      : isFounder
+        ? 'Parceiro Fundador — condição comercial vigente.'
+        : onTrial
+          ? 'Período de avaliação — experiência Essencial.'
+          : shortStatus(sub, isFounder, onTrial);
+  const pillOk = onTrial || sub.status === 'active' || (isFounder && !awaitingPayment && !isEnded);
   const pillLabel = awaitingPayment
     ? 'Aguardando pagamento'
-    : isClosing
-      ? 'Em encerramento'
-      : isEnded
-        ? 'Encerrada'
-        : isFounder && !onTrial
-          ? 'Ativo'
-          : shortStatus(sub, isFounder, onTrial);
+    : isEnded
+      ? 'Encerrada'
+      : isFounder && !onTrial
+        ? 'Ativo'
+        : shortStatus(sub, isFounder, onTrial);
 
   return (
     <div className="hub-assinatura__tab-body">
@@ -789,11 +921,9 @@ function MinhaAssinaturaTab({
                     ? catalogCents != null && priceCents != null && catalogCents !== priceCents
                       ? `Tabela ${formatPlanPrice(catalogCents)} · cobrança só após autorização no Mercado Pago`
                       : 'Cobrança só após autorização no Mercado Pago'
-                    : isClosing
-                      ? 'Sem próxima cobrança programada · benefícios preservados até o fim da vigência'
-                      : isEnded
-                        ? 'Sem renovação automática · você pode contratar novamente'
-                        : mensalidadeLabel(sub, paidPlans)}
+                    : isEnded
+                      ? 'Sem renovação automática · você pode contratar novamente'
+                      : mensalidadeLabel(sub, paidPlans)}
               </p>
             </div>
 
@@ -867,7 +997,7 @@ function MinhaAssinaturaTab({
                   Ver proposta aceita
                 </button>
               ) : null}
-              {!awaitingPayment && (isPaidActive || isClosing) ? (
+              {!awaitingPayment && isPaidActive ? (
                 <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPlans}>
                   Ver planos
                 </button>
@@ -877,12 +1007,12 @@ function MinhaAssinaturaTab({
                   Contratar novamente
                 </button>
               ) : null}
-              {!awaitingPayment && !isPaidActive && !isClosing && !isEnded && checkoutEligible ? (
+              {!awaitingPayment && !isPaidActive && !isEnded && checkoutEligible ? (
                 <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoPlans}>
                   Contratar plano
                 </button>
               ) : null}
-              {!awaitingPayment && !isPaidActive && !isClosing && !isEnded && !checkoutEligible ? (
+              {!awaitingPayment && !isPaidActive && !isEnded && !checkoutEligible ? (
                 <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPlans}>
                   Explorar planos
                 </button>
@@ -923,31 +1053,7 @@ function MinhaAssinaturaTab({
           </article>
       </div>
 
-      {canManage && isClosing && accessEnds ? (
-        <aside className="hub-assinatura__offer">
-          <div className="hub-assinatura__offer-main">
-            <span className="hub-assinatura__icon-tile" aria-hidden>
-              <Award size={18} strokeWidth={1.75} />
-            </span>
-            <div>
-              <strong>Em encerramento</strong>
-              <p>
-                Contrato, preço, módulos e capacidade permanecem até {formatDate(accessEnds)}. Renovação
-                automática desativada — sem próxima cobrança. Após essa data, histórico e continuidade
-                operacional ficam disponíveis para recontratação.
-              </p>
-            </div>
-          </div>
-          <div className="hub-assinatura__offer-cta">
-            <span className="hub-assinatura__offer-price">
-              {commercialPlanDisplayName(sub.negotiated_plan_slug || sub.base_plan_slug, sub.plan_name)}
-              {priceCents != null ? ` · ${formatPlanPrice(priceCents)}/mês vigentes` : ''}
-            </span>
-          </div>
-        </aside>
-      ) : null}
-
-      {canManage && !isClosing && !isEnded && highlightProposal && highlightView ? (
+      {canManage && !isEnded && highlightProposal && highlightView ? (
         <aside className="hub-assinatura__offer">
           <div className="hub-assinatura__offer-main">
             <span className="hub-assinatura__icon-tile" aria-hidden>
@@ -1657,6 +1763,103 @@ function ProposalCard({
         ) : null}
       </div>
     </article>
+  );
+}
+
+function CancelSubscriptionModal({
+  open,
+  busy,
+  isFounder,
+  planName,
+  monthlyCents,
+  accessUntil,
+  onKeep,
+  onConfirm,
+}: {
+  open: boolean;
+  busy: boolean;
+  isFounder: boolean;
+  planName: string;
+  monthlyCents: number | null;
+  accessUntil: string | null;
+  onKeep: () => void;
+  onConfirm: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <HubModal
+      open
+      onClose={busy ? () => undefined : onKeep}
+      size="md"
+      title="Cancelar sua assinatura?"
+      subtitle="Sentiremos sua falta! Antes de confirmar, confira o que acontecerá com sua assinatura."
+      footer={
+        <div className="hub-assinatura__modal-footer hub-assinatura__modal-footer--stack">
+          <button
+            type="button"
+            className="pet-wizard__btn pet-wizard__btn--primary"
+            disabled={busy}
+            onClick={onKeep}
+          >
+            Manter minha assinatura
+          </button>
+          <button
+            type="button"
+            className="pet-wizard__btn pet-wizard__btn--outline hub-assinatura__btn-danger"
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {busy ? 'Cancelando…' : 'Confirmar cancelamento'}
+          </button>
+        </div>
+      }
+    >
+      <div className="hub-assinatura__cancel-modal">
+        <div className="hub-assinatura__cancel-modal-icon" aria-hidden>
+          <CalendarX2 size={22} strokeWidth={1.75} />
+        </div>
+        <dl className="hub-assinatura__cancel-summary">
+          <div>
+            <dt>Plano atual</dt>
+            <dd>{planName}</dd>
+          </div>
+          <div>
+            <dt>Mensalidade</dt>
+            <dd>{formatPlanPrice(monthlyCents)}</dd>
+          </div>
+          <div>
+            <dt>Último dia de acesso integral</dt>
+            <dd>{accessUntil ? formatDate(accessUntil) : 'Conforme vigência paga'}</dd>
+          </div>
+        </dl>
+        <ul className="hub-assinatura__cancel-points">
+          <li>
+            <CheckCircle2 size={18} strokeWidth={1.75} aria-hidden />
+            <span>Não haverá novas cobranças recorrentes após a confirmação do cancelamento.</span>
+          </li>
+          <li>
+            <CheckCircle2 size={18} strokeWidth={1.75} aria-hidden />
+            <span>
+              {accessUntil
+                ? `Você mantém os recursos contratados até ${formatDateLong(accessUntil)}.`
+                : 'Você mantém os recursos contratados até o fim do período pago.'}
+            </span>
+          </li>
+          <li>
+            <CheckCircle2 size={18} strokeWidth={1.75} aria-hidden />
+            <span>Seus dados e históricos serão preservados.</span>
+          </li>
+          {isFounder ? (
+            <li>
+              <CheckCircle2 size={18} strokeWidth={1.75} aria-hidden />
+              <span>
+                <strong>Sua participação como Parceiro Fundador será mantida.</strong>
+              </span>
+            </li>
+          ) : null}
+        </ul>
+      </div>
+    </HubModal>
   );
 }
 
@@ -2562,6 +2765,18 @@ function mensalidadeLabel(
 function formatDate(iso: string): string {
   try {
     return new Date(iso).toLocaleDateString('pt-BR');
+  } catch {
+    return iso;
+  }
+}
+
+function formatDateLong(iso: string): string {
+  try {
+    return new Date(iso).toLocaleDateString('pt-BR', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
   } catch {
     return iso;
   }
