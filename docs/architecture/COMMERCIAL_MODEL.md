@@ -3,7 +3,7 @@
 Documento canônico das decisões comerciais aprovadas para assinatura da plataforma.
 Distinto do faturamento ao tutor ([HUB_FINANCIAL_MODEL.md](./HUB_FINANCIAL_MODEL.md)) e do add-on Petmi Recebe ([ADR_HUB_RECEBE_INFINITEPAY.md](./ADR_HUB_RECEBE_INFINITEPAY.md)).
 
-**Estado de implementação:** MVP mensal na branch de billing — cobrança de plano base + trial + propostas Fundador.
+**Estado de implementação:** MVP mensal — cobrança de plano base + trial convencional + propostas/negociação personalizada; Programa Fundadores **encerrado** para novos (legado).
 **Fora do MVP de cobrança:** módulos add-on pagos, capacidade adicional, extensões, proporcionalidade mid-cycle, consumo, anualidade.
 
 Referências técnicas: [HUB_PLATFORM_SUBSCRIPTION_PLAN.md](./HUB_PLATFORM_SUBSCRIPTION_PLAN.md), [HUB_FOUNDER_BILLING_RUNBOOK.md](./HUB_FOUNDER_BILLING_RUNBOOK.md), [HUB_PLATFORM_BILLING_PHASE1B_INVARIANTS.md](./HUB_PLATFORM_BILLING_PHASE1B_INVARIANTS.md).
@@ -86,13 +86,53 @@ Precificação de extensões, franquias, consumo, armazenamento adicional, desco
 
 ---
 
-## 6. Parceiros Fundadores
+## 6. Parceiros Fundadores (legado)
 
-- Fundador ≠ trial ≠ plano `beta` de catálogo público: origem de direito `founder_beta` / composição por proposta.
-- Todas as categorias comerciais devem suportar **condições especiais por item**: plano, módulos, extensões e capacidade.
-- Preservar benefícios existentes; exigir **aceite** das novas condições comerciais e **autorização financeira** correspondente.
+### Decisão comercial
+
+- O **Programa Parceiros Fundadores está encerrado** para novos participantes.
+- Novos clientes: **trial convencional de 30 dias** (§5) e, em seguida, o modelo comercial aprovado (catálogo / proposta personalizada).
+- **Não** há fluxo público de ingresso, convite, campanha ou gestão complexa do programa.
+- Configuração administrativa simples no cadastro comercial do estabelecimento (Admin PetMi).
+
+### Identidade persistente
+
+- Fundadores são um **grupo legado** com marca persistente no estabelecimento:
+  - `access_grant_conditions.founder_program_member = true`
+  - Independente de `is_beta`, trial, status financeiro e `access_grant_origin` vigente.
+- A marca permanece durante **todo o ciclo de vida** da assinatura (incluindo paga).
+- Separar explicitamente:
+  - **Participação no programa** (`founder_program_member`)
+  - **Gratuidade** (`is_beta` / `beta_free_until` / concessão admin)
+  - **Acesso beta** (limites/ilimitado histórico)
+  - **Condições contratuais** (snapshot, proposta, override de preço)
+
+### Gratuidade e avisos
+
+- Permitir data de encerramento da gratuidade (`beta_free_until`) ou mantê-la **sem prazo definido** (`null`).
+- Prorrogação administrativa **auditada**.
+- Avisos ao estabelecimento com **30, 15 e 7 dias** de antecedência do fim da gratuidade.
+- **Não** gerar cobrança automática ao encerrar a gratuidade.
+- Preservar histórico, continuidade operacional e possibilidade de contratação após expiração.
+
+### Negociação fora do programa
+
+- Propostas comerciais personalizadas e benefícios por item (plano, módulos, extensões, capacidade) permanecem disponíveis para **qualquer** negociação — não exclusivas do Programa Fundadores.
+- Exigir aceite das condições e autorização financeira correspondente.
 - Não eliminar benefícios automaticamente em upgrades; não estendê-los a novos itens sem previsão no acordo.
-- Aceite da proposta deve permitir **contratação efetiva** do plano base pelo valor negociado (não apenas registro da proposta).
+
+### UX
+
+- Exibir identificação de Fundador no **Admin PetMi** e no **Hub**, inclusive em assinaturas pagas.
+
+### Capacidade (enforcement)
+
+- Contagem canônica: assentos **ativos + reservas** (convites pendentes e staff com Hub habilitado sem membership).
+- Deduplicação por pessoa (e-mail / chave estável); concorrência atômica (RPC + advisory lock).
+- Bloquear novas concessões/convites/aceites/reativações quando no teto; **não** desativar automaticamente usuários nem profissionais sem Hub.
+- Estabelecimentos acima da capacidade: preservar acessos atuais; só bloquear novas concessões.
+- Limite de unidades com o mesmo princípio (sem remoção automática).
+- Cobrança de capacidade adicional: fora do MVP (§3).
 
 ---
 

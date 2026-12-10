@@ -532,6 +532,8 @@ export async function toSessionSubscriptionPayloadAsync(
   const notice = subscriptionUserFacingNotice({
     status: sub.status,
     access_mode: commercial.access_mode,
+    founder_program_member: isFounderProgramMember(sub),
+    beta_free_until: sub.beta_free_until,
   });
   const [units, capacity] = await Promise.all([
     countClinicUnits(sub.clinic_id),
@@ -832,9 +834,7 @@ export function negotiatedCompositionForPlanSlug(
     Array.isArray(sub.enabled_modules) && sub.enabled_modules.length > 0
       ? sub.enabled_modules.map(String)
       : null;
-  const preserveFounder = Boolean(
-    sub.is_beta || sub.access_grant_origin === 'founder_beta',
-  );
+  const preserveFounder = isFounderProgramMember(sub);
   return {
     applies: true,
     enabledModules,
@@ -1237,6 +1237,8 @@ export async function applyMercadoPagoPreapproval(input: {
 
 export type PatchClinicSubscriptionInput = {
   is_beta?: boolean;
+  /** Marca persistente do Programa Fundadores (legado). Independente de is_beta. */
+  founder_program_member?: boolean;
   beta_free_until?: string | null;
   beta_discount_percent?: number | null;
   override_monthly_cents?: number | null;
@@ -1265,6 +1267,17 @@ export async function patchClinicSubscription(
       updates.status = 'beta';
       updates.access_grant_origin = 'founder_beta';
       updates.access_grant_granted_at = new Date().toISOString();
+    }
+  }
+  if (patch.founder_program_member !== undefined || patch.is_beta === true) {
+    const base = {
+      ...((sub.access_grant_conditions as Record<string, unknown> | null) || {}),
+    };
+    if (patch.founder_program_member === false) {
+      delete base.founder_program_member;
+      updates.access_grant_conditions = base;
+    } else if (patch.founder_program_member === true || patch.is_beta === true) {
+      updates.access_grant_conditions = withFounderProgramMember(base, true);
     }
   }
   if (patch.beta_free_until !== undefined) updates.beta_free_until = patch.beta_free_until;
@@ -1446,8 +1459,9 @@ export function canStartClinicTrial(
   if (sub.status === 'active' || sub.status === 'past_due') return false;
   if (sub.status === 'trialing' && sub.access_grant_origin === 'trial') return false;
   if (alreadyConsumedTrial(sub)) return false;
-  const founder = Boolean(sub.is_beta || sub.status === 'beta');
-  if (founder && !isBillingHomologClinic(clinicId)) return false;
+  // Gratuidade Fundador/beta ativa: trial paralelo só em clínicas de homologação.
+  const gratisFounder = Boolean(sub.is_beta || sub.status === 'beta');
+  if (gratisFounder && !isBillingHomologClinic(clinicId)) return false;
   return true;
 }
 
@@ -1494,18 +1508,21 @@ export async function startClinicTrial(input: {
     access_grant_actor_user_id: input.actorUserId,
     access_grant_expires_at: expiresAt,
     access_grant_granted_at: now,
-    access_grant_conditions: {
-      ...appendAccessOriginHistory(sub.access_grant_conditions, {
-        origin: sub.access_grant_origin ?? sub.status,
-        reason: sub.access_grant_reason,
-        at: now,
-      }),
-      trial_consumed: true,
-      trial_started_at: now,
-      trial_ends_at: expiresAt,
-      revenue_eligible: false,
-      esencial_equivalent: true,
-    },
+    access_grant_conditions: withFounderProgramMember(
+      {
+        ...appendAccessOriginHistory(sub.access_grant_conditions, {
+          origin: sub.access_grant_origin ?? sub.status,
+          reason: sub.access_grant_reason,
+          at: now,
+        }),
+        trial_consumed: true,
+        trial_started_at: now,
+        trial_ends_at: expiresAt,
+        revenue_eligible: false,
+        esencial_equivalent: true,
+      },
+      isFounderProgramMember(sub),
+    ),
     canceled_at: null,
     updated_at: now,
   };

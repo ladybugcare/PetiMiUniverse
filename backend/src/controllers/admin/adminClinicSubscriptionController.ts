@@ -27,6 +27,8 @@ const MODULE_SET = new Set<string>(ALL_HUB_MODULES);
 const patchBodySchema = z
   .object({
     is_beta: z.boolean().optional(),
+    /** Participação legada no Programa Fundadores (independente de gratuidade/beta). */
+    founder_program_member: z.boolean().optional(),
     beta_free_until: z.union([z.string(), z.null()]).optional(),
     beta_discount_percent: z.number().int().min(0).max(100).nullable().optional(),
     override_monthly_cents: z.number().int().min(0).nullable().optional(),

@@ -217,39 +217,39 @@ const HubHomePage: React.FC = () => {
           </div>
         </section>
 
-        <section id="fundadores" className="hub-landing-band" aria-labelledby="hub-landing-founders-title">
+        <section id="avaliacao" className="hub-landing-band" aria-labelledby="hub-landing-founders-title">
           <div className="hub-landing-wrap">
             <div className="hub-landing-founders">
-              <p className="hub-landing-founders__seal">Programa de Fundadores</p>
+              <p className="hub-landing-founders__seal">Trial de 30 dias</p>
               <h2 id="hub-landing-founders-title" className="hub-landing-founders__title">
-                Seja um dos primeiros a fazer parte do PetMi Hub.
+                Experimente o PetMi Hub sem cartão.
               </h2>
               <p className="hub-landing-founders__text">
-                Estamos construindo uma nova forma de gerenciar negócios pet. E quem chega primeiro pode fazer
-                parte dessa evolução com condições especiais.
+                Novos estabelecimentos começam com avaliação gratuita equivalente ao Essencial. Contrate
+                quando fizer sentido — sem cobrança automática.
               </p>
               <ul className="hub-landing-founders__benefits">
                 <li className="hub-landing-founders__benefit">
                   <span className="hub-landing-founders__icon" aria-hidden>
                     <BadgeCheck size={18} strokeWidth={2} />
                   </span>
-                  <h3>Condições exclusivas</h3>
-                  <p>Uma proposta comercial especial, apresentada antes de qualquer cobrança.</p>
+                  <h3>Essencial por 30 dias</h3>
+                  <p>Quatro módulos operacionais, Core, até 5 usuários e 1 unidade.</p>
                 </li>
                 <li className="hub-landing-founders__benefit">
                   <span className="hub-landing-founders__icon" aria-hidden>
                     <Unlock size={18} strokeWidth={2} />
                   </span>
-                  <h3>Acesso até o lançamento</h3>
-                  <p>Uso completo do Hub, sem cartão e sem mensalidade, até o lançamento oficial.</p>
+                  <h3>Sem cobrança automática</h3>
+                  <p>A mensalidade só começa com autorização financeira no checkout.</p>
                 </li>
               </ul>
               <Link to="/signup" state={signupLinkState(location)} className="hub-landing-btn hub-landing-btn--primary">
-                Quero ser um fundador
+                Começar avaliação gratuita
                 <ArrowRight size={18} strokeWidth={2.25} aria-hidden />
               </Link>
               <p className="hub-landing-founders__note">
-                Sem cobrança no cadastro. Você entra no programa ao configurar a organização.
+                Sem cobrança no cadastro. O trial começa ao configurar a organização.
               </p>
             </div>
           </div>

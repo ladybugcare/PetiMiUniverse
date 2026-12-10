@@ -9,7 +9,7 @@ import './hub-onboarding-page.css';
 import HubOnboardingStepper from '../components/HubOnboardingStepper';
 import HubOnboardingFooter from '../components/HubOnboardingFooter';
 import HubTechnicalManagerField from '../components/HubTechnicalManagerField';
-import HubBetaPlanCard from '../components/onboarding/HubBetaPlanCard';
+import HubTrialPlanCard from '../components/onboarding/HubTrialPlanCard';
 import { hubSignupApi } from '../services/hubSignupApi';
 import { applyHubSessionContext, hubSessionApi } from '../services/hubSessionApi';
 import { formatCNPJ, validateCNPJ, BRAZILIAN_UF_COMBO_OPTIONS } from '../utils/brValidators';
@@ -19,7 +19,7 @@ import { getHubUserDisplayName } from '../utils/hubUserDisplay';
 const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
 const markSrc = `${baseUrl}hub-mark.svg`;
 
-const ONBOARDING_STEPS = ['Organização', 'Primeira unidade', 'Plano'];
+const ONBOARDING_STEPS = ['Organização', 'Primeira unidade', 'Avaliação'];
 
 const HubClinicOnboardingPage: React.FC = () => {
   const navigate = useNavigate();
@@ -31,7 +31,7 @@ const HubClinicOnboardingPage: React.FC = () => {
   const [isMainUnit, setIsMainUnit] = useState(true);
   const [technicalManagerSelf, setTechnicalManagerSelf] = useState(true);
   const [technicalManagerName, setTechnicalManagerName] = useState('');
-  const [betaTermsAccepted, setBetaTermsAccepted] = useState(false);
+  const [trialTermsAccepted, setTrialTermsAccepted] = useState(false);
 
   const selfDisplayName = getHubUserDisplayName(user);
 
@@ -98,7 +98,7 @@ const HubClinicOnboardingPage: React.FC = () => {
     technicalManagerResolved.length >= 2;
 
   const submit = async () => {
-    if (!clinicValid || !unitValid || !betaTermsAccepted) return;
+    if (!clinicValid || !unitValid || !trialTermsAccepted) return;
     setLoading(true);
     try {
       const res = await hubSignupApi.completeOnboarding({
@@ -121,8 +121,8 @@ const HubClinicOnboardingPage: React.FC = () => {
           is_main: isMainUnit,
           technical_manager: technicalManagerResolved,
         },
-        plan_slug: 'beta',
-        beta_terms_accepted: true,
+        plan_slug: 'trial',
+        trial_terms_accepted: true,
       });
       const clinicUser = res.clinicUser as Record<string, unknown>;
       markHubOnboardingComplete(clinicUser, String(res.unit.id));
@@ -369,14 +369,17 @@ const HubClinicOnboardingPage: React.FC = () => {
 
         {step === 2 ? (
           <section className="hub-onboarding-section-card">
-            <HubBetaPlanCard termsAccepted={betaTermsAccepted} onTermsChange={setBetaTermsAccepted} />
+            <HubTrialPlanCard
+              termsAccepted={trialTermsAccepted}
+              onTermsChange={setTrialTermsAccepted}
+            />
             <HubOnboardingFooter
               onCancel={exitConfirm}
               showBack
               onBack={() => setStep(1)}
               backLabel="Anterior"
               primaryLabel="Concluir e entrar no Hub"
-              primaryDisabled={!betaTermsAccepted}
+              primaryDisabled={!trialTermsAccepted}
               primaryLoading={loading}
               onPrimary={() => void submit()}
             />

@@ -8,9 +8,9 @@ import { asyncHandler } from '../../middleware/errorHandler.js';
 import { ValidationError } from '../../utils/errors.js';
 import { ensureDefaultGroupJobFunctions } from './hubServiceGroupsController.js';
 import {
-  createBetaSubscription,
   createPendingPlanSubscription,
   HubPlanError,
+  startClinicTrial,
 } from './hubSubscriptionService.js';
 import { sendHubSignupConfirmationEmail } from './sendHubSignupConfirmation.js';
 
@@ -56,8 +56,10 @@ const unitBlockSchema = z.object({
 const hubOnboardingBodySchema = z.object({
   clinic: clinicBlockSchema,
   unit: unitBlockSchema,
-  /** Pré-MVP: ignorado — backend força plano beta. */
+  /** Novos estabelecimentos: trial 30 dias (Programa Fundadores encerrado). */
   plan_slug: z.string().trim().max(50).optional(),
+  trial_terms_accepted: z.boolean().optional(),
+  /** Alias legado do onboarding Fundador — ignorado; não reinscreve no programa. */
   beta_terms_accepted: z.boolean().optional(),
 });
 
@@ -329,35 +331,32 @@ export const postHubOnboardingClinic = asyncHandler(async (req: Request, res: Re
     console.warn('[hub_onboarding] ensureDefaultGroupJobFunctions', bootstrapErr);
   }
 
-  const planSlug = (parsed.data.plan_slug || 'beta').trim().toLowerCase();
+  const planSlug = (parsed.data.plan_slug || 'trial').trim().toLowerCase();
   let subscription = null;
   try {
-    if (planSlug && planSlug !== 'beta') {
+    if (planSlug && planSlug !== 'trial' && planSlug !== 'beta') {
       subscription = await createPendingPlanSubscription(finalClinicId, planSlug);
     } else {
-      subscription = await createBetaSubscription(finalClinicId, {
-        notes: parsed.data.beta_terms_accepted
-          ? 'Programa Beta — termos aceitos no onboarding'
-          : 'Programa Beta (pré-MVP)',
+      // Programa Fundadores encerrado: novos clientes entram em trial convencional.
+      subscription = await startClinicTrial({
+        clinicId: finalClinicId,
+        actorUserId: req.user!.id,
       });
     }
   } catch (subErr) {
-    if (planSlug !== 'beta') {
-      await supabaseAdmin.from('units').delete().eq('id', unit.id);
-      await supabaseAdmin.from('clinics').delete().eq('id', finalClinicId);
-      await supabaseAdmin
-        .from('clinic_users')
-        .update({
-          clinic_id: null,
-          unit_id: null,
-          status: 'pending_clinic',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', clinicUser.id);
-      if (subErr instanceof HubPlanError) throw new ValidationError(subErr.message);
-      throw subErr;
-    }
-    console.warn('[hub_onboarding] subscription', subErr);
+    await supabaseAdmin.from('units').delete().eq('id', unit.id);
+    await supabaseAdmin.from('clinics').delete().eq('id', finalClinicId);
+    await supabaseAdmin
+      .from('clinic_users')
+      .update({
+        clinic_id: null,
+        unit_id: null,
+        status: 'pending_clinic',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', clinicUser.id);
+    if (subErr instanceof HubPlanError) throw new ValidationError(subErr.message);
+    throw subErr;
   }
 
   const adminFullName =

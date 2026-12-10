@@ -56,6 +56,7 @@ const AdminClinicsPage: React.FC = () => {
   const [savingSubscription, setSavingSubscription] = useState(false);
   const [betaForm, setBetaForm] = useState({
     is_beta: true,
+    founder_program_member: true,
     beta_free_until: '',
     beta_discount_percent: '' as string,
     override_monthly_cents: '' as string,
@@ -185,6 +186,12 @@ const AdminClinicsPage: React.FC = () => {
       : '';
     setBetaForm({
       is_beta: subscription.is_beta,
+      founder_program_member: Boolean(
+        subscription.founder_program_member ||
+          subscription.is_beta ||
+          subscription.access_grant_origin === 'founder_beta' ||
+          subscription.status === 'beta',
+      ),
       beta_free_until: until,
       beta_discount_percent:
         subscription.beta_discount_percent != null
@@ -220,6 +227,7 @@ const AdminClinicsPage: React.FC = () => {
       const modules = Array.from(new Set(['hub_core', ...betaForm.enabled_modules]));
       const res = await adminApi.patchClinicSubscription(selectedClinic.id, {
         is_beta: betaForm.is_beta,
+        founder_program_member: betaForm.founder_program_member,
         beta_free_until: betaForm.beta_free_until.trim() || null,
         beta_discount_percent: betaForm.beta_discount_percent.trim()
           ? Number(betaForm.beta_discount_percent)
@@ -234,7 +242,7 @@ const AdminClinicsPage: React.FC = () => {
       setSubscription(res.subscription);
       setAvailableModules(res.available_modules || []);
       setShowBetaModal(false);
-      showSuccess('Assinatura Beta atualizada.');
+      showSuccess('Cadastro comercial / Fundador atualizado.');
     } catch (error: any) {
       showError('Erro ao salvar assinatura: ' + (error?.message || 'desconhecido'));
     } finally {
@@ -678,7 +686,7 @@ const AdminClinicsPage: React.FC = () => {
                       }}
                     >
                       <CreditCard size={16} />
-                      Gerenciar Fundador
+                      Cadastro comercial
                     </button>
                   </>
                 ) : (
@@ -695,7 +703,7 @@ const AdminClinicsPage: React.FC = () => {
           <div style={styles.modalOverlay} onClick={() => setShowBetaModal(false)}>
             <div style={{ ...styles.modal, maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
               <div style={styles.modalHeader}>
-                <h3 style={styles.modalTitle}>Programa Fundador — {selectedClinic.name}</h3>
+                <h3 style={styles.modalTitle}>Cadastro comercial — {selectedClinic.name}</h3>
                 <button onClick={() => setShowBetaModal(false)} style={styles.closeButton}>
                   ✕
                 </button>
@@ -705,10 +713,34 @@ const AdminClinicsPage: React.FC = () => {
                   <label style={styles.label}>
                     <input
                       type="checkbox"
-                      checked={betaForm.is_beta}
-                      onChange={(e) => setBetaForm({ ...betaForm, is_beta: e.target.checked })}
+                      checked={betaForm.founder_program_member}
+                      onChange={(e) =>
+                        setBetaForm({ ...betaForm, founder_program_member: e.target.checked })
+                      }
                     />{' '}
-                    Usuário beta
+                    Membro do Programa Fundadores (legado)
+                  </label>
+                  <span style={{ fontSize: 12, color: '#6b7280', display: 'block', marginTop: 4 }}>
+                    Identidade persistente — independente de gratuidade, trial ou assinatura paga.
+                  </span>
+                </div>
+
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>
+                    <input
+                      type="checkbox"
+                      checked={betaForm.is_beta}
+                      onChange={(e) =>
+                        setBetaForm({
+                          ...betaForm,
+                          is_beta: e.target.checked,
+                          founder_program_member: e.target.checked
+                            ? true
+                            : betaForm.founder_program_member,
+                        })
+                      }
+                    />{' '}
+                    Acesso gratuito / beta (sem mensalidade ativa)
                   </label>
                 </div>
 

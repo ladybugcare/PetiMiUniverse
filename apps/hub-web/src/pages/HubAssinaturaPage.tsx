@@ -107,7 +107,12 @@ function commercialPhaseOf(sub: HubSubscriptionMe['subscription']): CommercialPh
   if (sub.status === 'past_due') return 'past_due';
   if (sub.status === 'canceled') return 'canceled';
   if (sub.status === 'trialing') return 'trialing';
-  if (sub.status === 'beta' || sub.is_beta || sub.access_grant_origin === 'founder_beta') {
+  if (
+    sub.founder_program_member ||
+    sub.status === 'beta' ||
+    sub.is_beta ||
+    sub.access_grant_origin === 'founder_beta'
+  ) {
     return 'founder';
   }
   return 'none';

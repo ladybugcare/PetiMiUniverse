@@ -119,6 +119,7 @@ export interface ClinicHubSubscription {
 
 export type PatchClinicHubSubscription = {
   is_beta?: boolean;
+  founder_program_member?: boolean;
   beta_free_until?: string | null;
   beta_discount_percent?: number | null;
   override_monthly_cents?: number | null;

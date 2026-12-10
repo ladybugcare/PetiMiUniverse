@@ -62,12 +62,12 @@ const STEPS = [
     text: 'Cadastre-se e confirme o e-mail para entrar.',
   },
   {
-    title: 'Conheça suas condições',
-    text: 'Ao configurar a organização, você aceita o Programa de Fundadores. Não há cobrança nessa etapa.',
+    title: 'Configure a organização',
+    text: 'Informe o estabelecimento e a primeira unidade. Não há cobrança nessa etapa.',
   },
   {
-    title: 'Comece sua jornada',
-    text: 'Com a organização pronta, o acesso fica liberado até o lançamento. A proposta chega antes de qualquer cobrança.',
+    title: 'Avalie por 30 dias',
+    text: 'Inicie o trial Essencial gratuito. Contrate um plano quando fizer sentido — sem cobrança automática.',
   },
 ] as const;
 
@@ -139,8 +139,8 @@ const HubPlansPage: React.FC = () => {
                 Criar minha conta
                 <ArrowRight size={18} strokeWidth={2.25} aria-hidden />
               </Link>
-              <a href="#fundadores" className="hub-landing-btn hub-landing-btn--outline">
-                Programa Fundador
+              <a href="#como-comecar" className="hub-landing-btn hub-landing-btn--outline">
+                Como funciona o trial
               </a>
             </div>
 
@@ -181,16 +181,16 @@ const HubPlansPage: React.FC = () => {
 
             <HubPlanCompareTable title="Comparativo completo" />
 
-            <div id="fundadores" className="hub-plans__conditions">
-              <h2>Programa Fundador</h2>
+            <div id="como-comecar" className="hub-plans__conditions">
+              <h2>Trial de 30 dias</h2>
               <ul className="hub-plans__founder-list">
-                <li>Acesso gratuito durante o período beta, sem cartão no cadastro.</li>
-                <li>Condições comerciais diferenciadas comunicadas antes de qualquer cobrança.</li>
-                <li>Preço especial configurável por clínica no lançamento — a cobrança só começa com autorização.</li>
+                <li>Avaliação gratuita equivalente ao Essencial, sem cartão no cadastro.</li>
+                <li>Quatro módulos operacionais, Core, até 5 usuários e 1 unidade.</li>
+                <li>A mensalidade só começa com autorização financeira — sem cobrança automática ao fim do trial.</li>
               </ul>
               <p>
-                Os valores dos cards são a referência pública prevista. A condição de fundador é tratada à parte e
-                nunca inicia cobrança automática sem comunicação prévia.
+                Os valores dos cards são a referência pública. Negociações personalizadas (preço, módulos e
+                capacidade) seguem disponíveis sob consulta, fora de qualquer programa de ingresso público.
               </p>
             </div>
 
@@ -209,7 +209,7 @@ const HubPlansPage: React.FC = () => {
 
             <ul className="hub-plans__facts">
               <li>O cadastro não pede cartão e não gera cobrança.</li>
-              <li>A participação no programa é confirmada ao configurar a organização.</li>
+              <li>Novos estabelecimentos iniciam com trial de 30 dias.</li>
               <li>O plano pago só é escolhido depois, se fizer sentido para a operação.</li>
               <li>Operações acima de 10 unidades ou 50 usuários: sob consulta.</li>
             </ul>
@@ -219,8 +219,8 @@ const HubPlansPage: React.FC = () => {
                 Criar minha conta
                 <ArrowRight size={18} strokeWidth={2.25} aria-hidden />
               </Link>
-              <a href="#fundadores" className="hub-landing-btn hub-landing-btn--outline">
-                Ver o Programa de Fundadores
+              <a href="#como-comecar" className="hub-landing-btn hub-landing-btn--outline">
+                Ver o trial
               </a>
             </div>
           </div>

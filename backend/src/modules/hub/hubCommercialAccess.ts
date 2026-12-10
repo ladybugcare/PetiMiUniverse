@@ -169,11 +169,45 @@ export function decideCommercialMutation(input: {
   return 'deny_new_or_catalog';
 }
 
+/** Aviso de encerramento de gratuidade Fundador (30/15/7 dias). Sem cobrança automática. */
+export function founderGratisExpiringNotice(gratisUntilIso: string | null | undefined): {
+  code: string;
+  message: string;
+} | null {
+  if (!gratisUntilIso) return null;
+  const end = new Date(gratisUntilIso).getTime();
+  if (Number.isNaN(end)) return null;
+  const days = Math.ceil((end - Date.now()) / (24 * 60 * 60 * 1000));
+  if (days < 0 || days > 30) return null;
+  if (days <= 7) {
+    return {
+      code: 'founder_gratis_ends_7d',
+      message: `A gratuidade de Parceiro Fundador termina em ${days} dia(s). Não há cobrança automática — você pode contratar um plano quando quiser.`,
+    };
+  }
+  if (days <= 15) {
+    return {
+      code: 'founder_gratis_ends_15d',
+      message: `A gratuidade de Parceiro Fundador termina em cerca de ${days} dias. Não há cobrança automática ao encerrar.`,
+    };
+  }
+  return {
+    code: 'founder_gratis_ends_30d',
+    message: `A gratuidade de Parceiro Fundador termina em cerca de ${days} dias. Não há cobrança automática ao encerrar.`,
+  };
+}
+
 /** Mensagens UX por estado comercial (sem dados financeiros sensíveis). */
 export function subscriptionUserFacingNotice(input: {
   status: HubCommercialStatus;
   access_mode: HubAccessMode;
+  founder_program_member?: boolean;
+  beta_free_until?: string | null;
 }): { code: string; message: string } | null {
+  if (input.founder_program_member) {
+    const gratis = founderGratisExpiringNotice(input.beta_free_until);
+    if (gratis) return gratis;
+  }
   switch (input.status) {
     case 'pending_payment':
       return {
