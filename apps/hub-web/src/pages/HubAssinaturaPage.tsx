@@ -154,15 +154,13 @@ const HubAssinaturaPage: React.FC = () => {
   const onBeta = Boolean(sub && (sub.is_beta || sub.status === 'beta' || sub.base_plan_slug === 'beta'));
   const onTrial = sub?.status === 'trialing';
   const checkoutOpen = Boolean(data?.mercado_pago_configured);
-  const preview = Boolean(data && (onBeta || !checkoutOpen) && !onTrial);
+  const homologUnlock = Boolean(data?.billing_homolog);
+  // Fundador em preview até MP/homolog; trial ou homolog abrem contratação convencional.
+  const preview = Boolean(data && (onBeta || !checkoutOpen) && !onTrial && !homologUnlock);
   const selectedPlan = paidPlans.find((plan) => plan.slug === selected) ?? null;
   const selectedIsCurrent = Boolean(selected && selected === sub?.base_plan_slug && sub?.status === 'active');
   const notice = preview ? null : subscriptionNotice(sub);
-  const canStartTrial =
-    data?.can_manage_billing &&
-    sub &&
-    !onBeta &&
-    !['active', 'past_due', 'trialing'].includes(sub.status);
+  const canStartTrial = Boolean(data?.can_manage_billing && data?.can_start_trial);
 
   return (
     <div className="hub-clientes hub-assinatura">

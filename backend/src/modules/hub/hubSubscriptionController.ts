@@ -5,9 +5,11 @@ import { supabaseAdmin } from '../../config/supabase.js';
 import { asyncHandler } from '../../middleware/errorHandler.js';
 import { ExternalServiceError, ForbiddenError, ValidationError } from '../../utils/errors.js';
 import {
+  canStartClinicTrial,
   cancelClinicSubscription,
   getClinicSubscription,
   HubPlanError,
+  isBillingHomologClinic,
   listPublicPlansAndModules,
   startClinicTrial,
   toSessionSubscriptionPayloadAsync,
@@ -128,11 +130,15 @@ export const getHubSubscriptionMe = asyncHandler(async (req: Request, res: Respo
   const sessionSub = await toSessionSubscriptionPayloadAsync(sub);
   const canManage = isCommercialManager(clinic.role);
 
+  const homolog = isBillingHomologClinic(clinic.clinicId);
   res.json({
     mercado_pago_configured: canManage ? mercadoPagoConfigured() : false,
     can_checkout: canManage,
     can_sync: canManage,
     can_manage_billing: canManage,
+    can_start_trial: canManage ? canStartClinicTrial(sub, clinic.clinicId) : false,
+    /** Homologação restrita: libera trial/checkout no FE sem flags globais. */
+    billing_homolog: canManage ? homolog : false,
     mode: catalog.mode,
     paid_plans: canManage ? catalog.paid_plans : [],
     subscription: sessionSub

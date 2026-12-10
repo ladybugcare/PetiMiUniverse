@@ -21,6 +21,20 @@ export function mercadoPagoConfigured(): boolean {
   return Boolean(mercadoPagoAccessToken());
 }
 
+/**
+ * Ambiente do provedor MP.
+ * Preferir HUB_MP_PROVIDER_ENV=test|prod (staging com APP_USR de test_user).
+ * Fallback: prefixo TEST- ⇒ test; demais ⇒ prod.
+ */
+export function mercadoPagoProviderEnvFromToken(
+  token: string | null | undefined = mercadoPagoAccessToken(),
+): 'test' | 'prod' | 'unknown' {
+  const forced = (process.env.HUB_MP_PROVIDER_ENV || '').trim().toLowerCase();
+  if (forced === 'test' || forced === 'prod') return forced;
+  if (!token) return 'unknown';
+  return token.startsWith('TEST-') ? 'test' : 'prod';
+}
+
 /** Manifest do Mercado Pago: id, request-id e ts, HMAC-SHA256 em hex. */
 export function isValidMercadoPagoSignature(input: {
   signatureHeader: string | undefined;
@@ -128,8 +142,8 @@ export async function createMercadoPagoPreapproval(input: {
 }
 
 export function preapprovalCheckoutUrl(preapproval: MercadoPagoPreapproval): string | null {
-  const token = mercadoPagoAccessToken() || '';
-  if (token.startsWith('TEST-')) {
+  const env = mercadoPagoProviderEnvFromToken();
+  if (env === 'test') {
     return preapproval.sandbox_init_point || preapproval.init_point || null;
   }
   return preapproval.init_point || preapproval.sandbox_init_point || null;

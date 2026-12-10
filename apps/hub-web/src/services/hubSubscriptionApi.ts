@@ -18,6 +18,9 @@ export type HubSubscriptionMe = {
   can_checkout: boolean;
   can_sync?: boolean;
   can_manage_billing?: boolean;
+  can_start_trial?: boolean;
+  /** Clínica em HUB_BILLING_HOMOLOG_CLINIC_IDS — libera trial/checkout no FE. */
+  billing_homolog?: boolean;
   mode: 'beta_only' | 'catalog';
   paid_plans: HubPaidPlan[];
   subscription: {

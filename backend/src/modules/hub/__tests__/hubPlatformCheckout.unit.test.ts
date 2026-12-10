@@ -73,16 +73,23 @@ describe('hubPlatformCheckout helpers (Fase 1A)', () => {
     expect(CHARGEABLE_OR_PENDING_MP_STATUSES.has('cancelled')).toBe(false);
   });
 
-  it('provider_env distingue TEST- de produção', () => {
-    const prev = process.env.MERCADOPAGO_ACCESS_TOKEN;
+  it('provider_env distingue TEST- de produção e honra HUB_MP_PROVIDER_ENV', () => {
+    const prevToken = process.env.MERCADOPAGO_ACCESS_TOKEN;
+    const prevEnv = process.env.HUB_MP_PROVIDER_ENV;
+    delete process.env.HUB_MP_PROVIDER_ENV;
     process.env.MERCADOPAGO_ACCESS_TOKEN = 'TEST-abc';
     expect(mercadoPagoProviderEnv()).toBe('test');
     process.env.MERCADOPAGO_ACCESS_TOKEN = 'APP_USR-abc';
     expect(mercadoPagoProviderEnv()).toBe('prod');
+    process.env.HUB_MP_PROVIDER_ENV = 'test';
+    expect(mercadoPagoProviderEnv()).toBe('test');
     delete process.env.MERCADOPAGO_ACCESS_TOKEN;
+    delete process.env.HUB_MP_PROVIDER_ENV;
     expect(mercadoPagoProviderEnv()).toBe('unknown');
-    if (prev !== undefined) process.env.MERCADOPAGO_ACCESS_TOKEN = prev;
+    if (prevToken !== undefined) process.env.MERCADOPAGO_ACCESS_TOKEN = prevToken;
     else delete process.env.MERCADOPAGO_ACCESS_TOKEN;
+    if (prevEnv !== undefined) process.env.HUB_MP_PROVIDER_ENV = prevEnv;
+    else delete process.env.HUB_MP_PROVIDER_ENV;
   });
 });
 

@@ -31,6 +31,7 @@ import {
   fetchMercadoPagoPreapproval,
   mercadoPagoAccessToken,
   mercadoPagoConfigured,
+  mercadoPagoProviderEnvFromToken,
   preapprovalCheckoutUrl,
   type MercadoPagoPreapproval,
 } from './hubMercadoPago.js';
@@ -97,9 +98,7 @@ export const CHARGEABLE_OR_PENDING_MP_STATUSES = new Set([
 ]);
 
 export function mercadoPagoProviderEnv(): 'test' | 'prod' | 'unknown' {
-  const token = mercadoPagoAccessToken();
-  if (!token) return 'unknown';
-  return token.startsWith('TEST-') ? 'test' : 'prod';
+  return mercadoPagoProviderEnvFromToken(mercadoPagoAccessToken());
 }
 
 export function buildCheckoutRequestHash(input: {

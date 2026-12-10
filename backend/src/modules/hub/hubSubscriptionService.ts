@@ -1247,6 +1247,29 @@ function alreadyConsumedTrial(sub: ClinicHubSubscriptionRow): boolean {
   return flag === true;
 }
 
+/** Clínicas em HUB_BILLING_HOMOLOG_CLINIC_IDS (CSV) — exceções restritas de homologação. */
+export function isBillingHomologClinic(clinicId: string): boolean {
+  const ids = String(process.env.HUB_BILLING_HOMOLOG_CLINIC_IDS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return ids.includes(clinicId);
+}
+
+/** Elegibilidade de trial self-serve (espelha regras de startClinicTrial, sem efeitos). */
+export function canStartClinicTrial(
+  sub: ClinicHubSubscriptionRow | null,
+  clinicId: string,
+): boolean {
+  if (!sub) return true;
+  if (sub.status === 'active' || sub.status === 'past_due') return false;
+  if (sub.status === 'trialing' && sub.access_grant_origin === 'trial') return false;
+  if (alreadyConsumedTrial(sub)) return false;
+  const founder = Boolean(sub.is_beta || sub.status === 'beta');
+  if (founder && !isBillingHomologClinic(clinicId)) return false;
+  return true;
+}
+
 /**
  * Trial self-serve (CADMIN): 30 dias, Essencial-equivalente, sem cartão.
  * Um trial por estabelecimento elegível. Sem conversão automática.
@@ -1269,8 +1292,9 @@ export async function startClinicTrial(input: {
   if (alreadyConsumedTrial(sub)) {
     throw new HubPlanError('Este estabelecimento já utilizou o período de avaliação.');
   }
-  // Fundador ativo: não inicia trial paralelo (benefício distinto).
-  if (sub.is_beta || sub.status === 'beta') {
+  // Fundador ativo: não inicia trial paralelo (benefício distinto),
+  // exceto clínicas listadas em HUB_BILLING_HOMOLOG_CLINIC_IDS (homologação restrita).
+  if ((sub.is_beta || sub.status === 'beta') && !isBillingHomologClinic(input.clinicId)) {
     throw new HubPlanError('Parceiro Fundador não inicia trial — use a proposta comercial ou o checkout.');
   }
 
