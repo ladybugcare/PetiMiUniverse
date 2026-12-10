@@ -46,6 +46,7 @@ import {
   type CommercialCapability,
 } from '../constants/hubLaunchPlans';
 import HubPlanCompareTable from '../components/HubPlanCompareTable';
+import { getHubEnterpriseWhatsappHref } from '../constants/hubSupportWhatsapp';
 
 const SOLO_MODULES = Object.keys(SOLO_PRIMARY_MODULE_LABELS) as SoloPrimaryModule[];
 
@@ -1168,6 +1169,8 @@ function PlanosTab({
   onAcceptProposal: (p: HubCommercialProposal) => void;
 }) {
   const selectedOffer = selected ? planOffers.get(selected) ?? null : null;
+  const enterpriseWhatsappHref =
+    selected === 'enterprise' ? getHubEnterpriseWhatsappHref() : null;
 
   return (
     <div className="hub-assinatura__tab-body">
@@ -1192,7 +1195,21 @@ function PlanosTab({
               onSelect={onSelect}
             />
           ))}
-          <article className="hub-plan-offer hub-plan-offer--enterprise" aria-label="Enterprise">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={selected === 'enterprise'}
+            aria-label="Enterprise"
+            disabled={paying || reviewOpen}
+            className={[
+              'hub-plan-offer',
+              'hub-plan-offer--enterprise',
+              selected === 'enterprise' ? 'hub-plan-offer--selected' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            onClick={() => onSelect('enterprise')}
+          >
             <div className="hub-plan-offer__top">
               <span className="hub-plan-offer__kicker">Sob consulta</span>
             </div>
@@ -1206,7 +1223,7 @@ function PlanosTab({
               <li>Unidades e equipe negociadas</li>
               <li>Fale com o time comercial</li>
             </ul>
-          </article>
+          </button>
         </div>
 
         {selected === 'vet_solo' ? (
@@ -1238,7 +1255,22 @@ function PlanosTab({
         ) : null}
 
         <div className="hub-assinatura__actions hub-assinatura__actions--row">
-          {selectedOffer?.requiresAccept && selectedOffer.proposal ? (
+          {selected === 'enterprise' ? (
+            enterpriseWhatsappHref ? (
+              <a
+                className="pet-wizard__btn pet-wizard__btn--primary"
+                href={enterpriseWhatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Falar com a equipe no WhatsApp
+              </a>
+            ) : (
+              <p className="hub-assinatura__note">
+                Canal comercial indisponível neste ambiente. Escreva para a Ladybug Labs pelo suporte do Hub.
+              </p>
+            )
+          ) : selectedOffer?.requiresAccept && selectedOffer.proposal ? (
             <button
               type="button"
               className="pet-wizard__btn pet-wizard__btn--primary"

@@ -18,3 +18,12 @@ export const HUB_SUPPORT_WHATSAPP_MESSAGE =
 export function getHubSupportWhatsappHref(): string | null {
   return buildWhatsappLink(HUB_SUPPORT_WHATSAPP_PHONE || null, HUB_SUPPORT_WHATSAPP_MESSAGE);
 }
+
+/** Mensagem para interesse no plano Enterprise (comercial Ladybug Labs). */
+export const HUB_ENTERPRISE_WHATSAPP_MESSAGE =
+  'Olá! Sou do PetMi Hub e quero falar com a equipe comercial sobre o plano Enterprise.';
+
+/** Link wa.me para falar com a equipe sobre Enterprise, ou `null` se o número não estiver ok. */
+export function getHubEnterpriseWhatsappHref(): string | null {
+  return buildWhatsappLink(HUB_SUPPORT_WHATSAPP_PHONE || null, HUB_ENTERPRISE_WHATSAPP_MESSAGE);
+}

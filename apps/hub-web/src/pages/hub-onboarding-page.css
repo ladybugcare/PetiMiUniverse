@@ -1066,9 +1066,20 @@
 }
 
 .hub-plan-offer--enterprise {
-  cursor: default;
+  cursor: pointer;
   background: #faf7f4;
   border-style: dashed;
+  text-align: left;
+}
+
+.hub-plan-offer--enterprise:disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.hub-plan-offer--enterprise.hub-plan-offer--selected {
+  border-style: solid;
+  background: #fff;
 }
 
 .hub-plan-offer__top {
