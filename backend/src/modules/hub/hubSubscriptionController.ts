@@ -109,6 +109,12 @@ function commercialSubscriptionView(
       : overrideCents != null && overrideCents >= 0
         ? overrideCents
         : catalogCents;
+  const conditions = (sub?.access_grant_conditions || {}) as Record<string, unknown>;
+  const renewalDisabled = Boolean(
+    conditions.renewal_disabled || conditions.cancel_at_period_end || sub?.status === 'canceled',
+  );
+  const cancelRequestedAt =
+    typeof conditions.cancel_requested_at === 'string' ? conditions.cancel_requested_at : null;
   return {
     ...sessionSub,
     plan_name: sub?.hub_platform_plans?.name ?? null,
@@ -119,6 +125,11 @@ function commercialSubscriptionView(
     current_period_end: sub?.current_period_end ?? null,
     access_grant_expires_at: sub?.access_grant_expires_at ?? null,
     access_grant_origin: sessionSub.access_grant_origin ?? null,
+    canceled_at: sub?.canceled_at ?? null,
+    cancel_requested_at: cancelRequestedAt,
+    renewal_disabled: renewalDisabled,
+    access_ends_at:
+      sub?.status === 'canceled' ? sub?.current_period_end ?? null : null,
     can_manage_billing: true,
     // Referências MP internas não vão ao frontend; sync/checkout usam servidor.
     has_mercadopago_link: Boolean(sub?.mp_preapproval_id),

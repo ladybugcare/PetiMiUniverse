@@ -53,6 +53,10 @@ export type HubSubscriptionMe = {
     current_period_end?: string | null;
     access_grant_expires_at?: string | null;
     access_grant_origin?: string | null;
+    canceled_at?: string | null;
+    cancel_requested_at?: string | null;
+    renewal_disabled?: boolean;
+    access_ends_at?: string | null;
     has_mercadopago_link?: boolean;
     /** @deprecated não expor mp_preapproval_id */
     mp_preapproval_id?: string | null;

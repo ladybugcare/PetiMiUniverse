@@ -529,11 +529,14 @@ export async function toSessionSubscriptionPayloadAsync(
         ? null
         : (plan?.max_users ?? null);
   const commercial = computeCommercialAccess(sub);
+  const conditions = (sub.access_grant_conditions || {}) as Record<string, unknown>;
   const notice = subscriptionUserFacingNotice({
     status: sub.status,
     access_mode: commercial.access_mode,
     founder_program_member: isFounderProgramMember(sub),
     beta_free_until: sub.beta_free_until,
+    current_period_end: sub.current_period_end,
+    renewal_disabled: Boolean(conditions.renewal_disabled || conditions.cancel_at_period_end),
   });
   const [units, capacity] = await Promise.all([
     countClinicUnits(sub.clinic_id),
@@ -1216,10 +1219,48 @@ export async function applyMercadoPagoPreapproval(input: {
   }
 
   if (mpStatus === 'cancelled' || mpStatus === 'canceled') {
-    if (row.status === 'active') {
+    // Não reabrir nem degradar para pending_payment. Período pago permanece até current_period_end.
+    if (row.status === 'active' || row.status === 'past_due' || row.status === 'pending_payment') {
+      const { data: full } = await supabaseAdmin
+        .from('clinic_hub_subscriptions')
+        .select(
+          'is_beta, status, canceled_at, access_grant_origin, access_grant_conditions, current_period_end',
+        )
+        .eq('id', row.id)
+        .maybeSingle();
+      const conditions = (full?.access_grant_conditions || {}) as Record<string, unknown>;
+      const voluntary = Boolean(conditions.cancel_requested_at || conditions.canceled_by_user_id);
       const { error } = await supabaseAdmin
         .from('clinic_hub_subscriptions')
-        .update({ status: 'canceled', canceled_at: now, updated_at: now })
+        .update({
+          status: 'canceled',
+          canceled_at:
+            (typeof conditions.cancel_requested_at === 'string' && conditions.cancel_requested_at) ||
+            (full?.canceled_at as string | null) ||
+            now,
+          updated_at: now,
+          access_grant_conditions: withFounderProgramMember(
+            {
+              ...conditions,
+              renewal_disabled: true,
+              cancel_at_period_end: true,
+              mp_preapproval_cancel_confirmed: true,
+              ...(voluntary
+                ? {}
+                : {
+                    cancel_requested_at: conditions.cancel_requested_at || now,
+                    cancel_reason:
+                      conditions.cancel_reason || 'mercado_pago_preapproval_cancelled',
+                  }),
+            },
+            isFounderProgramMember({
+              is_beta: full?.is_beta,
+              status: full?.status as string | undefined,
+              access_grant_origin: full?.access_grant_origin as string | null,
+              access_grant_conditions: conditions,
+            }),
+          ),
+        })
         .eq('id', row.id);
       if (error) throw error;
     }
@@ -1606,6 +1647,7 @@ export async function extendClinicTrial(input: {
 
 /**
  * Cancelamento CADMIN: encerra recorrência MP se houver; acesso full até current_period_end se período pago.
+ * Não restaura beta/trial/gratuidade; não volta a pending_payment; preserva snapshot e Fundador.
  */
 export async function cancelClinicSubscription(input: {
   clinicId: string;
@@ -1618,9 +1660,11 @@ export async function cancelClinicSubscription(input: {
     throw new HubPlanError('Assinatura já está cancelada.');
   }
 
+  let mpCancelOk = false;
   if (sub.mp_preapproval_id && mercadoPagoConfigured()) {
     try {
       await cancelMercadoPagoPreapproval(sub.mp_preapproval_id);
+      mpCancelOk = true;
     } catch (e) {
       console.warn('[hubSubscription] cancel MP', (e as Error).message);
       throw new HubPlanError(
@@ -1630,18 +1674,27 @@ export async function cancelClinicSubscription(input: {
   }
 
   const now = new Date().toISOString();
+  const priorConditions = (sub.access_grant_conditions || {}) as Record<string, unknown>;
   const { data, error } = await supabaseAdmin
     .from('clinic_hub_subscriptions')
     .update({
       status: 'canceled',
       canceled_at: now,
+      // Mantém snapshot, módulos, override e mp_preapproval_id (auditoria); sem nova recorrência.
       updated_at: now,
-      access_grant_conditions: {
-        ...(sub.access_grant_conditions || {}),
-        canceled_by_user_id: input.actorUserId,
-        cancel_reason: (input.reason || '').slice(0, 2000) || null,
-        cancel_requested_at: now,
-      },
+      access_grant_conditions: withFounderProgramMember(
+        {
+          ...priorConditions,
+          canceled_by_user_id: input.actorUserId,
+          cancel_reason: (input.reason || '').slice(0, 2000) || null,
+          cancel_requested_at: now,
+          cancel_at_period_end: true,
+          renewal_disabled: true,
+          mp_preapproval_cancel_requested: Boolean(sub.mp_preapproval_id),
+          mp_preapproval_cancel_confirmed: mpCancelOk,
+        },
+        isFounderProgramMember(sub),
+      ),
     })
     .eq('clinic_id', input.clinicId)
     .select(SUBSCRIPTION_SELECT)
@@ -1655,7 +1708,11 @@ export async function cancelClinicSubscription(input: {
     details_sanitized: {
       reason: (input.reason || '').slice(0, 500) || null,
       had_mp: Boolean(sub.mp_preapproval_id),
+      mp_cancel_confirmed: mpCancelOk,
       current_period_end: sub.current_period_end ?? null,
+      access_until: sub.current_period_end ?? null,
+      voluntary: true,
+      grace_not_applied: true,
     },
     actor_type: 'clinic',
     correlation_id: `cancel:${input.clinicId}:${now}`,

@@ -58,14 +58,34 @@ describe('Propostas comerciais — contratação efetiva', () => {
     expect(chargeAmountCentsForSubscription('growth', 29700, sub)).toBe(29700);
   });
 
-  it('aceite após cancelamento reabre como pending_payment', () => {
-    expect(subscriptionStatusAfterProposalAccept('canceled')).toEqual({
+  it('aceite após cancelamento sem receita reabre pending_payment', () => {
+    expect(
+      subscriptionStatusAfterProposalAccept({
+        status: 'canceled',
+        current_period_end: null,
+        access_grant_conditions: { accepted_proposal_id: 'p1' },
+      }),
+    ).toEqual({
       status: 'pending_payment',
       clearCanceledAt: true,
     });
-    expect(subscriptionStatusAfterProposalAccept('trialing')).toEqual({});
-    expect(subscriptionStatusAfterProposalAccept('beta')).toEqual({});
-    expect(subscriptionStatusAfterProposalAccept('pending_payment')).toEqual({});
+    expect(subscriptionStatusAfterProposalAccept({ status: 'trialing' })).toEqual({});
+    expect(subscriptionStatusAfterProposalAccept({ status: 'beta' })).toEqual({});
+    expect(subscriptionStatusAfterProposalAccept({ status: 'pending_payment' })).toEqual({});
+  });
+
+  it('aceite não reabre cancelamento voluntário com vigência paga', () => {
+    expect(
+      subscriptionStatusAfterProposalAccept({
+        status: 'canceled',
+        current_period_end: new Date(Date.now() + 86400000).toISOString(),
+        access_grant_conditions: {
+          accepted_proposal_id: 'p1',
+          cancel_requested_at: new Date().toISOString(),
+          revenue_started: true,
+        },
+      }),
+    ).toEqual({});
   });
 
   it('composição negociada só aplica no plan_slug aceito (7 usuários, módulos)', () => {

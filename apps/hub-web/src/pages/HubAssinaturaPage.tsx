@@ -98,14 +98,25 @@ type CommercialPhase =
   | 'awaiting_payment'
   | 'active'
   | 'past_due'
+  | 'closing'
   | 'canceled';
+
+function periodStillActive(iso: string | null | undefined): boolean {
+  if (!iso) return false;
+  const t = new Date(iso).getTime();
+  return !Number.isNaN(t) && t > Date.now();
+}
 
 function commercialPhaseOf(sub: HubSubscriptionMe['subscription']): CommercialPhase {
   if (!sub) return 'none';
+  if (sub.status === 'canceled') {
+    return periodStillActive(sub.access_ends_at || sub.current_period_end)
+      ? 'closing'
+      : 'canceled';
+  }
   if (sub.status === 'pending_payment') return 'awaiting_payment';
   if (sub.status === 'active') return 'active';
   if (sub.status === 'past_due') return 'past_due';
-  if (sub.status === 'canceled') return 'canceled';
   if (sub.status === 'trialing') return 'trialing';
   if (
     sub.founder_program_member ||
@@ -312,15 +323,22 @@ const HubAssinaturaPage: React.FC = () => {
   };
 
   const cancelSub = () => {
+    const ends = sub?.current_period_end ? formatDate(sub.current_period_end) : null;
     showConfirm(
-      'Cancelar a assinatura? O acesso operacional segue até o fim do período já pago.',
+      ends
+        ? `Cancelar a renovação automática? A recorrência no Mercado Pago será encerrada agora. Contrato, preço, módulos e capacidade seguem até ${ends}. Não há próxima cobrança e não aplicamos tolerância de inadimplência neste cancelamento.`
+        : 'Cancelar a renovação automática? A recorrência no Mercado Pago será encerrada. O acesso segue conforme a vigência já paga — sem próxima cobrança.',
       () => {
         void (async () => {
           setBusy('cancel');
           try {
             await hubSubscriptionApi.cancel();
             await load();
-            showSuccess('Assinatura cancelada.');
+            showSuccess(
+              ends
+                ? `Renovação desativada. Acesso permanece até ${ends}.`
+                : 'Assinatura em encerramento. Renovação automática desativada.',
+            );
           } catch (e: unknown) {
             showError((e as Error)?.message || 'Não foi possível cancelar');
           } finally {
@@ -328,7 +346,7 @@ const HubAssinaturaPage: React.FC = () => {
           }
         })();
       },
-      'Cancelar assinatura',
+      'Confirmar cancelamento',
     );
   };
 
@@ -377,14 +395,20 @@ const HubAssinaturaPage: React.FC = () => {
   const notice = statusNotice(sub ?? null);
   const canStartTrial = Boolean(data?.can_manage_billing && data?.can_start_trial);
   const sentProposals = proposals.filter((p) => p.status === 'sent');
-  const paymentPending = sub?.status === 'pending_payment';
-  /** Aceita e ainda sem mensalidade ativa — inclui link MP já aberto (retry após falha no sandbox). */
+  const phase = commercialPhaseOf(sub ?? null);
+  const paymentPending = sub?.status === 'pending_payment' && phase === 'awaiting_payment';
+  /** Aceita e ainda sem mensalidade ativa — nunca em encerramento/ativa/encerrada. */
   const acceptedAwaitingPayment =
-    proposals.find(
-      (p) =>
-        p.status === 'accepted' && (paymentPending || !sub?.has_mercadopago_link),
-    ) ?? null;
-  const highlightProposal = sentProposals[0] ?? acceptedAwaitingPayment;
+    phase === 'awaiting_payment'
+      ? proposals.find(
+          (p) =>
+            p.status === 'accepted' && (paymentPending || !sub?.has_mercadopago_link),
+        ) ?? null
+      : null;
+  const highlightProposal =
+    phase === 'closing' || phase === 'canceled' || phase === 'active' || phase === 'past_due'
+      ? sentProposals[0] ?? null
+      : sentProposals[0] ?? acceptedAwaitingPayment;
   const canCancel = Boolean(
     data?.can_manage_billing &&
       sub &&
@@ -399,9 +423,9 @@ const HubAssinaturaPage: React.FC = () => {
         isFounder,
         hasMpLink: Boolean(sub?.has_mercadopago_link),
         paymentPending: Boolean(paymentPending),
-        phase: commercialPhaseOf(sub ?? null),
+        phase,
       }),
-    [paidPlans, proposals, sub, isFounder, paymentPending],
+    [paidPlans, proposals, sub, isFounder, paymentPending, phase],
   );
   const reviewPlan = review ? paidPlans.find((p) => p.slug === review.planSlug) : null;
   const reviewOffer = reviewPlan ? planOffers.get(reviewPlan.slug) ?? null : null;
@@ -476,6 +500,7 @@ const HubAssinaturaPage: React.FC = () => {
           {activeTab === 'minha' ? (
             <MinhaAssinaturaTab
               sub={sub ?? null}
+              phase={phase}
               isFounder={isFounder}
               onTrial={onTrial}
               paidPlans={paidPlans}
@@ -595,6 +620,7 @@ const HubAssinaturaPage: React.FC = () => {
 
 function MinhaAssinaturaTab({
   sub,
+  phase,
   isFounder,
   onTrial,
   paidPlans,
@@ -613,6 +639,7 @@ function MinhaAssinaturaTab({
   onContinuePayment,
 }: {
   sub: HubSubscriptionMe['subscription'];
+  phase: CommercialPhase;
   isFounder: boolean;
   onTrial: boolean;
   paidPlans: HubPaidPlan[];
@@ -634,13 +661,16 @@ function MinhaAssinaturaTab({
     ? 'Tentar pagamento novamente'
     : 'Continuar para pagamento';
   const isPaidActive = sub?.status === 'active' || sub?.status === 'past_due';
+  const isClosing = phase === 'closing';
+  const isEnded = phase === 'canceled';
   const caps = commercialCapabilitiesForPlan(
     onTrial ? 'solo' : sub?.negotiated_plan_slug || sub?.base_plan_slug,
     { enabledModules: sub?.enabled_modules },
   );
   const highlightView = highlightProposal ? buildProposalView(highlightProposal, paidPlans) : null;
   const awaitingPayment =
-    Boolean(highlightProposal?.status === 'accepted') || sub?.status === 'pending_payment';
+    phase === 'awaiting_payment' &&
+    (Boolean(highlightProposal?.status === 'accepted') || sub?.status === 'pending_payment');
   const priceCents =
     (awaitingPayment && highlightView?.negotiatedCents != null
       ? highlightView.negotiatedCents
@@ -690,28 +720,36 @@ function MinhaAssinaturaTab({
     );
   }
 
+  const accessEnds = sub.access_ends_at || sub.current_period_end;
   const planTitle =
     awaitingPayment && highlightView
       ? highlightView.planName
-      : isFounder
-        ? 'Parceiro Fundador'
-        : onTrial
-          ? 'Trial ativo'
-          : commercialPlanDisplayName(sub.negotiated_plan_slug || sub.base_plan_slug, sub.plan_name);
-  const planSub =
-    awaitingPayment
-      ? 'Proposta aceita — falta autorizar o pagamento.'
-      : isFounder
-        ? 'Programa de acesso antecipado.'
-        : onTrial
-          ? 'Período de avaliação — experiência Essencial.'
-          : shortStatus(sub, isFounder, onTrial);
-  const pillOk = onTrial || sub.status === 'active' || (isFounder && !awaitingPayment);
+      : commercialPlanDisplayName(sub.negotiated_plan_slug || sub.base_plan_slug, sub.plan_name) ||
+        (isFounder ? 'Parceiro Fundador' : onTrial ? 'Trial ativo' : 'Assinatura');
+  const planSub = awaitingPayment
+    ? 'Proposta aceita — falta autorizar o pagamento.'
+    : isClosing
+      ? accessEnds
+        ? `Em encerramento — acesso até ${formatDate(accessEnds)}. Renovação automática desativada.`
+        : 'Em encerramento — renovação automática desativada.'
+      : isEnded
+        ? 'Contrato encerrado. Histórico e continuidade preservados.'
+        : isFounder
+          ? 'Parceiro Fundador — condição comercial vigente.'
+          : onTrial
+            ? 'Período de avaliação — experiência Essencial.'
+            : shortStatus(sub, isFounder, onTrial);
+  const pillOk =
+    onTrial || sub.status === 'active' || isClosing || (isFounder && !awaitingPayment && !isEnded);
   const pillLabel = awaitingPayment
     ? 'Aguardando pagamento'
-    : isFounder && !onTrial
-      ? 'Ativo'
-      : shortStatus(sub, isFounder, onTrial);
+    : isClosing
+      ? 'Em encerramento'
+      : isEnded
+        ? 'Encerrada'
+        : isFounder && !onTrial
+          ? 'Ativo'
+          : shortStatus(sub, isFounder, onTrial);
 
   return (
     <div className="hub-assinatura__tab-body">
@@ -751,7 +789,11 @@ function MinhaAssinaturaTab({
                     ? catalogCents != null && priceCents != null && catalogCents !== priceCents
                       ? `Tabela ${formatPlanPrice(catalogCents)} · cobrança só após autorização no Mercado Pago`
                       : 'Cobrança só após autorização no Mercado Pago'
-                    : mensalidadeLabel(sub, paidPlans)}
+                    : isClosing
+                      ? 'Sem próxima cobrança programada · benefícios preservados até o fim da vigência'
+                      : isEnded
+                        ? 'Sem renovação automática · você pode contratar novamente'
+                        : mensalidadeLabel(sub, paidPlans)}
               </p>
             </div>
 
@@ -825,17 +867,22 @@ function MinhaAssinaturaTab({
                   Ver proposta aceita
                 </button>
               ) : null}
-              {!awaitingPayment && isPaidActive ? (
+              {!awaitingPayment && (isPaidActive || isClosing) ? (
                 <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPlans}>
                   Ver planos
                 </button>
               ) : null}
-              {!awaitingPayment && !isPaidActive && checkoutEligible ? (
+              {!awaitingPayment && isEnded && checkoutEligible ? (
+                <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoPlans}>
+                  Contratar novamente
+                </button>
+              ) : null}
+              {!awaitingPayment && !isPaidActive && !isClosing && !isEnded && checkoutEligible ? (
                 <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoPlans}>
                   Contratar plano
                 </button>
               ) : null}
-              {!awaitingPayment && !isPaidActive && !checkoutEligible ? (
+              {!awaitingPayment && !isPaidActive && !isClosing && !isEnded && !checkoutEligible ? (
                 <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPlans}>
                   Explorar planos
                 </button>
@@ -876,7 +923,31 @@ function MinhaAssinaturaTab({
           </article>
       </div>
 
-      {canManage && highlightProposal && highlightView ? (
+      {canManage && isClosing && accessEnds ? (
+        <aside className="hub-assinatura__offer">
+          <div className="hub-assinatura__offer-main">
+            <span className="hub-assinatura__icon-tile" aria-hidden>
+              <Award size={18} strokeWidth={1.75} />
+            </span>
+            <div>
+              <strong>Em encerramento</strong>
+              <p>
+                Contrato, preço, módulos e capacidade permanecem até {formatDate(accessEnds)}. Renovação
+                automática desativada — sem próxima cobrança. Após essa data, histórico e continuidade
+                operacional ficam disponíveis para recontratação.
+              </p>
+            </div>
+          </div>
+          <div className="hub-assinatura__offer-cta">
+            <span className="hub-assinatura__offer-price">
+              {commercialPlanDisplayName(sub.negotiated_plan_slug || sub.base_plan_slug, sub.plan_name)}
+              {priceCents != null ? ` · ${formatPlanPrice(priceCents)}/mês vigentes` : ''}
+            </span>
+          </div>
+        </aside>
+      ) : null}
+
+      {canManage && !isClosing && !isEnded && highlightProposal && highlightView ? (
         <aside className="hub-assinatura__offer">
           <div className="hub-assinatura__offer-main">
             <span className="hub-assinatura__icon-tile" aria-hidden>
@@ -884,18 +955,22 @@ function MinhaAssinaturaTab({
             </span>
             <div>
               <strong>
-                {highlightProposal.status === 'accepted'
+                {highlightProposal.status === 'accepted' && awaitingPayment
                   ? 'Proposta aceita — falta o pagamento'
-                  : 'Uma condição especial para você'}
+                  : highlightProposal.status === 'accepted'
+                    ? 'Proposta vinculada ao contrato'
+                    : 'Uma condição especial para você'}
               </strong>
               <p>
-                {highlightProposal.status === 'accepted'
+                {highlightProposal.status === 'accepted' && awaitingPayment
                   ? hasMpLink
                     ? 'Se a autorização no Mercado Pago não concluiu, você pode abrir o pagamento de novo — usamos o mesmo vínculo, sem criar outra cobrança.'
                     : 'O acordo já está registrado. Autorize no Mercado Pago para ativar a mensalidade negociada.'
-                  : isFounder
-                    ? 'Sua proposta exclusiva de Parceiro Fundador já está disponível.'
-                    : 'Há uma proposta comercial aguardando o seu aceite.'}
+                  : highlightProposal.status === 'accepted'
+                    ? 'Esta proposta permanece associada ao contrato vigente.'
+                    : isFounder
+                      ? 'Sua proposta exclusiva de Parceiro Fundador já está disponível.'
+                      : 'Há uma proposta comercial aguardando o seu aceite.'}
               </p>
             </div>
           </div>
@@ -1158,6 +1233,10 @@ function propostasLead(phase: CommercialPhase): string {
   switch (phase) {
     case 'active':
       return 'A proposta aceita já está refletida na sua assinatura ativa. Novas condições do comercial aparecem aqui.';
+    case 'closing':
+      return 'A proposta permanece vinculada ao contrato em encerramento. Não há retorno ao estado de primeiro pagamento.';
+    case 'canceled':
+      return 'Propostas usadas no contrato anterior ficam no histórico. Para recontratar, use Planos ou uma nova condição comercial.';
     case 'past_due':
       return 'Há uma condição comercial vigente, mas a cobrança está em atraso. Regularize em Pagamentos.';
     case 'awaiting_payment':
@@ -1279,13 +1358,17 @@ function PagamentosTab({
   }
 
   const paymentMethodLabel =
-    hasMpLink || phase === 'active' || phase === 'past_due' || phase === 'awaiting_payment'
+    hasMpLink ||
+    phase === 'active' ||
+    phase === 'past_due' ||
+    phase === 'awaiting_payment' ||
+    phase === 'closing'
       ? 'Mercado Pago'
       : 'Não cadastrada';
   const emptyCopy =
     phase === 'awaiting_payment'
       ? 'Ainda não registramos cobrança. Conclua a autorização no Mercado Pago; o histórico aparece aqui.'
-      : phase === 'active' || phase === 'past_due'
+      : phase === 'active' || phase === 'past_due' || phase === 'closing'
         ? 'Ainda não há lançamentos listados. Se a cobrança acabou de ocorrer, atualize a página em instantes.'
         : 'Você ainda não possui cobranças. Quando contratar uma assinatura paga, o histórico aparece aqui.';
 
@@ -1299,7 +1382,11 @@ function PagamentosTab({
               ? 'Há cobrança em atraso. Confira o histórico e regularize quando puder.'
               : phase === 'awaiting_payment'
                 ? 'Assim que o pagamento for autorizado, as cobranças aparecem neste histórico.'
-                : 'Acompanhe suas mensalidades e o histórico da sua assinatura.'}
+                : phase === 'closing'
+                  ? 'Renovação automática desativada. O pagamento já registrado permanece no histórico — sem próxima cobrança.'
+                  : phase === 'canceled'
+                    ? 'Contrato encerrado. O histórico de pagamentos permanece disponível.'
+                    : 'Acompanhe suas mensalidades e o histórico da sua assinatura.'}
           </p>
         </header>
 
@@ -1311,8 +1398,19 @@ function PagamentosTab({
           </article>
           <article className="hub-assinatura__card hub-assinatura__card--compact">
             <Calendar className="hub-assinatura__pay-ico" size={18} strokeWidth={1.75} aria-hidden />
-            <span className="hub-assinatura__micro-label">Próxima cobrança</span>
-            <strong>{periodEnd ? formatDate(periodEnd) : 'Não prevista'}</strong>
+            <span className="hub-assinatura__micro-label">
+              {phase === 'closing' ? 'Acesso até' : 'Próxima cobrança'}
+            </span>
+            <strong>
+              {phase === 'closing' || phase === 'canceled'
+                ? periodEnd
+                  ? formatDate(periodEnd)
+                  : 'Não prevista'
+                : periodEnd
+                  ? formatDate(periodEnd)
+                  : 'Não prevista'}
+              {phase === 'closing' ? ' · sem renovação' : ''}
+            </strong>
           </article>
         </div>
 
@@ -1399,7 +1497,9 @@ function ProposalCard({
     checkoutEligible &&
     phase !== 'active' &&
     phase !== 'past_due' &&
-    (phase === 'awaiting_payment' || paymentPending || !hasMpLink);
+    phase !== 'closing' &&
+    phase !== 'canceled' &&
+    (phase === 'awaiting_payment' || paymentPending);
   const showRetryAfterRefusal =
     needsPaymentCta && (hasRejectedPayment || (hasMpLink && phase === 'awaiting_payment'));
   const isFounderOffer =
@@ -2345,8 +2445,14 @@ function proposalStatusLabel(
   if (proposal.status === 'superseded') return { label: 'Substituída', tone: 'muted' };
   if (proposal.status === 'accepted') {
     if (opts.phase === 'active') return { label: 'Vigente na assinatura', tone: 'ok' };
+    if (opts.phase === 'closing') {
+      return { label: 'Vinculada · em encerramento', tone: 'ok' };
+    }
+    if (opts.phase === 'canceled') {
+      return { label: 'Associada ao contrato encerrado', tone: 'muted' };
+    }
     if (opts.phase === 'past_due') return { label: 'Vigente · pagamento em atraso', tone: 'wait' };
-    if (opts.phase === 'awaiting_payment' || opts.paymentPending || !opts.hasMpLink) {
+    if (opts.phase === 'awaiting_payment' || opts.paymentPending) {
       if (opts.hasRejectedPayment) {
         return { label: 'Aceita · pagamento não concluído', tone: 'wait' };
       }
@@ -2361,6 +2467,15 @@ function statusNotice(
   sub: HubSubscriptionMe['subscription'],
 ): { text: string; tone: 'info' | 'warn' | 'ok' } | null {
   if (!sub) return null;
+  if (sub.notice_code === 'cancel_at_period_end' || commercialPhaseOf(sub) === 'closing') {
+    const ends = sub.access_ends_at || sub.current_period_end;
+    return {
+      tone: 'info',
+      text: ends
+        ? `Em encerramento — renovação automática desativada. Acesso e benefícios até ${formatDate(ends)}, sem próxima cobrança.`
+        : 'Em encerramento — renovação automática desativada, sem próxima cobrança.',
+    };
+  }
   if (sub.notice_code === 'renewal_grace') {
     return {
       tone: 'warn',
@@ -2383,7 +2498,10 @@ function statusNotice(
     };
   }
   if (sub.status === 'canceled') {
-    return { tone: 'info', text: 'Assinatura cancelada. Escolha um plano para voltar.' };
+    return {
+      tone: 'info',
+      text: 'Contrato encerrado. Histórico e continuidade operacional preservados — você pode contratar novamente.',
+    };
   }
   if (sub.status === 'trialing' && sub.access_grant_expires_at) {
     return {
@@ -2391,7 +2509,7 @@ function statusNotice(
       text: `Trial ativo até ${formatDate(sub.access_grant_expires_at)}. A cobrança só começa após o fim da avaliação.`,
     };
   }
-  if (sub.status === 'active' && sub.current_period_end) {
+  if (sub.status === 'active' && sub.current_period_end && !sub.renewal_disabled) {
     return { tone: 'ok', text: `Próxima cobrança prevista em ${formatDate(sub.current_period_end)}.` };
   }
   return null;
@@ -2413,7 +2531,9 @@ function shortStatus(
     case 'pending_payment':
       return 'Pagamento pendente';
     case 'canceled':
-      return 'Cancelada';
+      return periodStillActive(sub.access_ends_at || sub.current_period_end)
+        ? 'Em encerramento'
+        : 'Encerrada';
     default:
       return sub.status;
   }

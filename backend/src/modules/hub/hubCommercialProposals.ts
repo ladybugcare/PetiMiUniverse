@@ -16,32 +16,63 @@ import {
 import { defaultModulesForPlanSlug } from './hubPlanDefaults.js';
 import { isFounderProgramMember, withFounderProgramMember } from './hubFounderProgram.js';
 
-/**
- * Pós-aceite da proposta: não cobra sozinho.
- * Se a assinatura estava cancelada (ex.: trial encerrado), reabre como `pending_payment`
- * para o CADMIN autorizar no Mercado Pago com o valor negociado.
- */
-export function subscriptionStatusAfterProposalAccept(currentStatus: string): {
-  status?: 'pending_payment';
-  clearCanceledAt?: boolean;
-} {
-  if (currentStatus === 'canceled') {
-    return { status: 'pending_payment', clearCanceledAt: true };
-  }
-  return {};
+function hasFuturePaidPeriod(currentPeriodEnd: string | null | undefined, now = Date.now()): boolean {
+  if (!currentPeriodEnd) return false;
+  const t = new Date(currentPeriodEnd).getTime();
+  return !Number.isNaN(t) && t > now;
+}
+
+function isVoluntaryCancel(conditions: Record<string, unknown> | null | undefined): boolean {
+  if (!conditions) return false;
+  return Boolean(conditions.cancel_requested_at || conditions.canceled_by_user_id);
+}
+
+function hadPaidActivation(conditions: Record<string, unknown> | null | undefined): boolean {
+  if (!conditions) return false;
+  return conditions.revenue_started === true || conditions.payment_confirmed === true;
 }
 
 /**
- * Repara clínicas que aceitaram proposta mas ficaram em `canceled`
- * (bug anterior: aceite não reabria após encerrar trial).
+ * Pós-aceite da proposta: não cobra sozinho.
+ * Só reabre `canceled` → `pending_payment` quando não há vigência paga remanescente
+ * nem cancelamento voluntário (ex.: trial encerrado sem receita).
+ * Em encerramento com período pago: permanece `canceled` até o fim da vigência.
+ */
+export function subscriptionStatusAfterProposalAccept(input: {
+  status: string;
+  current_period_end?: string | null;
+  access_grant_conditions?: Record<string, unknown> | null;
+}): {
+  status?: 'pending_payment';
+  clearCanceledAt?: boolean;
+} {
+  if (input.status !== 'canceled') return {};
+  const conditions = input.access_grant_conditions || {};
+  if (isVoluntaryCancel(conditions) && hadPaidActivation(conditions)) return {};
+  if (hasFuturePaidPeriod(input.current_period_end)) return {};
+  return { status: 'pending_payment', clearCanceledAt: true };
+}
+
+/**
+ * Reparo pontual: trial encerrado em `canceled` com proposta aceita e SEM receita/cancelamento voluntário.
+ * Nunca reabre cancelamento voluntário nem período pago ainda vigente.
  */
 export async function healCanceledSubscriptionWithAcceptedProposal(
   clinicId: string,
 ): Promise<Awaited<ReturnType<typeof getClinicSubscription>>> {
-  const sub = await getClinicSubscription(clinicId);
-  if (!sub || sub.status !== 'canceled') return sub;
-  const acceptedId = sub.access_grant_conditions?.accepted_proposal_id;
+  let sub = await getClinicSubscription(clinicId);
+  if (!sub) return sub;
+
+  // Corrige regressão: cancelamento voluntário reaberto indevidamente como pending_payment.
+  sub = (await restoreMisclassifiedVoluntaryCancel(clinicId, sub)) || sub;
+
+  if (sub.status !== 'canceled') return sub;
+  const conditions = (sub.access_grant_conditions || {}) as Record<string, unknown>;
+  const acceptedId = conditions.accepted_proposal_id;
   if (!acceptedId) return sub;
+  if (isVoluntaryCancel(conditions)) return sub;
+  if (hadPaidActivation(conditions)) return sub;
+  if (hasFuturePaidPeriod(sub.current_period_end)) return sub;
 
   const now = new Date().toISOString();
   const { error } = await supabaseAdmin
@@ -61,12 +92,64 @@ export async function healCanceledSubscriptionWithAcceptedProposal(
     event_type: 'commercial_proposal_accept_heal',
     details_sanitized: {
       accepted_proposal_id: acceptedId,
-      reason: 'canceled_with_accepted_proposal',
+      reason: 'canceled_without_paid_period_awaiting_authorization',
     },
     actor_type: 'system',
     correlation_id: `proposal_accept_heal:${clinicId}:${now}`,
     from_state: 'canceled',
     to_state: 'pending_payment',
+  });
+
+  return getClinicSubscription(clinicId);
+}
+
+/**
+ * Se GET/sync viu cancelamento voluntário com período pago classificado como pending_payment,
+ * restaura `canceled` (Em encerramento) sem criar recorrência.
+ */
+export async function restoreMisclassifiedVoluntaryCancel(
+  clinicId: string,
+  current?: Awaited<ReturnType<typeof getClinicSubscription>>,
+): Promise<Awaited<ReturnType<typeof getClinicSubscription>>> {
+  const sub = current ?? (await getClinicSubscription(clinicId));
+  if (!sub || sub.status !== 'pending_payment') return sub;
+  const conditions = (sub.access_grant_conditions || {}) as Record<string, unknown>;
+  if (!isVoluntaryCancel(conditions)) return sub;
+  if (!hadPaidActivation(conditions) && !hasFuturePaidPeriod(sub.current_period_end)) {
+    return sub;
+  }
+
+  const now = new Date().toISOString();
+  const canceledAt =
+    (typeof conditions.cancel_requested_at === 'string' && conditions.cancel_requested_at) || now;
+  const { error } = await supabaseAdmin
+    .from('clinic_hub_subscriptions')
+    .update({
+      status: 'canceled',
+      canceled_at: canceledAt,
+      updated_at: now,
+      access_grant_conditions: {
+        ...conditions,
+        renewal_disabled: true,
+        cancel_at_period_end: true,
+      },
+    })
+    .eq('clinic_id', clinicId)
+    .eq('status', 'pending_payment');
+  if (error) throw error;
+
+  await supabaseAdmin.from('hub_platform_billing_events').insert({
+    clinic_id: clinicId,
+    subscription_id: sub.id,
+    event_type: 'voluntary_cancel_restored_from_pending_payment',
+    details_sanitized: {
+      reason: 'misclassified_after_proposal_heal',
+      current_period_end: sub.current_period_end ?? null,
+    },
+    actor_type: 'system',
+    correlation_id: `cancel_restore:${clinicId}:${now}`,
+    from_state: 'pending_payment',
+    to_state: 'canceled',
   });
 
   return getClinicSubscription(clinicId);
@@ -425,8 +508,12 @@ export async function acceptCommercialProposal(input: {
     updates.is_beta = true;
   }
 
-  // Aceite não inicia cobrança MP, mas reabre assinatura encerrada para o passo de autorização.
-  const revive = subscriptionStatusAfterProposalAccept(sub.status);
+  // Aceite não inicia cobrança MP. Só reabre canceled→pending_payment sem vigência paga.
+  const revive = subscriptionStatusAfterProposalAccept({
+    status: sub.status,
+    current_period_end: sub.current_period_end,
+    access_grant_conditions: sub.access_grant_conditions,
+  });
   if (revive.status) {
     updates.status = revive.status;
   }

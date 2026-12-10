@@ -203,8 +203,10 @@ export function subscriptionUserFacingNotice(input: {
   access_mode: HubAccessMode;
   founder_program_member?: boolean;
   beta_free_until?: string | null;
+  current_period_end?: string | null;
+  renewal_disabled?: boolean;
 }): { code: string; message: string } | null {
-  if (input.founder_program_member) {
+  if (input.founder_program_member && input.status !== 'canceled') {
     const gratis = founderGratisExpiringNotice(input.beta_free_until);
     if (gratis) return gratis;
   }
@@ -236,11 +238,21 @@ export function subscriptionUserFacingNotice(input: {
         message:
           'Assinatura suspensa comercialmente. Conclua operações em andamento e regularize em Assinatura.',
       };
-    case 'canceled':
+    case 'canceled': {
+      const end = input.current_period_end ? new Date(input.current_period_end).getTime() : NaN;
+      if (!Number.isNaN(end) && Date.now() <= end) {
+        return {
+          code: 'cancel_at_period_end',
+          message:
+            'Assinatura em encerramento: renovação automática desativada. O acesso e os benefícios contratados seguem até o fim da vigência já paga — sem próxima cobrança.',
+        };
+      }
       return {
         code: 'canceled',
-        message: 'Assinatura cancelada. Reative o plano para voltar a operar normalmente.',
+        message:
+          'Assinatura encerrada. Histórico e continuidade operacional preservados — você pode contratar novamente quando quiser.',
       };
+    }
     default:
       return null;
   }
