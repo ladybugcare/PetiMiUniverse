@@ -1,5 +1,6 @@
 import {
   findConflictingStaffForClinicUser,
+  revokeStaffHubAccess,
   syncStaffHubAccessLink,
 } from '../hubStaffLinkUtils.js';
 
@@ -22,6 +23,7 @@ function chain(result: unknown) {
   c.select = jest.fn().mockReturnValue(c);
   c.eq = jest.fn().mockReturnValue(c);
   c.is = jest.fn().mockReturnValue(c);
+  c.ilike = jest.fn().mockReturnValue(c);
   c.maybeSingle = jest.fn().mockResolvedValue(result);
   c.update = jest.fn().mockReturnValue(c);
   c.single = jest.fn().mockResolvedValue(result);
@@ -33,9 +35,24 @@ describe('syncStaffHubAccessLink', () => {
     jest.clearAllMocks();
   });
 
-  it('limpa vínculo quando sem acesso ao Hub', async () => {
-    const upd = chain({ data: null, error: null });
-    mockFrom.mockReturnValue(upd);
+  it('revoga membership quando sem acesso ao Hub', async () => {
+    const staffChain = chain({
+      data: { clinic_user_id: 'cu-1', hub_access_email: 'a@b.com', email: 'a@b.com' },
+      error: null,
+    });
+    const cuChain = chain({ data: null, error: null });
+    const inviteChain = chain({ data: null, error: null });
+    const clearChain = chain({ data: null, error: null });
+    let staffCalls = 0;
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'hub_staff_members') {
+        staffCalls += 1;
+        return staffCalls === 1 ? staffChain : clearChain;
+      }
+      if (table === 'clinic_users') return cuChain;
+      if (table === 'user_invitations') return inviteChain;
+      return chain({ data: null, error: null });
+    });
 
     const res = await syncStaffHubAccessLink({
       staffId: 'staff-1',
@@ -46,7 +63,37 @@ describe('syncStaffHubAccessLink', () => {
     });
 
     expect(res.linked).toBe(false);
-    expect(upd.update).toHaveBeenCalledWith(
+    expect(cuChain.update).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'inactive' }),
+    );
+    expect(clearChain.update).toHaveBeenCalledWith(
+      expect.objectContaining({ clinic_user_id: null }),
+    );
+  });
+
+  it('revokeStaffHubAccess inativa clinic_users e limpa vínculo', async () => {
+    const cuChain = chain({ data: null, error: null });
+    const inviteChain = chain({ data: null, error: null });
+    const clearChain = chain({ data: null, error: null });
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'clinic_users') return cuChain;
+      if (table === 'user_invitations') return inviteChain;
+      if (table === 'hub_staff_members') return clearChain;
+      return chain({ data: null, error: null });
+    });
+
+    const res = await revokeStaffHubAccess({
+      staffId: 'staff-1',
+      clinicId: 'clinic-1',
+      clinicUserId: 'cu-1',
+      hubAccessEmail: 'a@b.com',
+    });
+
+    expect(res.linked).toBe(false);
+    expect(cuChain.update).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'inactive' }),
+    );
+    expect(clearChain.update).toHaveBeenCalledWith(
       expect.objectContaining({ clinic_user_id: null }),
     );
   });

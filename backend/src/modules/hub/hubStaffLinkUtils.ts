@@ -78,6 +78,83 @@ export async function syncOperationalAreasToClinicUser(
 }
 
 /**
+ * Revoga login Hub do profissional: inativa `clinic_users`, expira convites pendentes
+ * e limpa o vínculo no staff. Não altera `has_hub_access` (o caller decide o patch).
+ */
+export async function revokeStaffHubAccess(opts: {
+  staffId: string;
+  clinicId: string;
+  clinicUserId?: string | null;
+  hubAccessEmail?: string | null;
+}): Promise<StaffLinkSyncResult> {
+  const now = new Date().toISOString();
+  const { staffId, clinicId } = opts;
+
+  let clinicUserId = opts.clinicUserId ?? null;
+  let hubAccessEmail = opts.hubAccessEmail?.trim() || null;
+
+  if (!clinicUserId || hubAccessEmail === null) {
+    const { data: staff } = await supabaseAdmin
+      .from('hub_staff_members')
+      .select('clinic_user_id, hub_access_email, email')
+      .eq('id', staffId)
+      .eq('clinic_id', clinicId)
+      .maybeSingle();
+    if (staff) {
+      clinicUserId = clinicUserId ?? ((staff.clinic_user_id as string | null) || null);
+      if (!hubAccessEmail) {
+        hubAccessEmail =
+          ((staff.hub_access_email as string | null) || null)?.trim() ||
+          ((staff.email as string | null) || null)?.trim() ||
+          null;
+      }
+    }
+  }
+
+  if (clinicUserId) {
+    const { error: cuErr } = await supabaseAdmin
+      .from('clinic_users')
+      .update({ status: 'inactive', updated_at: now })
+      .eq('id', clinicUserId)
+      .eq('clinic_id', clinicId)
+      .eq('status', 'active');
+    if (cuErr) throw cuErr;
+  }
+
+  let inviteQ = supabaseAdmin
+    .from('user_invitations')
+    .update({ status: 'expired' })
+    .eq('clinic_id', clinicId)
+    .eq('status', 'pending')
+    .eq('staff_member_id', staffId);
+  await inviteQ;
+
+  if (hubAccessEmail) {
+    await supabaseAdmin
+      .from('user_invitations')
+      .update({ status: 'expired' })
+      .eq('clinic_id', clinicId)
+      .eq('status', 'pending')
+      .ilike('email', hubAccessEmail);
+  }
+
+  const { error: staffErr } = await supabaseAdmin
+    .from('hub_staff_members')
+    .update({ clinic_user_id: null, updated_at: now })
+    .eq('id', staffId)
+    .eq('clinic_id', clinicId);
+  if (staffErr) throw staffErr;
+
+  return {
+    clinic_user_id: null,
+    linked: false,
+    role_synced: false,
+    areas_synced: false,
+    message: 'Acesso ao Hub revogado.',
+  };
+}
+
+/**
  * Vincula (ou desvincula) o profissional ao login da clínica quando o e-mail de acesso
  * corresponde a um `clinic_users` ativo. Sincroniza `hub_access_role` e `operational_areas`.
  */
@@ -87,12 +164,11 @@ export async function syncStaffHubAccessLink(state: StaffHubAccessState): Promis
   const sanitizedAreas = sanitizeOperationalAreas(operationalAreas ?? []);
 
   if (!hasHubAccess || !hubAccessEmail?.trim()) {
-    await supabaseAdmin
-      .from('hub_staff_members')
-      .update({ clinic_user_id: null, updated_at: now })
-      .eq('id', staffId)
-      .eq('clinic_id', clinicId);
-    return { clinic_user_id: null, linked: false, role_synced: false, areas_synced: false };
+    return revokeStaffHubAccess({
+      staffId,
+      clinicId,
+      hubAccessEmail: hubAccessEmail?.trim() || null,
+    });
   }
 
   const clinicUser = await resolveClinicUserByEmailInClinic(clinicId, hubAccessEmail);

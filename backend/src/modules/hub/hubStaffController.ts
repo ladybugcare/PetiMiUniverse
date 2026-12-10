@@ -11,7 +11,12 @@ import {
   buildInvitationShareMessage,
   buildInvitationUrl,
 } from './hubInvitationUtils';
-import { syncStaffHubAccessLink, syncOperationalAreasToClinicUser, type StaffLinkSyncResult } from './hubStaffLinkUtils';
+import {
+  syncStaffHubAccessLink,
+  syncOperationalAreasToClinicUser,
+  revokeStaffHubAccess,
+  type StaffLinkSyncResult,
+} from './hubStaffLinkUtils';
 import {
   normalizeStaffSpecialtiesForStorage,
   sanitizeStaffSpecialtiesInput,
@@ -153,7 +158,7 @@ const patchStaffSchema = createStaffSchema.partial().required({ clinic_id: true 
 async function assertStaffInClinic(clinicId: string, staffId: string) {
   const { data, error } = await supabaseAdmin
     .from('hub_staff_members')
-    .select('id, clinic_id, deleted_at, clinic_user_id, hub_access_role, has_hub_access, hub_access_email, email')
+    .select('id, clinic_id, deleted_at, clinic_user_id, hub_access_role, has_hub_access, hub_access_email, email, active')
     .eq('id', staffId)
     .maybeSingle();
   if (error || !data || data.clinic_id !== clinicId || data.deleted_at) return null;
@@ -187,7 +192,6 @@ async function applyStaffHubAccessLink(
 ): Promise<StaffLinkSyncResult | null> {
   const hasHubAccess = Boolean(row.has_hub_access);
   const hubAccessEmail = (row.hub_access_email as string | null)?.trim() || null;
-  if (!hasHubAccess && !hubAccessEmail) return null;
   return syncStaffHubAccessLink({
     staffId,
     clinicId,
@@ -490,10 +494,16 @@ export const patchHubStaff = async (req: Request, res: Response) => {
               .trim()
               .toUpperCase()
           : currentRole;
+      const nextActive = d.active !== undefined ? Boolean(d.active) : Boolean(staff.active !== false);
       const nextHasAccess =
-        d.has_hub_access !== undefined ? Boolean(d.has_hub_access) : Boolean(staff.has_hub_access);
+        d.active === false
+          ? false
+          : d.has_hub_access !== undefined
+            ? Boolean(d.has_hub_access)
+            : Boolean(staff.has_hub_access);
       const losesAdmin =
-        currentRole === 'CADMIN' && (nextHasAccess === false || nextRole !== 'CADMIN');
+        currentRole === 'CADMIN' &&
+        (nextHasAccess === false || nextRole !== 'CADMIN' || nextActive === false);
 
       if (losesAdmin && staff.clinic_user_id) {
         const requestingUserId = (req as { user?: { id?: string } }).user?.id;
@@ -511,6 +521,7 @@ export const patchHubStaff = async (req: Request, res: Response) => {
               .eq('clinic_id', clinic_id)
               .eq('hub_access_role', 'CADMIN')
               .eq('has_hub_access', true)
+              .eq('active', true)
               .is('deleted_at', null)
               .neq('id', idParsed.data);
             if (otherAdminsErr) {
@@ -547,7 +558,12 @@ export const patchHubStaff = async (req: Request, res: Response) => {
     if (d.internal_notes !== undefined) patch.internal_notes = d.internal_notes;
     if (d.active !== undefined) patch.active = d.active;
     if (d.affiliation !== undefined) patch.affiliation = d.affiliation;
-    if (d.has_hub_access !== undefined) patch.has_hub_access = d.has_hub_access;
+    // Inativar profissional remove o acesso Hub (membership + flag).
+    if (d.active === false) {
+      patch.has_hub_access = false;
+    } else if (d.has_hub_access !== undefined) {
+      patch.has_hub_access = d.has_hub_access;
+    }
     if (d.hub_access_email !== undefined) patch.hub_access_email = d.hub_access_email === '' ? null : d.hub_access_email;
     if (d.hub_access_role !== undefined) patch.hub_access_role = d.hub_access_role;
     if (d.operational_areas !== undefined) patch.operational_areas = d.operational_areas;
@@ -588,19 +604,33 @@ export const patchHubStaff = async (req: Request, res: Response) => {
       .single();
     if (!fresh) return res.status(404).json({ error: 'Profissional não encontrado' });
 
+    const inactivating = d.active === false;
     const hubAccessTouched =
+      inactivating ||
       d.has_hub_access !== undefined ||
       d.hub_access_email !== undefined ||
       d.hub_access_role !== undefined ||
       d.operational_areas !== undefined;
-    const link = hubAccessTouched
-      ? await applyStaffHubAccessLink(idParsed.data, clinic_id, {
-          has_hub_access: fresh.has_hub_access as boolean,
-          hub_access_email: fresh.hub_access_email as string | null,
-          hub_access_role: fresh.hub_access_role as string | null,
-          operational_areas: (fresh.operational_areas as string[] | null) ?? [],
-        })
-      : null;
+    let link: StaffLinkSyncResult | null = null;
+    if (inactivating || (d.has_hub_access !== undefined && !Boolean(d.has_hub_access))) {
+      link = await revokeStaffHubAccess({
+        staffId: idParsed.data,
+        clinicId: clinic_id,
+        clinicUserId: (staff.clinic_user_id as string | null) || (fresh.clinic_user_id as string | null),
+        hubAccessEmail:
+          (fresh.hub_access_email as string | null) ||
+          (fresh.email as string | null) ||
+          (staff.hub_access_email as string | null) ||
+          null,
+      });
+    } else if (hubAccessTouched) {
+      link = await applyStaffHubAccessLink(idParsed.data, clinic_id, {
+        has_hub_access: fresh.has_hub_access as boolean,
+        hub_access_email: fresh.hub_access_email as string | null,
+        hub_access_role: fresh.hub_access_role as string | null,
+        operational_areas: (fresh.operational_areas as string[] | null) ?? [],
+      });
+    }
 
     if (d.operational_areas !== undefined && fresh.clinic_user_id) {
       await syncOperationalAreasToClinicUser(

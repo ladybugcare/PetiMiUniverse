@@ -149,12 +149,15 @@ const HubStaffPage: React.FC = () => {
   const inactivate = (m: HubStaffMember) => {
     if (!clinicId || !canWrite) return;
     showConfirm(
-      `Inativar "${m.full_name}"?`,
+      m.has_hub_access
+        ? `Inativar "${m.full_name}"? O acesso ao Hub também será removido.`
+        : `Inativar "${m.full_name}"?`,
       async () => {
         try {
           await hubStaffApi.patch(m.id, { clinic_id: clinicId, active: false });
-          showSuccess('Inativado');
+          showSuccess(m.has_hub_access ? 'Inativado e acesso Hub removido' : 'Inativado');
           await loadStaff();
+          void loadRefs();
           if (editingStaff?.id === m.id) closeDrawer();
         } catch (e: unknown) {
           showError((e as Error)?.message || 'Erro');
