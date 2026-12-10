@@ -54,6 +54,17 @@ export const SOLO_PRIMARY_MODULE_LABELS: Record<string, string> = {
   pickup: 'Leva e Traz',
 };
 
+/** Nome comercial na UI (slug interno permanece, ex.: vet_solo → Solo). */
+export function commercialPlanDisplayName(slug: string | null | undefined, fallback?: string | null): string {
+  const key = String(slug || '').trim();
+  const known = HUB_LAUNCH_PAID_PLANS.find((p) => p.slug === key);
+  if (known) return known.name;
+  if (key === 'beta') return 'Programa Fundador';
+  if (fallback && !/^vet\s*solo$/i.test(fallback)) return fallback;
+  if (/^vet\s*solo$/i.test(fallback || '') || key === 'vet_solo') return 'Solo';
+  return fallback || key || 'Plano';
+}
+
 /** Garante os 4 planos na vitrine mesmo se o banco ainda não tiver a migration 140. */
 export function mergeLaunchPaidPlans(fromApi: HubPaidPlan[]): HubPaidPlan[] {
   const bySlug = new Map(fromApi.map((p) => [p.slug, p]));
@@ -66,7 +77,8 @@ export function mergeLaunchPaidPlans(fromApi: HubPaidPlan[]): HubPaidPlan[] {
       max_units: api.max_units ?? canonical.max_units,
       max_users: api.max_users ?? canonical.max_users,
       monthly_price_cents: api.monthly_price_cents ?? canonical.monthly_price_cents,
-      name: api.name || canonical.name,
+      // Sempre o nome comercial canônico (nunca "Vet Solo" na UI).
+      name: canonical.name,
       description: api.description ?? canonical.description,
       sort_order: api.sort_order ?? canonical.sort_order,
     };

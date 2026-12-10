@@ -10,6 +10,15 @@ export default defineConfig(({ mode }) => ({
   // Expõe também REACT_APP_* ao cliente (útil se copiares .env do CRA/frontend sem renomear para VITE_*).
   envPrefix: ['VITE_', 'REACT_APP_'],
   plugins: [react()],
+  // esbuild ≥0.28 (hoisted via tsx) não transforma destructuring para o target default do Vite (chrome87…).
+  build: {
+    target: 'esnext',
+  },
+  optimizeDeps: {
+    esbuildOptions: {
+      target: 'esnext',
+    },
+  },
   server: {
     port: 3002,
     strictPort: true,

@@ -345,16 +345,25 @@
 }
 
 .hub-assinatura.hub-clientes {
+  --pw-brand: #e65100;
+  --pw-brand-soft: #f0642f;
+  --pw-brand-hover: #c74700;
+  --pw-text: #2d2a28;
+  --pw-muted: #6b6560;
+  --pw-border: #e8e4e0;
   flex-direction: column;
   align-items: stretch;
-  gap: 20px;
+  gap: 22px;
   min-height: 0;
   max-width: 1120px;
+  width: 100%;
+  box-sizing: border-box;
+  padding-bottom: 48px;
 }
 
 .hub-assinatura__head {
   margin-bottom: 0;
-  max-width: 640px;
+  max-width: 680px;
 }
 
 .hub-assinatura__notice {
@@ -365,12 +374,446 @@
   border: 1px solid #e5dcd6;
   color: #3d3330;
   font-size: 14px;
+  line-height: 1.45;
+}
+
+.hub-assinatura__notice--ok {
+  background: #f4faf6;
+  border-color: #cfe3d6;
+  color: #2f4a3a;
+}
+
+.hub-assinatura__notice--warn {
+  background: #fff8f0;
+  border-color: #f0d7b8;
+  color: #6a4a28;
+}
+
+.hub-assinatura__notice--info {
+  background: #f7f5f3;
+}
+
+.hub-assinatura__state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid #e5dcd6;
+  background: #fff;
+  color: #5c514c;
+}
+
+.hub-assinatura__state--error {
+  border-color: #e8b4a8;
+  background: #fff7f5;
+  color: #6b2e22;
+}
+
+.hub-assinatura__skeleton {
+  width: 100%;
+  max-width: 420px;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #efe8e2 0%, #f7f2ee 50%, #efe8e2 100%);
+  background-size: 200% 100%;
+  animation: hub-assinatura-shimmer 1.2s ease-in-out infinite;
+}
+
+@keyframes hub-assinatura-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+.hub-assinatura__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 22px;
+  border: 1px solid #e5dcd6;
+  border-radius: 16px;
+  background: #fff;
+}
+
+.hub-assinatura__panel--founder {
+  background: #fdf6f2;
+  border-color: #e7cfc4;
+}
+
+.hub-assinatura__panel--trial {
+  background: #f7faf8;
+  border-color: #d5e5db;
+}
+
+.hub-assinatura__panel--review {
+  border-color: #c86a4d;
+  box-shadow: 0 0 0 1px rgba(200, 106, 77, 0.18);
+}
+
+.hub-assinatura__panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 720px;
+}
+
+.hub-assinatura__eyebrow {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #c86a4d;
+}
+
+.hub-assinatura__panel-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #2b211e;
+}
+
+.hub-assinatura__panel-lead {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #5c514c;
+}
+
+.hub-assinatura__founder-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.hub-assinatura__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 14px 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid #eadfd8;
+}
+
+.hub-assinatura__stat--accent {
+  border-color: rgba(200, 106, 77, 0.45);
+  background: #fff;
+}
+
+.hub-assinatura__stat--action {
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.hub-assinatura__stat-label {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8a817c;
+}
+
+.hub-assinatura__stat-value {
+  font-size: 18px;
+  font-weight: 700;
+  color: #2b211e;
+  line-height: 1.3;
+}
+
+.hub-assinatura__stat-period {
+  margin-left: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #6b6560;
+}
+
+.hub-assinatura__stat-meta {
+  font-size: 13px;
+  line-height: 1.4;
+  color: #5c514c;
+}
+
+.hub-assinatura__price-was {
+  text-decoration: line-through;
+  color: #9a908a;
+  font-weight: 500;
+  font-size: 0.85em;
+  margin-right: 4px;
+}
+
+.hub-assinatura__price-now {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: #2b211e;
+}
+
+.hub-assinatura__price-save {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: #2f6b4a;
+}
+
+.hub-assinatura__empty {
+  margin: 0;
+  font-size: 14px;
+  color: #8a817c;
+}
+
+.hub-assinatura__proposal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hub-assinatura__proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid #e7cfc4;
+  background: #fffaf7;
+}
+
+.hub-assinatura__proposal-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.hub-assinatura__proposal-title {
+  margin: 0 0 4px;
+  font-size: 17px;
+  font-weight: 700;
+  color: #2b211e;
+}
+
+.hub-assinatura__proposal-notes {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #5c514c;
+}
+
+.hub-assinatura__proposal-expiry {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f3ebe6;
+  color: #8a5a48;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.hub-assinatura__proposal-pricing {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid #eadfd8;
+}
+
+.hub-assinatura__proposal-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.hub-assinatura__subhead {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #3d3330;
+}
+
+.hub-assinatura__checklist {
+  margin: 0;
+  padding: 0 0 0 1.1rem;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #4a3b3a;
+}
+
+.hub-assinatura__checklist--gift {
+  color: #2f6b4a;
+}
+
+.hub-assinatura__proposal-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
 }
 
 .hub-assinatura__catalog {
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+.hub-assinatura__choices--grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.hub-assinatura__solo {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #faf7f4;
+  border: 1px solid #eadfd8;
+}
+
+.hub-assinatura__solo-label {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #2b211e;
+}
+
+.hub-assinatura__solo-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hub-assinatura__solo-chip {
+  appearance: none;
+  border: 1.5px solid #e5dcd6;
+  background: #fff;
+  color: #3d3330;
+  border-radius: 999px;
+  padding: 10px 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.hub-assinatura__solo-chip:hover:not(:disabled) {
+  border-color: #c86a4d;
+}
+
+.hub-assinatura__solo-chip--on {
+  border-color: #c86a4d;
+  background: #fdf6f2;
+  color: #a85a40;
+  box-shadow: inset 0 0 0 1px #c86a4d;
+}
+
+.hub-assinatura__solo-chip:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.hub-assinatura__review-dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+  margin: 0;
+}
+
+.hub-assinatura__review-dl > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #faf7f4;
+}
+
+.hub-assinatura__review-dl dt {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8a817c;
+}
+
+.hub-assinatura__review-dl dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: #2b211e;
+}
+
+.hub-assinatura__auth-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #3d3330;
+  max-width: 640px;
+}
+
+.hub-assinatura__auth-check input {
+  margin-top: 3px;
+  accent-color: #f0642f;
+}
+
+.hub-assinatura__payments {
+  overflow-x: auto;
+  border: 1px solid #eadfd8;
+  border-radius: 12px;
+}
+
+.hub-assinatura__payments table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.hub-assinatura__payments th,
+.hub-assinatura__payments td {
+  text-align: left;
+  padding: 10px 14px;
+  border-bottom: 1px solid #f0e9e4;
+}
+
+.hub-assinatura__payments th {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #8a817c;
+  background: #faf7f4;
+}
+
+.hub-assinatura__payments tr:last-child td {
+  border-bottom: 0;
+}
+
+.hub-plan-offer__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  width: 100%;
+}
+
+.hub-plan-offer__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #6b6560;
 }
 
 .hub-assinatura__founder {
@@ -483,23 +926,9 @@
   gap: 14px;
 }
 
-.hub-assinatura__plans--four {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.hub-assinatura__plans--with-beta {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-
 .hub-assinatura__choices {
   display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
   gap: 14px;
-}
-
-.hub-assinatura__plans--with-beta .hub-assinatura__choices {
-  grid-column: 2 / -1;
 }
 
 .hub-plan-offer__kicker {
@@ -644,7 +1073,14 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 10px;
-  max-width: 520px;
+  max-width: 640px;
+}
+
+.hub-assinatura__actions--row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
 }
 
 .hub-assinatura__note {
@@ -684,25 +1120,38 @@
     padding-top: 12px;
     border-top: 1px solid #eadfd8;
   }
+
+  .hub-assinatura__founder-grid,
+  .hub-assinatura__proposal-pricing,
+  .hub-assinatura__proposal-cols,
+  .hub-assinatura__review-dl {
+    grid-template-columns: 1fr;
+  }
+
+  .hub-assinatura__panel {
+    padding: 16px;
+  }
+
+  .hub-assinatura__actions--row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .hub-assinatura__actions--row .pet-wizard__btn {
+    width: 100%;
+  }
 }
 
 @media (max-width: 1100px) {
   .hub-assinatura__plans,
-  .hub-assinatura__plans--four,
-  .hub-assinatura__plans--with-beta {
+  .hub-assinatura__choices--grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .hub-assinatura__choices,
-  .hub-assinatura__plans--with-beta .hub-assinatura__choices {
-    display: contents;
   }
 }
 
 @media (max-width: 700px) {
   .hub-assinatura__plans,
-  .hub-assinatura__plans--four,
-  .hub-assinatura__plans--with-beta {
+  .hub-assinatura__choices--grid {
     grid-template-columns: 1fr;
   }
 }

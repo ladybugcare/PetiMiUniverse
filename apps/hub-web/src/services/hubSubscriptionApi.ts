@@ -75,6 +75,7 @@ export type HubCommercialProposal = {
     item_key: string;
     display_name: string;
     included: boolean;
+    quantity?: number;
     unit_price_cents: number | null;
     is_gratuity: boolean;
   }>;

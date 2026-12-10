@@ -10,12 +10,12 @@ import HubPlanCompareTable from '../components/HubPlanCompareTable';
 
 const PAGE_TITLE = 'Planos — PetMi Hub';
 const PAGE_DESCRIPTION =
-  'Compare Vet Solo, Essencial, Expansão e Rede. Capacidade e operação pet conforme o porte do negócio.';
+  'Compare Solo, Essencial, Expansão e Rede. Capacidade e operação pet conforme o porte do negócio.';
 
 const PLANS = [
   {
     slug: 'vet_solo' as const,
-    name: 'Vet Solo',
+    name: 'Solo',
     icon: Stethoscope,
     audience: 'Veterinário autônomo ou volante — clínica sem operação pet.',
     units: '1 área de atendimento',
@@ -130,7 +130,7 @@ const HubPlansPage: React.FC = () => {
               O sistema certo para o porte da sua operação
             </h1>
             <p className="hub-landing-hero__subtitle">
-              De Vet Solo ao Rede — mesma base de agenda, clientes e clínica. O que muda é a capacidade e a
+              Do Solo ao Rede — mesma base de agenda, clientes e clínica. O que muda é a capacidade e a
               operação pet (banho e tosa, hotel, leva e traz).
             </p>
 

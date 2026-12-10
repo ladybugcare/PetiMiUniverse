@@ -13,7 +13,7 @@ export type HubCompareGroup = {
 };
 
 export const HUB_COMPARE_PLAN_COLUMNS: Array<{ slug: HubComparePlanSlug; name: string }> = [
-  { slug: 'vet_solo', name: 'Vet Solo' },
+  { slug: 'vet_solo', name: 'Solo' },
   { slug: 'solo', name: 'Essencial' },
   { slug: 'growth', name: 'Expansão' },
   { slug: 'network', name: 'Rede' },
