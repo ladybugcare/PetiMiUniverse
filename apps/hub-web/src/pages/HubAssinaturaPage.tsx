@@ -1356,10 +1356,12 @@ function buildProposalView(proposal: HubCommercialProposal, paidPlans: HubPaidPl
     const total = (baseUnits ?? 0) + extraUnits;
     const unitBit =
       extraUnits > 0
-        ? `${total} unidades (${baseUnits ?? 0} inclusas + ${extraUnits} em cortesia)`
-        : baseUnits != null
-          ? `Até ${baseUnits} unidades`
-          : null;
+        ? `${total} ${total === 1 ? 'unidade' : 'unidades'} (${baseUnits ?? 0} inclusas + ${extraUnits} em cortesia)`
+        : baseUnits === 1
+          ? '1 unidade'
+          : baseUnits != null
+            ? `Até ${baseUnits} unidades`
+            : null;
     capacityLine = [capacityLine, unitBit].filter(Boolean).join(' · ');
   }
 
