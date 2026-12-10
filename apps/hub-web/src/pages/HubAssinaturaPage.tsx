@@ -28,6 +28,7 @@ import {
   type HubBillingPayment,
   type HubCommercialProposal,
   type HubPaidPlan,
+  type HubProposalLifecycle,
   type HubSubscriptionMe,
   type SoloPrimaryModule,
 } from '../services/hubSubscriptionApi';
@@ -167,7 +168,10 @@ const HubAssinaturaPage: React.FC = () => {
   const [selected, setSelected] = useState<string | null>(null);
   const [soloModule, setSoloModule] = useState<SoloPrimaryModule>('clinic');
   const [payments, setPayments] = useState<HubBillingPayment[]>([]);
-  const [proposals, setProposals] = useState<HubCommercialProposal[]>([]);
+  const [proposalsAvailable, setProposalsAvailable] = useState<HubCommercialProposal[]>([]);
+  const [proposalsApplied, setProposalsApplied] = useState<HubCommercialProposal[]>([]);
+  const [proposalsHistory, setProposalsHistory] = useState<HubCommercialProposal[]>([]);
+  const [hasProposalsTab, setHasProposalsTab] = useState(false);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [review, setReview] = useState<ReviewState | null>(null);
@@ -207,7 +211,11 @@ const HubAssinaturaPage: React.FC = () => {
           hubSubscriptionApi.proposals(),
         ]);
         setPayments(payRes.payments || []);
-        setProposals(propRes.proposals || []);
+        const all = propRes.proposals || [];
+        setProposalsAvailable(propRes.available || all.filter((p) => p.lifecycle === 'available'));
+        setProposalsApplied(propRes.applied || all.filter((p) => p.lifecycle === 'applied'));
+        setProposalsHistory(propRes.history || all.filter((p) => p.lifecycle === 'history'));
+        setHasProposalsTab(Boolean(propRes.has_proposals ?? all.length > 0));
       } catch {
         /* histórico/propostas opcionais */
       }
@@ -387,21 +395,18 @@ const HubAssinaturaPage: React.FC = () => {
   );
   const notice = statusNotice(sub ?? null);
   const canStartTrial = Boolean(data?.can_manage_billing && data?.can_start_trial);
-  const sentProposals = proposals.filter((p) => p.status === 'sent');
   const phase = commercialPhaseOf(sub ?? null);
-  const paymentPending = sub?.status === 'pending_payment' && phase === 'awaiting_payment';
-  /** Aceita e ainda sem mensalidade ativa — nunca em encerramento/ativa/encerrada. */
-  const acceptedAwaitingPayment =
-    phase === 'awaiting_payment'
-      ? proposals.find(
-          (p) =>
-            p.status === 'accepted' && (paymentPending || !sub?.has_mercadopago_link),
-        ) ?? null
-      : null;
+  const paymentPending = sub?.status === 'pending_payment' && phase === 'awaiting_payment';  const sentProposals = proposalsAvailable.filter(
+    (p) => p.status === 'sent' || p.lifecycle === 'available',
+  );
+  /** Destaque: oferta disponível, ou proposta aplicada (sem CTA de 1º pagamento). */
   const highlightProposal =
-    phase === 'closing' || phase === 'canceled' || phase === 'active' || phase === 'past_due'
-      ? sentProposals[0] ?? null
-      : sentProposals[0] ?? acceptedAwaitingPayment;
+    sentProposals[0] ??
+    (phase === 'awaiting_payment'
+      ? proposalsApplied.find((p) => p.status === 'accepted') ?? null
+      : phase === 'closing' || phase === 'active' || phase === 'past_due'
+        ? proposalsApplied[0] ?? null
+        : null);
   const canCancel = Boolean(
     data?.can_manage_billing &&
       sub &&
@@ -411,15 +416,22 @@ const HubAssinaturaPage: React.FC = () => {
     () =>
       buildPlanOffersBySlug({
         paidPlans,
-        proposals,
+        available: proposalsAvailable,
+        applied: proposalsApplied,
         sub: sub ?? null,
         isFounder,
         hasMpLink: Boolean(sub?.has_mercadopago_link),
         paymentPending: Boolean(paymentPending),
         phase,
       }),
-    [paidPlans, proposals, sub, isFounder, paymentPending, phase],
+    [paidPlans, proposalsAvailable, proposalsApplied, sub, isFounder, paymentPending, phase],
   );
+
+  useEffect(() => {
+    if (activeTab === 'propostas' && !hasProposalsTab) {
+      setActiveTab('minha');
+    }
+  }, [activeTab, hasProposalsTab]);
   const reviewPlan = review ? paidPlans.find((p) => p.slug === review.planSlug) : null;
   const reviewOffer = reviewPlan ? planOffers.get(reviewPlan.slug) ?? null : null;
   /** Só aplica preço negociado no checkout se a condição já estiver aceita/vigente — nunca com proposta só `sent`. */
@@ -432,11 +444,15 @@ const HubAssinaturaPage: React.FC = () => {
   const tabItems = [
     { id: 'minha', label: 'Minha assinatura' },
     { id: 'planos', label: 'Planos e preços' },
-    {
-      id: 'propostas',
-      label: 'Propostas',
-      badge: sentProposals.length > 0 ? sentProposals.length : null,
-    },
+    ...(hasProposalsTab
+      ? [
+          {
+            id: 'propostas',
+            label: 'Propostas',
+            badge: sentProposals.length > 0 ? sentProposals.length : null,
+          },
+        ]
+      : []),
     { id: 'pagamentos', label: 'Pagamentos' },
   ];
 
@@ -564,14 +580,16 @@ const HubAssinaturaPage: React.FC = () => {
             />
           ) : null}
 
-          {activeTab === 'propostas' ? (
+          {activeTab === 'propostas' && hasProposalsTab ? (
             <PropostasTab
-              proposals={proposals}
+              available={proposalsAvailable}
+              applied={proposalsApplied}
+              history={proposalsHistory}
               paidPlans={paidPlans}
               canManage={Boolean(data.can_manage_billing)}
               hasMpLink={Boolean(sub?.has_mercadopago_link)}
               paymentPending={Boolean(paymentPending)}
-              phase={commercialPhaseOf(sub ?? null)}
+              phase={phase}
               hasRejectedPayment={payments.some(isRejectedBillingPayment)}
               checkoutEligible={checkoutEligible}
               isFounder={isFounder}
@@ -579,6 +597,7 @@ const HubAssinaturaPage: React.FC = () => {
               onAccept={openAcceptModal}
               onContinuePayment={(planSlug) => openReviewForPlan(planSlug)}
               onGoPayments={() => setActiveTab('pagamentos')}
+              onGoPlans={() => setActiveTab('planos')}
             />
           ) : null}
 
@@ -1085,7 +1104,7 @@ function MinhaAssinaturaTab({
               {highlightView.planName} por {formatPlanPrice(highlightView.negotiatedCents)}
               <span>/mês</span>
             </span>
-            {highlightProposal.status === 'accepted' && checkoutEligible ? (
+            {highlightProposal.status === 'accepted' && awaitingPayment && checkoutEligible ? (
               <button
                 type="button"
                 className="pet-wizard__btn pet-wizard__btn--primary"
@@ -1095,7 +1114,11 @@ function MinhaAssinaturaTab({
               </button>
             ) : (
               <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoProposals}>
-                Ver minha proposta
+                {awaitingPayment
+                  ? 'Ver proposta aceita'
+                  : isClosing
+                    ? 'Ver proposta vinculada'
+                    : 'Ver minha proposta'}
               </button>
             )}
           </div>
@@ -1356,7 +1379,9 @@ function propostasLead(phase: CommercialPhase): string {
 }
 
 function PropostasTab({
-  proposals,
+  available,
+  applied,
+  history,
   paidPlans,
   canManage,
   hasMpLink,
@@ -1369,8 +1394,11 @@ function PropostasTab({
   onAccept,
   onContinuePayment,
   onGoPayments,
+  onGoPlans,
 }: {
-  proposals: HubCommercialProposal[];
+  available: HubCommercialProposal[];
+  applied: HubCommercialProposal[];
+  history: HubCommercialProposal[];
   paidPlans: HubPaidPlan[];
   canManage: boolean;
   hasMpLink: boolean;
@@ -1383,6 +1411,7 @@ function PropostasTab({
   onAccept: (p: HubCommercialProposal) => void;
   onContinuePayment: (planSlug: string) => void;
   onGoPayments: () => void;
+  onGoPlans: () => void;
 }) {
   if (!canManage) {
     return (
@@ -1392,9 +1421,7 @@ function PropostasTab({
     );
   }
 
-  const visible = proposals.filter((p) =>
-    ['sent', 'accepted', 'expired', 'superseded'].includes(p.status),
-  );
+  const onlyHistory = available.length === 0 && applied.length === 0 && history.length > 0;
 
   return (
     <div className="hub-assinatura__tab-body">
@@ -1404,39 +1431,91 @@ function PropostasTab({
           <p className="hub-assinatura__panel-lead">{propostasLead(phase)}</p>
         </header>
 
-        {visible.length === 0 ? (
-          <div className="hub-assinatura__empty-hero">
+        {available.length > 0 ? (
+          <div className="hub-assinatura__proposal-section">
+            <h3 className="hub-assinatura__proposal-section-title">Disponíveis para contratação</h3>
+            <div className="hub-assinatura__proposal-list">
+              {available.map((p) => (
+                <ProposalCard
+                  key={p.id}
+                  proposal={p}
+                  lifecycle="available"
+                  paidPlans={paidPlans}
+                  hasMpLink={hasMpLink}
+                  paymentPending={paymentPending}
+                  phase={phase}
+                  hasRejectedPayment={hasRejectedPayment}
+                  checkoutEligible={checkoutEligible}
+                  isFounder={isFounder}
+                  busy={busy === `proposal:${p.id}`}
+                  onAccept={() => onAccept(p)}
+                  onContinuePayment={onContinuePayment}
+                  onGoPayments={onGoPayments}
+                />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="hub-assinatura__empty-hero hub-assinatura__empty-hero--inset">
             <span className="hub-assinatura__empty-orb" aria-hidden>
               <Gift size={28} strokeWidth={1.5} />
             </span>
-            <p className="hub-assinatura__empty-title">Nenhuma proposta no momento</p>
-            <p className="hub-assinatura__empty-copy">
-              {phase === 'active'
-                ? 'Sua assinatura está ativa. Quando houver nova condição comercial, ela aparece aqui.'
-                : 'Quando o time comercial enviar condições especiais, elas aparecem aqui.'}
+            <p className="hub-assinatura__empty-title">
+              {onlyHistory ? 'Nenhuma proposta disponível' : 'Nenhuma proposta no momento'}
             </p>
-          </div>
-        ) : (
-          <div className="hub-assinatura__proposal-list">
-            {visible.map((p) => (
-              <ProposalCard
-                key={p.id}
-                proposal={p}
-                paidPlans={paidPlans}
-                hasMpLink={hasMpLink}
-                paymentPending={paymentPending}
-                phase={phase}
-                hasRejectedPayment={hasRejectedPayment}
-                checkoutEligible={checkoutEligible}
-                isFounder={isFounder}
-                busy={busy === `proposal:${p.id}`}
-                onAccept={() => onAccept(p)}
-                onContinuePayment={onContinuePayment}
-                onGoPayments={onGoPayments}
-              />
-            ))}
+            <p className="hub-assinatura__empty-copy">
+              {onlyHistory
+                ? 'Propostas já utilizadas ficam no histórico abaixo. Para recontratar, use o catálogo ou aguarde uma nova condição comercial.'
+                : phase === 'active' || phase === 'closing'
+                  ? 'Sua condição comercial vigente aparece abaixo, quando houver. Novas ofertas enviadas pelo comercial aparecem aqui.'
+                  : 'Quando o time comercial enviar condições especiais, elas aparecem aqui.'}
+            </p>
+            {onlyHistory ? (
+              <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPlans}>
+                Ver planos
+              </button>
+            ) : null}
           </div>
         )}
+
+        {applied.length > 0 ? (
+          <div className="hub-assinatura__proposal-section">
+            <h3 className="hub-assinatura__proposal-section-title">
+              {phase === 'closing' ? 'Aplicada ao contrato em encerramento' : 'Aplicada ao contrato vigente'}
+            </h3>
+            <div className="hub-assinatura__proposal-list">
+              {applied.map((p) => (
+                <ProposalCard
+                  key={p.id}
+                  proposal={p}
+                  lifecycle="applied"
+                  paidPlans={paidPlans}
+                  hasMpLink={hasMpLink}
+                  paymentPending={paymentPending}
+                  phase={phase}
+                  hasRejectedPayment={hasRejectedPayment}
+                  checkoutEligible={checkoutEligible}
+                  isFounder={isFounder}
+                  busy={busy === `proposal:${p.id}`}
+                  onAccept={() => onAccept(p)}
+                  onContinuePayment={onContinuePayment}
+                  onGoPayments={onGoPayments}
+                />
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {history.length > 0 ? (
+          <div className="hub-assinatura__proposal-section">
+            <h3 className="hub-assinatura__proposal-section-title">Histórico</h3>
+            <div className="hub-assinatura__proposal-history">
+              {history.map((p) => (
+                <ProposalHistoryCard key={p.id} proposal={p} paidPlans={paidPlans} isFounder={isFounder} />
+              ))}
+            </div>
+          </div>
+        ) : null}
       </section>
     </div>
   );
@@ -1564,8 +1643,63 @@ function PagamentosTab({
 
 /* ——— Proposta / modal ——— */
 
+function ProposalHistoryCard({
+  proposal,
+  paidPlans,
+  isFounder,
+}: {
+  proposal: HubCommercialProposal;
+  paidPlans: HubPaidPlan[];
+  isFounder: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const view = buildProposalView(proposal, paidPlans);
+  const isFounderOffer =
+    isFounder || /fundador/i.test(proposal.title || '') || /fundador/i.test(proposal.notes || '');
+  return (
+    <details
+      className="hub-assinatura__history-card"
+      open={open}
+      onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}
+    >
+      <summary>
+        <div>
+          <strong>{view.planName || proposal.title}</strong>
+          <span>
+            {proposal.accepted_at
+              ? `Aceita em ${formatDate(proposal.accepted_at)}`
+              : proposal.status === 'expired'
+                ? 'Expirada'
+                : proposal.status === 'superseded'
+                  ? 'Substituída'
+                  : proposal.status === 'withdrawn'
+                    ? 'Retirada'
+                    : 'Histórico'}
+            {isFounderOffer ? ' · Fundador' : ''}
+          </span>
+        </div>
+        <span className="hub-assinatura__history-card-price">
+          {formatPlanPrice(view.negotiatedCents)}
+        </span>
+      </summary>
+      <div className="hub-assinatura__history-card-body">
+        <p>Esta proposta já foi utilizada ou encerrada e não está disponível para nova contratação.</p>
+        {view.capacityLine ? <p>{view.capacityLine}</p> : null}
+        {view.gratuities.length > 0 ? (
+          <ul>
+            {view.gratuities.map((g) => (
+              <li key={g.key}>{g.label}</li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    </details>
+  );
+}
+
 function ProposalCard({
   proposal,
+  lifecycle,
   paidPlans,
   hasMpLink,
   paymentPending,
@@ -1579,6 +1713,7 @@ function ProposalCard({
   onGoPayments,
 }: {
   proposal: HubCommercialProposal;
+  lifecycle: HubProposalLifecycle;
   paidPlans: HubPaidPlan[];
   hasMpLink: boolean;
   paymentPending: boolean;
@@ -1597,15 +1732,13 @@ function ProposalCard({
     paymentPending,
     phase,
     hasRejectedPayment,
+    lifecycle,
   });
   const needsPaymentCta =
+    lifecycle === 'applied' &&
     proposal.status === 'accepted' &&
     checkoutEligible &&
-    phase !== 'active' &&
-    phase !== 'past_due' &&
-    phase !== 'closing' &&
-    phase !== 'canceled' &&
-    (phase === 'awaiting_payment' || paymentPending);
+    phase === 'awaiting_payment';
   const showRetryAfterRefusal =
     needsPaymentCta && (hasRejectedPayment || (hasMpLink && phase === 'awaiting_payment'));
   const isFounderOffer =
@@ -1708,23 +1841,23 @@ function ProposalCard({
       <div className="hub-assinatura__proposal-footer">
         <p className="hub-assinatura__proposal-meta">
           <Calendar size={14} strokeWidth={1.75} aria-hidden />
-          {proposal.status === 'sent'
+          {lifecycle === 'available'
             ? proposal.expires_at
               ? `Disponível para aceite até ${formatDate(proposal.expires_at)}`
               : 'Sem prazo de aceite definido'
-            : proposal.status === 'accepted' && phase === 'active'
-              ? 'Condição aplicada na assinatura ativa'
-              : proposal.status === 'accepted' && phase === 'past_due'
-                ? 'Condição vigente — cobrança em atraso'
-                : proposal.status === 'accepted' && phase === 'awaiting_payment'
-                  ? hasRejectedPayment
-                    ? 'Pagamento não concluído — você pode tentar de novo'
-                    : 'Aguardando autorização no Mercado Pago'
-                  : proposal.expires_at
-                    ? `Referência comercial até ${formatDate(proposal.expires_at)}`
-                    : 'Registro comercial'}
+            : lifecycle === 'applied' && phase === 'closing'
+              ? 'Vinculada ao contrato em encerramento — sem nova contratação automática'
+              : lifecycle === 'applied' && phase === 'active'
+                ? 'Condição aplicada na assinatura ativa'
+                : lifecycle === 'applied' && phase === 'past_due'
+                  ? 'Condição vigente — cobrança em atraso'
+                  : lifecycle === 'applied' && phase === 'awaiting_payment'
+                    ? hasRejectedPayment
+                      ? 'Pagamento não concluído — você pode tentar de novo'
+                      : 'Aguardando autorização no Mercado Pago'
+                    : 'Proposta vinculada ao contrato'}
         </p>
-        {proposal.status === 'sent' ? (
+        {lifecycle === 'available' && proposal.status === 'sent' ? (
           <>
             <button
               type="button"
@@ -2531,12 +2664,13 @@ function proposalPlanSlug(proposal: HubCommercialProposal): string {
 }
 
 /**
- * Ofertas comerciais por plan_slug — só planos com proposta válida (`sent`/`accepted`)
- * ou override vigente na assinatura. Não propaga desconto para outros planos.
+ * Ofertas por plan_slug: só `available` (contratáveis) e `applied` (exibição vigente).
+ * Histórico nunca entra — evita reutilizar desconto/cortesia encerrados.
  */
 function buildPlanOffersBySlug(opts: {
   paidPlans: HubPaidPlan[];
-  proposals: HubCommercialProposal[];
+  available: HubCommercialProposal[];
+  applied: HubCommercialProposal[];
   sub: HubSubscriptionMe['subscription'];
   isFounder: boolean;
   hasMpLink: boolean;
@@ -2544,22 +2678,28 @@ function buildPlanOffersBySlug(opts: {
   phase: CommercialPhase;
 }): Map<string, PlanCommercialOffer> {
   const map = new Map<string, PlanCommercialOffer>();
-  const valid = opts.proposals.filter((p) => p.status === 'sent' || p.status === 'accepted');
+  const bySlug = new Map<string, { proposal: HubCommercialProposal; lifecycle: HubProposalLifecycle }>();
 
-  // Preferir `sent` sobre `accepted` no mesmo slug (ação pendente).
-  const bySlug = new Map<string, HubCommercialProposal>();
-  for (const p of valid) {
+  for (const p of opts.available) {
     const slug = proposalPlanSlug(p);
     if (!slug) continue;
-    const prev = bySlug.get(slug);
-    if (!prev || (p.status === 'sent' && prev.status !== 'sent')) {
-      bySlug.set(slug, p);
-    }
+    bySlug.set(slug, { proposal: p, lifecycle: 'available' });
+  }
+  for (const p of opts.applied) {
+    const slug = proposalPlanSlug(p);
+    if (!slug || bySlug.has(slug)) continue;
+    bySlug.set(slug, { proposal: p, lifecycle: 'applied' });
   }
 
-  for (const [slug, proposal] of bySlug) {
+  for (const [slug, { proposal, lifecycle }] of bySlug) {
     const view = buildProposalView(proposal, opts.paidPlans);
-    const requiresAccept = proposal.status === 'sent';
+    const requiresAccept = lifecycle === 'available';
+    // Em encerramento: exibe condição aplicada, sem CTA de novo pagamento negociado.
+    const checkoutUsesNegotiated =
+      lifecycle === 'applied' &&
+      (opts.phase === 'awaiting_payment' ||
+        opts.phase === 'active' ||
+        opts.phase === 'past_due');
     map.set(slug, {
       proposal,
       view,
@@ -2567,17 +2707,24 @@ function buildPlanOffersBySlug(opts: {
         hasMpLink: opts.hasMpLink,
         paymentPending: opts.paymentPending,
         phase: opts.phase,
+        lifecycle,
       }),
       isFounderOffer: opts.isFounder || isFounderProposalText(proposal),
       displayNegotiated: true,
-      checkoutUsesNegotiated: !requiresAccept,
+      checkoutUsesNegotiated,
       requiresAccept,
     });
   }
 
-  // Override vigente na assinatura (pós-aceite), se ainda não houver oferta do slug.
+  // Override vigente na assinatura (pós-aceite), se ainda contractual e sem oferta do slug.
+  // Não reaproveita em `closing`/`canceled` para checkout — só display via `applied`.
   const negotiatedSlug = opts.sub?.negotiated_plan_slug;
+  const canReuseOverride =
+    opts.phase === 'active' ||
+    opts.phase === 'past_due' ||
+    opts.phase === 'awaiting_payment';
   if (
+    canReuseOverride &&
     negotiatedSlug &&
     !map.has(negotiatedSlug) &&
     opts.sub?.chargeable_monthly_cents != null
@@ -2641,19 +2788,22 @@ function proposalStatusLabel(
     paymentPending?: boolean;
     phase?: CommercialPhase;
     hasRejectedPayment?: boolean;
+    lifecycle?: HubProposalLifecycle;
   },
 ): { label: string; tone: 'pending' | 'ok' | 'muted' | 'wait' } {
-  if (proposal.status === 'sent') return { label: 'Pendente de aceite', tone: 'pending' };
-  if (proposal.status === 'expired') return { label: 'Expirada', tone: 'muted' };
+  const lifecycle = opts.lifecycle || proposal.lifecycle;
+  if (lifecycle === 'history' || proposal.status === 'expired') {
+    return { label: 'Histórico', tone: 'muted' };
+  }
   if (proposal.status === 'superseded') return { label: 'Substituída', tone: 'muted' };
-  if (proposal.status === 'accepted') {
+  if (proposal.status === 'withdrawn') return { label: 'Retirada', tone: 'muted' };
+  if (lifecycle === 'available' || proposal.status === 'sent') {
+    return { label: 'Pendente de aceite', tone: 'pending' };
+  }
+  if (proposal.status === 'accepted' || lifecycle === 'applied') {
     if (opts.phase === 'active') return { label: 'Vigente na assinatura', tone: 'ok' };
-    if (opts.phase === 'closing') {
-      return { label: 'Vinculada · em encerramento', tone: 'ok' };
-    }
-    if (opts.phase === 'canceled') {
-      return { label: 'Associada ao contrato encerrado', tone: 'muted' };
-    }
+    if (opts.phase === 'closing') return { label: 'Vinculada · em encerramento', tone: 'ok' };
+    if (opts.phase === 'canceled') return { label: 'Associada ao contrato encerrado', tone: 'muted' };
     if (opts.phase === 'past_due') return { label: 'Vigente · pagamento em atraso', tone: 'wait' };
     if (opts.phase === 'awaiting_payment' || opts.paymentPending) {
       if (opts.hasRejectedPayment) {
@@ -2661,7 +2811,7 @@ function proposalStatusLabel(
       }
       return { label: 'Aceita · aguardando pagamento', tone: 'wait' };
     }
-    return { label: 'Aceita', tone: 'ok' };
+    return { label: 'Aplicada ao contrato', tone: 'ok' };
   }
   return { label: proposal.status, tone: 'muted' };
 }

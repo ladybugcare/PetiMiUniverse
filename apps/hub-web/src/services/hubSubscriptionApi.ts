@@ -75,13 +75,19 @@ export type HubBillingPayment = {
   has_mp_payment: boolean;
 };
 
+export type HubProposalLifecycle = 'available' | 'applied' | 'history';
+
 export type HubCommercialProposal = {
   id: string;
   version: number;
   status: string;
+  /** available | applied | history — classificado no servidor. */
+  lifecycle?: HubProposalLifecycle;
   title: string;
   notes: string | null;
   expires_at: string | null;
+  accepted_at?: string | null;
+  resulting_snapshot_id?: string | null;
   items?: Array<{
     item_kind: string;
     item_key: string;
@@ -91,6 +97,14 @@ export type HubCommercialProposal = {
     unit_price_cents: number | null;
     is_gratuity: boolean;
   }>;
+};
+
+export type HubProposalsResponse = {
+  has_proposals: boolean;
+  available: HubCommercialProposal[];
+  applied: HubCommercialProposal[];
+  history: HubCommercialProposal[];
+  proposals: HubCommercialProposal[];
 };
 
 export function formatPlanPrice(cents: number | null | undefined): string {
@@ -153,9 +167,7 @@ export const hubSubscriptionApi = {
   },
 
   proposals() {
-    return apiRequest('/api/hub/subscription/proposals') as Promise<{
-      proposals: HubCommercialProposal[];
-    }>;
+    return apiRequest('/api/hub/subscription/proposals') as Promise<HubProposalsResponse>;
   },
 
   acceptProposal(proposalId: string) {

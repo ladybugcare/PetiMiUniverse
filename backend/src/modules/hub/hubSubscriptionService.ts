@@ -756,15 +756,34 @@ export function chargeAmountCents(
   return planCents;
 }
 
+/** Benefícios de proposta aceita ainda vigentes (inclui em encerramento com período pago). */
+function negotiatedBenefitsStillActive(sub: {
+  status?: string | null;
+  current_period_end?: string | null;
+}): boolean {
+  const st = String(sub.status || '');
+  if (['active', 'past_due', 'pending_payment', 'trialing', 'beta'].includes(st)) return true;
+  if (st === 'canceled' && sub.current_period_end) {
+    const t = new Date(sub.current_period_end).getTime();
+    return !Number.isNaN(t) && t > Date.now();
+  }
+  return false;
+}
+
 /**
  * Override/preço negociado só vale para o plano ao qual foi amarrado.
  * Evita aplicar valor de proposta Fundador a qualquer SKU no checkout.
+ * Após vigência encerrada, não reutiliza desconto/cortesia automaticamente.
  */
 export function overrideCentsForPlanSlug(
   planSlug: string,
   sub: Pick<
     ClinicHubSubscriptionRow,
-    'override_monthly_cents' | 'access_grant_conditions' | 'hub_platform_plans'
+    | 'override_monthly_cents'
+    | 'access_grant_conditions'
+    | 'hub_platform_plans'
+    | 'status'
+    | 'current_period_end'
   >,
 ): number | null {
   const override = sub.override_monthly_cents;
@@ -775,6 +794,7 @@ export function overrideCentsForPlanSlug(
       ? conditions.negotiated_plan_slug.trim()
       : '';
   if (conditions.accepted_proposal_id || negotiatedSlug) {
+    if (!negotiatedBenefitsStillActive(sub)) return null;
     if (!negotiatedSlug || negotiatedSlug !== planSlug) return null;
     return override;
   }
@@ -801,7 +821,12 @@ export function negotiatedCompositionForPlanSlug(
   planSlug: string,
   sub: Pick<
     ClinicHubSubscriptionRow,
-    'enabled_modules' | 'access_grant_conditions' | 'is_beta' | 'access_grant_origin'
+    | 'enabled_modules'
+    | 'access_grant_conditions'
+    | 'is_beta'
+    | 'access_grant_origin'
+    | 'status'
+    | 'current_period_end'
   >,
 ): NegotiatedComposition {
   const conditions = (sub.access_grant_conditions || {}) as Record<string, unknown>;
@@ -816,13 +841,18 @@ export function negotiatedCompositionForPlanSlug(
       : acceptedRaw != null
         ? String(acceptedRaw)
         : null;
-  if (!acceptedProposalId || !negotiatedSlug || negotiatedSlug !== planSlug) {
+  if (
+    !acceptedProposalId ||
+    !negotiatedSlug ||
+    negotiatedSlug !== planSlug ||
+    !negotiatedBenefitsStillActive(sub)
+  ) {
     return {
       applies: false,
       enabledModules: null,
       maxUsers: null,
       maxUnits: null,
-      preserveFounder: false,
+      preserveFounder: isFounderProgramMember(sub),
       acceptedProposalId: null,
       specialConditions: {},
     };
@@ -864,7 +894,11 @@ export function chargeAmountCentsForSubscription(
   planCents: number,
   sub: Pick<
     ClinicHubSubscriptionRow,
-    'override_monthly_cents' | 'access_grant_conditions' | 'hub_platform_plans'
+    | 'override_monthly_cents'
+    | 'access_grant_conditions'
+    | 'hub_platform_plans'
+    | 'status'
+    | 'current_period_end'
   >,
 ): number {
   return chargeAmountCents(planCents, overrideCentsForPlanSlug(planSlug, sub));

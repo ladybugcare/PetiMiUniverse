@@ -25,6 +25,7 @@ import {
   acceptCommercialProposal,
   healCanceledSubscriptionWithAcceptedProposal,
   listCommercialProposalsForClinic,
+  listProposalsByLifecycle,
 } from './hubCommercialProposals.js';
 import {
   isValidMercadoPagoSignature,
@@ -291,16 +292,35 @@ export const postHubSubscriptionCancel = asyncHandler(async (req: Request, res: 
   }
 });
 
-/** GET /api/hub/subscription/proposals — propostas enviadas/aceitas (CADMIN). */
+/** GET /api/hub/subscription/proposals — disponíveis / aplicadas / histórico (CADMIN). */
 export const getHubSubscriptionProposals = asyncHandler(async (req: Request, res: Response) => {
   const clinic = await clinicForUser(req.user!.id);
   if (!clinic) throw new ValidationError('Nenhuma clínica vinculada a esta conta.');
   if (!isCommercialManager(clinic.role)) {
     throw new ForbiddenError('Só o administrador da clínica pode ver propostas comerciais.');
   }
+  const sub = await getClinicSubscription(clinic.clinicId);
   const proposals = await listCommercialProposalsForClinic(clinic.clinicId);
+  const buckets = listProposalsByLifecycle(proposals, sub);
+  const serialize = (p: (typeof buckets.all)[number]) => ({
+    id: p.id,
+    version: p.version,
+    status: p.status,
+    lifecycle: p.lifecycle,
+    title: p.title,
+    notes: p.notes,
+    expires_at: p.expires_at,
+    accepted_at: p.accepted_at,
+    resulting_snapshot_id: p.resulting_snapshot_id,
+    items: p.items,
+  });
   res.json({
-    proposals: proposals.filter((p) => p.status === 'sent' || p.status === 'accepted'),
+    has_proposals: buckets.all.length > 0,
+    available: buckets.available.map(serialize),
+    applied: buckets.applied.map(serialize),
+    history: buckets.history.map(serialize),
+    /** Lista plana com lifecycle — compatível com clientes que leem `proposals`. */
+    proposals: buckets.all.map(serialize),
   });
 });
 

@@ -2418,6 +2418,89 @@
   }
 }
 
+/* ——— Propostas: seções + histórico compacto ——— */
+
+.hub-assinatura__proposal-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.hub-assinatura__proposal-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #8a7b73;
+}
+
+.hub-assinatura__proposal-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hub-assinatura__history-card {
+  border: 1px solid #ebe3dc;
+  border-radius: 12px;
+  background: #fff;
+  padding: 0;
+  overflow: hidden;
+}
+
+.hub-assinatura__history-card summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.hub-assinatura__history-card summary::-webkit-details-marker {
+  display: none;
+}
+
+.hub-assinatura__history-card summary strong {
+  display: block;
+  font-size: 14px;
+  color: #3d3330;
+}
+
+.hub-assinatura__history-card summary span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #8a7b73;
+}
+
+.hub-assinatura__history-card-price {
+  font-size: 14px;
+  font-weight: 700;
+  color: #5c514c;
+  white-space: nowrap;
+}
+
+.hub-assinatura__history-card-body {
+  padding: 0 14px 14px;
+  border-top: 1px solid #f0e8e1;
+  color: #5c514c;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.hub-assinatura__history-card-body p {
+  margin: 10px 0 0;
+}
+
+.hub-assinatura__history-card-body ul {
+  margin: 8px 0 0;
+  padding-left: 1.1rem;
+}
+
 /* ——— Encerramento (cancelamento com vigência paga) ——— */
 
 .hub-assinatura__closing-banner {

@@ -156,6 +156,73 @@ export async function restoreMisclassifiedVoluntaryCancel(
 }
 
 export type ProposalStatus = 'draft' | 'sent' | 'accepted' | 'superseded' | 'expired' | 'withdrawn';
+
+/** Contexto comercial da proposta na área de assinatura (não substitui status persistido). */
+export type ProposalLifecycle = 'available' | 'applied' | 'history';
+
+export type ProposalLifecycleSubject = {
+  status?: string | null;
+  current_period_end?: string | null;
+  access_grant_conditions?: Record<string, unknown> | null;
+};
+
+/**
+ * Benefícios de proposta aceita ainda são contratuais (ativa / atraso / pendente /
+ * em encerramento com vigência paga). Após o término efetivo, não reutilizar
+ * automaticamente em nova contratação.
+ */
+export function proposalBenefitsStillContractual(
+  sub: ProposalLifecycleSubject | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (!sub?.status) return false;
+  if (['active', 'past_due', 'pending_payment', 'trialing', 'beta'].includes(sub.status)) {
+    return true;
+  }
+  if (sub.status === 'canceled' && hasFuturePaidPeriod(sub.current_period_end, now)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Classifica proposta para UX/elegibilidade:
+ * - available: enviada e ainda contratável
+ * - applied: aceita e vinculada ao contrato vigente (inclui em encerramento)
+ * - history: encerrada, substituída, expirada ou aceita sem vigência ativa
+ */
+export function classifyProposalLifecycle(
+  proposal: { id: string; status: string; expires_at?: string | null },
+  sub: ProposalLifecycleSubject | null | undefined,
+  now = Date.now(),
+): ProposalLifecycle {
+  const conditions = (sub?.access_grant_conditions || {}) as Record<string, unknown>;
+  const acceptedId =
+    typeof conditions.accepted_proposal_id === 'string'
+      ? conditions.accepted_proposal_id
+      : conditions.accepted_proposal_id != null
+        ? String(conditions.accepted_proposal_id)
+        : null;
+
+  if (proposal.status === 'sent') {
+    if (proposal.expires_at) {
+      const exp = new Date(proposal.expires_at).getTime();
+      if (!Number.isNaN(exp) && exp < now) return 'history';
+    }
+    return 'available';
+  }
+
+  if (proposal.status === 'accepted') {
+    if (acceptedId === proposal.id && proposalBenefitsStillContractual(sub, now)) {
+      return 'applied';
+    }
+    return 'history';
+  }
+
+  // draft não aparece no Hub do cliente; expired/superseded/withdrawn = histórico.
+  return 'history';
+}
+
 export type ProposalItemKind =
   | 'plan_base'
   | 'module'
@@ -192,6 +259,38 @@ export type CommercialProposalRow = {
   resulting_snapshot_id: string | null;
   items?: ProposalItemRow[];
 };
+
+export type CommercialProposalWithLifecycle = CommercialProposalRow & {
+  lifecycle: ProposalLifecycle;
+};
+
+export function listProposalsByLifecycle(
+  proposals: CommercialProposalRow[],
+  sub: ProposalLifecycleSubject | null | undefined,
+  now = Date.now(),
+): {
+  available: CommercialProposalWithLifecycle[];
+  applied: CommercialProposalWithLifecycle[];
+  history: CommercialProposalWithLifecycle[];
+  all: CommercialProposalWithLifecycle[];
+} {
+  const available: CommercialProposalWithLifecycle[] = [];
+  const applied: CommercialProposalWithLifecycle[] = [];
+  const history: CommercialProposalWithLifecycle[] = [];
+  const all: CommercialProposalWithLifecycle[] = [];
+
+  for (const p of proposals) {
+    if (p.status === 'draft') continue;
+    const lifecycle = classifyProposalLifecycle(p, sub, now);
+    const row = { ...p, lifecycle };
+    all.push(row);
+    if (lifecycle === 'available') available.push(row);
+    else if (lifecycle === 'applied') applied.push(row);
+    else history.push(row);
+  }
+
+  return { available, applied, history, all };
+}
 
 export type ProposalItemRow = {
   id: string;
@@ -360,8 +459,13 @@ export async function acceptCommercialProposal(input: {
 
   const proposal = await getCommercialProposal(input.proposalId, input.clinicId);
   if (!proposal) throw new HubPlanError('Proposta não encontrada.');
-  if (proposal.status !== 'sent' && proposal.status !== 'draft') {
-    throw new HubPlanError(`Proposta não está disponível para aceite (status=${proposal.status}).`);
+  // Self-serve Hub: só propostas enviadas. Aceitas/histórico não voltam a oferta.
+  if (proposal.status !== 'sent') {
+    throw new HubPlanError(
+      proposal.status === 'accepted'
+        ? 'Esta proposta já foi utilizada em uma contratação e não está disponível novamente.'
+        : `Proposta não está disponível para aceite (status=${proposal.status}).`,
+    );
   }
   if (proposal.expires_at && new Date(proposal.expires_at).getTime() < Date.now()) {
     await supabaseAdmin
@@ -369,6 +473,12 @@ export async function acceptCommercialProposal(input: {
       .update({ status: 'expired', updated_at: new Date().toISOString() })
       .eq('id', proposal.id);
     throw new HubPlanError('Esta proposta expirou.');
+  }
+
+  let sub = await getClinicSubscription(input.clinicId);
+  const lifecycle = classifyProposalLifecycle(proposal, sub);
+  if (lifecycle !== 'available') {
+    throw new HubPlanError('Esta proposta não está elegível para nova contratação.');
   }
 
   const planItem = (proposal.items || []).find(
@@ -424,7 +534,6 @@ export async function acceptCommercialProposal(input: {
     .filter((i) => i.item_kind === 'extension' && i.included)
     .map((i) => ({ key: i.item_key, gratuity: i.is_gratuity, unit_price_cents: i.unit_price_cents }));
 
-  let sub = await getClinicSubscription(input.clinicId);
   if (!sub) {
     sub = await createPendingPlanSubscription(input.clinicId, planSlug);
   }
