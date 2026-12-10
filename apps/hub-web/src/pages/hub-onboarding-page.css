@@ -373,6 +373,10 @@
   color: var(--ha-ink);
 }
 
+.hub-assinatura a.pet-wizard__btn {
+  text-decoration: none;
+}
+
 .hub-assinatura .pet-wizard__btn--primary,
 .hub-assinatura__modal-footer .pet-wizard__btn--primary,
 .hub-assinatura__checkout-drawer-footer .pet-wizard__btn--primary {
