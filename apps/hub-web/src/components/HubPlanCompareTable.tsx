@@ -16,7 +16,7 @@ function CellMark({ value }: { value: HubCompareCell }) {
     );
   }
   if (value === 'note') {
-    return <span className="hub-plans-compare__note">Ressalva</span>;
+    return <span className="hub-plans-compare__note">Parcial</span>;
   }
   return (
     <span className="hub-plans-compare__no" title="Não incluso">
@@ -34,7 +34,7 @@ type Props = {
 };
 
 const DEFAULT_LEAD =
-  'Recursos agrupados por área. Não prometemos gateway de cobrança ao tutor nem WhatsApp Cloud API — ainda não fazem parte do produto.';
+  'Compare o que cada plano inclui. Recursos ainda não disponíveis comercialmente não aparecem aqui.';
 
 /** Tabela comparativa dos 4 planos (6 grupos do redesenho comercial). */
 const HubPlanCompareTable: React.FC<Props> = ({
@@ -48,9 +48,10 @@ const HubPlanCompareTable: React.FC<Props> = ({
     <section
       id={id}
       className={['hub-plans-compare', className].filter(Boolean).join(' ')}
-      aria-labelledby={titleId}
+      aria-labelledby={title ? titleId : undefined}
+      aria-label={!title ? 'Comparativo de funcionalidades' : undefined}
     >
-      <h2 id={titleId}>{title}</h2>
+      {title ? <h2 id={titleId}>{title}</h2> : null}
       {lead ? <p className="hub-plans-compare__lead">{lead}</p> : null}
       <div className="hub-plans-compare__scroll">
         <table className="hub-plans-compare__table">

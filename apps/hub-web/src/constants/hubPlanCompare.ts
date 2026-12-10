@@ -24,7 +24,7 @@ export const HUB_COMPARE_GROUPS: HubCompareGroup[] = [
   {
     title: 'Agenda e gestão de clientes',
     rows: [
-      { label: 'Dashboard operacional do dia', values: { vet_solo: true, solo: true, growth: true, network: true } },
+      { label: 'Painel do dia', values: { vet_solo: true, solo: true, growth: true, network: true } },
       { label: 'Agenda (inclui recorrência)', values: { vet_solo: true, solo: true, growth: true, network: true } },
       { label: 'Tutores e pets ilimitados', values: { vet_solo: true, solo: true, growth: true, network: true } },
       { label: 'Orçamentos', values: { vet_solo: true, solo: true, growth: true, network: true } },
@@ -51,12 +51,12 @@ export const HUB_COMPARE_GROUPS: HubCompareGroup[] = [
     title: 'Gestão financeira e administrativa',
     rows: [
       { label: 'Caixa (baixa manual)', values: { vet_solo: true, solo: true, growth: true, network: true } },
-      { label: 'Financeiro backoffice', values: { vet_solo: true, solo: true, growth: true, network: true } },
+      { label: 'Financeiro do estabelecimento', values: { vet_solo: true, solo: true, growth: true, network: true } },
       { label: 'Estoque', values: { vet_solo: true, solo: true, growth: true, network: true } },
       {
         label: 'Comissões (regras e estimativa)',
         values: { vet_solo: 'note', solo: 'note', growth: 'note', network: 'note' },
-        note: 'Estimativa de regras; sem ciclo de pagamento de comissão ao profissional.',
+        note: 'Estimativa de regras; pagamento de comissão ao profissional em evolução.',
       },
     ],
   },
@@ -69,13 +69,13 @@ export const HUB_COMPARE_GROUPS: HubCompareGroup[] = [
     ],
   },
   {
-    title: 'Relatórios e gestão',
+    title: 'Relatórios',
     rows: [
       { label: 'Relatórios do catálogo atual', values: { vet_solo: true, solo: true, growth: true, network: true } },
       {
-        label: 'BI self-serve / consolidado avançado',
+        label: 'Relatórios consolidados de rede',
         values: { vet_solo: false, solo: false, growth: false, network: 'note' },
-        note: 'Rede usa o catálogo de relatórios atual; não há BI self-serve separado.',
+        note: 'Rede usa o catálogo de relatórios atual, com visão multiunidade.',
       },
     ],
   },

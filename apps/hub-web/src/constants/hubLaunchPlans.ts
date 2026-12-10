@@ -1,4 +1,4 @@
-import type { HubPaidPlan } from '../services/hubSubscriptionApi';
+import type { HubPaidPlan, SoloPrimaryModule } from '../services/hubSubscriptionApi';
 
 /** Espelho da matriz comercial (migration 140 / hubPlanDefaults). */
 export const HUB_LAUNCH_PAID_PLANS: HubPaidPlan[] = [
@@ -47,12 +47,34 @@ export const HUB_PLAN_HIGHLIGHT: Record<string, string> = {
   network: 'Rede',
 };
 
-export const SOLO_PRIMARY_MODULE_LABELS: Record<string, string> = {
+export const SOLO_PRIMARY_MODULE_LABELS: Record<SoloPrimaryModule, string> = {
   clinic: 'Clínica Veterinária',
   grooming: 'Banho e Tosa',
   boarding: 'Hotel & Creche',
   pickup: 'Leva e Traz',
 };
+
+export const SOLO_PRIMARY_MODULE_DESCRIPTIONS: Record<SoloPrimaryModule, string> = {
+  clinic: 'Consultório, prontuário e rotina clínica.',
+  grooming: 'Filas, pacotes e operação de banho e tosa.',
+  boarding: 'Hotel, creche e hospedagem.',
+  pickup: 'Rotas e leva e traz dos pets.',
+};
+
+/** Capacidades comerciais apresentadas ao cliente (não confundir com SKUs `module`). */
+export type CommercialCapability = {
+  key: string;
+  label: string;
+  /** SKU em enabled_modules, ou área operacional (pickup). */
+  kind: 'module' | 'area';
+};
+
+const FULL_OPS_CAPABILITIES: CommercialCapability[] = [
+  { key: 'clinic', label: 'Clínica Veterinária', kind: 'module' },
+  { key: 'grooming', label: 'Banho e Tosa', kind: 'module' },
+  { key: 'boarding', label: 'Hotel & Creche', kind: 'module' },
+  { key: 'pickup', label: 'Leva e Traz', kind: 'area' },
+];
 
 /** Nome comercial na UI (slug interno permanece, ex.: vet_solo → Solo). */
 export function commercialPlanDisplayName(slug: string | null | undefined, fallback?: string | null): string {
@@ -97,4 +119,55 @@ export function hubPlanPeopleLine(plan: Pick<HubPaidPlan, 'max_users'>): string 
   const maxUsers = plan.max_users;
   if (maxUsers == null) return 'Equipe sob consulta';
   return maxUsers === 1 ? '1 pessoa' : `Até ${maxUsers} pessoas`;
+}
+
+/**
+ * Capacidades comerciais do plano para apresentação.
+ * Essencial/Expansão/Rede: 3 SKUs module + Leva e Traz (área).
+ * Solo: um módulo/área à escolha.
+ */
+export function commercialCapabilitiesForPlan(
+  planSlug: string | null | undefined,
+  opts?: { soloPrimary?: SoloPrimaryModule | null; enabledModules?: string[] | null },
+): CommercialCapability[] {
+  const slug = String(planSlug || '').trim();
+  if (slug === 'vet_solo') {
+    const primary = opts?.soloPrimary;
+    if (primary && SOLO_PRIMARY_MODULE_LABELS[primary]) {
+      return [
+        {
+          key: primary,
+          label: SOLO_PRIMARY_MODULE_LABELS[primary],
+          kind: primary === 'pickup' ? 'area' : 'module',
+        },
+      ];
+    }
+    return [{ key: 'choice', label: '1 módulo à escolha', kind: 'module' }];
+  }
+  if (slug === 'solo' || slug === 'growth' || slug === 'network') {
+    return FULL_OPS_CAPABILITIES;
+  }
+  // Fundador / beta / desconhecido: preferir enabled_modules + L&T se área liberada
+  const mods = (opts?.enabledModules || []).filter((m) => m && m !== 'hub_core');
+  if (!mods.length) return FULL_OPS_CAPABILITIES;
+  const caps: CommercialCapability[] = mods.map((m) => ({
+    key: m,
+    label: SOLO_PRIMARY_MODULE_LABELS[m as SoloPrimaryModule] || m.replace(/_/g, ' '),
+    kind: 'module' as const,
+  }));
+  // Essencial-equivalente (founder/trial): incluir L&T se não listado
+  if (!caps.some((c) => c.key === 'pickup' || c.key === 'leva_traz')) {
+    caps.push({ key: 'pickup', label: 'Leva e Traz', kind: 'area' });
+  }
+  return caps;
+}
+
+export function formatCapabilitiesLine(caps: CommercialCapability[]): string {
+  return caps.map((c) => c.label).join(' · ');
+}
+
+export function capabilityCountLabel(caps: CommercialCapability[]): string {
+  const n = caps.length;
+  if (n === 1) return '1 capacidade';
+  return `${n} capacidades`;
 }

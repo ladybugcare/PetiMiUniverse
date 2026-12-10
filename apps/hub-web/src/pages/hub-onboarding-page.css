@@ -801,6 +801,215 @@
   border-bottom: 0;
 }
 
+.hub-assinatura__tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.hub-assinatura__summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.hub-assinatura__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.hub-assinatura__actions--row {
+  flex-direction: row;
+}
+
+.hub-assinatura__callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid #e7cfc4;
+  background: #fffaf7;
+}
+
+.hub-assinatura__callout strong {
+  display: block;
+  font-size: 14px;
+  color: #2b211e;
+}
+
+.hub-assinatura__callout .hub-assinatura__note {
+  margin: 4px 0 0;
+}
+
+.hub-assinatura__note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #6b6560;
+}
+
+.hub-assinatura__solo-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hub-assinatura__solo-card {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1.5px solid #e5dcd6;
+  border-radius: 12px;
+  background: #fff;
+  color: #3d3330;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.hub-assinatura__solo-card:hover:not(:disabled) {
+  border-color: #c86a4d;
+}
+
+.hub-assinatura__solo-card--on {
+  border-color: #c86a4d;
+  background: #fdf6f2;
+  box-shadow: inset 0 0 0 1px #c86a4d;
+}
+
+.hub-assinatura__solo-card:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.hub-assinatura__solo-card-icon {
+  color: #c86a4d;
+  display: inline-flex;
+}
+
+.hub-assinatura__solo-card-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #2b211e;
+}
+
+.hub-assinatura__solo-card-desc {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #6b6560;
+}
+
+.hub-assinatura__compare-details {
+  border: 1px solid #eadfd8;
+  border-radius: 14px;
+  background: #fff;
+  padding: 4px 16px 12px;
+}
+
+.hub-assinatura__compare-details > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 14px 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #2b211e;
+}
+
+.hub-assinatura__compare-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.hub-assinatura__compare-details > summary::after {
+  content: '▾';
+  float: right;
+  color: #8a817c;
+  font-weight: 500;
+}
+
+.hub-assinatura__compare-details[open] > summary::after {
+  content: '▴';
+}
+
+.hub-assinatura__compare {
+  margin-top: 4px;
+}
+
+.hub-assinatura__proposal-badge {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  background: #f3ebe6;
+  color: #8a5a48;
+}
+
+.hub-assinatura__proposal-badge--pending {
+  background: #fff4e8;
+  color: #8a5a28;
+}
+
+.hub-assinatura__proposal-badge--ok {
+  background: #eaf6ef;
+  color: #2f6b4a;
+}
+
+.hub-assinatura__proposal-badge--wait {
+  background: #eef3ff;
+  color: #3a4f8a;
+}
+
+.hub-assinatura__proposal-badge--muted {
+  background: #f0ece9;
+  color: #6b6560;
+}
+
+.hub-assinatura__proposal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  font-size: 13px;
+  color: #6b6560;
+}
+
+.hub-assinatura__modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hub-assinatura__modal-warn {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fff8f0;
+  border: 1px solid #f0d7b8;
+  color: #6a4a28;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.hub-assinatura__modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.hub-plan-offer--enterprise {
+  cursor: default;
+  background: #faf7f4;
+  border-style: dashed;
+}
+
 .hub-plan-offer__top {
   display: flex;
   flex-wrap: wrap;
@@ -1123,9 +1332,11 @@
   }
 
   .hub-assinatura__founder-grid,
+  .hub-assinatura__summary-grid,
   .hub-assinatura__proposal-pricing,
   .hub-assinatura__proposal-cols,
-  .hub-assinatura__review-dl {
+  .hub-assinatura__review-dl,
+  .hub-assinatura__solo-cards {
     grid-template-columns: 1fr;
   }
 
@@ -1145,7 +1356,9 @@
 
 @media (max-width: 1100px) {
   .hub-assinatura__plans,
-  .hub-assinatura__choices--grid {
+  .hub-assinatura__choices--grid,
+  .hub-assinatura__summary-grid,
+  .hub-assinatura__solo-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
