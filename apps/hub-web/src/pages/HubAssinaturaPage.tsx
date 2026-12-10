@@ -590,6 +590,7 @@ function MinhaAssinaturaTab({
   const retryPaymentLabel = hasMpLink
     ? 'Tentar pagamento novamente'
     : 'Continuar para pagamento';
+  const isPaidActive = sub?.status === 'active' || sub?.status === 'past_due';
   const caps = commercialCapabilitiesForPlan(
     onTrial ? 'solo' : sub?.negotiated_plan_slug || sub?.base_plan_slug,
     { enabledModules: sub?.enabled_modules },
@@ -766,12 +767,17 @@ function MinhaAssinaturaTab({
                   Ver proposta aceita
                 </button>
               ) : null}
-              {!awaitingPayment && checkoutEligible ? (
+              {!awaitingPayment && isPaidActive ? (
+                <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPlans}>
+                  Ver planos
+                </button>
+              ) : null}
+              {!awaitingPayment && !isPaidActive && checkoutEligible ? (
                 <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoPlans}>
                   Contratar plano
                 </button>
               ) : null}
-              {!awaitingPayment && !checkoutEligible ? (
+              {!awaitingPayment && !isPaidActive && !checkoutEligible ? (
                 <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPlans}>
                   Explorar planos
                 </button>
