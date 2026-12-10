@@ -310,8 +310,13 @@ const HubAssinaturaPage: React.FC = () => {
   const notice = statusNotice(sub ?? null);
   const canStartTrial = Boolean(data?.can_manage_billing && data?.can_start_trial);
   const sentProposals = proposals.filter((p) => p.status === 'sent');
+  const paymentPending = sub?.status === 'pending_payment';
+  /** Aceita e ainda sem mensalidade ativa — inclui link MP já aberto (retry após falha no sandbox). */
   const acceptedAwaitingPayment =
-    proposals.find((p) => p.status === 'accepted' && !sub?.has_mercadopago_link) ?? null;
+    proposals.find(
+      (p) =>
+        p.status === 'accepted' && (paymentPending || !sub?.has_mercadopago_link),
+    ) ?? null;
   const highlightProposal = sentProposals[0] ?? acceptedAwaitingPayment;
   const canCancel = Boolean(
     data?.can_manage_billing &&
@@ -326,8 +331,9 @@ const HubAssinaturaPage: React.FC = () => {
         sub: sub ?? null,
         isFounder,
         hasMpLink: Boolean(sub?.has_mercadopago_link),
+        paymentPending: Boolean(paymentPending),
       }),
-    [paidPlans, proposals, sub, isFounder],
+    [paidPlans, proposals, sub, isFounder, paymentPending],
   );
   const reviewPlan = review ? paidPlans.find((p) => p.slug === review.planSlug) : null;
   const reviewOffer = reviewPlan ? planOffers.get(reviewPlan.slug) ?? null : null;
@@ -412,6 +418,7 @@ const HubAssinaturaPage: React.FC = () => {
               highlightProposal={highlightProposal}
               canManage={Boolean(data.can_manage_billing)}
               checkoutEligible={checkoutEligible}
+              hasMpLink={Boolean(sub?.has_mercadopago_link)}
               onCancel={cancelSub}
               onStartTrial={() => {
                 void startTrial();
@@ -472,6 +479,7 @@ const HubAssinaturaPage: React.FC = () => {
               paidPlans={paidPlans}
               canManage={Boolean(data.can_manage_billing)}
               hasMpLink={Boolean(sub?.has_mercadopago_link)}
+              paymentPending={Boolean(paymentPending)}
               checkoutEligible={checkoutEligible}
               isFounder={isFounder}
               busy={busy}
@@ -524,6 +532,7 @@ function MinhaAssinaturaTab({
   highlightProposal,
   canManage,
   checkoutEligible,
+  hasMpLink,
   onCancel,
   onStartTrial,
   onGoProposals,
@@ -541,12 +550,16 @@ function MinhaAssinaturaTab({
   highlightProposal: HubCommercialProposal | null;
   canManage: boolean;
   checkoutEligible: boolean;
+  hasMpLink: boolean;
   onCancel: () => void;
   onStartTrial: () => void;
   onGoProposals: () => void;
   onGoPlans: () => void;
   onContinuePayment: (planSlug: string) => void;
 }) {
+  const retryPaymentLabel = hasMpLink
+    ? 'Tentar pagamento novamente'
+    : 'Continuar para pagamento';
   const caps = commercialCapabilitiesForPlan(
     onTrial ? 'solo' : sub?.negotiated_plan_slug || sub?.base_plan_slug,
     { enabledModules: sub?.enabled_modules },
@@ -715,7 +728,7 @@ function MinhaAssinaturaTab({
                     )
                   }
                 >
-                  Continuar para pagamento
+                  {retryPaymentLabel}
                 </button>
               ) : null}
               {awaitingPayment && !checkoutEligible ? (
@@ -783,7 +796,9 @@ function MinhaAssinaturaTab({
               </strong>
               <p>
                 {highlightProposal.status === 'accepted'
-                  ? 'O acordo já está registrado. Autorize no Mercado Pago para ativar a mensalidade negociada.'
+                  ? hasMpLink
+                    ? 'Se a autorização no Mercado Pago não concluiu, você pode abrir o pagamento de novo — usamos o mesmo vínculo, sem criar outra cobrança.'
+                    : 'O acordo já está registrado. Autorize no Mercado Pago para ativar a mensalidade negociada.'
                   : isFounder
                     ? 'Sua proposta exclusiva de Parceiro Fundador já está disponível.'
                     : 'Há uma proposta comercial aguardando o seu aceite.'}
@@ -801,7 +816,7 @@ function MinhaAssinaturaTab({
                 className="pet-wizard__btn pet-wizard__btn--primary"
                 onClick={() => onContinuePayment(highlightView.planSlug)}
               >
-                Continuar para pagamento
+                {retryPaymentLabel}
               </button>
             ) : (
               <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoProposals}>
@@ -1050,6 +1065,7 @@ function PropostasTab({
   paidPlans,
   canManage,
   hasMpLink,
+  paymentPending,
   checkoutEligible,
   isFounder,
   busy,
@@ -1060,6 +1076,7 @@ function PropostasTab({
   paidPlans: HubPaidPlan[];
   canManage: boolean;
   hasMpLink: boolean;
+  paymentPending: boolean;
   checkoutEligible: boolean;
   isFounder: boolean;
   busy: string | null;
@@ -1106,6 +1123,7 @@ function PropostasTab({
                 proposal={p}
                 paidPlans={paidPlans}
                 hasMpLink={hasMpLink}
+                paymentPending={paymentPending}
                 checkoutEligible={checkoutEligible}
                 isFounder={isFounder}
                 busy={busy === `proposal:${p.id}`}
@@ -1209,6 +1227,7 @@ function ProposalCard({
   proposal,
   paidPlans,
   hasMpLink,
+  paymentPending,
   checkoutEligible,
   isFounder,
   busy,
@@ -1218,6 +1237,7 @@ function ProposalCard({
   proposal: HubCommercialProposal;
   paidPlans: HubPaidPlan[];
   hasMpLink: boolean;
+  paymentPending: boolean;
   checkoutEligible: boolean;
   isFounder: boolean;
   busy: boolean;
@@ -1225,7 +1245,9 @@ function ProposalCard({
   onContinuePayment: (planSlug: string) => void;
 }) {
   const view = buildProposalView(proposal, paidPlans);
-  const statusUi = proposalStatusLabel(proposal, hasMpLink);
+  const statusUi = proposalStatusLabel(proposal, { hasMpLink, paymentPending });
+  const needsPaymentCta =
+    proposal.status === 'accepted' && checkoutEligible && (paymentPending || !hasMpLink);
   const isFounderOffer =
     isFounder || /fundador/i.test(proposal.title || '') || /fundador/i.test(proposal.notes || '');
 
@@ -1346,16 +1368,16 @@ function ProposalCard({
             </p>
           </>
         ) : null}
-        {proposal.status === 'accepted' && checkoutEligible && !hasMpLink ? (
+        {needsPaymentCta ? (
           <button
             type="button"
             className="pet-wizard__btn pet-wizard__btn--primary"
             onClick={() => onContinuePayment(view.planSlug)}
           >
-            Continuar para autorização de pagamento
+            {hasMpLink ? 'Tentar pagamento novamente' : 'Continuar para autorização de pagamento'}
           </button>
         ) : null}
-        {proposal.status === 'accepted' && hasMpLink ? (
+        {proposal.status === 'accepted' && hasMpLink && !paymentPending ? (
           <p className="hub-assinatura__note">Aguardando ou acompanhando autorização no Mercado Pago.</p>
         ) : null}
       </div>
@@ -2040,6 +2062,7 @@ function buildPlanOffersBySlug(opts: {
   sub: HubSubscriptionMe['subscription'];
   isFounder: boolean;
   hasMpLink: boolean;
+  paymentPending: boolean;
 }): Map<string, PlanCommercialOffer> {
   const map = new Map<string, PlanCommercialOffer>();
   const valid = opts.proposals.filter((p) => p.status === 'sent' || p.status === 'accepted');
@@ -2061,7 +2084,10 @@ function buildPlanOffersBySlug(opts: {
     map.set(slug, {
       proposal,
       view,
-      status: proposalStatusLabel(proposal, opts.hasMpLink),
+      status: proposalStatusLabel(proposal, {
+        hasMpLink: opts.hasMpLink,
+        paymentPending: opts.paymentPending,
+      }),
       isFounderOffer: opts.isFounder || isFounderProposalText(proposal),
       displayNegotiated: true,
       checkoutUsesNegotiated: !requiresAccept,
@@ -2130,13 +2156,15 @@ function buildPlanOffersBySlug(opts: {
 
 function proposalStatusLabel(
   proposal: HubCommercialProposal,
-  hasMpLink: boolean,
+  opts: { hasMpLink: boolean; paymentPending?: boolean },
 ): { label: string; tone: 'pending' | 'ok' | 'muted' | 'wait' } {
   if (proposal.status === 'sent') return { label: 'Pendente de aceite', tone: 'pending' };
   if (proposal.status === 'expired') return { label: 'Expirada', tone: 'muted' };
   if (proposal.status === 'superseded') return { label: 'Substituída', tone: 'muted' };
   if (proposal.status === 'accepted') {
-    if (!hasMpLink) return { label: 'Aceita · aguardando pagamento', tone: 'wait' };
+    if (opts.paymentPending || !opts.hasMpLink) {
+      return { label: 'Aceita · aguardando pagamento', tone: 'wait' };
+    }
     return { label: 'Aceita', tone: 'ok' };
   }
   return { label: proposal.status, tone: 'muted' };
