@@ -653,7 +653,7 @@ export async function reconcilePreapprovalWithPayments(input: {
     try {
       const invoices = await searchMercadoPagoAuthorizedPayments({
         preapprovalId: remote.id,
-        limit: 30,
+        limit: 12,
       });
       const sub = await getClinicSubscription(clinicId);
       for (const inv of invoices) {

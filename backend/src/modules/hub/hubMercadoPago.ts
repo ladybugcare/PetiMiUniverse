@@ -235,6 +235,11 @@ export type MercadoPagoAuthorizedPayment = {
   date_created?: string | null;
 };
 
+/** A API GET /authorized_payments/search rejeita limit > 12. */
+export function clampMercadoPagoAuthorizedPaymentsLimit(limit?: number): number {
+  return Math.min(Math.max(Number(limit ?? 12) || 12, 1), 12);
+}
+
 /** Busca faturas/cobranças autorizadas de uma assinatura (GET /authorized_payments/search). */
 export async function searchMercadoPagoAuthorizedPayments(input: {
   preapprovalId: string;
@@ -244,7 +249,7 @@ export async function searchMercadoPagoAuthorizedPayments(input: {
   if (!token) throw new Error('MERCADOPAGO_ACCESS_TOKEN não configurado');
   const params = new URLSearchParams({
     preapproval_id: input.preapprovalId,
-    limit: String(input.limit ?? 20),
+    limit: String(clampMercadoPagoAuthorizedPaymentsLimit(input.limit)),
   });
   const res = await fetch(`${MP_API}/authorized_payments/search?${params}`, {
     headers: { Authorization: `Bearer ${token}` },

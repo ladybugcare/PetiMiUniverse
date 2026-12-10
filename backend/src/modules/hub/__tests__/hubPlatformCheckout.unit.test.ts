@@ -5,6 +5,7 @@ import {
   mercadoPagoProviderEnv,
 } from '../hubPlatformCheckout.js';
 import {
+  clampMercadoPagoAuthorizedPaymentsLimit,
   isDefinitiveMpCreateRejection,
   resolveCheckoutPayerEmail,
 } from '../hubMercadoPago.js';
@@ -136,6 +137,14 @@ describe('hubPlatformCheckout helpers (Fase 1A)', () => {
     expect(isDefinitiveMpCreateRejection('[mp_client_4xx] invalid payer')).toBe(true);
     expect(isDefinitiveMpCreateRejection('timeout contacting MP')).toBe(false);
     expect(isDefinitiveMpCreateRejection(null)).toBe(false);
+  });
+
+  it('clampMercadoPagoAuthorizedPaymentsLimit respeita o teto 12 da API MP', () => {
+    expect(clampMercadoPagoAuthorizedPaymentsLimit(30)).toBe(12);
+    expect(clampMercadoPagoAuthorizedPaymentsLimit(20)).toBe(12);
+    expect(clampMercadoPagoAuthorizedPaymentsLimit(10)).toBe(10);
+    expect(clampMercadoPagoAuthorizedPaymentsLimit(undefined)).toBe(12);
+    expect(clampMercadoPagoAuthorizedPaymentsLimit(0)).toBe(12);
   });
 });
 

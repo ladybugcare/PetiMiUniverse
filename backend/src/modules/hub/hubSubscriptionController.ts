@@ -188,7 +188,8 @@ export const postHubSubscriptionCheckout = asyncHandler(async (req: Request, res
   const idempotencyKey =
     parsed.data.idempotency_key || headerKey || `hub_checkout_${randomUUID().replace(/-/g, '')}`;
 
-  const backUrl = `${hubWebBase()}/hub/assinatura?retorno=1`;
+  // Sem query: o MP anexa `?preapproval_id=…`. Com `?retorno=1` vira `?retorno=1?preapproval_id=` e o FE não sincroniza.
+  const backUrl = `${hubWebBase()}/hub/assinatura`;
   const payerEmail = resolveCheckoutPayerEmail({
     accountEmail: email,
     isHomologClinic: isBillingHomologClinic(clinic.clinicId),

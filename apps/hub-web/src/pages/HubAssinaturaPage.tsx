@@ -90,6 +90,28 @@ function parseTab(raw: string | null): AssinaturaTab {
   return 'minha';
 }
 
+/** Retorno do MP: `?preapproval_id=` (back_url limpa) ou legado `?retorno=1` / `?retorno=1?preapproval_id=`. */
+function isMercadoPagoCheckoutReturn(searchParams: URLSearchParams, rawSearch: string): boolean {
+  const retorno = searchParams.get('retorno');
+  if (retorno === '1') return true;
+  if (retorno && /^1([?&]|$)/.test(retorno)) return true;
+  if (searchParams.get('preapproval_id')?.trim()) return true;
+  if (/[?&]preapproval_id=/i.test(rawSearch)) return true;
+  if (/retorno=1\?preapproval_id=/i.test(rawSearch)) return true;
+  return false;
+}
+
+function stripMercadoPagoReturnParams(searchParams: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(searchParams);
+  next.delete('retorno');
+  next.delete('preapproval_id');
+  // Legado malformado: chave literal "retorno" pode carregar "1?preapproval_id=…"
+  for (const key of [...next.keys()]) {
+    if (key === 'retorno' || key.startsWith('preapproval_id')) next.delete(key);
+  }
+  return next;
+}
+
 const HubAssinaturaPage: React.FC = () => {
   const { showError, showSuccess, showConfirm } = useAlert();
   const [params, setParams] = useSearchParams();
@@ -153,11 +175,19 @@ const HubAssinaturaPage: React.FC = () => {
       setLoading(true);
       setLoadError(null);
       try {
-        if (params.get('retorno') === '1') {
-          await hubSubscriptionApi.sync();
-          params.delete('retorno');
-          setParams(params, { replace: true });
-          if (!cancelled) showSuccess('Retorno do Mercado Pago sincronizado.');
+        const rawSearch =
+          typeof window !== 'undefined' ? window.location.search || '' : params.toString();
+        if (isMercadoPagoCheckoutReturn(params, rawSearch)) {
+          const syncRes = await hubSubscriptionApi.sync();
+          setParams(stripMercadoPagoReturnParams(params), { replace: true });
+          if (!cancelled) {
+            if (syncRes.synced) showSuccess('Retorno do Mercado Pago sincronizado.');
+            else {
+              showError(
+                'O Mercado Pago respondeu, mas a assinatura ainda não refletiu o pagamento. Atualize em instantes ou use sincronizar de novo.',
+              );
+            }
+          }
         }
         if (!cancelled) await load();
       } catch (e: unknown) {
