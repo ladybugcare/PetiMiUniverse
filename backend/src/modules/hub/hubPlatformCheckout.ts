@@ -653,6 +653,36 @@ export async function runPlatformCheckout(
 
   // 1) Intent em voo existente (qualquer key)
   const inflight = await findInflightCheckoutIntent(input.clinicId);
+  // #region agent log
+  {
+    const debugPayload = {
+      sessionId: '6dfb09',
+      runId: 'pre-fix',
+      hypothesisId: 'B',
+      location: 'hubPlatformCheckout.ts:runPlatformCheckout:inflight',
+      message: 'checkout prior intent / payer domain',
+      data: {
+        clinicIdPrefix: input.clinicId.slice(0, 8),
+        inflightState: inflight?.state || null,
+        inflightIdPrefix: inflight?.id?.slice(0, 8) || null,
+        payerDomain: String(input.payerEmail || '').includes('@')
+          ? String(input.payerEmail).split('@')[1]
+          : '',
+        amountCents: quote.amountCents,
+        planSlug: quote.plan.slug,
+        subStatus: quote.sub.status,
+        providerEnv,
+      },
+      timestamp: Date.now(),
+    };
+    console.warn('[hub-checkout-debug]', JSON.stringify(debugPayload));
+    fetch('http://127.0.0.1:7824/ingest/c1d20040-57dc-45b9-984b-05d663b766c8', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '6dfb09' },
+      body: JSON.stringify(debugPayload),
+    }).catch(() => {});
+  }
+  // #endregion
   if (inflight) {
     if (inflight.state === 'outcome_unknown' || inflight.state === 'mp_submitted') {
       throw new HubCheckoutBlockedError(
