@@ -90,6 +90,34 @@ function parseTab(raw: string | null): AssinaturaTab {
   return 'minha';
 }
 
+/** Fase comercial da assinatura — guia o que Minha/Propostas/Pagamentos devem enfatizar. */
+type CommercialPhase =
+  | 'none'
+  | 'trialing'
+  | 'founder'
+  | 'awaiting_payment'
+  | 'active'
+  | 'past_due'
+  | 'canceled';
+
+function commercialPhaseOf(sub: HubSubscriptionMe['subscription']): CommercialPhase {
+  if (!sub) return 'none';
+  if (sub.status === 'pending_payment') return 'awaiting_payment';
+  if (sub.status === 'active') return 'active';
+  if (sub.status === 'past_due') return 'past_due';
+  if (sub.status === 'canceled') return 'canceled';
+  if (sub.status === 'trialing') return 'trialing';
+  if (sub.status === 'beta' || sub.is_beta || sub.access_grant_origin === 'founder_beta') {
+    return 'founder';
+  }
+  return 'none';
+}
+
+function isRejectedBillingPayment(p: HubBillingPayment): boolean {
+  const raw = `${p.payment_outcome || ''} ${p.status || ''}`.toLowerCase();
+  return /reject|refus|cancel|chargedback|refund|denied|fail/.test(raw);
+}
+
 /** Retorno do MP: `?preapproval_id=` (back_url limpa) ou legado `?retorno=1` / `?retorno=1?preapproval_id=`. */
 function isMercadoPagoCheckoutReturn(searchParams: URLSearchParams, rawSearch: string): boolean {
   const retorno = searchParams.get('retorno');
@@ -362,6 +390,7 @@ const HubAssinaturaPage: React.FC = () => {
         isFounder,
         hasMpLink: Boolean(sub?.has_mercadopago_link),
         paymentPending: Boolean(paymentPending),
+        phase: commercialPhaseOf(sub ?? null),
       }),
     [paidPlans, proposals, sub, isFounder, paymentPending],
   );
@@ -510,11 +539,14 @@ const HubAssinaturaPage: React.FC = () => {
               canManage={Boolean(data.can_manage_billing)}
               hasMpLink={Boolean(sub?.has_mercadopago_link)}
               paymentPending={Boolean(paymentPending)}
+              phase={commercialPhaseOf(sub ?? null)}
+              hasRejectedPayment={payments.some(isRejectedBillingPayment)}
               checkoutEligible={checkoutEligible}
               isFounder={isFounder}
               busy={busy}
               onAccept={openAcceptModal}
               onContinuePayment={(planSlug) => openReviewForPlan(planSlug)}
+              onGoPayments={() => setActiveTab('pagamentos')}
             />
           ) : null}
 
@@ -523,6 +555,8 @@ const HubAssinaturaPage: React.FC = () => {
               payments={payments}
               canManage={Boolean(data.can_manage_billing)}
               periodEnd={sub?.current_period_end ?? null}
+              phase={commercialPhaseOf(sub ?? null)}
+              hasMpLink={Boolean(sub?.has_mercadopago_link)}
             />
           ) : null}
         </>
@@ -1096,28 +1130,50 @@ function PlanosTab({
   );
 }
 
+function propostasLead(phase: CommercialPhase): string {
+  switch (phase) {
+    case 'active':
+      return 'A proposta aceita já está refletida na sua assinatura ativa. Novas condições do comercial aparecem aqui.';
+    case 'past_due':
+      return 'Há uma condição comercial vigente, mas a cobrança está em atraso. Regularize em Pagamentos.';
+    case 'awaiting_payment':
+      return 'O acordo já foi aceito. Falta autorizar o pagamento no Mercado Pago para ativar a mensalidade.';
+    case 'trialing':
+    case 'founder':
+      return 'Aceitar registra o acordo. Autorizar o pagamento no Mercado Pago é um passo separado.';
+    default:
+      return 'Aceitar registra o acordo. Autorizar o pagamento no Mercado Pago é um passo separado.';
+  }
+}
+
 function PropostasTab({
   proposals,
   paidPlans,
   canManage,
   hasMpLink,
   paymentPending,
+  phase,
+  hasRejectedPayment,
   checkoutEligible,
   isFounder,
   busy,
   onAccept,
   onContinuePayment,
+  onGoPayments,
 }: {
   proposals: HubCommercialProposal[];
   paidPlans: HubPaidPlan[];
   canManage: boolean;
   hasMpLink: boolean;
   paymentPending: boolean;
+  phase: CommercialPhase;
+  hasRejectedPayment: boolean;
   checkoutEligible: boolean;
   isFounder: boolean;
   busy: string | null;
   onAccept: (p: HubCommercialProposal) => void;
   onContinuePayment: (planSlug: string) => void;
+  onGoPayments: () => void;
 }) {
   if (!canManage) {
     return (
@@ -1136,9 +1192,7 @@ function PropostasTab({
       <section className="hub-assinatura__shell hub-assinatura__shell--proposals">
         <header className="hub-assinatura__shell-head">
           <h2 className="hub-assinatura__panel-title">Suas propostas</h2>
-          <p className="hub-assinatura__panel-lead">
-            Aceitar registra o acordo. Autorizar pagamento no Mercado Pago é um passo separado.
-          </p>
+          <p className="hub-assinatura__panel-lead">{propostasLead(phase)}</p>
         </header>
 
         {visible.length === 0 ? (
@@ -1148,7 +1202,9 @@ function PropostasTab({
             </span>
             <p className="hub-assinatura__empty-title">Nenhuma proposta no momento</p>
             <p className="hub-assinatura__empty-copy">
-              Quando o time comercial enviar condições especiais, elas aparecem aqui.
+              {phase === 'active'
+                ? 'Sua assinatura está ativa. Quando houver nova condição comercial, ela aparece aqui.'
+                : 'Quando o time comercial enviar condições especiais, elas aparecem aqui.'}
             </p>
           </div>
         ) : (
@@ -1160,11 +1216,14 @@ function PropostasTab({
                 paidPlans={paidPlans}
                 hasMpLink={hasMpLink}
                 paymentPending={paymentPending}
+                phase={phase}
+                hasRejectedPayment={hasRejectedPayment}
                 checkoutEligible={checkoutEligible}
                 isFounder={isFounder}
                 busy={busy === `proposal:${p.id}`}
                 onAccept={() => onAccept(p)}
                 onContinuePayment={onContinuePayment}
+                onGoPayments={onGoPayments}
               />
             ))}
           </div>
@@ -1178,10 +1237,14 @@ function PagamentosTab({
   payments,
   canManage,
   periodEnd,
+  phase,
+  hasMpLink,
 }: {
   payments: HubBillingPayment[];
   canManage: boolean;
   periodEnd: string | null;
+  phase: CommercialPhase;
+  hasMpLink: boolean;
 }) {
   if (!canManage) {
     return (
@@ -1191,13 +1254,28 @@ function PagamentosTab({
     );
   }
 
+  const paymentMethodLabel =
+    hasMpLink || phase === 'active' || phase === 'past_due' || phase === 'awaiting_payment'
+      ? 'Mercado Pago'
+      : 'Não cadastrada';
+  const emptyCopy =
+    phase === 'awaiting_payment'
+      ? 'Ainda não registramos cobrança. Conclua a autorização no Mercado Pago; o histórico aparece aqui.'
+      : phase === 'active' || phase === 'past_due'
+        ? 'Ainda não há lançamentos listados. Se a cobrança acabou de ocorrer, atualize a página em instantes.'
+        : 'Você ainda não possui cobranças. Quando contratar uma assinatura paga, o histórico aparece aqui.';
+
   return (
     <div className="hub-assinatura__tab-body">
       <section className="hub-assinatura__shell">
         <header className="hub-assinatura__shell-head">
           <h2 className="hub-assinatura__panel-title">Pagamentos</h2>
           <p className="hub-assinatura__panel-lead">
-            Acompanhe suas mensalidades e o histórico da sua assinatura.
+            {phase === 'past_due'
+              ? 'Há cobrança em atraso. Confira o histórico e regularize quando puder.'
+              : phase === 'awaiting_payment'
+                ? 'Assim que o pagamento for autorizado, as cobranças aparecem neste histórico.'
+                : 'Acompanhe suas mensalidades e o histórico da sua assinatura.'}
           </p>
         </header>
 
@@ -1205,7 +1283,7 @@ function PagamentosTab({
           <article className="hub-assinatura__card hub-assinatura__card--compact">
             <CreditCard className="hub-assinatura__pay-ico" size={18} strokeWidth={1.75} aria-hidden />
             <span className="hub-assinatura__micro-label">Forma de pagamento</span>
-            <strong>Não cadastrada</strong>
+            <strong>{paymentMethodLabel}</strong>
           </article>
           <article className="hub-assinatura__card hub-assinatura__card--compact">
             <Calendar className="hub-assinatura__pay-ico" size={18} strokeWidth={1.75} aria-hidden />
@@ -1221,11 +1299,10 @@ function PagamentosTab({
               <span className="hub-assinatura__empty-orb" aria-hidden>
                 <Receipt size={28} strokeWidth={1.5} />
               </span>
-              <p className="hub-assinatura__empty-title">Tudo em dia por aqui!</p>
-              <p className="hub-assinatura__empty-copy">
-                Você ainda não possui cobranças. Quando contratar uma assinatura paga, poderá acompanhar
-                seus pagamentos por aqui.
+              <p className="hub-assinatura__empty-title">
+                {phase === 'awaiting_payment' ? 'Aguardando primeira cobrança' : 'Sem lançamentos ainda'}
               </p>
+              <p className="hub-assinatura__empty-copy">{emptyCopy}</p>
             </div>
           ) : (
             <div className="hub-assinatura__payments">
@@ -1264,26 +1341,43 @@ function ProposalCard({
   paidPlans,
   hasMpLink,
   paymentPending,
+  phase,
+  hasRejectedPayment,
   checkoutEligible,
   isFounder,
   busy,
   onAccept,
   onContinuePayment,
+  onGoPayments,
 }: {
   proposal: HubCommercialProposal;
   paidPlans: HubPaidPlan[];
   hasMpLink: boolean;
   paymentPending: boolean;
+  phase: CommercialPhase;
+  hasRejectedPayment: boolean;
   checkoutEligible: boolean;
   isFounder: boolean;
   busy: boolean;
   onAccept: () => void;
   onContinuePayment: (planSlug: string) => void;
+  onGoPayments: () => void;
 }) {
   const view = buildProposalView(proposal, paidPlans);
-  const statusUi = proposalStatusLabel(proposal, { hasMpLink, paymentPending });
+  const statusUi = proposalStatusLabel(proposal, {
+    hasMpLink,
+    paymentPending,
+    phase,
+    hasRejectedPayment,
+  });
   const needsPaymentCta =
-    proposal.status === 'accepted' && checkoutEligible && (paymentPending || !hasMpLink);
+    proposal.status === 'accepted' &&
+    checkoutEligible &&
+    phase !== 'active' &&
+    phase !== 'past_due' &&
+    (phase === 'awaiting_payment' || paymentPending || !hasMpLink);
+  const showRetryAfterRefusal =
+    needsPaymentCta && (hasRejectedPayment || (hasMpLink && phase === 'awaiting_payment'));
   const isFounderOffer =
     isFounder || /fundador/i.test(proposal.title || '') || /fundador/i.test(proposal.notes || '');
 
@@ -1384,9 +1478,21 @@ function ProposalCard({
       <div className="hub-assinatura__proposal-footer">
         <p className="hub-assinatura__proposal-meta">
           <Calendar size={14} strokeWidth={1.75} aria-hidden />
-          {proposal.expires_at
-            ? `Disponível para aceite até ${formatDate(proposal.expires_at)}`
-            : 'Sem prazo de aceite definido'}
+          {proposal.status === 'sent'
+            ? proposal.expires_at
+              ? `Disponível para aceite até ${formatDate(proposal.expires_at)}`
+              : 'Sem prazo de aceite definido'
+            : proposal.status === 'accepted' && phase === 'active'
+              ? 'Condição aplicada na assinatura ativa'
+              : proposal.status === 'accepted' && phase === 'past_due'
+                ? 'Condição vigente — cobrança em atraso'
+                : proposal.status === 'accepted' && phase === 'awaiting_payment'
+                  ? hasRejectedPayment
+                    ? 'Pagamento não concluído — você pode tentar de novo'
+                    : 'Aguardando autorização no Mercado Pago'
+                  : proposal.expires_at
+                    ? `Referência comercial até ${formatDate(proposal.expires_at)}`
+                    : 'Registro comercial'}
         </p>
         {proposal.status === 'sent' ? (
           <>
@@ -1410,11 +1516,20 @@ function ProposalCard({
             className="pet-wizard__btn pet-wizard__btn--primary"
             onClick={() => onContinuePayment(view.planSlug)}
           >
-            {hasMpLink ? 'Tentar pagamento novamente' : 'Continuar para autorização de pagamento'}
+            {showRetryAfterRefusal || hasMpLink
+              ? 'Tentar pagamento novamente'
+              : 'Continuar para autorização de pagamento'}
           </button>
         ) : null}
-        {proposal.status === 'accepted' && hasMpLink && !paymentPending ? (
-          <p className="hub-assinatura__note">Aguardando ou acompanhando autorização no Mercado Pago.</p>
+        {proposal.status === 'accepted' && phase === 'active' ? (
+          <p className="hub-assinatura__note">
+            Mensalidade negociada ativa. O histórico de cobranças fica em Pagamentos.
+          </p>
+        ) : null}
+        {proposal.status === 'accepted' && phase === 'past_due' ? (
+          <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPayments}>
+            Ver pagamentos
+          </button>
         ) : null}
       </div>
     </article>
@@ -2099,6 +2214,7 @@ function buildPlanOffersBySlug(opts: {
   isFounder: boolean;
   hasMpLink: boolean;
   paymentPending: boolean;
+  phase: CommercialPhase;
 }): Map<string, PlanCommercialOffer> {
   const map = new Map<string, PlanCommercialOffer>();
   const valid = opts.proposals.filter((p) => p.status === 'sent' || p.status === 'accepted');
@@ -2123,6 +2239,7 @@ function buildPlanOffersBySlug(opts: {
       status: proposalStatusLabel(proposal, {
         hasMpLink: opts.hasMpLink,
         paymentPending: opts.paymentPending,
+        phase: opts.phase,
       }),
       isFounderOffer: opts.isFounder || isFounderProposalText(proposal),
       displayNegotiated: true,
@@ -2192,13 +2309,23 @@ function buildPlanOffersBySlug(opts: {
 
 function proposalStatusLabel(
   proposal: HubCommercialProposal,
-  opts: { hasMpLink: boolean; paymentPending?: boolean },
+  opts: {
+    hasMpLink: boolean;
+    paymentPending?: boolean;
+    phase?: CommercialPhase;
+    hasRejectedPayment?: boolean;
+  },
 ): { label: string; tone: 'pending' | 'ok' | 'muted' | 'wait' } {
   if (proposal.status === 'sent') return { label: 'Pendente de aceite', tone: 'pending' };
   if (proposal.status === 'expired') return { label: 'Expirada', tone: 'muted' };
   if (proposal.status === 'superseded') return { label: 'Substituída', tone: 'muted' };
   if (proposal.status === 'accepted') {
-    if (opts.paymentPending || !opts.hasMpLink) {
+    if (opts.phase === 'active') return { label: 'Vigente na assinatura', tone: 'ok' };
+    if (opts.phase === 'past_due') return { label: 'Vigente · pagamento em atraso', tone: 'wait' };
+    if (opts.phase === 'awaiting_payment' || opts.paymentPending || !opts.hasMpLink) {
+      if (opts.hasRejectedPayment) {
+        return { label: 'Aceita · pagamento não concluído', tone: 'wait' };
+      }
       return { label: 'Aceita · aguardando pagamento', tone: 'wait' };
     }
     return { label: 'Aceita', tone: 'ok' };
