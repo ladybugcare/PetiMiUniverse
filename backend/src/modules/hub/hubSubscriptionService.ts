@@ -1088,7 +1088,7 @@ export async function applyMercadoPagoPreapproval(input: {
     const { data: prior } = await supabaseAdmin
       .from('clinic_hub_subscriptions')
       .select(
-        'is_beta, enabled_modules, access_grant_origin, access_grant_reason, access_grant_conditions, pending_contract_snapshot_id, override_monthly_cents',
+        'status, current_period_end, is_beta, enabled_modules, access_grant_origin, access_grant_reason, access_grant_conditions, pending_contract_snapshot_id, override_monthly_cents',
       )
       .eq('id', row.id)
       .maybeSingle();
@@ -1102,6 +1102,10 @@ export async function applyMercadoPagoPreapproval(input: {
       access_grant_conditions: priorConditions,
       is_beta: Boolean(prior?.is_beta),
       access_grant_origin: (prior?.access_grant_origin as ClinicHubSubscriptionRow['access_grant_origin']) ?? null,
+      status: ((prior?.status as ClinicHubSubscriptionRow['status'] | null) ??
+        row.status) as ClinicHubSubscriptionRow['status'],
+      current_period_end:
+        typeof prior?.current_period_end === 'string' ? prior.current_period_end : null,
     });
     const keepFounder =
       priorComposition.preserveFounder ||

@@ -45,6 +45,8 @@ describe('Propostas comerciais — contratação efetiva', () => {
 
   it('override de proposta só vale para o plano negociado', () => {
     const sub = {
+      status: 'pending_payment' as const,
+      current_period_end: null as string | null,
       override_monthly_cents: 9900,
       access_grant_conditions: {
         accepted_proposal_id: 'p1',
@@ -90,6 +92,8 @@ describe('Propostas comerciais — contratação efetiva', () => {
 
   it('composição negociada só aplica no plan_slug aceito (7 usuários, módulos)', () => {
     const sub = {
+      status: 'active' as const,
+      current_period_end: new Date(Date.now() + 86400000).toISOString(),
       is_beta: true,
       access_grant_origin: 'founder_beta' as const,
       enabled_modules: ['hub_core', 'clinic', 'grooming', 'boarding'],
