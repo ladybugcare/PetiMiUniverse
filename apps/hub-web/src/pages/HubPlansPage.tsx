@@ -18,7 +18,7 @@ const PLANS = [
     name: 'Solo',
     icon: Stethoscope,
     audience: 'Veterinário autônomo ou volante — clínica sem operação pet.',
-    units: '1 área de atendimento',
+    units: '1 unidade',
     people: 'Até 2 usuários',
     priceCents: 6900,
     highlight: 'Clínica',

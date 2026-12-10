@@ -108,7 +108,6 @@ export function mergeLaunchPaidPlans(fromApi: HubPaidPlan[]): HubPaidPlan[] {
 }
 
 export function hubPlanUnitLine(plan: Pick<HubPaidPlan, 'slug' | 'max_units'>): string {
-  if (plan.slug === 'vet_solo') return '1 área de atendimento';
   const maxUnits = plan.max_units;
   if (maxUnits == null) return 'Unidades sob consulta';
   if (maxUnits === 1) return '1 unidade';
@@ -168,6 +167,6 @@ export function formatCapabilitiesLine(caps: CommercialCapability[]): string {
 
 export function capabilityCountLabel(caps: CommercialCapability[]): string {
   const n = caps.length;
-  if (n === 1) return '1 capacidade';
-  return `${n} capacidades`;
+  if (n === 1) return '1 módulo';
+  return `${n} módulos`;
 }

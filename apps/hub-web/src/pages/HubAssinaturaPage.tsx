@@ -1,11 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  Award,
   Building2,
+  Calendar,
   Car,
+  Check,
+  CheckCircle2,
+  CreditCard,
+  Gift,
   Hotel,
+  LayoutGrid,
+  Receipt,
   Scissors,
+  ShieldCheck,
   Stethoscope,
+  Users,
 } from 'lucide-react';
 import { HubModal, HubTabs, useAlert } from '@petimi/hub-ui';
 import '@petimi/hub-ui/pages/clientes/clientes.css';
@@ -31,17 +41,34 @@ import {
   hubPlanPeopleLine,
   hubPlanUnitLine,
   mergeLaunchPaidPlans,
+  type CommercialCapability,
 } from '../constants/hubLaunchPlans';
 import HubPlanCompareTable from '../components/HubPlanCompareTable';
 
 const SOLO_MODULES = Object.keys(SOLO_PRIMARY_MODULE_LABELS) as SoloPrimaryModule[];
 
 const SOLO_ICONS: Record<SoloPrimaryModule, React.ReactNode> = {
-  clinic: <Stethoscope size={18} strokeWidth={2} aria-hidden />,
-  grooming: <Scissors size={18} strokeWidth={2} aria-hidden />,
-  boarding: <Hotel size={18} strokeWidth={2} aria-hidden />,
-  pickup: <Car size={18} strokeWidth={2} aria-hidden />,
+  clinic: <Stethoscope size={18} strokeWidth={1.75} aria-hidden />,
+  grooming: <Scissors size={18} strokeWidth={1.75} aria-hidden />,
+  boarding: <Hotel size={18} strokeWidth={1.75} aria-hidden />,
+  pickup: <Car size={18} strokeWidth={1.75} aria-hidden />,
 };
+
+function capabilityIcon(key: string, size = 16): React.ReactNode {
+  switch (key) {
+    case 'clinic':
+      return <Stethoscope size={size} strokeWidth={1.75} aria-hidden />;
+    case 'grooming':
+      return <Scissors size={size} strokeWidth={1.75} aria-hidden />;
+    case 'boarding':
+      return <Hotel size={size} strokeWidth={1.75} aria-hidden />;
+    case 'pickup':
+    case 'leva_traz':
+      return <Car size={size} strokeWidth={1.75} aria-hidden />;
+    default:
+      return <LayoutGrid size={size} strokeWidth={1.75} aria-hidden />;
+  }
+}
 
 type AssinaturaTab = 'minha' | 'planos' | 'propostas' | 'pagamentos';
 
@@ -347,7 +374,7 @@ const HubAssinaturaPage: React.FC = () => {
               cancelBusy={busy === 'cancel'}
               canStartTrial={canStartTrial}
               trialBusy={busy === 'trial'}
-              pendingProposals={sentProposals.length}
+              pendingProposal={sentProposals[0] ?? null}
               canManage={Boolean(data.can_manage_billing)}
               checkoutEligible={checkoutEligible}
               onCancel={cancelSub}
@@ -406,6 +433,7 @@ const HubAssinaturaPage: React.FC = () => {
               canManage={Boolean(data.can_manage_billing)}
               hasMpLink={Boolean(sub?.has_mercadopago_link)}
               checkoutEligible={checkoutEligible}
+              isFounder={isFounder}
               busy={busy}
               onAccept={openAcceptModal}
               onGoPlans={() => setActiveTab('planos')}
@@ -425,6 +453,7 @@ const HubAssinaturaPage: React.FC = () => {
       <ProposalAcceptModal
         proposal={acceptTarget}
         paidPlans={paidPlans}
+        isFounder={isFounder}
         agreed={acceptAgreed}
         busy={busy === `proposal:${acceptTarget?.id || ''}`}
         onAgreedChange={setAcceptAgreed}
@@ -452,7 +481,7 @@ function MinhaAssinaturaTab({
   cancelBusy,
   canStartTrial,
   trialBusy,
-  pendingProposals,
+  pendingProposal,
   canManage,
   checkoutEligible,
   onCancel,
@@ -468,7 +497,7 @@ function MinhaAssinaturaTab({
   cancelBusy: boolean;
   canStartTrial: boolean;
   trialBusy: boolean;
-  pendingProposals: number;
+  pendingProposal: HubCommercialProposal | null;
   canManage: boolean;
   checkoutEligible: boolean;
   onCancel: () => void;
@@ -480,15 +509,20 @@ function MinhaAssinaturaTab({
     onTrial ? 'solo' : sub?.negotiated_plan_slug || sub?.base_plan_slug,
     { enabledModules: sub?.enabled_modules },
   );
+  const pendingView = pendingProposal ? buildProposalView(pendingProposal, paidPlans) : null;
+  const priceCents =
+    sub?.chargeable_monthly_cents ?? sub?.override_monthly_cents ?? sub?.monthly_price_cents ?? null;
+  const showZeroPrice =
+    Boolean(sub) &&
+    (isFounder || onTrial || priceCents === 0 || priceCents == null) &&
+    sub?.status !== 'active';
 
-  return (
-    <div className="hub-assinatura__tab-body">
-      {!sub ? (
-        <section className="hub-assinatura__panel">
-          <div className="hub-assinatura__panel-head">
-            <p className="hub-assinatura__eyebrow">Situação</p>
-            <h2 className="hub-assinatura__panel-title">Sem assinatura registrada</h2>
-          </div>
+  if (!sub) {
+    return (
+      <div className="hub-assinatura__tab-body">
+        <div className="hub-assinatura__empty-block">
+          <h2 className="hub-assinatura__panel-title">Sem assinatura registrada</h2>
+          <p className="hub-assinatura__panel-lead">Comece um trial ou explore o catálogo comercial.</p>
           <div className="hub-assinatura__actions hub-assinatura__actions--row">
             {canStartTrial ? (
               <button
@@ -504,120 +538,164 @@ function MinhaAssinaturaTab({
               Ver planos
             </button>
           </div>
-        </section>
-      ) : (
-        <section
-          className={[
-            'hub-assinatura__panel',
-            isFounder && !onTrial ? 'hub-assinatura__panel--founder' : '',
-            onTrial ? 'hub-assinatura__panel--trial' : '',
-          ]
-            .filter(Boolean)
-            .join(' ')}
-        >
-          <div className="hub-assinatura__panel-head">
-            {isFounder ? (
-              <p className="hub-assinatura__founder-seal">Parceiro Fundador</p>
-            ) : (
-              <p className="hub-assinatura__eyebrow">Situação atual</p>
-            )}
-            <h2 className="hub-assinatura__panel-title">
-              {onTrial
-                ? 'Trial ativo'
-                : isFounder
-                  ? 'Acesso antecipado'
-                  : commercialPlanDisplayName(sub.base_plan_slug, sub.plan_name)}
-            </h2>
-            <p className="hub-assinatura__panel-lead">{statusLabel(sub, isFounder, onTrial)}</p>
-          </div>
+        </div>
+      </div>
+    );
+  }
 
-          <div className="hub-assinatura__summary-grid">
-            <SummaryStat label="Situação" value={shortStatus(sub, isFounder, onTrial)} />
-            <SummaryStat
-              label="Mensalidade"
-              value={mensalidadeLabel(sub, paidPlans)}
-            />
-            <SummaryStat
-              label={onTrial ? 'Vigência do trial' : 'Próxima cobrança'}
-              value={
-                onTrial && sub.access_grant_expires_at
-                  ? formatDate(sub.access_grant_expires_at)
-                  : sub.current_period_end
-                    ? formatDate(sub.current_period_end)
-                    : isFounder
-                      ? 'Sem cobrança ainda'
-                      : '—'
-              }
-            />
-            <SummaryStat
-              label="Capacidades"
-              value={capabilityCountLabel(caps)}
-              meta={formatCapabilitiesLine(caps)}
-            />
-            <SummaryStat
-              label="Capacidade"
-              value={
-                sub.max_units != null || sub.max_users != null
-                  ? `${sub.max_units != null ? `${sub.max_units} un.` : '—'} · ${
-                      sub.max_users != null ? `${sub.max_users} pessoas` : '—'
-                    }`
-                  : '—'
-              }
-              meta={
-                sub.usage
-                  ? `Em uso: ${sub.usage.units} un. · ${sub.usage.users} pessoas`
-                  : undefined
-              }
-            />
-          </div>
-
-          <div className="hub-assinatura__actions hub-assinatura__actions--row">
-            {canStartTrial ? (
-              <button
-                type="button"
-                className="pet-wizard__btn pet-wizard__btn--primary"
-                disabled={trialBusy}
-                onClick={onStartTrial}
+  return (
+    <div className="hub-assinatura__tab-body">
+      <div className="hub-assinatura__duo">
+        <article className="hub-assinatura__card hub-assinatura__card--status">
+            <header className="hub-assinatura__card-head">
+              <div className="hub-assinatura__card-identity">
+                <span className="hub-assinatura__icon-tile" aria-hidden>
+                  <Award size={18} strokeWidth={1.75} />
+                </span>
+                <div>
+                  <h2 className="hub-assinatura__card-title">
+                    {isFounder
+                      ? 'Parceiro Fundador'
+                      : onTrial
+                        ? 'Trial ativo'
+                        : commercialPlanDisplayName(sub.base_plan_slug, sub.plan_name)}
+                  </h2>
+                  <p className="hub-assinatura__card-sub">
+                    {isFounder
+                      ? 'Programa de acesso antecipado.'
+                      : onTrial
+                        ? 'Período de avaliação — experiência Essencial.'
+                        : shortStatus(sub, isFounder, onTrial)}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={[
+                  'hub-assinatura__pill',
+                  onTrial || sub.status === 'active' || isFounder
+                    ? 'hub-assinatura__pill--ok'
+                    : 'hub-assinatura__pill--muted',
+                ].join(' ')}
               >
-                {trialBusy ? 'Iniciando…' : 'Começar trial (Essencial)'}
-              </button>
-            ) : null}
-            {checkoutEligible ? (
-              <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoPlans}>
-                Contratar plano
-              </button>
-            ) : (
-              <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPlans}>
-                Explorar planos
-              </button>
-            )}
-            {canCancel ? (
-              <button
-                type="button"
-                className="pet-wizard__btn pet-wizard__btn--outline"
-                disabled={cancelBusy}
-                onClick={onCancel}
-              >
-                {cancelBusy ? 'Cancelando…' : onTrial ? 'Encerrar trial' : 'Cancelar assinatura'}
-              </button>
-            ) : null}
-          </div>
-        </section>
-      )}
+                {isFounder && !onTrial ? 'Ativo' : shortStatus(sub, isFounder, onTrial)}
+              </span>
+            </header>
 
-      {canManage && pendingProposals > 0 ? (
-        <aside className="hub-assinatura__callout">
-          <div>
-            <strong>
-              {pendingProposals === 1
-                ? 'Há 1 proposta comercial aguardando aceite'
-                : `Há ${pendingProposals} propostas comerciais aguardando aceite`}
-            </strong>
-            <p className="hub-assinatura__note">Condições especiais sem cobrança automática no aceite.</p>
+            <div className="hub-assinatura__price-block">
+              <span className="hub-assinatura__micro-label">Mensalidade atual</span>
+              <p className="hub-assinatura__price-hero">
+                {showZeroPrice ? 'R$ 0,00' : formatPlanPrice(priceCents)}
+              </p>
+              <p className="hub-assinatura__price-caption">
+                {showZeroPrice
+                  ? 'Nenhuma cobrança recorrente ativa.'
+                  : mensalidadeLabel(sub, paidPlans)}
+              </p>
+            </div>
+
+            <ul className="hub-assinatura__usage-list">
+              <li>
+                <Users size={16} strokeWidth={1.75} aria-hidden />
+                <span>
+                  {sub.usage
+                    ? `${sub.usage.users} ${sub.usage.users === 1 ? 'usuário' : 'usuários'} em uso`
+                    : sub.max_users != null
+                      ? `Até ${sub.max_users} usuários`
+                      : 'Usuários sob consulta'}
+                </span>
+              </li>
+              <li>
+                <Building2 size={16} strokeWidth={1.75} aria-hidden />
+                <span>
+                  {sub.usage
+                    ? `${sub.usage.units} ${sub.usage.units === 1 ? 'unidade' : 'unidades'} em uso`
+                    : sub.max_units != null
+                      ? `Até ${sub.max_units} unidades`
+                      : 'Unidades sob consulta'}
+                </span>
+              </li>
+            </ul>
+
+            <div className="hub-assinatura__card-actions">
+              {canStartTrial ? (
+                <button
+                  type="button"
+                  className="pet-wizard__btn pet-wizard__btn--primary"
+                  disabled={trialBusy}
+                  onClick={onStartTrial}
+                >
+                  {trialBusy ? 'Iniciando…' : 'Começar trial (Essencial)'}
+                </button>
+              ) : null}
+              {checkoutEligible ? (
+                <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoPlans}>
+                  Contratar plano
+                </button>
+              ) : (
+                <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPlans}>
+                  Explorar planos
+                </button>
+              )}
+              {canCancel ? (
+                <button
+                  type="button"
+                  className="pet-wizard__btn pet-wizard__btn--ghost"
+                  disabled={cancelBusy}
+                  onClick={onCancel}
+                >
+                  {cancelBusy ? 'Cancelando…' : onTrial ? 'Encerrar trial' : 'Cancelar assinatura'}
+                </button>
+              ) : null}
+            </div>
+          </article>
+
+          <article className="hub-assinatura__card hub-assinatura__card--ops">
+            <header className="hub-assinatura__ops-head">
+              <h3 className="hub-assinatura__card-title">Sua operação</h3>
+              <p className="hub-assinatura__card-sub">
+                {caps.length === 1
+                  ? '1 módulo disponível'
+                  : `${caps.length} módulos disponíveis`}
+              </p>
+            </header>
+            <ul className="hub-assinatura__ops-list">
+              {caps.map((cap: CommercialCapability) => (
+                <li key={cap.key}>
+                  <span className="hub-assinatura__icon-tile hub-assinatura__icon-tile--soft" aria-hidden>
+                    {capabilityIcon(cap.key)}
+                  </span>
+                  <span className="hub-assinatura__ops-label">{cap.label}</span>
+                  <CheckCircle2 className="hub-assinatura__ops-check" size={18} strokeWidth={1.75} aria-hidden />
+                </li>
+              ))}
+            </ul>
+          </article>
+      </div>
+
+      {canManage && pendingProposal && pendingView ? (
+        <aside className="hub-assinatura__offer">
+          <div className="hub-assinatura__offer-main">
+            <span className="hub-assinatura__icon-tile" aria-hidden>
+              <Gift size={18} strokeWidth={1.75} />
+            </span>
+            <div>
+              <strong>Uma condição especial para você</strong>
+              <p>
+                {isFounder
+                  ? 'Sua proposta exclusiva de Parceiro Fundador já está disponível.'
+                  : 'Há uma proposta comercial aguardando o seu aceite.'}
+              </p>
+            </div>
           </div>
-          <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoProposals}>
-            Ver propostas
-          </button>
+          <div className="hub-assinatura__offer-cta">
+            <span className="hub-assinatura__offer-price">
+              {pendingView.planName} por {formatPlanPrice(pendingView.negotiatedCents)}
+              <span>/mês</span>
+            </span>
+            <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoProposals}>
+              Ver minha proposta
+            </button>
+          </div>
         </aside>
       ) : null}
     </div>
@@ -657,7 +735,7 @@ function PlanosTab({
 }) {
   return (
     <div className="hub-assinatura__tab-body">
-      <section className="hub-assinatura__panel">
+      <section className="hub-assinatura__panel hub-assinatura__panel--plans">
         <div className="hub-assinatura__panel-head">
           <p className="hub-assinatura__eyebrow">Catálogo</p>
           <h2 className="hub-assinatura__panel-title">Planos e preços</h2>
@@ -751,9 +829,25 @@ function PlanosTab({
         </div>
       </section>
 
-      <details className="hub-assinatura__compare-details">
+      <details
+        className="hub-assinatura__compare-details"
+        onToggle={(e) => {
+          if (!(e.currentTarget as HTMLDetailsElement).open) return;
+          // Ao expandir, o comparativo rola a coluna do plano selecionado para a vista.
+          requestAnimationFrame(() => {
+            document
+              .querySelector<HTMLElement>('.hub-assinatura__compare .hub-plans-compare__col--selected')
+              ?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+          });
+        }}
+      >
         <summary>Comparativo de funcionalidades</summary>
-        <HubPlanCompareTable className="hub-assinatura__compare" title="" lead="" />
+        <HubPlanCompareTable
+          className="hub-assinatura__compare"
+          title=""
+          lead=""
+          selectedSlug={selected}
+        />
       </details>
     </div>
   );
@@ -765,6 +859,7 @@ function PropostasTab({
   canManage,
   hasMpLink,
   checkoutEligible,
+  isFounder,
   busy,
   onAccept,
   onGoPlans,
@@ -774,6 +869,7 @@ function PropostasTab({
   canManage: boolean;
   hasMpLink: boolean;
   checkoutEligible: boolean;
+  isFounder: boolean;
   busy: string | null;
   onAccept: (p: HubCommercialProposal) => void;
   onGoPlans: () => void;
@@ -792,17 +888,24 @@ function PropostasTab({
 
   return (
     <div className="hub-assinatura__tab-body">
-      <section className="hub-assinatura__panel">
-        <div className="hub-assinatura__panel-head">
-          <p className="hub-assinatura__eyebrow">Condições especiais</p>
-          <h2 className="hub-assinatura__panel-title">Propostas comerciais</h2>
+      <section className="hub-assinatura__shell hub-assinatura__shell--proposals">
+        <header className="hub-assinatura__shell-head">
+          <h2 className="hub-assinatura__panel-title">Suas propostas</h2>
           <p className="hub-assinatura__panel-lead">
             Aceitar registra o acordo. Autorizar pagamento no Mercado Pago é um passo separado.
           </p>
-        </div>
+        </header>
 
         {visible.length === 0 ? (
-          <p className="hub-clientes__empty-state">Nenhuma proposta comercial no momento.</p>
+          <div className="hub-assinatura__empty-hero">
+            <span className="hub-assinatura__empty-orb" aria-hidden>
+              <Gift size={28} strokeWidth={1.5} />
+            </span>
+            <p className="hub-assinatura__empty-title">Nenhuma proposta no momento</p>
+            <p className="hub-assinatura__empty-copy">
+              Quando o time comercial enviar condições especiais, elas aparecem aqui.
+            </p>
+          </div>
         ) : (
           <div className="hub-assinatura__proposal-list">
             {visible.map((p) => (
@@ -812,6 +915,7 @@ function PropostasTab({
                 paidPlans={paidPlans}
                 hasMpLink={hasMpLink}
                 checkoutEligible={checkoutEligible}
+                isFounder={isFounder}
                 busy={busy === `proposal:${p.id}`}
                 onAccept={() => onAccept(p)}
                 onGoPlans={onGoPlans}
@@ -843,46 +947,65 @@ function PagamentosTab({
 
   return (
     <div className="hub-assinatura__tab-body">
-      <section className="hub-assinatura__panel">
-        <div className="hub-assinatura__panel-head">
-          <p className="hub-assinatura__eyebrow">Financeiro</p>
+      <section className="hub-assinatura__shell">
+        <header className="hub-assinatura__shell-head">
           <h2 className="hub-assinatura__panel-title">Pagamentos</h2>
-          {periodEnd ? (
-            <p className="hub-assinatura__panel-lead">
-              Próxima competência prevista em {formatDate(periodEnd)}.
-            </p>
-          ) : null}
+          <p className="hub-assinatura__panel-lead">
+            Acompanhe suas mensalidades e o histórico da sua assinatura.
+          </p>
+        </header>
+
+        <div className="hub-assinatura__pay-stats">
+          <article className="hub-assinatura__card hub-assinatura__card--compact">
+            <CreditCard className="hub-assinatura__pay-ico" size={18} strokeWidth={1.75} aria-hidden />
+            <span className="hub-assinatura__micro-label">Forma de pagamento</span>
+            <strong>Não cadastrada</strong>
+          </article>
+          <article className="hub-assinatura__card hub-assinatura__card--compact">
+            <Calendar className="hub-assinatura__pay-ico" size={18} strokeWidth={1.75} aria-hidden />
+            <span className="hub-assinatura__micro-label">Próxima cobrança</span>
+            <strong>{periodEnd ? formatDate(periodEnd) : 'Não prevista'}</strong>
+          </article>
         </div>
 
-        {payments.length === 0 ? (
-          <div className="hub-clientes__empty-state">
-            <Building2 size={28} strokeWidth={1.5} aria-hidden />
-            <p>Nenhuma cobrança registrada ainda.</p>
-          </div>
-        ) : (
-          <div className="hub-assinatura__payments">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Data</th>
-                  <th scope="col">Valor</th>
-                  <th scope="col">Competência</th>
-                  <th scope="col">Situação</th>
-                </tr>
-              </thead>
-              <tbody>
-                {payments.slice(0, 24).map((p) => (
-                  <tr key={p.id}>
-                    <td>{formatDate(p.created_at)}</td>
-                    <td>{formatPlanPrice(p.amount_cents)}</td>
-                    <td>{p.billing_period_key || '—'}</td>
-                    <td>{paymentLabel(p)}</td>
+        <article className="hub-assinatura__card hub-assinatura__card--history">
+          <h3 className="hub-assinatura__history-title">Histórico de pagamentos</h3>
+          {payments.length === 0 ? (
+            <div className="hub-assinatura__empty-hero hub-assinatura__empty-hero--inset">
+              <span className="hub-assinatura__empty-orb" aria-hidden>
+                <Receipt size={28} strokeWidth={1.5} />
+              </span>
+              <p className="hub-assinatura__empty-title">Tudo em dia por aqui!</p>
+              <p className="hub-assinatura__empty-copy">
+                Você ainda não possui cobranças. Quando contratar uma assinatura paga, poderá acompanhar
+                seus pagamentos por aqui.
+              </p>
+            </div>
+          ) : (
+            <div className="hub-assinatura__payments">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Data</th>
+                    <th scope="col">Valor</th>
+                    <th scope="col">Competência</th>
+                    <th scope="col">Situação</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody>
+                  {payments.slice(0, 24).map((p) => (
+                    <tr key={p.id}>
+                      <td>{formatDate(p.created_at)}</td>
+                      <td>{formatPlanPrice(p.amount_cents)}</td>
+                      <td>{p.billing_period_key || '—'}</td>
+                      <td>{paymentLabel(p)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </article>
       </section>
     </div>
   );
@@ -895,6 +1018,7 @@ function ProposalCard({
   paidPlans,
   hasMpLink,
   checkoutEligible,
+  isFounder,
   busy,
   onAccept,
   onGoPlans,
@@ -903,93 +1027,131 @@ function ProposalCard({
   paidPlans: HubPaidPlan[];
   hasMpLink: boolean;
   checkoutEligible: boolean;
+  isFounder: boolean;
   busy: boolean;
   onAccept: () => void;
   onGoPlans: () => void;
 }) {
   const view = buildProposalView(proposal, paidPlans);
   const statusUi = proposalStatusLabel(proposal, hasMpLink);
+  const isFounderOffer =
+    isFounder || /fundador/i.test(proposal.title || '') || /fundador/i.test(proposal.notes || '');
 
   return (
     <article className="hub-assinatura__proposal">
-      <header className="hub-assinatura__proposal-head">
-        <div>
-          <h3 className="hub-assinatura__proposal-title">{proposal.title}</h3>
-          {proposal.notes ? <p className="hub-assinatura__proposal-notes">{proposal.notes}</p> : null}
-        </div>
-        <span className={`hub-assinatura__proposal-badge hub-assinatura__proposal-badge--${statusUi.tone}`}>
-          {statusUi.label}
-        </span>
+      <header className="hub-assinatura__proposal-hero">
+        <p className="hub-assinatura__proposal-kicker">
+          <Award size={14} strokeWidth={1.75} aria-hidden />
+          {isFounderOffer
+            ? 'Benefício exclusivo de Parceiro Fundador'
+            : statusUi.label}
+        </p>
+        <h3 className="hub-assinatura__proposal-headline">
+          {isFounderOffer ? 'Uma parceria que vale mais.' : proposal.title}
+        </h3>
+        <p className="hub-assinatura__proposal-lead">
+          {proposal.notes ||
+            (isFounderOffer
+              ? 'Condições especiais para continuar crescendo com o PetMi.'
+              : 'Condições comerciais negociadas para o seu estabelecimento.')}
+        </p>
       </header>
 
-      <div className="hub-assinatura__proposal-pricing">
+      <div className="hub-assinatura__proposal-planrow">
         <div>
-          <span className="hub-assinatura__stat-label">Preço de tabela</span>
-          <p className="hub-assinatura__price-was">{formatPlanPrice(view.originalCents)}</p>
+          <span className="hub-assinatura__micro-label">Seu plano</span>
+          <p className="hub-assinatura__proposal-plan-name">{view.planName}</p>
+          <p className="hub-assinatura__proposal-plan-tag">Gestão completa da sua operação.</p>
         </div>
-        <div>
-          <span className="hub-assinatura__stat-label">Mensalidade negociada</span>
-          <p className="hub-assinatura__price-now">
+        <div className="hub-assinatura__proposal-plan-price">
+          {view.originalCents != null && view.savings != null ? (
+            <span className="hub-assinatura__price-was">
+              {formatPlanPrice(view.originalCents)}/mês
+            </span>
+          ) : null}
+          <p className="hub-assinatura__price-hero hub-assinatura__price-hero--sm">
             {formatPlanPrice(view.negotiatedCents)}
-            <span className="hub-assinatura__stat-period">/mês</span>
+            <span>/mês</span>
           </p>
-        </div>
-        {view.savings != null ? (
-          <div>
-            <span className="hub-assinatura__stat-label">Economia</span>
-            <p className="hub-assinatura__price-save">{formatPlanPrice(view.savings)}/mês</p>
-          </div>
-        ) : null}
-        <div>
-          <span className="hub-assinatura__stat-label">Plano</span>
-          <p className="hub-assinatura__price-now">{view.planName}</p>
+          {view.savings != null ? (
+            <span className="hub-assinatura__save-chip">
+              {formatPlanPrice(view.savings)} de economia mensal
+            </span>
+          ) : null}
         </div>
       </div>
 
       <div className="hub-assinatura__proposal-cols">
         <div>
-          <h4 className="hub-assinatura__subhead">Incluso no plano</h4>
-          <ul className="hub-assinatura__checklist">
+          <h4 className="hub-assinatura__subhead">Tudo que está incluso</h4>
+          <ul className="hub-assinatura__check-rows">
             {view.included.map((b) => (
-              <li key={b.key}>{b.label}</li>
+              <li key={b.key}>
+                <Check size={15} strokeWidth={2.25} aria-hidden />
+                <span>{b.label}</span>
+              </li>
             ))}
+            {view.unitLabel ? (
+              <li>
+                <Check size={15} strokeWidth={2.25} aria-hidden />
+                <span>{view.unitLabel}</span>
+              </li>
+            ) : null}
           </ul>
-          {view.capacityLine ? <p className="hub-assinatura__note">{view.capacityLine}</p> : null}
         </div>
-        <div>
-          <h4 className="hub-assinatura__subhead">Cortesias negociadas</h4>
-          {view.gratuities.length === 0 ? (
-            <p className="hub-assinatura__empty">Nenhuma cortesia além do preço do plano.</p>
+        <aside className="hub-assinatura__benefit-card">
+          <p className="hub-assinatura__benefit-kicker">
+            <Gift size={14} strokeWidth={1.75} aria-hidden />
+            Seus benefícios exclusivos
+          </p>
+          {view.usersTotal != null ? (
+            <>
+              <p className="hub-assinatura__benefit-stat">{view.usersTotal} usuários</p>
+              <p className="hub-assinatura__benefit-meta">
+                {view.usersBase != null
+                  ? `${view.usersBase} inclusos${
+                      view.usersExtra > 0 ? ` + ${view.usersExtra} de cortesia` : ''
+                    }`
+                  : null}
+              </p>
+            </>
           ) : (
-            <ul className="hub-assinatura__checklist hub-assinatura__checklist--gift">
-              {view.gratuities.map((g) => (
-                <li key={g.key}>{g.label}</li>
-              ))}
-            </ul>
+            <p className="hub-assinatura__benefit-meta">Condições comerciais especiais.</p>
           )}
-        </div>
+          <hr className="hub-assinatura__benefit-rule" />
+          <p className="hub-assinatura__benefit-foot">
+            {isFounderOffer ? 'Mensalidade especial de Fundador' : 'Mensalidade negociada'}
+          </p>
+        </aside>
       </div>
 
-      <div className="hub-assinatura__proposal-meta">
-        {proposal.expires_at ? (
-          <span>Válida para aceite até {formatDate(proposal.expires_at)}</span>
-        ) : (
-          <span>Sem prazo de aceite definido</span>
-        )}
-      </div>
+      {proposal.status !== 'sent' ? (
+        <p className={`hub-assinatura__proposal-badge hub-assinatura__proposal-badge--${statusUi.tone}`}>
+          {statusUi.label}
+        </p>
+      ) : null}
 
-      <div className="hub-assinatura__proposal-actions">
+      <div className="hub-assinatura__proposal-footer">
+        <p className="hub-assinatura__proposal-meta">
+          <Calendar size={14} strokeWidth={1.75} aria-hidden />
+          {proposal.expires_at
+            ? `Disponível para aceite até ${formatDate(proposal.expires_at)}`
+            : 'Sem prazo de aceite definido'}
+        </p>
         {proposal.status === 'sent' ? (
           <>
             <button
               type="button"
-              className="pet-wizard__btn pet-wizard__btn--primary"
+              className="pet-wizard__btn pet-wizard__btn--primary hub-assinatura__btn-block"
               disabled={busy}
               onClick={onAccept}
             >
-              {busy ? 'Abrindo…' : 'Aceitar condições comerciais'}
+              {busy ? 'Abrindo…' : 'Revisar e aceitar proposta'}
             </button>
-            <p className="hub-assinatura__note">Nenhuma cobrança nesta etapa.</p>
+            <p className="hub-assinatura__secure-note">
+              <ShieldCheck size={14} strokeWidth={1.75} aria-hidden />
+              Nenhuma cobrança será realizada nesta etapa
+            </p>
           </>
         ) : null}
         {proposal.status === 'accepted' && checkoutEligible && !hasMpLink ? (
@@ -1008,6 +1170,7 @@ function ProposalCard({
 function ProposalAcceptModal({
   proposal,
   paidPlans,
+  isFounder,
   agreed,
   busy,
   onAgreedChange,
@@ -1016,6 +1179,7 @@ function ProposalAcceptModal({
 }: {
   proposal: HubCommercialProposal | null;
   paidPlans: HubPaidPlan[];
+  isFounder: boolean;
   agreed: boolean;
   busy: boolean;
   onAgreedChange: (v: boolean) => void;
@@ -1024,6 +1188,8 @@ function ProposalAcceptModal({
 }) {
   if (!proposal) return null;
   const view = buildProposalView(proposal, paidPlans);
+  const isFounderOffer =
+    isFounder || /fundador/i.test(proposal.title || '') || /fundador/i.test(proposal.notes || '');
 
   return (
     <HubModal
@@ -1031,7 +1197,11 @@ function ProposalAcceptModal({
       onClose={onClose}
       size="lg"
       title="Confirme suas condições comerciais"
-      subtitle="Nenhuma cobrança será feita nesta etapa."
+      subtitle={
+        isFounderOffer
+          ? 'Revise os detalhes da sua proposta exclusiva de Parceiro Fundador antes de confirmar.'
+          : 'Revise os detalhes da proposta antes de confirmar.'
+      }
       footer={
         <div className="hub-assinatura__modal-footer">
           <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" disabled={busy} onClick={onClose}>
@@ -1049,58 +1219,73 @@ function ProposalAcceptModal({
       }
     >
       <div className="hub-assinatura__modal-body">
-        <dl className="hub-assinatura__review-dl">
-          <div>
-            <dt>Plano</dt>
-            <dd>{view.planName}</dd>
+        <div className="hub-assinatura__modal-summary">
+          <div className="hub-assinatura__modal-summary-top">
+            <div>
+              <span className="hub-assinatura__micro-label">Plano contratado</span>
+              <p className="hub-assinatura__proposal-plan-name">{view.planName}</p>
+            </div>
+            <div className="hub-assinatura__proposal-plan-price">
+              {view.originalCents != null && view.savings != null ? (
+                <span className="hub-assinatura__price-was">{formatPlanPrice(view.originalCents)}</span>
+              ) : null}
+              <p className="hub-assinatura__price-hero hub-assinatura__price-hero--sm">
+                {formatPlanPrice(view.negotiatedCents)}
+                <span> /mês</span>
+              </p>
+            </div>
           </div>
-          <div>
-            <dt>Preço de tabela</dt>
-            <dd>
-              <span className="hub-assinatura__price-was">{formatPlanPrice(view.originalCents)}</span>
-            </dd>
-          </div>
-          <div>
-            <dt>Mensalidade negociada</dt>
-            <dd>{formatPlanPrice(view.negotiatedCents)}/mês</dd>
-          </div>
+
+          <ul className="hub-assinatura__modal-feat">
+            <li>
+              <LayoutGrid size={16} strokeWidth={1.75} aria-hidden />
+              <span>
+                {view.included.length === 1
+                  ? view.included[0].label
+                  : `Todos os ${view.included.length} módulos operacionais`}
+              </span>
+            </li>
+            {view.usersTotal != null ? (
+              <li>
+                <Users size={16} strokeWidth={1.75} aria-hidden />
+                <span>
+                  {view.usersTotal} usuários
+                  {view.usersExtra > 0 ? ` — ${view.usersExtra} em cortesia` : ''}
+                </span>
+              </li>
+            ) : null}
+            {view.unitLabel ? (
+              <li>
+                <Building2 size={16} strokeWidth={1.75} aria-hidden />
+                <span>{view.unitLabel}</span>
+              </li>
+            ) : null}
+            {isFounderOffer ? (
+              <li>
+                <Gift size={16} strokeWidth={1.75} aria-hidden />
+                <span>Condição comercial exclusiva de Fundador</span>
+              </li>
+            ) : null}
+          </ul>
+
           {view.savings != null ? (
-            <div>
-              <dt>Economia</dt>
-              <dd>{formatPlanPrice(view.savings)}/mês</dd>
+            <div className="hub-assinatura__modal-save-row">
+              <span>Economia mensal no plano base</span>
+              <strong>{formatPlanPrice(view.savings)}</strong>
             </div>
           ) : null}
-          {proposal.expires_at ? (
-            <div>
-              <dt>Validade para aceite</dt>
-              <dd>{formatDate(proposal.expires_at)}</dd>
-            </div>
-          ) : null}
-        </dl>
+        </div>
 
-        <h4 className="hub-assinatura__subhead">Módulos e capacidades inclusos</h4>
-        <ul className="hub-assinatura__checklist">
-          {view.included.map((b) => (
-            <li key={b.key}>{b.label}</li>
-          ))}
-        </ul>
-        {view.capacityLine ? <p className="hub-assinatura__note">{view.capacityLine}</p> : null}
-
-        {view.gratuities.length > 0 ? (
-          <>
-            <h4 className="hub-assinatura__subhead">Cortesias negociadas</h4>
-            <ul className="hub-assinatura__checklist hub-assinatura__checklist--gift">
-              {view.gratuities.map((g) => (
-                <li key={g.key}>{g.label}</li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-
-        <p className="hub-assinatura__modal-warn">
-          O aceite registra o acordo comercial. A autorização de pagamento no Mercado Pago é um passo
-          posterior e separado.
-        </p>
+        <div className="hub-assinatura__modal-safe">
+          <ShieldCheck size={18} strokeWidth={1.75} aria-hidden />
+          <div>
+            <strong>Nenhuma cobrança será realizada agora</strong>
+            <p>
+              O aceite registra o acordo comercial. A autorização de pagamento no Mercado Pago é um passo
+              posterior e separado.
+            </p>
+          </div>
+        </div>
 
         <label className="hub-assinatura__auth-check">
           <input
@@ -1109,7 +1294,7 @@ function ProposalAcceptModal({
             disabled={busy}
             onChange={(e) => onAgreedChange(e.target.checked)}
           />
-          <span>Li e concordo com as condições comerciais apresentadas nesta proposta.</span>
+          <span>Li e concordo com os valores, benefícios e condições apresentados nesta proposta.</span>
         </label>
       </div>
     </HubModal>
@@ -1174,7 +1359,7 @@ function CheckoutReviewPanel({
           </dd>
         </div>
         <div>
-          <dt>Capacidades</dt>
+          <dt>Módulos</dt>
           <dd>{formatCapabilitiesLine(caps)}</dd>
         </div>
         <div>
@@ -1262,8 +1447,7 @@ function PaidPlanCard({
     >
       <div className="hub-plan-offer__top">
         {current ? <span className="hub-plan-offer__badge">Plano atual</span> : null}
-        {selected && !current ? <span className="hub-plan-offer__badge">Selecionado</span> : null}
-        {!current && !selected ? <span className="hub-plan-offer__badge hub-plan-offer__badge--empty" /> : null}
+        {!current ? <span className="hub-plan-offer__badge hub-plan-offer__badge--empty" /> : null}
         {highlight ? <span className="hub-plan-offer__kicker">{highlight}</span> : null}
       </div>
       <span className="hub-plan-offer__name">{plan.name}</span>
@@ -1289,24 +1473,6 @@ function PaidPlanCard({
 }
 
 /* ——— Helpers de apresentação ——— */
-
-function SummaryStat({
-  label,
-  value,
-  meta,
-}: {
-  label: string;
-  value: React.ReactNode;
-  meta?: string;
-}) {
-  return (
-    <article className="hub-assinatura__stat">
-      <span className="hub-assinatura__stat-label">{label}</span>
-      <strong className="hub-assinatura__stat-value">{value}</strong>
-      {meta ? <span className="hub-assinatura__stat-meta">{meta}</span> : null}
-    </article>
-  );
-}
 
 function buildProposalView(proposal: HubCommercialProposal, paidPlans: HubPaidPlan[]) {
   const items = (proposal.items || []).filter((i) => i.included && i.item_kind !== 'extension');
@@ -1342,27 +1508,27 @@ function buildProposalView(proposal: HubCommercialProposal, paidPlans: HubPaidPl
 
   const baseUsers = catalog?.max_users ?? null;
   const baseUnits = catalog?.max_units ?? null;
+  const usersTotal =
+    baseUsers != null || extraUsers > 0 ? (baseUsers ?? 0) + extraUsers : null;
+  const unitsTotal =
+    baseUnits != null || extraUnits > 0 ? (baseUnits ?? 0) + extraUnits : null;
+  const unitLabel =
+    unitsTotal == null
+      ? null
+      : unitsTotal === 1
+        ? '1 unidade'
+        : `${unitsTotal} unidades`;
   let capacityLine: string | null = null;
-  if (baseUsers != null || extraUsers > 0) {
-    const total = (baseUsers ?? 0) + extraUsers;
+  if (usersTotal != null) {
     capacityLine =
       extraUsers > 0
-        ? `${total} usuários no total (${baseUsers ?? 0} inclusos + ${extraUsers} em cortesia)`
+        ? `${usersTotal} usuários no total (${baseUsers ?? 0} inclusos + ${extraUsers} em cortesia)`
         : baseUsers != null
           ? `Até ${baseUsers} usuários inclusos`
           : null;
   }
-  if (baseUnits != null || extraUnits > 0) {
-    const total = (baseUnits ?? 0) + extraUnits;
-    const unitBit =
-      extraUnits > 0
-        ? `${total} ${total === 1 ? 'unidade' : 'unidades'} (${baseUnits ?? 0} inclusas + ${extraUnits} em cortesia)`
-        : baseUnits === 1
-          ? '1 unidade'
-          : baseUnits != null
-            ? `Até ${baseUnits} unidades`
-            : null;
-    capacityLine = [capacityLine, unitBit].filter(Boolean).join(' · ');
+  if (unitLabel) {
+    capacityLine = [capacityLine, unitLabel].filter(Boolean).join(' · ');
   }
 
   return {
@@ -1373,6 +1539,10 @@ function buildProposalView(proposal: HubCommercialProposal, paidPlans: HubPaidPl
     included,
     gratuities,
     capacityLine,
+    usersTotal,
+    usersBase: baseUsers,
+    usersExtra: extraUsers,
+    unitLabel,
   };
 }
 
@@ -1425,16 +1595,6 @@ function statusNotice(
     return { tone: 'ok', text: `Próxima cobrança prevista em ${formatDate(sub.current_period_end)}.` };
   }
   return null;
-}
-
-function statusLabel(
-  sub: NonNullable<HubSubscriptionMe['subscription']>,
-  isFounder: boolean,
-  onTrial: boolean,
-): string {
-  if (onTrial) return 'Período de avaliação — experiência Essencial';
-  if (isFounder) return 'Programa Fundador — acesso antecipado sem cobrança pública ainda';
-  return shortStatus(sub, isFounder, onTrial);
 }
 
 function shortStatus(
