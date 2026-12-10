@@ -29,6 +29,7 @@ import {
 import {
   isValidMercadoPagoSignature,
   mercadoPagoConfigured,
+  resolveCheckoutPayerEmail,
 } from './hubMercadoPago.js';
 import { enqueuePlatformBillingInbox } from './hubPlatformBillingInbox.js';
 import {
@@ -188,43 +189,16 @@ export const postHubSubscriptionCheckout = asyncHandler(async (req: Request, res
     parsed.data.idempotency_key || headerKey || `hub_checkout_${randomUUID().replace(/-/g, '')}`;
 
   const backUrl = `${hubWebBase()}/hub/assinatura?retorno=1`;
-
-  // #region agent log
-  {
-    const accountLocal = email.split('@')[0] || '';
-    const accountDomain = email.includes('@') ? email.split('@')[1] : '';
-    const debugPayload = {
-      sessionId: '6dfb09',
-      runId: 'pre-fix',
-      hypothesisId: 'A',
-      location: 'hubSubscriptionController.ts:postHubSubscriptionCheckout',
-      message: 'checkout payer source before MP',
-      data: {
-        clinicIdPrefix: clinic.clinicId.slice(0, 8),
-        isHomologClinic: isBillingHomologClinic(clinic.clinicId),
-        accountLocal,
-        accountDomain,
-        payerEmailEqualsAccount: true,
-        planSlug: parsed.data.plan_slug,
-        providerEnv: process.env.HUB_MP_PROVIDER_ENV || null,
-        hasHomologPayerEnv: Boolean(process.env.HUB_MP_HOMOLOG_PAYER_EMAIL?.trim()),
-      },
-      timestamp: Date.now(),
-    };
-    console.warn('[hub-checkout-debug]', JSON.stringify(debugPayload));
-    fetch('http://127.0.0.1:7824/ingest/c1d20040-57dc-45b9-984b-05d663b766c8', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '6dfb09' },
-      body: JSON.stringify(debugPayload),
-    }).catch(() => {});
-  }
-  // #endregion
+  const payerEmail = resolveCheckoutPayerEmail({
+    accountEmail: email,
+    isHomologClinic: isBillingHomologClinic(clinic.clinicId),
+  });
 
   try {
     const result = await runPlatformCheckout({
       clinicId: clinic.clinicId,
       userId: req.user!.id,
-      payerEmail: email,
+      payerEmail,
       planSlug: parsed.data.plan_slug,
       idempotencyKey,
       backUrl,

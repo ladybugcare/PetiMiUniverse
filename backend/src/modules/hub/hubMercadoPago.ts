@@ -35,6 +35,46 @@ export function mercadoPagoProviderEnvFromToken(
   return token.startsWith('TEST-') ? 'test' : 'prod';
 }
 
+/** Erro da API MP com status HTTP — 4xx = rejeição definitiva (nada criado). */
+export class MercadoPagoApiError extends Error {
+  readonly httpStatus: number;
+
+  constructor(message: string, httpStatus: number) {
+    super(message);
+    this.name = 'MercadoPagoApiError';
+    this.httpStatus = httpStatus;
+  }
+
+  get isDefinitiveClientRejection(): boolean {
+    return this.httpStatus >= 400 && this.httpStatus < 500;
+  }
+}
+
+/**
+ * Em TEST + clínica de homologação, usa HUB_MP_HOMOLOG_PAYER_EMAIL (buyer de test_user).
+ * Fora disso, sempre o e-mail da conta — não altera cadastro nem produção.
+ */
+export function resolveCheckoutPayerEmail(input: {
+  accountEmail: string;
+  isHomologClinic: boolean;
+}): string {
+  const account = String(input.accountEmail || '').trim();
+  if (!account) return account;
+  if (mercadoPagoProviderEnvFromToken() !== 'test') return account;
+  if (!input.isHomologClinic) return account;
+  const override = String(process.env.HUB_MP_HOMOLOG_PAYER_EMAIL || '').trim();
+  return override || account;
+}
+
+/** Mensagens / marcas de rejeição MP em que sabemos que o preapproval não foi criado. */
+export function isDefinitiveMpCreateRejection(lastError: string | null | undefined): boolean {
+  const msg = String(lastError || '');
+  if (!msg) return false;
+  if (msg.includes('[mp_client_4xx]')) return true;
+  if (/both payer and collector must be real or test users/i.test(msg)) return true;
+  return false;
+}
+
 /** Manifest do Mercado Pago: id, request-id e ts, HMAC-SHA256 em hex. */
 export function isValidMercadoPagoSignature(input: {
   signatureHeader: string | undefined;
@@ -118,35 +158,6 @@ export async function createMercadoPagoPreapproval(input: {
   const notification = webhookUrl();
   if (notification) body.notification_url = notification;
 
-  // #region agent log
-  const payerLocal = String(input.payerEmail || '').split('@')[0] || '';
-  const payerDomain = String(input.payerEmail || '').includes('@')
-    ? String(input.payerEmail).split('@')[1]
-    : '';
-  const debugPayloadPre = {
-    sessionId: '6dfb09',
-    runId: 'pre-fix',
-    hypothesisId: 'A',
-    location: 'hubMercadoPago.ts:createMercadoPagoPreapproval:pre',
-    message: 'MP preapproval request (sanitized)',
-    data: {
-      payerLocal,
-      payerDomain,
-      providerEnv: mercadoPagoProviderEnvFromToken(token),
-      amountReais: Number(input.amountReais.toFixed(2)),
-      externalRefPrefix: externalReference.slice(0, 12),
-      hasBillingStart: Boolean(input.billingStartAt),
-    },
-    timestamp: Date.now(),
-  };
-  console.warn('[hub-checkout-debug]', JSON.stringify(debugPayloadPre));
-  fetch('http://127.0.0.1:7824/ingest/c1d20040-57dc-45b9-984b-05d663b766c8', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '6dfb09' },
-    body: JSON.stringify(debugPayloadPre),
-  }).catch(() => {});
-  // #endregion
-
   const res = await fetch(`${MP_API}/preapproval`, {
     method: 'POST',
     headers: {
@@ -168,35 +179,7 @@ export async function createMercadoPagoPreapproval(input: {
       data.message ||
       data.error ||
       `Mercado Pago respondeu ${res.status}`;
-    // #region agent log
-    const debugPayloadErr = {
-      sessionId: '6dfb09',
-      runId: 'pre-fix',
-      hypothesisId: 'A',
-      location: 'hubMercadoPago.ts:createMercadoPagoPreapproval:error',
-      message: 'MP preapproval rejected',
-      data: {
-        httpStatus: res.status,
-        mpMessage: data.message || null,
-        mpError: data.error || null,
-        mpCause: (data.cause || []).map((c) => ({
-          code: c.code || null,
-          description: c.description || null,
-        })),
-        detail,
-        payerDomain,
-        providerEnv: mercadoPagoProviderEnvFromToken(token),
-      },
-      timestamp: Date.now(),
-    };
-    console.error('[hub-checkout-debug]', JSON.stringify(debugPayloadErr));
-    fetch('http://127.0.0.1:7824/ingest/c1d20040-57dc-45b9-984b-05d663b766c8', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '6dfb09' },
-      body: JSON.stringify(debugPayloadErr),
-    }).catch(() => {});
-    // #endregion
-    throw new Error(detail);
+    throw new MercadoPagoApiError(detail, res.status);
   }
   return data;
 }

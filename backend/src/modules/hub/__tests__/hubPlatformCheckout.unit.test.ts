@@ -4,6 +4,10 @@ import {
   CHARGEABLE_OR_PENDING_MP_STATUSES,
   mercadoPagoProviderEnv,
 } from '../hubPlatformCheckout.js';
+import {
+  isDefinitiveMpCreateRejection,
+  resolveCheckoutPayerEmail,
+} from '../hubMercadoPago.js';
 import { stagePlanCheckout } from '../hubSubscriptionService.js';
 
 describe('hubPlatformCheckout helpers (Fase 1A)', () => {
@@ -90,6 +94,48 @@ describe('hubPlatformCheckout helpers (Fase 1A)', () => {
     else delete process.env.MERCADOPAGO_ACCESS_TOKEN;
     if (prevEnv !== undefined) process.env.HUB_MP_PROVIDER_ENV = prevEnv;
     else delete process.env.HUB_MP_PROVIDER_ENV;
+  });
+
+  it('resolveCheckoutPayerEmail só troca em TEST + homolog + env', () => {
+    const prevToken = process.env.MERCADOPAGO_ACCESS_TOKEN;
+    const prevEnv = process.env.HUB_MP_PROVIDER_ENV;
+    const prevPayer = process.env.HUB_MP_HOMOLOG_PAYER_EMAIL;
+    const account = 'diana.paixao@petmi.staging';
+    const buyer = 'TESTUSER_buyer@testuser.com';
+
+    process.env.HUB_MP_PROVIDER_ENV = 'test';
+    process.env.HUB_MP_HOMOLOG_PAYER_EMAIL = buyer;
+    expect(resolveCheckoutPayerEmail({ accountEmail: account, isHomologClinic: true })).toBe(buyer);
+    expect(resolveCheckoutPayerEmail({ accountEmail: account, isHomologClinic: false })).toBe(
+      account,
+    );
+
+    delete process.env.HUB_MP_HOMOLOG_PAYER_EMAIL;
+    expect(resolveCheckoutPayerEmail({ accountEmail: account, isHomologClinic: true })).toBe(
+      account,
+    );
+
+    process.env.HUB_MP_HOMOLOG_PAYER_EMAIL = buyer;
+    process.env.HUB_MP_PROVIDER_ENV = 'prod';
+    expect(resolveCheckoutPayerEmail({ accountEmail: account, isHomologClinic: true })).toBe(
+      account,
+    );
+
+    if (prevToken !== undefined) process.env.MERCADOPAGO_ACCESS_TOKEN = prevToken;
+    else delete process.env.MERCADOPAGO_ACCESS_TOKEN;
+    if (prevEnv !== undefined) process.env.HUB_MP_PROVIDER_ENV = prevEnv;
+    else delete process.env.HUB_MP_PROVIDER_ENV;
+    if (prevPayer !== undefined) process.env.HUB_MP_HOMOLOG_PAYER_EMAIL = prevPayer;
+    else delete process.env.HUB_MP_HOMOLOG_PAYER_EMAIL;
+  });
+
+  it('isDefinitiveMpCreateRejection reconhece payer/collector e marca 4xx', () => {
+    expect(
+      isDefinitiveMpCreateRejection('Both payer and collector must be real or test users'),
+    ).toBe(true);
+    expect(isDefinitiveMpCreateRejection('[mp_client_4xx] invalid payer')).toBe(true);
+    expect(isDefinitiveMpCreateRejection('timeout contacting MP')).toBe(false);
+    expect(isDefinitiveMpCreateRejection(null)).toBe(false);
   });
 });
 

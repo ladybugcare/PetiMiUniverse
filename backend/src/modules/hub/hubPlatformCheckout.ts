@@ -30,9 +30,11 @@ import {
 import {
   createMercadoPagoPreapproval,
   fetchMercadoPagoPreapproval,
+  isDefinitiveMpCreateRejection,
   mercadoPagoAccessToken,
   mercadoPagoConfigured,
   mercadoPagoProviderEnvFromToken,
+  MercadoPagoApiError,
   preapprovalCheckoutUrl,
   type MercadoPagoPreapproval,
 } from './hubMercadoPago.js';
@@ -506,6 +508,21 @@ async function markIntentOutcomeUnknown(intentId: string, lastError: string): Pr
   if (error) throw error;
 }
 
+/** Rejeição definitiva do MP (4xx) — nada criado remotamente; libera novo checkout. */
+async function markIntentFailed(intentId: string, lastError: string): Promise<void> {
+  const now = new Date().toISOString();
+  const { error } = await supabaseAdmin
+    .from('hub_platform_checkout_intents')
+    .update({
+      state: 'failed',
+      last_error: lastError.slice(0, 2000),
+      updated_at: now,
+    })
+    .eq('id', intentId)
+    .in('state', ['mp_submitted', 'outcome_unknown', 'created']);
+  if (error) throw error;
+}
+
 async function confirmIntentWithPreapproval(input: {
   intent: HubCheckoutIntentRow;
   preapproval: MercadoPagoPreapproval;
@@ -652,37 +669,20 @@ export async function runPlatformCheckout(
   });
 
   // 1) Intent em voo existente (qualquer key)
-  const inflight = await findInflightCheckoutIntent(input.clinicId);
-  // #region agent log
-  {
-    const debugPayload = {
-      sessionId: '6dfb09',
-      runId: 'pre-fix',
-      hypothesisId: 'B',
-      location: 'hubPlatformCheckout.ts:runPlatformCheckout:inflight',
-      message: 'checkout prior intent / payer domain',
-      data: {
-        clinicIdPrefix: input.clinicId.slice(0, 8),
-        inflightState: inflight?.state || null,
-        inflightIdPrefix: inflight?.id?.slice(0, 8) || null,
-        payerDomain: String(input.payerEmail || '').includes('@')
-          ? String(input.payerEmail).split('@')[1]
-          : '',
-        amountCents: quote.amountCents,
-        planSlug: quote.plan.slug,
-        subStatus: quote.sub.status,
-        providerEnv,
-      },
-      timestamp: Date.now(),
-    };
-    console.warn('[hub-checkout-debug]', JSON.stringify(debugPayload));
-    fetch('http://127.0.0.1:7824/ingest/c1d20040-57dc-45b9-984b-05d663b766c8', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '6dfb09' },
-      body: JSON.stringify(debugPayload),
-    }).catch(() => {});
+  let inflight = await findInflightCheckoutIntent(input.clinicId);
+  // Rejeição 4xx já conhecida (ex.: payer/collector) sem preapproval — libera retry.
+  if (
+    inflight &&
+    inflight.state === 'outcome_unknown' &&
+    !inflight.mp_preapproval_id &&
+    isDefinitiveMpCreateRejection(inflight.last_error)
+  ) {
+    await markIntentFailed(
+      inflight.id,
+      inflight.last_error || '[mp_client_4xx] rejeição definitiva anterior',
+    );
+    inflight = null;
   }
-  // #endregion
   if (inflight) {
     if (inflight.state === 'outcome_unknown' || inflight.state === 'mp_submitted') {
       throw new HubCheckoutBlockedError(
@@ -1027,8 +1027,12 @@ async function executeClaimedCreate(input: {
     });
   } catch (e) {
     const msg = (e as Error).message || 'Falha ao criar preapproval';
-    // Após mp_submitted, falha de rede pode ter criado no MP — conservador.
-    await markIntentOutcomeUnknown(claimed.id, msg);
+    if (e instanceof MercadoPagoApiError && e.isDefinitiveClientRejection) {
+      await markIntentFailed(claimed.id, `[mp_client_4xx] ${msg}`);
+    } else {
+      // Rede/5xx: pode ter criado no MP — conservador.
+      await markIntentOutcomeUnknown(claimed.id, msg);
+    }
     throw e;
   }
 
