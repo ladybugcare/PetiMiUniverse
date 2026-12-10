@@ -15,6 +15,62 @@ import {
 } from './hubSubscriptionService.js';
 import { defaultModulesForPlanSlug } from './hubPlanDefaults.js';
 
+/**
+ * Pós-aceite da proposta: não cobra sozinho.
+ * Se a assinatura estava cancelada (ex.: trial encerrado), reabre como `pending_payment`
+ * para o CADMIN autorizar no Mercado Pago com o valor negociado.
+ */
+export function subscriptionStatusAfterProposalAccept(currentStatus: string): {
+  status?: 'pending_payment';
+  clearCanceledAt?: boolean;
+} {
+  if (currentStatus === 'canceled') {
+    return { status: 'pending_payment', clearCanceledAt: true };
+  }
+  return {};
+}
+
+/**
+ * Repara clínicas que aceitaram proposta mas ficaram em `canceled`
+ * (bug anterior: aceite não reabria após encerrar trial).
+ */
+export async function healCanceledSubscriptionWithAcceptedProposal(
+  clinicId: string,
+): Promise<Awaited<ReturnType<typeof getClinicSubscription>>> {
+  const sub = await getClinicSubscription(clinicId);
+  if (!sub || sub.status !== 'canceled') return sub;
+  const acceptedId = sub.access_grant_conditions?.accepted_proposal_id;
+  if (!acceptedId) return sub;
+
+  const now = new Date().toISOString();
+  const { error } = await supabaseAdmin
+    .from('clinic_hub_subscriptions')
+    .update({
+      status: 'pending_payment',
+      canceled_at: null,
+      updated_at: now,
+    })
+    .eq('clinic_id', clinicId)
+    .eq('status', 'canceled');
+  if (error) throw error;
+
+  await supabaseAdmin.from('hub_platform_billing_events').insert({
+    clinic_id: clinicId,
+    subscription_id: sub.id,
+    event_type: 'commercial_proposal_accept_heal',
+    details_sanitized: {
+      accepted_proposal_id: acceptedId,
+      reason: 'canceled_with_accepted_proposal',
+    },
+    actor_type: 'system',
+    correlation_id: `proposal_accept_heal:${clinicId}:${now}`,
+    from_state: 'canceled',
+    to_state: 'pending_payment',
+  });
+
+  return getClinicSubscription(clinicId);
+}
+
 export type ProposalStatus = 'draft' | 'sent' | 'accepted' | 'superseded' | 'expired' | 'withdrawn';
 export type ProposalItemKind =
   | 'plan_base'
@@ -293,6 +349,14 @@ export async function acceptCommercialProposal(input: {
   // Preserva benefícios Fundador existentes; não remove automaticamente.
   const keepFounder = Boolean(sub.is_beta || sub.access_grant_origin === 'founder_beta');
 
+  const courtesyItems = (proposal.items || [])
+    .filter((i) => i.included && i.is_gratuity)
+    .map((i) => ({
+      kind: i.item_kind,
+      key: i.item_key,
+      quantity: i.quantity,
+      display_name: i.display_name,
+    }));
   const snapId = await insertContractSnapshot(
     draftProposalAcceptedSnapshot({
       clinicId: input.clinicId,
@@ -308,6 +372,13 @@ export async function acceptCommercialProposal(input: {
       accessGrantOrigin: keepFounder ? 'founder_beta' : 'special_contract',
       maxUnits,
       maxUsers,
+      catalogHintCents:
+        plan.monthly_price_cents != null ? Number(plan.monthly_price_cents) : null,
+      specialConditions: {
+        expires_at: proposal.expires_at ?? null,
+        courtesies: courtesyItems,
+        extension_placeholders: extensionPlaceholders,
+      },
     }),
   );
 
@@ -350,6 +421,15 @@ export async function acceptCommercialProposal(input: {
     if (sub.status === 'beta' || sub.status === 'trialing') {
       updates.status = sub.status;
     }
+  }
+
+  // Aceite não inicia cobrança MP, mas reabre assinatura encerrada para o passo de autorização.
+  const revive = subscriptionStatusAfterProposalAccept(sub.status);
+  if (revive.status) {
+    updates.status = revive.status;
+  }
+  if (revive.clearCanceledAt) {
+    updates.canceled_at = null;
   }
 
   const { error: upErr } = await supabaseAdmin
@@ -396,7 +476,7 @@ export async function acceptCommercialProposal(input: {
     actor_type: 'clinic',
     correlation_id: `proposal_accept:${proposal.id}`,
     from_state: sub.status,
-    to_state: keepFounder ? sub.status : sub.status,
+    to_state: typeof updates.status === 'string' ? updates.status : sub.status,
   });
 
   const fresh = await getCommercialProposal(proposal.id, input.clinicId);

@@ -184,6 +184,12 @@ export function draftIntentQuoteSnapshot(input: {
   enabledModules: string[];
   checkoutIntentId: string;
   overrideMonthlyCents: number | null;
+  /** Capacidade negociada (proposta aceita); null = catálogo / sem limite explícito. */
+  maxUnits?: number | null;
+  maxUsers?: number | null;
+  catalogHintCents?: number | null;
+  specialConditions?: Record<string, unknown>;
+  accessGrantOrigin?: HubAccessGrantOrigin | null;
 }): ContractSnapshotDraft {
   const fromOverride = input.overrideMonthlyCents != null;
   return {
@@ -195,19 +201,21 @@ export function draftIntentQuoteSnapshot(input: {
     amountCents: input.amountCents,
     priceProvenance: fromOverride ? 'admin_override' : 'catalog_inferred_unverified',
     priceVerificationStatus: fromOverride ? 'verified' : 'unverified',
-    catalogHintCents: input.amountCents,
+    catalogHintCents:
+      input.catalogHintCents != null ? input.catalogHintCents : input.amountCents,
     currency: 'BRL',
     billingPeriod: 'month',
     enabledModules: input.enabledModules,
     planConfig: null,
-    maxUnits: null,
-    maxUsers: null,
+    maxUnits: input.maxUnits ?? null,
+    maxUsers: input.maxUsers ?? null,
     specialConditions: {
       captured_from: 'checkout_intent',
       catalog_reread: false,
       pending_activation: true,
+      ...(input.specialConditions || {}),
     },
-    accessGrantOrigin: 'paid_contract',
+    accessGrantOrigin: input.accessGrantOrigin ?? 'paid_contract',
     revenueEligible: false,
     checkoutIntentId: input.checkoutIntentId,
     mpPreapprovalId: null,
@@ -232,6 +240,8 @@ export function draftProposalAcceptedSnapshot(input: {
   accessGrantOrigin?: HubAccessGrantOrigin | null;
   maxUnits?: number | null;
   maxUsers?: number | null;
+  catalogHintCents?: number | null;
+  specialConditions?: Record<string, unknown>;
 }): ContractSnapshotDraft {
   return {
     clinicId: input.clinicId,
@@ -242,7 +252,7 @@ export function draftProposalAcceptedSnapshot(input: {
     amountCents: input.amountCents,
     priceProvenance: 'admin_override',
     priceVerificationStatus: 'verified',
-    catalogHintCents: null,
+    catalogHintCents: input.catalogHintCents ?? null,
     currency: 'BRL',
     billingPeriod: 'month',
     enabledModules: input.enabledModules,
@@ -255,6 +265,9 @@ export function draftProposalAcceptedSnapshot(input: {
       reason: input.reason.slice(0, 500),
       actor_user_id: input.actorUserId,
       revenue_started: false,
+      capacity_max_users: input.maxUsers ?? null,
+      capacity_max_units: input.maxUnits ?? null,
+      ...(input.specialConditions || {}),
     },
     accessGrantOrigin: input.accessGrantOrigin ?? 'special_contract',
     revenueEligible: false,

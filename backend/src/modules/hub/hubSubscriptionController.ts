@@ -7,6 +7,7 @@ import { ExternalServiceError, ForbiddenError, ValidationError } from '../../uti
 import {
   canStartClinicTrial,
   cancelClinicSubscription,
+  chargeAmountCentsForSubscription,
   getClinicSubscription,
   HubPlanError,
   isBillingHomologClinic,
@@ -22,6 +23,7 @@ import {
 import { SOLO_PRIMARY_MODULE_OPTIONS, VET_SOLO_PLAN_SLUG } from './hubPlanDefaults.js';
 import {
   acceptCommercialProposal,
+  healCanceledSubscriptionWithAcceptedProposal,
   listCommercialProposalsForClinic,
 } from './hubCommercialProposals.js';
 import {
@@ -96,22 +98,23 @@ function commercialSubscriptionView(
   const overrideCents = sub?.override_monthly_cents ?? null;
   const negotiatedSlug =
     typeof sub?.access_grant_conditions?.negotiated_plan_slug === 'string'
-      ? String(sub.access_grant_conditions.negotiated_plan_slug)
-      : sessionSub.base_plan_slug;
+      ? String(sub.access_grant_conditions.negotiated_plan_slug).trim() || null
+      : null;
+  const planSlugForCharge = negotiatedSlug || sessionSub.base_plan_slug;
+  // Override da proposta só vale no plano negociado (mesma regra do checkout).
   const chargeable =
-    overrideCents != null &&
-    overrideCents >= 0 &&
-    negotiatedSlug &&
-    negotiatedSlug === sessionSub.base_plan_slug
-      ? overrideCents
-      : catalogCents;
+    sub && planSlugForCharge && catalogCents != null
+      ? chargeAmountCentsForSubscription(planSlugForCharge, catalogCents, sub)
+      : overrideCents != null && overrideCents >= 0
+        ? overrideCents
+        : catalogCents;
   return {
     ...sessionSub,
     plan_name: sub?.hub_platform_plans?.name ?? null,
     monthly_price_cents: catalogCents,
     override_monthly_cents: overrideCents,
     chargeable_monthly_cents: chargeable,
-    negotiated_plan_slug: negotiatedSlug,
+    negotiated_plan_slug: negotiatedSlug || sessionSub.base_plan_slug,
     current_period_end: sub?.current_period_end ?? null,
     access_grant_expires_at: sub?.access_grant_expires_at ?? null,
     access_grant_origin: sessionSub.access_grant_origin ?? null,
@@ -125,7 +128,7 @@ function commercialSubscriptionView(
 export const getHubSubscriptionMe = asyncHandler(async (req: Request, res: Response) => {
   const clinic = await clinicForUser(req.user!.id);
   if (!clinic) throw new ValidationError('Nenhuma clínica vinculada a esta conta.');
-  const sub = await getClinicSubscription(clinic.clinicId);
+  const sub = await healCanceledSubscriptionWithAcceptedProposal(clinic.clinicId);
   const catalog = await listPublicPlansAndModules();
   const sessionSub = await toSessionSubscriptionPayloadAsync(sub);
   const canManage = isCommercialManager(clinic.role);

@@ -748,6 +748,84 @@ export function overrideCentsForPlanSlug(
   return override;
 }
 
+export type NegotiatedComposition = {
+  applies: boolean;
+  enabledModules: string[] | null;
+  maxUsers: number | null;
+  maxUnits: number | null;
+  preserveFounder: boolean;
+  acceptedProposalId: string | null;
+  specialConditions: Record<string, unknown>;
+};
+
+/**
+ * Composição negociada vigente para um plan_slug (pós-aceite).
+ * Fonte: access_grant_conditions + enabled_modules da assinatura — não o catálogo.
+ */
+export function negotiatedCompositionForPlanSlug(
+  planSlug: string,
+  sub: Pick<
+    ClinicHubSubscriptionRow,
+    'enabled_modules' | 'access_grant_conditions' | 'is_beta' | 'access_grant_origin'
+  >,
+): NegotiatedComposition {
+  const conditions = (sub.access_grant_conditions || {}) as Record<string, unknown>;
+  const negotiatedSlug =
+    typeof conditions.negotiated_plan_slug === 'string'
+      ? conditions.negotiated_plan_slug.trim()
+      : '';
+  const acceptedRaw = conditions.accepted_proposal_id;
+  const acceptedProposalId =
+    typeof acceptedRaw === 'string'
+      ? acceptedRaw
+      : acceptedRaw != null
+        ? String(acceptedRaw)
+        : null;
+  if (!acceptedProposalId || !negotiatedSlug || negotiatedSlug !== planSlug) {
+    return {
+      applies: false,
+      enabledModules: null,
+      maxUsers: null,
+      maxUnits: null,
+      preserveFounder: false,
+      acceptedProposalId: null,
+      specialConditions: {},
+    };
+  }
+  const maxUsersRaw =
+    conditions.capacity_max_users != null ? Number(conditions.capacity_max_users) : NaN;
+  const maxUnitsRaw =
+    conditions.capacity_max_units != null ? Number(conditions.capacity_max_units) : NaN;
+  const maxUsers = Number.isFinite(maxUsersRaw) ? maxUsersRaw : null;
+  const maxUnits = Number.isFinite(maxUnitsRaw) ? maxUnitsRaw : null;
+  const enabledModules =
+    Array.isArray(sub.enabled_modules) && sub.enabled_modules.length > 0
+      ? sub.enabled_modules.map(String)
+      : null;
+  const preserveFounder = Boolean(
+    sub.is_beta || sub.access_grant_origin === 'founder_beta',
+  );
+  return {
+    applies: true,
+    enabledModules,
+    maxUsers,
+    maxUnits,
+    preserveFounder,
+    acceptedProposalId,
+    specialConditions: {
+      source: 'commercial_proposal',
+      proposal_id: acceptedProposalId,
+      benefits_locked_to_proposal: true,
+      capacity_max_users: maxUsers,
+      capacity_max_units: maxUnits,
+      extension_placeholders: conditions.extension_placeholders ?? null,
+      proposal_items: conditions.proposal_items ?? null,
+      negotiated_plan_slug: negotiatedSlug,
+      negotiated_plan_cents: conditions.negotiated_plan_cents ?? null,
+    },
+  };
+}
+
 export function chargeAmountCentsForSubscription(
   planSlug: string,
   planCents: number,
@@ -943,13 +1021,29 @@ export async function applyMercadoPagoPreapproval(input: {
     const { data: prior } = await supabaseAdmin
       .from('clinic_hub_subscriptions')
       .select(
-        'access_grant_origin, access_grant_reason, access_grant_conditions, pending_contract_snapshot_id, override_monthly_cents',
+        'is_beta, enabled_modules, access_grant_origin, access_grant_reason, access_grant_conditions, pending_contract_snapshot_id, override_monthly_cents',
       )
       .eq('id', row.id)
       .maybeSingle();
 
+    const priorConditions =
+      (prior?.access_grant_conditions as Record<string, unknown> | null) ?? null;
+    const priorComposition = negotiatedCompositionForPlanSlug(slug || '', {
+      enabled_modules: Array.isArray(prior?.enabled_modules)
+        ? (prior!.enabled_modules as string[])
+        : [],
+      access_grant_conditions: priorConditions,
+      is_beta: Boolean(prior?.is_beta),
+      access_grant_origin: (prior?.access_grant_origin as ClinicHubSubscriptionRow['access_grant_origin']) ?? null,
+    });
+    const keepFounder =
+      priorComposition.preserveFounder ||
+      Boolean(prior?.is_beta) ||
+      prior?.access_grant_origin === 'founder_beta';
+
     // Promove intent_quote → contracted via INSERT (append-only), não UPDATE do snapshot.
     let contractedSnapshotId: string | null = null;
+    let contractedModules: string[] | null = null;
     const pendingId = prior?.pending_contract_snapshot_id
       ? String(prior.pending_contract_snapshot_id)
       : null;
@@ -960,6 +1054,22 @@ export async function applyMercadoPagoPreapproval(input: {
         .eq('id', pendingId)
         .maybeSingle();
       if (quoteRow && String(quoteRow.lifecycle_role) === 'intent_quote') {
+        const quoteModules = Array.isArray(quoteRow.enabled_modules)
+          ? (quoteRow.enabled_modules as string[])
+          : null;
+        const resolvedModules =
+          (quoteModules && quoteModules.length > 0 ? quoteModules : null) ||
+          modulesFromIntent ||
+          priorComposition.enabledModules ||
+          (Array.isArray(prior?.enabled_modules)
+            ? (prior!.enabled_modules as string[])
+            : null) ||
+          defaultModulesForPlanSlug(slug);
+        contractedModules = resolvedModules;
+        const quoteMaxUsers =
+          quoteRow.max_users != null ? Number(quoteRow.max_users) : null;
+        const quoteMaxUnits =
+          quoteRow.max_units != null ? Number(quoteRow.max_units) : null;
         contractedSnapshotId = await insertContractSnapshot(
           draftContractedFromIntent({
             quote: {
@@ -978,15 +1088,20 @@ export async function applyMercadoPagoPreapproval(input: {
                   : null,
               currency: 'BRL',
               billingPeriod: 'month',
-              enabledModules: Array.isArray(quoteRow.enabled_modules)
-                ? (quoteRow.enabled_modules as string[])
-                : modulesFromIntent || defaultModulesForPlanSlug(slug),
+              enabledModules: resolvedModules,
               planConfig: (quoteRow.plan_config as Record<string, unknown>) || null,
-              maxUnits: quoteRow.max_units != null ? Number(quoteRow.max_units) : null,
-              maxUsers: quoteRow.max_users != null ? Number(quoteRow.max_users) : null,
-              specialConditions:
-                (quoteRow.special_conditions as Record<string, unknown>) || {},
-              accessGrantOrigin: 'paid_contract',
+              maxUnits: quoteMaxUnits ?? priorComposition.maxUnits,
+              maxUsers: quoteMaxUsers ?? priorComposition.maxUsers,
+              specialConditions: {
+                ...((quoteRow.special_conditions as Record<string, unknown>) || {}),
+                ...(priorComposition.applies ? priorComposition.specialConditions : {}),
+                payment_confirmed: true,
+              },
+              accessGrantOrigin: keepFounder
+                ? 'founder_beta'
+                : priorComposition.applies
+                  ? 'special_contract'
+                  : 'paid_contract',
               revenueEligible: false,
               checkoutIntentId: quoteRow.checkout_intent_id
                 ? String(quoteRow.checkout_intent_id)
@@ -1003,23 +1118,46 @@ export async function applyMercadoPagoPreapproval(input: {
       }
     }
 
+    const resolvedEnabled =
+      contractedModules ||
+      modulesFromIntent ||
+      priorComposition.enabledModules ||
+      (Array.isArray(prior?.enabled_modules)
+        ? (prior!.enabled_modules as string[])
+        : null) ||
+      defaultModulesForPlanSlug(slug);
+
     const { error } = await supabaseAdmin
       .from('clinic_hub_subscriptions')
       .update({
         status: 'active',
-        is_beta: false,
+        is_beta: keepFounder,
         base_plan_id: nextPlanId,
         pending_plan_id: null,
         mp_preapproval_id: input.preapprovalId,
         current_period_end: input.nextPaymentDate || addOneMonth(new Date()),
-        enabled_modules: modulesFromIntent || defaultModulesForPlanSlug(slug),
+        enabled_modules: resolvedEnabled,
         canceled_at: null,
-        access_grant_origin: 'paid_contract',
+        access_grant_origin: keepFounder
+          ? 'founder_beta'
+          : priorComposition.applies
+            ? 'special_contract'
+            : 'paid_contract',
         access_grant_reason: 'Ativação via cobrança Mercado Pago aprovada',
         access_grant_granted_at: now,
         access_grant_actor_user_id: null,
         access_grant_conditions: appendAccessOriginHistory(
-          (prior?.access_grant_conditions as Record<string, unknown> | null) ?? null,
+          {
+            ...(priorConditions || {}),
+            ...(priorComposition.applies
+              ? {
+                  capacity_max_users: priorComposition.maxUsers,
+                  capacity_max_units: priorComposition.maxUnits,
+                  benefits_locked_to_proposal: true,
+                }
+              : {}),
+            revenue_started: true,
+          },
           {
             origin: (prior?.access_grant_origin as string | null) ?? row.status,
             reason: (prior?.access_grant_reason as string | null) ?? null,

@@ -17,7 +17,7 @@ import {
   Stethoscope,
   Users,
 } from 'lucide-react';
-import { HubModal, HubTabs, useAlert } from '@petimi/hub-ui';
+import { HubModal, HubSidePanel, HubTabs, useAlert } from '@petimi/hub-ui';
 import '@petimi/hub-ui/pages/clientes/clientes.css';
 import '@petimi/hub-ui/pages/pets/wizard/pet-wizard.css';
 import './hub-onboarding-page.css';
@@ -177,15 +177,36 @@ const HubAssinaturaPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const openReview = () => {
-    if (!selected || selected === 'enterprise') return;
+  const openReviewForPlan = (planSlug: string) => {
+    if (!planSlug || planSlug === 'enterprise') return;
+    setSelected(planSlug);
     setPaymentAuth(false);
     setReview({
-      planSlug: selected,
-      soloModule: selected === 'vet_solo' ? soloModule : undefined,
+      planSlug,
+      soloModule: planSlug === 'vet_solo' ? soloModule : undefined,
       idempotencyKey: newIdempotencyKey(),
     });
-    setActiveTab('planos');
+    // Mantém a aba de origem (Planos / Propostas / Minha) sob o drawer.
+  };
+
+  const openReview = () => {
+    if (!selected) return;
+    openReviewForPlan(selected);
+  };
+
+  const closeReview = () => {
+    setReview(null);
+    setPaymentAuth(false);
+    checkoutLockRef.current = false;
+  };
+
+  const setReviewSoloModule = (m: SoloPrimaryModule) => {
+    setSoloModule(m);
+    setReview((current) =>
+      current && current.planSlug === 'vet_solo'
+        ? { ...current, soloModule: m, idempotencyKey: newIdempotencyKey() }
+        : current,
+    );
   };
 
   const confirmCheckout = async () => {
@@ -289,17 +310,31 @@ const HubAssinaturaPage: React.FC = () => {
   const notice = statusNotice(sub ?? null);
   const canStartTrial = Boolean(data?.can_manage_billing && data?.can_start_trial);
   const sentProposals = proposals.filter((p) => p.status === 'sent');
+  const acceptedAwaitingPayment =
+    proposals.find((p) => p.status === 'accepted' && !sub?.has_mercadopago_link) ?? null;
+  const highlightProposal = sentProposals[0] ?? acceptedAwaitingPayment;
   const canCancel = Boolean(
     data?.can_manage_billing &&
       sub &&
       ['active', 'past_due', 'pending_payment', 'trialing'].includes(sub.status),
   );
+  const planOffers = useMemo(
+    () =>
+      buildPlanOffersBySlug({
+        paidPlans,
+        proposals,
+        sub: sub ?? null,
+        isFounder,
+        hasMpLink: Boolean(sub?.has_mercadopago_link),
+      }),
+    [paidPlans, proposals, sub, isFounder],
+  );
   const reviewPlan = review ? paidPlans.find((p) => p.slug === review.planSlug) : null;
+  const reviewOffer = reviewPlan ? planOffers.get(reviewPlan.slug) ?? null : null;
+  /** Só aplica preço negociado no checkout se a condição já estiver aceita/vigente — nunca com proposta só `sent`. */
   const reviewPriceCents =
-    reviewPlan &&
-    sub?.negotiated_plan_slug === reviewPlan.slug &&
-    sub?.chargeable_monthly_cents != null
-      ? sub.chargeable_monthly_cents
+    reviewOffer?.checkoutUsesNegotiated && reviewOffer.view.negotiatedCents != null
+      ? reviewOffer.view.negotiatedCents
       : reviewPlan?.monthly_price_cents ?? null;
   const reviewCatalogCents = reviewPlan?.monthly_price_cents ?? null;
 
@@ -374,7 +409,7 @@ const HubAssinaturaPage: React.FC = () => {
               cancelBusy={busy === 'cancel'}
               canStartTrial={canStartTrial}
               trialBusy={busy === 'trial'}
-              pendingProposal={sentProposals[0] ?? null}
+              highlightProposal={highlightProposal}
               canManage={Boolean(data.can_manage_billing)}
               checkoutEligible={checkoutEligible}
               onCancel={cancelSub}
@@ -383,6 +418,7 @@ const HubAssinaturaPage: React.FC = () => {
               }}
               onGoProposals={() => setActiveTab('propostas')}
               onGoPlans={() => setActiveTab('planos')}
+              onContinuePayment={(planSlug) => openReviewForPlan(planSlug)}
             />
           ) : null}
 
@@ -399,27 +435,31 @@ const HubAssinaturaPage: React.FC = () => {
               mpConfigured={Boolean(data.mercado_pago_configured)}
               selectedIsCurrent={selectedIsCurrent}
               selectedPlan={selectedPlan}
+              planOffers={planOffers}
+              isFounder={isFounder}
               onSelect={setSelected}
               onSoloModule={setSoloModule}
               onOpenReview={openReview}
+              onGoProposals={() => setActiveTab('propostas')}
+              onAcceptProposal={(p) => openAcceptModal(p)}
             />
           ) : null}
 
-          {activeTab === 'planos' && review && reviewPlan ? (
-            <CheckoutReviewPanel
+          {review && reviewPlan ? (
+            <CheckoutReviewDrawer
+              open
               plan={reviewPlan}
               priceCents={reviewPriceCents}
               catalogCents={reviewCatalogCents}
               soloModule={review.soloModule}
+              offer={reviewOffer?.checkoutUsesNegotiated ? reviewOffer : null}
+              sub={sub ?? null}
               onTrial={onTrial}
               paymentAuth={paymentAuth}
               paying={paying}
+              onSoloModule={setReviewSoloModule}
               onPaymentAuthChange={setPaymentAuth}
-              onBack={() => {
-                setReview(null);
-                setPaymentAuth(false);
-                checkoutLockRef.current = false;
-              }}
+              onClose={closeReview}
               onConfirm={() => {
                 void confirmCheckout();
               }}
@@ -436,7 +476,7 @@ const HubAssinaturaPage: React.FC = () => {
               isFounder={isFounder}
               busy={busy}
               onAccept={openAcceptModal}
-              onGoPlans={() => setActiveTab('planos')}
+              onContinuePayment={(planSlug) => openReviewForPlan(planSlug)}
             />
           ) : null}
 
@@ -481,13 +521,14 @@ function MinhaAssinaturaTab({
   cancelBusy,
   canStartTrial,
   trialBusy,
-  pendingProposal,
+  highlightProposal,
   canManage,
   checkoutEligible,
   onCancel,
   onStartTrial,
   onGoProposals,
   onGoPlans,
+  onContinuePayment,
 }: {
   sub: HubSubscriptionMe['subscription'];
   isFounder: boolean;
@@ -497,23 +538,42 @@ function MinhaAssinaturaTab({
   cancelBusy: boolean;
   canStartTrial: boolean;
   trialBusy: boolean;
-  pendingProposal: HubCommercialProposal | null;
+  highlightProposal: HubCommercialProposal | null;
   canManage: boolean;
   checkoutEligible: boolean;
   onCancel: () => void;
   onStartTrial: () => void;
   onGoProposals: () => void;
   onGoPlans: () => void;
+  onContinuePayment: (planSlug: string) => void;
 }) {
   const caps = commercialCapabilitiesForPlan(
     onTrial ? 'solo' : sub?.negotiated_plan_slug || sub?.base_plan_slug,
     { enabledModules: sub?.enabled_modules },
   );
-  const pendingView = pendingProposal ? buildProposalView(pendingProposal, paidPlans) : null;
+  const highlightView = highlightProposal ? buildProposalView(highlightProposal, paidPlans) : null;
+  const awaitingPayment =
+    Boolean(highlightProposal?.status === 'accepted') || sub?.status === 'pending_payment';
   const priceCents =
-    sub?.chargeable_monthly_cents ?? sub?.override_monthly_cents ?? sub?.monthly_price_cents ?? null;
+    (awaitingPayment && highlightView?.negotiatedCents != null
+      ? highlightView.negotiatedCents
+      : null) ??
+    sub?.chargeable_monthly_cents ??
+    sub?.override_monthly_cents ??
+    sub?.monthly_price_cents ??
+    null;
+  const catalogCents =
+    highlightView?.originalCents ??
+    paidPlans.find((p) => p.slug === (sub?.negotiated_plan_slug || sub?.base_plan_slug))
+      ?.monthly_price_cents ??
+    sub?.monthly_price_cents ??
+    null;
+  const hasNegotiatedDisplay =
+    priceCents != null && catalogCents != null && priceCents !== catalogCents;
   const showZeroPrice =
     Boolean(sub) &&
+    !awaitingPayment &&
+    !hasNegotiatedDisplay &&
     (isFounder || onTrial || priceCents === 0 || priceCents == null) &&
     sub?.status !== 'active';
 
@@ -543,6 +603,29 @@ function MinhaAssinaturaTab({
     );
   }
 
+  const planTitle =
+    awaitingPayment && highlightView
+      ? highlightView.planName
+      : isFounder
+        ? 'Parceiro Fundador'
+        : onTrial
+          ? 'Trial ativo'
+          : commercialPlanDisplayName(sub.negotiated_plan_slug || sub.base_plan_slug, sub.plan_name);
+  const planSub =
+    awaitingPayment
+      ? 'Proposta aceita — falta autorizar o pagamento.'
+      : isFounder
+        ? 'Programa de acesso antecipado.'
+        : onTrial
+          ? 'Período de avaliação — experiência Essencial.'
+          : shortStatus(sub, isFounder, onTrial);
+  const pillOk = onTrial || sub.status === 'active' || (isFounder && !awaitingPayment);
+  const pillLabel = awaitingPayment
+    ? 'Aguardando pagamento'
+    : isFounder && !onTrial
+      ? 'Ativo'
+      : shortStatus(sub, isFounder, onTrial);
+
   return (
     <div className="hub-assinatura__tab-body">
       <div className="hub-assinatura__duo">
@@ -553,43 +636,35 @@ function MinhaAssinaturaTab({
                   <Award size={18} strokeWidth={1.75} />
                 </span>
                 <div>
-                  <h2 className="hub-assinatura__card-title">
-                    {isFounder
-                      ? 'Parceiro Fundador'
-                      : onTrial
-                        ? 'Trial ativo'
-                        : commercialPlanDisplayName(sub.base_plan_slug, sub.plan_name)}
-                  </h2>
-                  <p className="hub-assinatura__card-sub">
-                    {isFounder
-                      ? 'Programa de acesso antecipado.'
-                      : onTrial
-                        ? 'Período de avaliação — experiência Essencial.'
-                        : shortStatus(sub, isFounder, onTrial)}
-                  </p>
+                  <h2 className="hub-assinatura__card-title">{planTitle}</h2>
+                  <p className="hub-assinatura__card-sub">{planSub}</p>
                 </div>
               </div>
               <span
                 className={[
                   'hub-assinatura__pill',
-                  onTrial || sub.status === 'active' || isFounder
-                    ? 'hub-assinatura__pill--ok'
-                    : 'hub-assinatura__pill--muted',
+                  pillOk ? 'hub-assinatura__pill--ok' : 'hub-assinatura__pill--muted',
                 ].join(' ')}
               >
-                {isFounder && !onTrial ? 'Ativo' : shortStatus(sub, isFounder, onTrial)}
+                {pillLabel}
               </span>
             </header>
 
             <div className="hub-assinatura__price-block">
-              <span className="hub-assinatura__micro-label">Mensalidade atual</span>
+              <span className="hub-assinatura__micro-label">
+                {awaitingPayment || hasNegotiatedDisplay ? 'Mensalidade negociada' : 'Mensalidade atual'}
+              </span>
               <p className="hub-assinatura__price-hero">
                 {showZeroPrice ? 'R$ 0,00' : formatPlanPrice(priceCents)}
               </p>
               <p className="hub-assinatura__price-caption">
                 {showZeroPrice
                   ? 'Nenhuma cobrança recorrente ativa.'
-                  : mensalidadeLabel(sub, paidPlans)}
+                  : awaitingPayment
+                    ? catalogCents != null && priceCents != null && catalogCents !== priceCents
+                      ? `Tabela ${formatPlanPrice(catalogCents)} · cobrança só após autorização no Mercado Pago`
+                      : 'Cobrança só após autorização no Mercado Pago'
+                    : mensalidadeLabel(sub, paidPlans)}
               </p>
             </div>
 
@@ -617,7 +692,7 @@ function MinhaAssinaturaTab({
             </ul>
 
             <div className="hub-assinatura__card-actions">
-              {canStartTrial ? (
+              {canStartTrial && !awaitingPayment ? (
                 <button
                   type="button"
                   className="pet-wizard__btn pet-wizard__btn--primary"
@@ -627,15 +702,37 @@ function MinhaAssinaturaTab({
                   {trialBusy ? 'Iniciando…' : 'Começar trial (Essencial)'}
                 </button>
               ) : null}
-              {checkoutEligible ? (
+              {awaitingPayment && checkoutEligible ? (
+                <button
+                  type="button"
+                  className="pet-wizard__btn pet-wizard__btn--primary"
+                  onClick={() =>
+                    onContinuePayment(
+                      highlightView?.planSlug ||
+                        sub.negotiated_plan_slug ||
+                        sub.base_plan_slug ||
+                        'solo',
+                    )
+                  }
+                >
+                  Continuar para pagamento
+                </button>
+              ) : null}
+              {awaitingPayment && !checkoutEligible ? (
+                <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoProposals}>
+                  Ver proposta aceita
+                </button>
+              ) : null}
+              {!awaitingPayment && checkoutEligible ? (
                 <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoPlans}>
                   Contratar plano
                 </button>
-              ) : (
+              ) : null}
+              {!awaitingPayment && !checkoutEligible ? (
                 <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPlans}>
                   Explorar planos
                 </button>
-              )}
+              ) : null}
               {canCancel ? (
                 <button
                   type="button"
@@ -672,29 +769,45 @@ function MinhaAssinaturaTab({
           </article>
       </div>
 
-      {canManage && pendingProposal && pendingView ? (
+      {canManage && highlightProposal && highlightView ? (
         <aside className="hub-assinatura__offer">
           <div className="hub-assinatura__offer-main">
             <span className="hub-assinatura__icon-tile" aria-hidden>
               <Gift size={18} strokeWidth={1.75} />
             </span>
             <div>
-              <strong>Uma condição especial para você</strong>
+              <strong>
+                {highlightProposal.status === 'accepted'
+                  ? 'Proposta aceita — falta o pagamento'
+                  : 'Uma condição especial para você'}
+              </strong>
               <p>
-                {isFounder
-                  ? 'Sua proposta exclusiva de Parceiro Fundador já está disponível.'
-                  : 'Há uma proposta comercial aguardando o seu aceite.'}
+                {highlightProposal.status === 'accepted'
+                  ? 'O acordo já está registrado. Autorize no Mercado Pago para ativar a mensalidade negociada.'
+                  : isFounder
+                    ? 'Sua proposta exclusiva de Parceiro Fundador já está disponível.'
+                    : 'Há uma proposta comercial aguardando o seu aceite.'}
               </p>
             </div>
           </div>
           <div className="hub-assinatura__offer-cta">
             <span className="hub-assinatura__offer-price">
-              {pendingView.planName} por {formatPlanPrice(pendingView.negotiatedCents)}
+              {highlightView.planName} por {formatPlanPrice(highlightView.negotiatedCents)}
               <span>/mês</span>
             </span>
-            <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoProposals}>
-              Ver minha proposta
-            </button>
+            {highlightProposal.status === 'accepted' && checkoutEligible ? (
+              <button
+                type="button"
+                className="pet-wizard__btn pet-wizard__btn--primary"
+                onClick={() => onContinuePayment(highlightView.planSlug)}
+              >
+                Continuar para pagamento
+              </button>
+            ) : (
+              <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoProposals}>
+                Ver minha proposta
+              </button>
+            )}
           </div>
         </aside>
       ) : null}
@@ -714,9 +827,13 @@ function PlanosTab({
   mpConfigured,
   selectedIsCurrent,
   selectedPlan,
+  planOffers,
+  isFounder,
   onSelect,
   onSoloModule,
   onOpenReview,
+  onGoProposals,
+  onAcceptProposal,
 }: {
   paidPlans: HubPaidPlan[];
   selected: string | null;
@@ -729,10 +846,16 @@ function PlanosTab({
   mpConfigured: boolean;
   selectedIsCurrent: boolean;
   selectedPlan: HubPaidPlan | null;
+  planOffers: Map<string, PlanCommercialOffer>;
+  isFounder: boolean;
   onSelect: (slug: string) => void;
   onSoloModule: (m: SoloPrimaryModule) => void;
   onOpenReview: () => void;
+  onGoProposals: () => void;
+  onAcceptProposal: (p: HubCommercialProposal) => void;
 }) {
+  const selectedOffer = selected ? planOffers.get(selected) ?? null : null;
+
   return (
     <div className="hub-assinatura__tab-body">
       <section className="hub-assinatura__panel hub-assinatura__panel--plans">
@@ -740,7 +863,7 @@ function PlanosTab({
           <p className="hub-assinatura__eyebrow">Catálogo</p>
           <h2 className="hub-assinatura__panel-title">Planos e preços</h2>
           <p className="hub-assinatura__panel-lead">
-            Explore e compare. Selecionar um plano não altera sua assinatura nem invalida propostas.
+            Explore e compare. Condições negociadas aparecem só no plano correspondente.
           </p>
         </div>
 
@@ -752,9 +875,7 @@ function PlanosTab({
               selected={selected === plan.slug}
               current={plan.slug === sub?.base_plan_slug && sub?.status === 'active'}
               disabled={paying || reviewOpen}
-              negotiatedCents={
-                sub?.negotiated_plan_slug === plan.slug ? sub.chargeable_monthly_cents ?? null : null
-              }
+              offer={planOffers.get(plan.slug) ?? null}
               onSelect={onSelect}
             />
           ))}
@@ -804,7 +925,16 @@ function PlanosTab({
         ) : null}
 
         <div className="hub-assinatura__actions hub-assinatura__actions--row">
-          {checkoutEligible ? (
+          {selectedOffer?.requiresAccept && selectedOffer.proposal ? (
+            <button
+              type="button"
+              className="pet-wizard__btn pet-wizard__btn--primary"
+              disabled={paying || reviewOpen}
+              onClick={() => onAcceptProposal(selectedOffer.proposal!)}
+            >
+              Revisar e aceitar proposta · {selectedPlan?.name || selectedOffer.view.planName}
+            </button>
+          ) : checkoutEligible ? (
             <button
               type="button"
               className="pet-wizard__btn pet-wizard__btn--primary"
@@ -814,8 +944,14 @@ function PlanosTab({
               {selectedIsCurrent
                 ? 'Este já é o plano atual'
                 : selectedPlan
-                  ? `Revisar contratação · ${selectedPlan.name}`
+                  ? selectedOffer?.checkoutUsesNegotiated
+                    ? `Continuar para pagamento · ${formatPlanPrice(selectedOffer.view.negotiatedCents)}/mês`
+                    : `Revisar contratação · ${selectedPlan.name}`
                   : 'Selecione um plano'}
+            </button>
+          ) : selectedOffer?.requiresAccept ? (
+            <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoProposals}>
+              Ver proposta pendente
             </button>
           ) : (
             <p className="hub-assinatura__note">
@@ -829,11 +965,34 @@ function PlanosTab({
         </div>
       </section>
 
+      {selectedOffer ? (
+        <aside className="hub-assinatura__plan-offer-note" aria-live="polite">
+          <p className="hub-assinatura__plan-offer-note-kicker">
+            {selectedOffer.isFounderOffer || isFounder
+              ? 'Condição exclusiva de Parceiro Fundador'
+              : 'Condição comercial especial'}
+          </p>
+          <p className="hub-assinatura__plan-offer-note-body">
+            {selectedOffer.status.label}
+            {selectedOffer.view.savings != null
+              ? ` · economia de ${formatPlanPrice(selectedOffer.view.savings)}/mês`
+              : ''}
+            {selectedOffer.view.gratuities.length > 0
+              ? ` · cortesias: ${selectedOffer.view.gratuities.map((g) => g.label).join(', ')}`
+              : ''}
+            {selectedOffer.requiresAccept
+              ? ' · aceite a proposta antes de autorizar o pagamento.'
+              : selectedOffer.checkoutUsesNegotiated
+                ? ' · o checkout usa o valor negociado.'
+                : ''}
+          </p>
+        </aside>
+      ) : null}
+
       <details
         className="hub-assinatura__compare-details"
         onToggle={(e) => {
           if (!(e.currentTarget as HTMLDetailsElement).open) return;
-          // Ao expandir, o comparativo rola a coluna do plano selecionado para a vista.
           requestAnimationFrame(() => {
             document
               .querySelector<HTMLElement>('.hub-assinatura__compare .hub-plans-compare__col--selected')
@@ -848,6 +1007,39 @@ function PlanosTab({
           lead=""
           selectedSlug={selected}
         />
+        {selectedOffer ? (
+          <div className="hub-assinatura__compare-extras">
+            <p className="hub-assinatura__micro-label">No plano selecionado</p>
+            <div className="hub-assinatura__compare-extras-cols">
+              <div>
+                <h4 className="hub-assinatura__subhead">Incluso no plano</h4>
+                <ul className="hub-assinatura__check-rows">
+                  {selectedOffer.view.included.map((b) => (
+                    <li key={b.key}>
+                      <Check size={15} strokeWidth={2.25} aria-hidden />
+                      <span>{b.label}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div>
+                <h4 className="hub-assinatura__subhead">Cortesias negociadas</h4>
+                {selectedOffer.view.gratuities.length === 0 ? (
+                  <p className="hub-assinatura__empty">Nenhuma cortesia além do preço do plano.</p>
+                ) : (
+                  <ul className="hub-assinatura__check-rows hub-assinatura__check-rows--gift">
+                    {selectedOffer.view.gratuities.map((g) => (
+                      <li key={g.key}>
+                        <Gift size={15} strokeWidth={1.75} aria-hidden />
+                        <span>{g.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : null}
       </details>
     </div>
   );
@@ -862,7 +1054,7 @@ function PropostasTab({
   isFounder,
   busy,
   onAccept,
-  onGoPlans,
+  onContinuePayment,
 }: {
   proposals: HubCommercialProposal[];
   paidPlans: HubPaidPlan[];
@@ -872,7 +1064,7 @@ function PropostasTab({
   isFounder: boolean;
   busy: string | null;
   onAccept: (p: HubCommercialProposal) => void;
-  onGoPlans: () => void;
+  onContinuePayment: (planSlug: string) => void;
 }) {
   if (!canManage) {
     return (
@@ -918,7 +1110,7 @@ function PropostasTab({
                 isFounder={isFounder}
                 busy={busy === `proposal:${p.id}`}
                 onAccept={() => onAccept(p)}
-                onGoPlans={onGoPlans}
+                onContinuePayment={onContinuePayment}
               />
             ))}
           </div>
@@ -1021,7 +1213,7 @@ function ProposalCard({
   isFounder,
   busy,
   onAccept,
-  onGoPlans,
+  onContinuePayment,
 }: {
   proposal: HubCommercialProposal;
   paidPlans: HubPaidPlan[];
@@ -1030,7 +1222,7 @@ function ProposalCard({
   isFounder: boolean;
   busy: boolean;
   onAccept: () => void;
-  onGoPlans: () => void;
+  onContinuePayment: (planSlug: string) => void;
 }) {
   const view = buildProposalView(proposal, paidPlans);
   const statusUi = proposalStatusLabel(proposal, hasMpLink);
@@ -1155,7 +1347,11 @@ function ProposalCard({
           </>
         ) : null}
         {proposal.status === 'accepted' && checkoutEligible && !hasMpLink ? (
-          <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoPlans}>
+          <button
+            type="button"
+            className="pet-wizard__btn pet-wizard__btn--primary"
+            onClick={() => onContinuePayment(view.planSlug)}
+          >
             Continuar para autorização de pagamento
           </button>
         ) : null}
@@ -1301,108 +1497,314 @@ function ProposalAcceptModal({
   );
 }
 
-function CheckoutReviewPanel({
+/**
+ * Drawer de autorização financeira (HubSidePanel).
+ * Aceite comercial permanece no HubModal separado.
+ * Composição: oferta aceita / sessão — não reconstrói preços do catálogo.
+ */
+function CheckoutReviewDrawer({
+  open,
   plan,
   priceCents,
   catalogCents,
   soloModule,
+  offer,
+  sub,
   onTrial,
   paymentAuth,
   paying,
+  onSoloModule,
   onPaymentAuthChange,
-  onBack,
+  onClose,
   onConfirm,
 }: {
+  open: boolean;
   plan: HubPaidPlan;
   priceCents: number | null;
   catalogCents: number | null;
   soloModule?: SoloPrimaryModule;
+  offer: PlanCommercialOffer | null;
+  sub: HubSubscriptionMe['subscription'];
   onTrial: boolean;
   paymentAuth: boolean;
   paying: boolean;
+  onSoloModule: (m: SoloPrimaryModule) => void;
   onPaymentAuthChange: (v: boolean) => void;
-  onBack: () => void;
+  onClose: () => void;
   onConfirm: () => void;
 }) {
   const showStrike = catalogCents != null && priceCents != null && catalogCents !== priceCents;
-  const caps = commercialCapabilitiesForPlan(plan.slug, { soloPrimary: soloModule });
+  const sessionMatchesPlan =
+    Boolean(sub) &&
+    (sub?.negotiated_plan_slug === plan.slug ||
+      (!sub?.negotiated_plan_slug && sub?.base_plan_slug === plan.slug));
+  const compositionModules =
+    offer?.view.included?.length
+      ? undefined
+      : sessionMatchesPlan && sub?.enabled_modules?.length
+        ? sub.enabled_modules
+        : undefined;
+  const caps = commercialCapabilitiesForPlan(plan.slug, {
+    soloPrimary: soloModule,
+    enabledModules: compositionModules,
+  });
+  const moduleLabels =
+    offer?.view.included && offer.view.included.length > 0
+      ? offer.view.included.map((i) => i.label)
+      : caps.map((c) => c.label);
+  const gratuities = offer?.view.gratuities ?? [];
+  const usersTotal =
+    offer?.view.usersTotal ??
+    (sessionMatchesPlan && sub?.max_users != null ? sub.max_users : null);
+  const usersBase = offer?.view.usersBase ?? null;
+  const usersExtra = offer?.view.usersExtra ?? 0;
+  const unitLabel =
+    offer?.view.unitLabel ||
+    (sessionMatchesPlan && sub?.max_units != null
+      ? sub.max_units === 1
+        ? '1 unidade'
+        : `${sub.max_units} unidades`
+      : hubPlanUnitLine(plan));
+  const usersLine =
+    usersTotal != null
+      ? usersExtra > 0 && usersBase != null
+        ? `${usersTotal} usuários — ${usersExtra} em cortesia`
+        : `${usersTotal} usuários`
+      : hubPlanPeopleLine(plan);
+  const savings = offer?.view.savings ?? null;
+  const validityIso =
+    offer?.proposal?.expires_at ||
+    (onTrial ? sub?.access_grant_expires_at : null) ||
+    null;
+  const isFounderOffer = Boolean(offer?.isFounderOffer);
 
   return (
-    <section className="hub-assinatura__panel hub-assinatura__panel--review" aria-labelledby="hub-revisao">
-      <div className="hub-assinatura__panel-head">
-        <p className="hub-assinatura__eyebrow">Revisão</p>
-        <h2 id="hub-revisao" className="hub-assinatura__panel-title">
-          Revisar contratação
-        </h2>
-        <p className="hub-assinatura__panel-lead">
-          Confira o resumo antes de ir ao Mercado Pago. Você ainda poderá cancelar lá.
-        </p>
-      </div>
-
-      <dl className="hub-assinatura__review-dl">
-        <div>
-          <dt>Plano</dt>
-          <dd>{plan.name}</dd>
-        </div>
-        <div>
-          <dt>Mensalidade</dt>
-          <dd>
-            {showStrike ? (
-              <>
-                <span className="hub-assinatura__price-was">{formatPlanPrice(catalogCents)}</span>{' '}
+    <HubSidePanel
+      open={open}
+      onClose={onClose}
+      title="Revisar contratação"
+      subtitle={
+        isFounderOffer
+          ? 'Condições do Parceiro Fundador — autorização no Mercado Pago é o próximo passo.'
+          : 'Confira o resumo antes de ir ao Mercado Pago. Você ainda poderá cancelar lá.'
+      }
+      titleIcon={<CreditCard size={18} strokeWidth={1.75} />}
+      contentKey={`${plan.slug}:${soloModule || ''}:${priceCents ?? 'x'}`}
+      footer={
+        <div className="hub-assinatura__checkout-drawer-footer">
+          <div className="hub-assinatura__checkout-drawer-total">
+            <span className="hub-assinatura__micro-label">Total mensal</span>
+            <div className="hub-assinatura__checkout-drawer-total-row">
+              {showStrike ? (
+                <span className="hub-assinatura__price-was">{formatPlanPrice(catalogCents)}</span>
+              ) : null}
+              <strong>
                 {formatPlanPrice(priceCents)}
-              </>
-            ) : (
-              formatPlanPrice(priceCents)
-            )}
-            /mês
-          </dd>
-        </div>
-        <div>
-          <dt>Módulos</dt>
-          <dd>{formatCapabilitiesLine(caps)}</dd>
-        </div>
-        <div>
-          <dt>Porte</dt>
-          <dd>
-            {hubPlanUnitLine(plan)} · {hubPlanPeopleLine(plan)}
-          </dd>
-        </div>
-        {onTrial ? (
-          <div>
-            <dt>Cobrança</dt>
-            <dd>Somente após o fim do período de avaliação</dd>
+                <span>/mês</span>
+              </strong>
+            </div>
+            {savings != null ? (
+              <span className="hub-assinatura__checkout-drawer-save">
+                Economia de {formatPlanPrice(savings)}/mês
+              </span>
+            ) : null}
           </div>
+          <div className="hub-assinatura__checkout-drawer-actions">
+            <button
+              type="button"
+              className="pet-wizard__btn pet-wizard__btn--outline"
+              disabled={paying}
+              onClick={onClose}
+            >
+              Voltar
+            </button>
+            <button
+              type="button"
+              className="pet-wizard__btn pet-wizard__btn--primary"
+              disabled={!paymentAuth || paying || (plan.slug === 'vet_solo' && !soloModule)}
+              onClick={onConfirm}
+            >
+              {paying ? 'Abrindo Mercado Pago…' : 'Continuar no Mercado Pago'}
+            </button>
+          </div>
+        </div>
+      }
+    >
+      <div className="hub-assinatura__checkout-drawer">
+        {isFounderOffer ? (
+          <p className="hub-assinatura__plan-offer-note-kicker">
+            <Award size={14} strokeWidth={1.75} aria-hidden />
+            Condição exclusiva de Parceiro Fundador
+          </p>
         ) : null}
-      </dl>
 
-      <label className="hub-assinatura__auth-check">
-        <input
-          type="checkbox"
-          checked={paymentAuth}
-          onChange={(e) => onPaymentAuthChange(e.target.checked)}
-          disabled={paying}
-        />
-        <span>
-          Autorizo o PetMi Hub a iniciar a cobrança mensal via Mercado Pago conforme as condições acima
-          {onTrial ? ' (após o trial)' : ''}.
-        </span>
-      </label>
+        <div className="hub-assinatura__checkout-drawer-hero">
+          <div>
+            <span className="hub-assinatura__micro-label">Plano</span>
+            <h3 className="hub-assinatura__checkout-drawer-plan">{plan.name}</h3>
+            {plan.description ? (
+              <p className="hub-assinatura__card-sub">{plan.description}</p>
+            ) : null}
+          </div>
+          <div className="hub-assinatura__checkout-drawer-price">
+            {showStrike ? (
+              <span className="hub-assinatura__price-was">{formatPlanPrice(catalogCents)}/mês</span>
+            ) : null}
+            <p className="hub-assinatura__price-hero hub-assinatura__price-hero--sm">
+              {formatPlanPrice(priceCents)}
+              <span>/mês</span>
+            </p>
+          </div>
+        </div>
 
-      <div className="hub-assinatura__actions hub-assinatura__actions--row">
-        <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" disabled={paying} onClick={onBack}>
-          Voltar
-        </button>
-        <button
-          type="button"
-          className="pet-wizard__btn pet-wizard__btn--primary"
-          disabled={!paymentAuth || paying}
-          onClick={onConfirm}
+        {plan.slug === 'vet_solo' ? (
+          <section className="hub-assinatura__checkout-section" aria-label="Módulo incluso no Solo">
+            <h4 className="hub-assinatura__subhead">Módulo principal</h4>
+            <p className="hub-assinatura__card-sub">Escolha o módulo incluso no Solo.</p>
+            <div className="hub-assinatura__solo-cards hub-assinatura__solo-cards--drawer" role="radiogroup">
+              {SOLO_MODULES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={soloModule === m}
+                  className={[
+                    'hub-assinatura__solo-card',
+                    soloModule === m ? 'hub-assinatura__solo-card--on' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  disabled={paying}
+                  onClick={() => onSoloModule(m)}
+                >
+                  <span className="hub-assinatura__solo-card-icon">{SOLO_ICONS[m]}</span>
+                  <span className="hub-assinatura__solo-card-name">{SOLO_PRIMARY_MODULE_LABELS[m]}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        <section className="hub-assinatura__checkout-section">
+          <h4 className="hub-assinatura__subhead">Composição incluída</h4>
+          <ul className="hub-assinatura__modal-feat">
+            <li>
+              <LayoutGrid size={16} strokeWidth={1.75} aria-hidden />
+              <span>
+                {moduleLabels.length === 1
+                  ? moduleLabels[0]
+                  : moduleLabels.length > 1
+                    ? `${moduleLabels.length} módulos: ${moduleLabels.join(', ')}`
+                    : formatCapabilitiesLine(caps)}
+              </span>
+            </li>
+            <li>
+              <Users size={16} strokeWidth={1.75} aria-hidden />
+              <span>{usersLine}</span>
+            </li>
+            <li>
+              <Building2 size={16} strokeWidth={1.75} aria-hidden />
+              <span>{unitLabel}</span>
+            </li>
+            {isFounderOffer ? (
+              <li>
+                <Award size={16} strokeWidth={1.75} aria-hidden />
+                <span>Condição comercial exclusiva de Fundador</span>
+              </li>
+            ) : null}
+          </ul>
+          {savings != null ? (
+            <div className="hub-assinatura__modal-save-row">
+              <span>Economia mensal no plano base</span>
+              <strong>{formatPlanPrice(savings)}</strong>
+            </div>
+          ) : null}
+        </section>
+
+        {gratuities.length > 0 ? (
+          <section className="hub-assinatura__checkout-section">
+            <h4 className="hub-assinatura__subhead">Cortesias negociadas</h4>
+            <ul className="hub-assinatura__check-rows hub-assinatura__check-rows--gift">
+              {gratuities.map((g) => (
+                <li key={g.key}>
+                  <Gift size={15} strokeWidth={1.75} aria-hidden />
+                  <span>{g.label}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        <section className="hub-assinatura__checkout-section">
+          <h4 className="hub-assinatura__subhead">Vigência e cobrança</h4>
+          <dl className="hub-assinatura__review-dl hub-assinatura__review-dl--compact">
+            {validityIso ? (
+              <div>
+                <dt>Validade da condição</dt>
+                <dd>até {formatDate(validityIso)}</dd>
+              </div>
+            ) : null}
+            <div>
+              <dt>Início da cobrança</dt>
+              <dd>
+                {onTrial
+                  ? 'Somente após o fim do período de avaliação'
+                  : 'Após autorização no Mercado Pago'}
+              </dd>
+            </div>
+            <div>
+              <dt>Composição financeira</dt>
+              <dd>
+                {showStrike
+                  ? `${formatPlanPrice(priceCents)}/mês (tabela ${formatPlanPrice(catalogCents)})`
+                  : `${formatPlanPrice(priceCents)}/mês`}
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        <section
+          className="hub-assinatura__checkout-addons"
+          aria-label="Complementos futuros"
         >
-          {paying ? 'Abrindo Mercado Pago…' : 'Ir para autorização de pagamento'}
-        </button>
+          <h4 className="hub-assinatura__subhead">Complementos</h4>
+          <p className="hub-assinatura__card-sub">
+            Módulos adicionais, usuários e unidades extras poderão ser incluídos aqui no futuro.
+            Nesta etapa a mensalidade segue só a composição comercial já validada.
+          </p>
+          <ul className="hub-assinatura__checkout-addons-list">
+            <li aria-disabled="true">+ Módulo adicional — em breve</li>
+            <li aria-disabled="true">+ Usuários extras — em breve</li>
+            <li aria-disabled="true">+ Unidades extras — em breve</li>
+          </ul>
+        </section>
+
+        <div className="hub-assinatura__modal-safe">
+          <ShieldCheck size={18} strokeWidth={1.75} aria-hidden />
+          <div>
+            <strong>Autorização financeira</strong>
+            <p>
+              Ao continuar, você será redirecionado ao Mercado Pago. Nenhuma cobrança adicional é
+              criada neste painel — usamos o mesmo fluxo de checkout já existente.
+            </p>
+          </div>
+        </div>
+
+        <label className="hub-assinatura__auth-check">
+          <input
+            type="checkbox"
+            checked={paymentAuth}
+            onChange={(e) => onPaymentAuthChange(e.target.checked)}
+            disabled={paying}
+          />
+          <span>
+            Autorizo o PetMi Hub a iniciar a cobrança mensal via Mercado Pago conforme as condições
+            acima
+            {onTrial ? ' (após o trial)' : ''}.
+          </span>
+        </label>
       </div>
-    </section>
+    </HubSidePanel>
   );
 }
 
@@ -1411,18 +1813,20 @@ function PaidPlanCard({
   selected,
   current,
   disabled,
-  negotiatedCents,
+  offer,
   onSelect,
 }: {
   plan: HubPaidPlan;
   selected: boolean;
   current: boolean;
   disabled: boolean;
-  negotiatedCents?: number | null;
+  offer: PlanCommercialOffer | null;
   onSelect: (slug: string) => void;
 }) {
   const highlight = HUB_PLAN_HIGHLIGHT[plan.slug];
+  const negotiatedCents = offer?.view.negotiatedCents ?? null;
   const showNegotiated =
+    offer != null &&
     negotiatedCents != null &&
     plan.monthly_price_cents != null &&
     negotiatedCents !== plan.monthly_price_cents;
@@ -1431,7 +1835,8 @@ function PaidPlanCard({
     'hub-plan-offer',
     selected ? 'hub-plan-offer--selected' : '',
     current ? 'hub-plan-offer--current' : '',
-    plan.slug === 'growth' ? 'hub-plan-offer--emphasis' : '',
+    offer ? 'hub-plan-offer--commercial' : '',
+    plan.slug === 'growth' && !offer ? 'hub-plan-offer--emphasis' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -1447,26 +1852,61 @@ function PaidPlanCard({
     >
       <div className="hub-plan-offer__top">
         {current ? <span className="hub-plan-offer__badge">Plano atual</span> : null}
-        {!current ? <span className="hub-plan-offer__badge hub-plan-offer__badge--empty" /> : null}
-        {highlight ? <span className="hub-plan-offer__kicker">{highlight}</span> : null}
+        {!current && offer ? (
+          <span className={`hub-plan-offer__badge hub-plan-offer__badge--${offer.status.tone}`}>
+            {offer.status.label}
+          </span>
+        ) : null}
+        {!current && !offer ? <span className="hub-plan-offer__badge hub-plan-offer__badge--empty" /> : null}
+        {offer?.isFounderOffer ? (
+          <span className="hub-plan-offer__kicker">Parceiro Fundador</span>
+        ) : highlight ? (
+          <span className="hub-plan-offer__kicker">{highlight}</span>
+        ) : null}
       </div>
       <span className="hub-plan-offer__name">{plan.name}</span>
       {plan.description ? <span className="hub-plan-offer__desc">{plan.description}</span> : null}
-      <span className="hub-plan-offer__price">
+      <span
+        className={[
+          'hub-plan-offer__price',
+          showNegotiated ? 'hub-plan-offer__price--negotiated' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
         {showNegotiated ? (
           <>
             <span className="hub-assinatura__price-was">{formatPlanPrice(plan.monthly_price_cents)}</span>
-            {formatPlanPrice(negotiatedCents)}
+            <span className="hub-plan-offer__price-now">
+              {formatPlanPrice(negotiatedCents)}
+              <span className="hub-plan-offer__period">/mês</span>
+            </span>
           </>
         ) : (
-          formatPlanPrice(plan.monthly_price_cents)
+          <>
+            {formatPlanPrice(plan.monthly_price_cents)}
+            <span className="hub-plan-offer__period">/mês</span>
+          </>
         )}
-        <span className="hub-plan-offer__period">/mês</span>
       </span>
+      {offer?.view.savings != null ? (
+        <span className="hub-plan-offer__save">
+          Economia de {formatPlanPrice(offer.view.savings)}/mês
+        </span>
+      ) : null}
       <ul className="hub-plan-offer__limits">
         <li>{capabilityCountLabel(caps)}</li>
-        <li>{hubPlanUnitLine(plan)}</li>
-        <li>{hubPlanPeopleLine(plan)}</li>
+        <li>{offer?.view.unitLabel || hubPlanUnitLine(plan)}</li>
+        <li>
+          {offer?.view.usersTotal != null
+            ? `${offer.view.usersTotal} usuários`
+            : hubPlanPeopleLine(plan)}
+        </li>
+        {offer?.view.gratuities.slice(0, 2).map((g) => (
+          <li key={g.key} className="hub-plan-offer__gift">
+            {g.label}
+          </li>
+        ))}
       </ul>
     </button>
   );
@@ -1474,7 +1914,35 @@ function PaidPlanCard({
 
 /* ——— Helpers de apresentação ——— */
 
-function buildProposalView(proposal: HubCommercialProposal, paidPlans: HubPaidPlan[]) {
+type ProposalView = {
+  planSlug: string;
+  planName: string;
+  originalCents: number | null;
+  negotiatedCents: number | null;
+  savings: number | null;
+  included: Array<{ key: string; label: string }>;
+  gratuities: Array<{ key: string; label: string }>;
+  capacityLine: string | null;
+  usersTotal: number | null;
+  usersBase: number | null;
+  usersExtra: number;
+  unitLabel: string | null;
+};
+
+type PlanCommercialOffer = {
+  proposal: HubCommercialProposal | null;
+  view: ProposalView;
+  status: { label: string; tone: 'pending' | 'ok' | 'muted' | 'wait' };
+  isFounderOffer: boolean;
+  /** Mostra preço negociado no card (proposta válida ou override vigente). */
+  displayNegotiated: boolean;
+  /** Checkout pode usar o valor negociado (já aceito / override na assinatura). */
+  checkoutUsesNegotiated: boolean;
+  /** Proposta `sent` — precisa aceitar antes do pagamento. */
+  requiresAccept: boolean;
+};
+
+function buildProposalView(proposal: HubCommercialProposal, paidPlans: HubPaidPlan[]): ProposalView {
   const items = (proposal.items || []).filter((i) => i.included && i.item_kind !== 'extension');
   const planItem = items.find((i) => i.item_kind === 'plan_base');
   const planSlug = planItem?.item_key || '';
@@ -1493,11 +1961,15 @@ function buildProposalView(proposal: HubCommercialProposal, paidPlans: HubPaidPl
   const caps = commercialCapabilitiesForPlan(planSlug);
   const included = caps.map((c) => ({ key: c.key, label: c.label }));
 
+  // Paridade com o backend: soma todo capacity_* incluso (pago + cortesia).
   const extraUsers = items
-    .filter((i) => i.item_kind === 'capacity_user' && i.is_gratuity)
+    .filter((i) => i.item_kind === 'capacity_user')
     .reduce((s, i) => s + Math.max(0, Number(i.quantity) || 0), 0);
   const extraUnits = items
-    .filter((i) => i.item_kind === 'capacity_unit' && i.is_gratuity)
+    .filter((i) => i.item_kind === 'capacity_unit')
+    .reduce((s, i) => s + Math.max(0, Number(i.quantity) || 0), 0);
+  const courtesyUsers = items
+    .filter((i) => i.item_kind === 'capacity_user' && i.is_gratuity)
     .reduce((s, i) => s + Math.max(0, Number(i.quantity) || 0), 0);
 
   const gratuities: Array<{ key: string; label: string }> = [];
@@ -1521,17 +1993,20 @@ function buildProposalView(proposal: HubCommercialProposal, paidPlans: HubPaidPl
   let capacityLine: string | null = null;
   if (usersTotal != null) {
     capacityLine =
-      extraUsers > 0
-        ? `${usersTotal} usuários no total (${baseUsers ?? 0} inclusos + ${extraUsers} em cortesia)`
-        : baseUsers != null
-          ? `Até ${baseUsers} usuários inclusos`
-          : null;
+      courtesyUsers > 0
+        ? `${usersTotal} usuários no total (${baseUsers ?? 0} inclusos + ${courtesyUsers} em cortesia)`
+        : extraUsers > 0
+          ? `${usersTotal} usuários no total`
+          : baseUsers != null
+            ? `Até ${baseUsers} usuários inclusos`
+            : null;
   }
   if (unitLabel) {
     capacityLine = [capacityLine, unitLabel].filter(Boolean).join(' · ');
   }
 
   return {
+    planSlug,
     planName: commercialPlanDisplayName(planSlug, planItem?.display_name),
     originalCents,
     negotiatedCents,
@@ -1541,9 +2016,116 @@ function buildProposalView(proposal: HubCommercialProposal, paidPlans: HubPaidPl
     capacityLine,
     usersTotal,
     usersBase: baseUsers,
-    usersExtra: extraUsers,
+    usersExtra: courtesyUsers,
     unitLabel,
   };
+}
+
+function isFounderProposalText(proposal: HubCommercialProposal): boolean {
+  return /fundador/i.test(proposal.title || '') || /fundador/i.test(proposal.notes || '');
+}
+
+function proposalPlanSlug(proposal: HubCommercialProposal): string {
+  const planItem = (proposal.items || []).find((i) => i.included && i.item_kind === 'plan_base');
+  return planItem?.item_key || '';
+}
+
+/**
+ * Ofertas comerciais por plan_slug — só planos com proposta válida (`sent`/`accepted`)
+ * ou override vigente na assinatura. Não propaga desconto para outros planos.
+ */
+function buildPlanOffersBySlug(opts: {
+  paidPlans: HubPaidPlan[];
+  proposals: HubCommercialProposal[];
+  sub: HubSubscriptionMe['subscription'];
+  isFounder: boolean;
+  hasMpLink: boolean;
+}): Map<string, PlanCommercialOffer> {
+  const map = new Map<string, PlanCommercialOffer>();
+  const valid = opts.proposals.filter((p) => p.status === 'sent' || p.status === 'accepted');
+
+  // Preferir `sent` sobre `accepted` no mesmo slug (ação pendente).
+  const bySlug = new Map<string, HubCommercialProposal>();
+  for (const p of valid) {
+    const slug = proposalPlanSlug(p);
+    if (!slug) continue;
+    const prev = bySlug.get(slug);
+    if (!prev || (p.status === 'sent' && prev.status !== 'sent')) {
+      bySlug.set(slug, p);
+    }
+  }
+
+  for (const [slug, proposal] of bySlug) {
+    const view = buildProposalView(proposal, opts.paidPlans);
+    const requiresAccept = proposal.status === 'sent';
+    map.set(slug, {
+      proposal,
+      view,
+      status: proposalStatusLabel(proposal, opts.hasMpLink),
+      isFounderOffer: opts.isFounder || isFounderProposalText(proposal),
+      displayNegotiated: true,
+      checkoutUsesNegotiated: !requiresAccept,
+      requiresAccept,
+    });
+  }
+
+  // Override vigente na assinatura (pós-aceite), se ainda não houver oferta do slug.
+  const negotiatedSlug = opts.sub?.negotiated_plan_slug;
+  if (
+    negotiatedSlug &&
+    !map.has(negotiatedSlug) &&
+    opts.sub?.chargeable_monthly_cents != null
+  ) {
+    const catalog = opts.paidPlans.find((p) => p.slug === negotiatedSlug);
+    const originalCents = catalog?.monthly_price_cents ?? opts.sub.monthly_price_cents ?? null;
+    const negotiatedCents = opts.sub.chargeable_monthly_cents;
+    const savings =
+      originalCents != null && negotiatedCents < originalCents
+        ? originalCents - negotiatedCents
+        : null;
+    const caps = commercialCapabilitiesForPlan(negotiatedSlug);
+    map.set(negotiatedSlug, {
+      proposal: null,
+      view: {
+        planSlug: negotiatedSlug,
+        planName: commercialPlanDisplayName(negotiatedSlug, catalog?.name),
+        originalCents,
+        negotiatedCents,
+        savings,
+        included: caps.map((c) => ({ key: c.key, label: c.label })),
+        gratuities: [],
+        capacityLine:
+          opts.sub.max_users != null || opts.sub.max_units != null
+            ? [
+                opts.sub.max_users != null ? `Até ${opts.sub.max_users} usuários` : null,
+                opts.sub.max_units != null
+                  ? opts.sub.max_units === 1
+                    ? '1 unidade'
+                    : `Até ${opts.sub.max_units} unidades`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            : null,
+        usersTotal: opts.sub.max_users,
+        usersBase: opts.sub.max_users,
+        usersExtra: 0,
+        unitLabel:
+          opts.sub.max_units == null
+            ? null
+            : opts.sub.max_units === 1
+              ? '1 unidade'
+              : `Até ${opts.sub.max_units} unidades`,
+      },
+      status: { label: 'Condição negociada', tone: 'ok' },
+      isFounderOffer: opts.isFounder,
+      displayNegotiated: true,
+      checkoutUsesNegotiated: true,
+      requiresAccept: false,
+    });
+  }
+
+  return map;
 }
 
 function proposalStatusLabel(
@@ -1571,7 +2153,10 @@ function statusNotice(
     };
   }
   if (sub.status === 'pending_payment') {
-    return { tone: 'warn', text: 'Pagamento pendente no Mercado Pago.' };
+    return {
+      tone: 'warn',
+      text: 'Proposta aceita — autorize o pagamento no Mercado Pago para ativar a mensalidade negociada.',
+    };
   }
   if (sub.status === 'past_due') {
     return {

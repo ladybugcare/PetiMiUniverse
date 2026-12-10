@@ -141,6 +141,21 @@ const getAllowedOrigins = (): string[] => {
     );
   }
 
+  // Dev: sempre liberar loopback do Hub/Vet/site, mesmo com FRONTEND_URL/HUB_WEB_URL setados
+  // (evita CORS quando o browser abre 127.0.0.1 em vez de localhost, ou porta alternativa).
+  if (process.env.NODE_ENV === 'development' || !process.env.NODE_ENV) {
+    origins.push(
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'http://localhost:3002',
+      'http://localhost:3003',
+      'http://127.0.0.1:3000',
+      'http://127.0.0.1:3001',
+      'http://127.0.0.1:3002',
+      'http://127.0.0.1:3003',
+    );
+  }
+
   return origins.filter((origin): origin is string => Boolean(origin));
 };
 

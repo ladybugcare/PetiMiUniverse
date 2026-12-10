@@ -23,6 +23,7 @@ import {
   deferredBillingStartForSubscription,
   getClinicSubscription,
   HubPlanError,
+  negotiatedCompositionForPlanSlug,
   overrideCentsForPlanSlug,
   type ClinicHubSubscriptionRow,
 } from './hubSubscriptionService.js';
@@ -201,7 +202,11 @@ export async function resolveCheckoutQuote(
     plan_id: string;
     solo_primary_module?: SoloPrimaryModule;
     disabled_operational_areas?: string[];
+    max_users?: number | null;
+    max_units?: number | null;
+    composition_source?: 'catalog' | 'accepted_proposal';
   };
+  negotiatedComposition: ReturnType<typeof negotiatedCompositionForPlanSlug>;
   deferredBillingUntil: string | null;
 }> {
   const plan = await getPaidPlanBySlug(planSlug);
@@ -224,6 +229,8 @@ export async function resolveCheckoutQuote(
     sub,
   );
 
+  const negotiated = negotiatedCompositionForPlanSlug(plan.slug, sub);
+
   let enabled_modules = defaultModulesForPlanSlug(plan.slug);
   let soloPrimary: SoloPrimaryModule | undefined;
   let disabledAreas: string[] | undefined;
@@ -237,6 +244,9 @@ export async function resolveCheckoutQuote(
     const solo = entitlementsForSoloPrimary(soloPrimary);
     enabled_modules = solo.enabled_modules;
     disabledAreas = solo.disabled_operational_areas;
+  } else if (negotiated.applies && negotiated.enabledModules?.length) {
+    // Proposta aceita: composição integral (módulos/capacidade), não só override de preço.
+    enabled_modules = negotiated.enabledModules;
   }
 
   return {
@@ -249,7 +259,15 @@ export async function resolveCheckoutQuote(
       plan_id: plan.id,
       ...(soloPrimary ? { solo_primary_module: soloPrimary } : {}),
       ...(disabledAreas ? { disabled_operational_areas: disabledAreas } : {}),
+      ...(negotiated.applies
+        ? {
+            max_users: negotiated.maxUsers,
+            max_units: negotiated.maxUnits,
+            composition_source: 'accepted_proposal' as const,
+          }
+        : { composition_source: 'catalog' as const }),
     },
+    negotiatedComposition: negotiated,
     deferredBillingUntil: deferredBillingStartForSubscription(sub),
   };
 }
@@ -317,15 +335,27 @@ export async function applyWinningIntentCommercialEffects(input: {
     input.subscriptionStatus === 'canceled' ||
     input.subscriptionStatus === 'past_due'
   ) {
+    const sub = await getClinicSubscription(input.clinicId);
+    const negotiated = sub ? negotiatedCompositionForPlanSlug(input.planSlug, sub) : null;
     updates.base_plan_id = input.planId;
     updates.pending_plan_id = null;
     if (input.subscriptionStatus !== 'past_due') {
       updates.status = 'pending_payment';
     }
-    updates.is_beta = false;
-    updates.enabled_modules = input.enabledModules;
+    // Proposta aceita: não apagar is_beta/módulos negociados no claim do intent.
+    if (negotiated?.applies) {
+      if (negotiated.enabledModules?.length) {
+        updates.enabled_modules = negotiated.enabledModules;
+      }
+      if (negotiated.preserveFounder) {
+        updates.is_beta = true;
+        updates.access_grant_origin = 'founder_beta';
+      }
+    } else {
+      updates.is_beta = false;
+      updates.enabled_modules = input.enabledModules;
+    }
     if (input.soloPrimaryModule) {
-      const sub = await getClinicSubscription(input.clinicId);
       updates.access_grant_conditions = {
         ...(sub?.access_grant_conditions || {}),
         solo_primary_module: input.soloPrimaryModule,
@@ -805,6 +835,7 @@ export async function runPlatformCheckout(
   }
 
   const intent = mapIntent((inserted || insertRow) as Record<string, unknown>);
+  const negotiated = quote.negotiatedComposition;
   const quoteSnapId = await insertContractSnapshot(
     draftIntentQuoteSnapshot({
       clinicId: input.clinicId,
@@ -816,6 +847,15 @@ export async function runPlatformCheckout(
       enabledModules: quote.entitlementsSnapshot.enabled_modules,
       checkoutIntentId: intent.id,
       overrideMonthlyCents: overrideCentsForPlanSlug(quote.plan.slug, quote.sub),
+      maxUsers: negotiated.applies ? negotiated.maxUsers : null,
+      maxUnits: negotiated.applies ? negotiated.maxUnits : null,
+      catalogHintCents: quote.plan.monthly_price_cents ?? null,
+      specialConditions: negotiated.applies ? negotiated.specialConditions : undefined,
+      accessGrantOrigin: negotiated.preserveFounder
+        ? 'founder_beta'
+        : negotiated.applies
+          ? 'special_contract'
+          : 'paid_contract',
     }),
   );
   if (quoteSnapId) {
