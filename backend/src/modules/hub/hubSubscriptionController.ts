@@ -28,6 +28,7 @@ import {
   listProposalsByLifecycle,
 } from './hubCommercialProposals.js';
 import {
+  humanizeMercadoPagoCheckoutError,
   isValidMercadoPagoSignature,
   mercadoPagoConfigured,
   resolveCheckoutPayerEmail,
@@ -235,7 +236,10 @@ export const postHubSubscriptionCheckout = asyncHandler(async (req: Request, res
       res.status(409).json({ error: e.message, code: e.code });
       return;
     }
-    throw new ExternalServiceError((e as Error).message || 'Falha ao abrir o Mercado Pago', 'mercadopago');
+    throw new ExternalServiceError(
+      humanizeMercadoPagoCheckoutError((e as Error).message || 'Falha ao abrir o Mercado Pago'),
+      'mercadopago',
+    );
   }
 });
 

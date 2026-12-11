@@ -693,7 +693,7 @@ export async function runPlatformCheckout(
       if (inflight.request_hash !== requestHash) {
         if (inflight.idempotency_key === input.idempotencyKey) {
           throw new HubCheckoutConflictError(
-            'A mesma chave de idempotência foi reutilizada com payload diferente.',
+            'Não foi possível repetir esta solicitação com os mesmos dados. Tente novamente.',
           );
         }
         // Perdedor: sem efeitos comerciais colaterais (não tocamos pending_plan_id).
@@ -758,7 +758,7 @@ export async function runPlatformCheckout(
     const existing = mapIntent(byKey as Record<string, unknown>);
     if (existing.request_hash !== requestHash) {
       throw new HubCheckoutConflictError(
-        'A mesma chave de idempotência foi reutilizada com payload diferente.',
+        'Não foi possível repetir esta solicitação com os mesmos dados. Tente novamente.',
       );
     }
     if (existing.state === 'mp_confirmed' && existing.mp_preapproval_id) {
@@ -794,7 +794,7 @@ export async function runPlatformCheckout(
     }
     if (existing.state === 'failed' || existing.state === 'abandoned') {
       throw new HubCheckoutConflictError(
-        'Esta chave de idempotência já foi usada em um checkout finalizado sem sucesso. Use uma nova chave.',
+        'A tentativa anterior de pagamento não concluiu. Tente novamente para abrir uma nova autorização.',
       );
     }
   }

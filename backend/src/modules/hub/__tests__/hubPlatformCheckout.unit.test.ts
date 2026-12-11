@@ -6,6 +6,7 @@ import {
 } from '../hubPlatformCheckout.js';
 import {
   clampMercadoPagoAuthorizedPaymentsLimit,
+  humanizeMercadoPagoCheckoutError,
   isDefinitiveMpCreateRejection,
   resolveCheckoutPayerEmail,
 } from '../hubMercadoPago.js';
@@ -137,6 +138,14 @@ describe('hubPlatformCheckout helpers (Fase 1A)', () => {
     expect(isDefinitiveMpCreateRejection('[mp_client_4xx] invalid payer')).toBe(true);
     expect(isDefinitiveMpCreateRejection('timeout contacting MP')).toBe(false);
     expect(isDefinitiveMpCreateRejection(null)).toBe(false);
+  });
+
+  it('humanizeMercadoPagoCheckoutError esconde jargão de sandbox', () => {
+    expect(humanizeMercadoPagoCheckoutError('Both payer and collector must be real or test users')).toMatch(
+      /ambiente de testes/i,
+    );
+    expect(humanizeMercadoPagoCheckoutError('[mp_client_4xx] invalid payer')).toMatch(/rejeitou/i);
+    expect(humanizeMercadoPagoCheckoutError('timeout contacting MP')).toBe('timeout contacting MP');
   });
 
   it('clampMercadoPagoAuthorizedPaymentsLimit respeita o teto 12 da API MP', () => {

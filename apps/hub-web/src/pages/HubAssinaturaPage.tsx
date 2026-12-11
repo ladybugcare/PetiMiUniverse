@@ -88,6 +88,25 @@ function newIdempotencyKey(): string {
   return `hub_checkout_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 }
 
+/** Mensagens técnicas do checkout → texto para o CADMIN. */
+function humanizeCheckoutError(raw: string): string {
+  const msg = String(raw || '').trim();
+  if (!msg) return 'Não foi possível abrir o Mercado Pago.';
+  if (/chave de idempotência|nova chave|idempotency/i.test(msg)) {
+    return 'A tentativa anterior de pagamento não concluiu. Tente de novo — vamos abrir uma nova autorização no Mercado Pago.';
+  }
+  if (/both payer and collector must be real or test users/i.test(msg)) {
+    return 'Não foi possível abrir o pagamento neste ambiente de testes do Mercado Pago. Tente de novo em instantes ou fale com o suporte PetMi.';
+  }
+  if (/já existe|em andamento|conflito|preapproval|recorrência|aguardando/i.test(msg)) {
+    return 'Já existe uma contratação em andamento para este estabelecimento. Aguarde a confirmação ou sincronize o retorno do Mercado Pago — não abriremos outra cobrança.';
+  }
+  if (/EXTERNAL_SERVICE_ERROR|mercadopago|502/i.test(msg) && msg.length < 40) {
+    return 'O Mercado Pago não respondeu agora. Aguarde um momento e tente novamente.';
+  }
+  return msg;
+}
+
 function parseTab(raw: string | null): AssinaturaTab {
   if (raw === 'planos' || raw === 'propostas' || raw === 'pagamentos' || raw === 'minha') return raw;
   return 'minha';
@@ -298,31 +317,20 @@ const HubAssinaturaPage: React.FC = () => {
     if (!review || !paymentAuth || checkoutLockRef.current) return;
     checkoutLockRef.current = true;
     setPaying(true);
+    // Nova chave a cada clique — retry no mesmo drawer não reutiliza intent morto.
+    const attemptKey = newIdempotencyKey();
+    setReview((current) => (current ? { ...current, idempotencyKey: attemptKey } : current));
     try {
       const onTrial = data?.subscription?.status === 'trialing';
       const res = await hubSubscriptionApi.checkout(review.planSlug, {
-        idempotencyKey: review.idempotencyKey,
+        idempotencyKey: attemptKey,
         primaryModule: review.planSlug === 'vet_solo' ? review.soloModule : undefined,
         financialAuthorization: onTrial || paymentAuth ? true : undefined,
       });
       window.location.assign(res.init_point);
     } catch (e: unknown) {
       const msg = (e as Error)?.message || 'Não foi possível abrir o Mercado Pago';
-      const staleIdempotency = /chave de idempotência|nova chave/i.test(msg);
-      const conflict =
-        !staleIdempotency &&
-        /já existe|em andamento|conflito|preapproval|recorrência|aguardando/i.test(msg);
-      // Após falha, troca a chave — retry no mesmo drawer não reutiliza intent morto.
-      setReview((current) =>
-        current ? { ...current, idempotencyKey: newIdempotencyKey() } : current,
-      );
-      showError(
-        conflict
-          ? 'Já existe uma contratação em andamento para este estabelecimento. Aguarde a confirmação ou sincronize o retorno do Mercado Pago — não abriremos outra cobrança.'
-          : staleIdempotency
-            ? 'A tentativa anterior de pagamento não concluiu. Tente de novo — vamos abrir uma nova autorização no Mercado Pago.'
-            : msg,
-      );
+      showError(humanizeCheckoutError(msg));
       setPaying(false);
       checkoutLockRef.current = false;
     }

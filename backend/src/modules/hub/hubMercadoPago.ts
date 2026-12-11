@@ -75,6 +75,19 @@ export function isDefinitiveMpCreateRejection(lastError: string | null | undefin
   return false;
 }
 
+/** Erros brutos do MP → texto seguro para o CADMIN (sem jargão de sandbox). */
+export function humanizeMercadoPagoCheckoutError(raw: string | null | undefined): string {
+  const msg = String(raw || '').trim();
+  if (!msg) return 'Não foi possível abrir o Mercado Pago.';
+  if (/both payer and collector must be real or test users/i.test(msg)) {
+    return 'Não foi possível abrir o pagamento neste ambiente de testes do Mercado Pago. Tente de novo em instantes ou fale com o suporte PetMi.';
+  }
+  if (/\[mp_client_4xx\]/i.test(msg)) {
+    return 'O Mercado Pago rejeitou esta autorização. Revise os dados e tente novamente.';
+  }
+  return msg;
+}
+
 /** Manifest do Mercado Pago: id, request-id e ts, HMAC-SHA256 em hex. */
 export function isValidMercadoPagoSignature(input: {
   signatureHeader: string | undefined;
