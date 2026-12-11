@@ -164,26 +164,22 @@ const HubClinicOnboardingPage: React.FC = () => {
   return (
     <div className="hub-onboarding-page-root">
       <div className="hub-onboarding-page-inner">
-        {step < 2 ? (
-          <>
-            <div className="hub-login-page-logo-row hub-login-page-logo-row--wordmark">
-              <img
-                src={logoSrc}
-                alt="PetMi Hub"
-                className="hub-login-page-logo-img hub-login-page-logo-img--wordmark"
-                width={206}
-                height={48}
-              />
-              <span className="hub-login-page-tagline">CONFIGURAR ESTABELECIMENTO</span>
-            </div>
+        <div className="hub-login-page-logo-row hub-login-page-logo-row--wordmark">
+          <img
+            src={logoSrc}
+            alt="PetMi Hub"
+            className="hub-login-page-logo-img hub-login-page-logo-img--wordmark"
+            width={206}
+            height={48}
+          />
+          <span className="hub-login-page-tagline">CONFIGURAR ESTABELECIMENTO</span>
+        </div>
 
-            <h1 className="hub-clientes__title">Configure seu estabelecimento</h1>
-            <p className="hub-clientes__subtitle">
-              Dados da organização, da primeira unidade e do período gratuito. Você pode completar
-              detalhes adicionais depois.
-            </p>
-          </>
-        ) : null}
+        <h1 className="hub-clientes__title">Configure seu estabelecimento</h1>
+        <p className="hub-clientes__subtitle">
+          Dados da organização, da primeira unidade e do período gratuito. Você pode completar
+          detalhes adicionais depois.
+        </p>
 
         <HubOnboardingStepper steps={ONBOARDING_STEPS} activeStep={step} />
 

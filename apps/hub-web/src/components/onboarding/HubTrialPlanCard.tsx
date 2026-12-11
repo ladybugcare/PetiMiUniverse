@@ -43,9 +43,6 @@ const TRUST = [
   'Escolha seu plano quando estiver pronto',
 ] as const;
 
-const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
-const logoSrc = `${baseUrl}petmi-hub.svg`;
-
 /** Última etapa do onboarding: boas-vindas ao trial de 30 dias (sem jargão interno). */
 const HubTrialPlanCard: React.FC<Props> = ({
   termsAccepted,
@@ -57,13 +54,6 @@ const HubTrialPlanCard: React.FC<Props> = ({
   return (
     <div className="hub-trial-welcome">
       <header className="hub-trial-welcome__hero">
-        <img
-          src={logoSrc}
-          alt="PetMi Hub"
-          className="hub-trial-welcome__logo"
-          width={168}
-          height={40}
-        />
         <h2 className="hub-trial-welcome__title">30 dias por nossa conta.</h2>
         <p className="hub-trial-welcome__lead">
           Explore todos os módulos operacionais do PetMi Hub e descubra como podemos facilitar a
