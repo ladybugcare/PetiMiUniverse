@@ -17,6 +17,7 @@ import {
 } from './hubInvitationUtils.js';
 import { sanitizeOperationalAreas } from '../../utils/operationalAreas.js';
 import { sendHubSignupConfirmationEmail } from './sendHubSignupConfirmation.js';
+import { shouldAutoConfirmAuthEmail } from '../../utils/authEmailPolicy.js';
 
 const uuidStr = z.string().uuid();
 
@@ -174,12 +175,12 @@ export const signupFromHubInvitation = asyncHandler(async (req: Request, res: Re
 
   const hubWebUrl = resolveHubWebUrlForSignup();
   const emailRedirectTo = `${hubWebUrl}/email-confirmed`;
-  const isLocalEnv = hubWebUrl.includes('localhost') || hubWebUrl.includes('127.0.0.1');
+  const autoConfirm = shouldAutoConfirmAuthEmail({ hubWebUrl });
 
   const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
     email,
     password,
-    email_confirm: isLocalEnv,
+    email_confirm: autoConfirm,
     user_metadata: {
       role: 'clinic',
       name: full_name,
@@ -212,7 +213,7 @@ export const signupFromHubInvitation = asyncHandler(async (req: Request, res: Re
   }
 
   try {
-    if (!isLocalEnv) {
+    if (!autoConfirm) {
       await sendHubSignupConfirmationEmail(email, emailRedirectTo);
     }
 
@@ -267,11 +268,11 @@ export const signupFromHubInvitation = asyncHandler(async (req: Request, res: Re
 
     return res.status(201).json({
       success: true,
-      message: isLocalEnv
+      message: autoConfirm
         ? 'Conta criada. Pode iniciar sessão.'
         : 'Conta criada. Confirme o e-mail para continuar.',
       user_id: userId,
-      email_confirmed: isLocalEnv,
+      email_confirmed: autoConfirm,
       clinic_user: clinicUser,
       role: invitation.role,
     });

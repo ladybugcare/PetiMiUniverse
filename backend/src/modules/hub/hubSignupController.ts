@@ -13,6 +13,7 @@ import {
   startClinicTrial,
 } from './hubSubscriptionService.js';
 import { sendHubSignupConfirmationEmail } from './sendHubSignupConfirmation.js';
+import { shouldAutoConfirmAuthEmail } from '../../utils/authEmailPolicy.js';
 
 function resolveHubWebUrl(): string {
   const raw =
@@ -130,12 +131,12 @@ export const postHubSignup = asyncHandler(async (req: Request, res: Response) =>
   const { full_name, email, password, phone } = parsed.data;
   const hubWebUrl = resolveHubWebUrl();
   const emailRedirectTo = `${hubWebUrl}/email-confirmed`;
-  const isLocalEnv = hubWebUrl.includes('localhost') || hubWebUrl.includes('127.0.0.1');
+  const autoConfirm = shouldAutoConfirmAuthEmail({ hubWebUrl });
 
   const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
     email: email.trim().toLowerCase(),
     password,
-    email_confirm: isLocalEnv,
+    email_confirm: autoConfirm,
     user_metadata: {
       role: 'clinic',
       name: full_name,
@@ -147,7 +148,7 @@ export const postHubSignup = asyncHandler(async (req: Request, res: Response) =>
   if (authError || !authData?.user) {
     const msg = authError?.message || 'Erro ao criar usuário';
     if (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('registered')) {
-      if (!isLocalEnv) {
+      if (!autoConfirm) {
         await sendHubSignupConfirmationEmail(email.trim().toLowerCase(), emailRedirectTo);
         return res.status(200).json({
           success: true,
@@ -165,7 +166,7 @@ export const postHubSignup = asyncHandler(async (req: Request, res: Response) =>
   const userId = authData.user.id;
 
   try {
-    if (!isLocalEnv) {
+    if (!autoConfirm) {
       await sendHubSignupConfirmationEmail(email.trim().toLowerCase(), emailRedirectTo);
     }
 
@@ -181,11 +182,11 @@ export const postHubSignup = asyncHandler(async (req: Request, res: Response) =>
 
   res.status(201).json({
     success: true,
-    message: isLocalEnv
+    message: autoConfirm
       ? 'Conta criada. Pode iniciar sessão.'
       : 'Conta criada. Confirme o e-mail para continuar.',
     user_id: userId,
-    email_confirmed: isLocalEnv,
+    email_confirmed: autoConfirm,
     needs_onboarding: true,
   });
 });

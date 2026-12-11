@@ -9,6 +9,7 @@ import {
   ExternalServiceError,
 } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
+import { shouldAutoConfirmAuthEmail } from '../utils/authEmailPolicy.js';
 
 const router = express.Router();
 
@@ -46,16 +47,10 @@ router.post('/login', authLimiter, asyncHandler(async (req, res) => {
 
   const { user, session } = data;
 
-  // 🔍 Verifica se é ambiente local ou staging (não precisa confirmar email)
-  // Local: URL contém localhost ou 127.0.0.1
-  // Staging: NODE_ENV === 'staging'
-  // Production: NODE_ENV === 'production' (precisa confirmar email)
+  // Local/staging: login não exige e-mail confirmado. Produção sim.
   const rawFrontendUrl = process.env.FRONTEND_URL?.trim();
   const FRONTEND_URL = rawFrontendUrl?.replace(/\/$/, '');
-  const isLocalEnv = FRONTEND_URL?.includes('localhost') || 
-                    FRONTEND_URL?.includes('127.0.0.1');
-  const isStaging = process.env.NODE_ENV === 'staging';
-  const skipEmailConfirmation = isLocalEnv || isStaging;
+  const skipEmailConfirmation = shouldAutoConfirmAuthEmail({ frontendUrl: FRONTEND_URL });
 
   // Verificar se email está confirmado antes de permitir login (apenas em produção)
   if (!skipEmailConfirmation && !user.email_confirmed_at) {
