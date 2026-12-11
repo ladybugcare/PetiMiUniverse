@@ -17,9 +17,9 @@ import { markHubOnboardingComplete } from '../utils/hubOnboardingState';
 import { getHubUserDisplayName } from '../utils/hubUserDisplay';
 
 const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
-const markSrc = `${baseUrl}hub-mark.svg`;
+const logoSrc = `${baseUrl}petmi-hub.svg`;
 
-const ONBOARDING_STEPS = ['Organização', 'Primeira unidade', 'Avaliação'];
+const ONBOARDING_STEPS = ['Organização', 'Primeira unidade', 'Período gratuito'];
 
 const HubClinicOnboardingPage: React.FC = () => {
   const navigate = useNavigate();
@@ -156,7 +156,7 @@ const HubClinicOnboardingPage: React.FC = () => {
 
   const exitConfirm = () =>
     showConfirm(
-      'Sair da configuração? Você pode concluir o cadastro da clínica mais tarde ao entrar de novo.',
+      'Sair da configuração? Você pode concluir o cadastro do estabelecimento mais tarde ao entrar de novo.',
       () => navigate('/login', { replace: true }),
       'Cancelar configuração',
     );
@@ -164,19 +164,26 @@ const HubClinicOnboardingPage: React.FC = () => {
   return (
     <div className="hub-onboarding-page-root">
       <div className="hub-onboarding-page-inner">
-        <div className="hub-login-page-logo-row">
-          <img src={markSrc} alt="" className="hub-login-page-logo-img" width={48} height={48} />
-          <div className="hub-login-page-brand-block">
-            <span className="hub-login-page-brand-name">PetMi Hub</span>
-            <span className="hub-login-page-tagline">CONFIGURAR CLÍNICA</span>
-          </div>
-        </div>
+        {step < 2 ? (
+          <>
+            <div className="hub-login-page-logo-row hub-login-page-logo-row--wordmark">
+              <img
+                src={logoSrc}
+                alt="PetMi Hub"
+                className="hub-login-page-logo-img hub-login-page-logo-img--wordmark"
+                width={206}
+                height={48}
+              />
+              <span className="hub-login-page-tagline">CONFIGURAR ESTABELECIMENTO</span>
+            </div>
 
-        <h1 className="hub-clientes__title">Configure sua clínica</h1>
-        <p className="hub-clientes__subtitle">
-          Dados da organização, da primeira unidade e do plano. Você pode completar detalhes
-          adicionais depois.
-        </p>
+            <h1 className="hub-clientes__title">Configure seu estabelecimento</h1>
+            <p className="hub-clientes__subtitle">
+              Dados da organização, da primeira unidade e do período gratuito. Você pode completar
+              detalhes adicionais depois.
+            </p>
+          </>
+        ) : null}
 
         <HubOnboardingStepper steps={ONBOARDING_STEPS} activeStep={step} />
 
@@ -188,7 +195,7 @@ const HubClinicOnboardingPage: React.FC = () => {
               </div>
               <div>
                 <h2 className="hub-clientes__title" style={{ fontSize: 18, margin: 0 }}>
-                  Dados da clínica
+                  Dados do estabelecimento
                 </h2>
                 <p className="hub-clientes__subtitle" style={{ margin: '4px 0 0' }}>
                   Razão social e contato da organização
@@ -197,7 +204,7 @@ const HubClinicOnboardingPage: React.FC = () => {
             </div>
             <div className="hub-onboarding-form-grid">
               <div className="hub-onboarding-field hub-onboarding-field--full">
-                <label htmlFor="cl-name">Nome da clínica</label>
+                <label htmlFor="cl-name">Nome do estabelecimento</label>
                 <input
                   id="cl-name"
                   value={clinic.name}
@@ -307,7 +314,7 @@ const HubClinicOnboardingPage: React.FC = () => {
                 checked={sameAddress}
                 onChange={setSameAddress}
               >
-                Usar o mesmo endereço da clínica
+                Usar o mesmo endereço do estabelecimento
               </HubCheckbox>
               <div className="hub-onboarding-field hub-onboarding-field--full">
                 <label htmlFor="un-addr">Endereço</label>
@@ -368,20 +375,13 @@ const HubClinicOnboardingPage: React.FC = () => {
         ) : null}
 
         {step === 2 ? (
-          <section className="hub-onboarding-section-card">
+          <section className="hub-onboarding-section-card hub-onboarding-section-card--trial">
             <HubTrialPlanCard
               termsAccepted={trialTermsAccepted}
               onTermsChange={setTrialTermsAccepted}
-            />
-            <HubOnboardingFooter
-              onCancel={exitConfirm}
-              showBack
               onBack={() => setStep(1)}
-              backLabel="Anterior"
-              primaryLabel="Concluir e entrar no Hub"
-              primaryDisabled={!trialTermsAccepted}
-              primaryLoading={loading}
-              onPrimary={() => void submit()}
+              onStart={() => void submit()}
+              loading={loading}
             />
           </section>
         ) : null}

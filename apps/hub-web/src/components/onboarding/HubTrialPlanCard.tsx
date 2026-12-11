@@ -1,46 +1,148 @@
 import React from 'react';
+import {
+  BarChart3,
+  Building2,
+  CalendarDays,
+  Car,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Hotel,
+  Scissors,
+  Stethoscope,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import { HubCheckbox } from '@petimi/hub-ui';
 
 type Props = {
   termsAccepted: boolean;
   onTermsChange: (accepted: boolean) => void;
+  onBack: () => void;
+  onStart: () => void;
+  loading?: boolean;
 };
 
-/** Onboarding de novos estabelecimentos: trial 30 dias (Programa Fundadores encerrado). */
-const HubTrialPlanCard: React.FC<Props> = ({ termsAccepted, onTermsChange }) => {
+const MODULES = [
+  { key: 'clinic', label: 'Clínica Veterinária', Icon: Stethoscope },
+  { key: 'grooming', label: 'Banho e Tosa', Icon: Scissors },
+  { key: 'boarding', label: 'Hotel & Creche', Icon: Hotel },
+  { key: 'transport', label: 'Leva e Traz', Icon: Car },
+] as const;
+
+const MANAGEMENT = [
+  { key: 'agenda', label: 'Agenda e clientes', Icon: CalendarDays },
+  { key: 'finance', label: 'Gestão financeira', Icon: Wallet },
+  { key: 'inventory', label: 'Estoque e relatórios', Icon: BarChart3 },
+  { key: 'team', label: 'Gestão da equipe', Icon: Users },
+] as const;
+
+const TRUST = [
+  'Nenhum cartão de crédito necessário',
+  'Sem cobrança automática',
+  'Escolha seu plano quando estiver pronto',
+] as const;
+
+const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+const logoSrc = `${baseUrl}petmi-hub.svg`;
+
+/** Última etapa do onboarding: boas-vindas ao trial de 30 dias (sem jargão interno). */
+const HubTrialPlanCard: React.FC<Props> = ({
+  termsAccepted,
+  onTermsChange,
+  onBack,
+  onStart,
+  loading = false,
+}) => {
   return (
-    <div className="hub-onboarding-founder">
-      <section className="hub-assinatura__founder" aria-current="true">
-        <p className="hub-assinatura__founder-seal">Avaliação gratuita · 30 dias</p>
-        <article className="hub-assinatura__beta">
-          <div className="hub-assinatura__beta-status">
-            <span className="hub-assinatura__beta-kicker">Trial Essencial</span>
-            <h2 className="hub-assinatura__beta-title">Comece com 30 dias gratuitos</h2>
-            <p className="hub-assinatura__beta-lead">
-              Experiência equivalente ao plano Essencial: quatro módulos operacionais, Core, até 5
-              usuários e 1 unidade — sem cartão nesta etapa.
-            </p>
-          </div>
-          <div className="hub-assinatura__beta-benefit">
-            <p className="hub-assinatura__beta-copy">
-              Ao final do trial você pode contratar um plano. Não há cobrança automática: a mensalidade
-              só começa com autorização financeira.
-            </p>
-            <p className="hub-assinatura__beta-copy">
-              O Programa Parceiros Fundadores está encerrado para novos participantes. Condições
-              especiais continuam disponíveis apenas para estabelecimentos já reconhecidos ou por
-              negociação comercial.
-            </p>
-          </div>
-        </article>
+    <div className="hub-trial-welcome">
+      <header className="hub-trial-welcome__hero">
+        <img
+          src={logoSrc}
+          alt="PetMi Hub"
+          className="hub-trial-welcome__logo"
+          width={168}
+          height={40}
+        />
+        <h2 className="hub-trial-welcome__title">30 dias por nossa conta.</h2>
+        <p className="hub-trial-welcome__lead">
+          Explore todos os módulos operacionais do PetMi Hub e descubra como podemos facilitar a
+          rotina do seu estabelecimento.
+        </p>
+        <p className="hub-trial-welcome__price">R$ 0,00 nos primeiros 30 dias</p>
+      </header>
+
+      <hr className="hub-trial-welcome__rule" />
+
+      <section className="hub-trial-welcome__section" aria-labelledby="hub-trial-features-title">
+        <h3 id="hub-trial-features-title" className="hub-trial-welcome__section-title">
+          Tudo isso está disponível para você
+        </h3>
+        <ul className="hub-trial-welcome__grid">
+          {[...MODULES, ...MANAGEMENT].map(({ key, label, Icon }) => (
+            <li key={key}>
+              <span className="hub-trial-welcome__feature-icon" aria-hidden>
+                <Icon size={16} strokeWidth={1.75} />
+              </span>
+              <span>{label}</span>
+            </li>
+          ))}
+        </ul>
       </section>
+
+      <div className="hub-trial-welcome__limits" role="group" aria-label="Limites do período gratuito">
+        <div className="hub-trial-welcome__limit">
+          <Users size={18} strokeWidth={1.75} aria-hidden />
+          <div>
+            <strong>5 usuários</strong>
+            <span>Para sua equipe</span>
+          </div>
+        </div>
+        <div className="hub-trial-welcome__limit">
+          <Building2 size={18} strokeWidth={1.75} aria-hidden />
+          <div>
+            <strong>1 unidade</strong>
+            <span>Para sua operação</span>
+          </div>
+        </div>
+      </div>
+
+      <ul className="hub-trial-welcome__trust">
+        {TRUST.map((item) => (
+          <li key={item}>
+            <Check size={16} strokeWidth={2.25} aria-hidden />
+            <span>{item}</span>
+          </li>
+        ))}
+      </ul>
+
       <HubCheckbox
-        className="hub-onboarding-toggle-row hub-onboarding-field--full"
+        className="hub-onboarding-toggle-row hub-onboarding-field--full hub-trial-welcome__terms"
         checked={termsAccepted}
         onChange={onTermsChange}
       >
-        Li e aceito iniciar o período de avaliação de 30 dias do PetMi Hub
+        Li e concordo em iniciar meu período gratuito de 30 dias.
       </HubCheckbox>
+
+      <div className="hub-trial-welcome__actions">
+        <button
+          type="button"
+          className="pet-wizard__btn pet-wizard__btn--primary hub-trial-welcome__cta"
+          disabled={!termsAccepted || loading}
+          onClick={onStart}
+        >
+          {loading ? 'Ativando…' : 'Começar meus 30 dias gratuitos'}
+          {!loading ? <ChevronRight size={18} strokeWidth={2} aria-hidden /> : null}
+        </button>
+        <p className="hub-trial-welcome__footnote">
+          Você poderá escolher seu plano ao final do período gratuito. Nenhuma cobrança será
+          realizada sem sua autorização.
+        </p>
+        <button type="button" className="hub-trial-welcome__back" onClick={onBack} disabled={loading}>
+          <ChevronLeft size={16} strokeWidth={2} aria-hidden />
+          Voltar à etapa anterior
+        </button>
+      </div>
     </div>
   );
 };
