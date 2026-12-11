@@ -308,12 +308,20 @@ const HubAssinaturaPage: React.FC = () => {
       window.location.assign(res.init_point);
     } catch (e: unknown) {
       const msg = (e as Error)?.message || 'Não foi possível abrir o Mercado Pago';
+      const staleIdempotency = /chave de idempotência|nova chave/i.test(msg);
       const conflict =
+        !staleIdempotency &&
         /já existe|em andamento|conflito|preapproval|recorrência|aguardando/i.test(msg);
+      // Após falha, troca a chave — retry no mesmo drawer não reutiliza intent morto.
+      setReview((current) =>
+        current ? { ...current, idempotencyKey: newIdempotencyKey() } : current,
+      );
       showError(
         conflict
           ? 'Já existe uma contratação em andamento para este estabelecimento. Aguarde a confirmação ou sincronize o retorno do Mercado Pago — não abriremos outra cobrança.'
-          : msg,
+          : staleIdempotency
+            ? 'A tentativa anterior de pagamento não concluiu. Tente de novo — vamos abrir uma nova autorização no Mercado Pago.'
+            : msg,
       );
       setPaying(false);
       checkoutLockRef.current = false;
