@@ -46,6 +46,7 @@ import HubForgotPasswordPage from './pages/HubForgotPasswordPage';
 import HubResetPasswordPage from './pages/HubResetPasswordPage';
 import HubSignUpPage from './pages/HubSignUpPage';
 import HubEmailConfirmedPage from './pages/HubEmailConfirmedPage';
+import HubTermsOfServicePage from './pages/HubTermsOfServicePage';
 import HubErrorBoundary from './components/HubErrorBoundary';
 import HubAcceptInvitationPage from './pages/HubAcceptInvitationPage';
 import HubAssistantOAuthConsentPage from './pages/HubAssistantOAuthConsentPage';
@@ -111,6 +112,7 @@ const router = createBrowserRouter(
       <Route path="/oauth/assistant/consent" element={<HubAssistantOAuthConsentPage />} />
       <Route path="/signup-convite" element={<HubInviteSignUpPage />} />
       <Route path="/email-confirmed" element={<HubEmailConfirmedPage />} />
+      <Route path="/termos" element={<HubTermsOfServicePage />} />
       <Route path="/c/:slug" element={<PublicClinicProfilePage />} />
       <Route path="/orcamento/:token" element={<PublicQuotePage />} />
       <Route path="/cuidados-hospedagem/:token" element={<PublicBoardingCarePage />} />

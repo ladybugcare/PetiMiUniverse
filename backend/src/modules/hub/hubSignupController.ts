@@ -14,6 +14,10 @@ import {
 } from './hubSubscriptionService.js';
 import { sendHubSignupConfirmationEmail } from './sendHubSignupConfirmation.js';
 import { shouldAutoConfirmAuthEmail } from '../../utils/authEmailPolicy.js';
+import {
+  assertOnboardingTermsAccepted,
+  HUB_TERMS_OF_SERVICE_VERSION,
+} from './hubTermsOfService.js';
 
 function resolveHubWebUrl(): string {
   const raw =
@@ -60,6 +64,8 @@ const hubOnboardingBodySchema = z.object({
   /** Novos estabelecimentos: trial 30 dias (Programa Fundadores encerrado). */
   plan_slug: z.string().trim().max(50).optional(),
   trial_terms_accepted: z.boolean().optional(),
+  terms_of_service_accepted: z.boolean().optional(),
+  terms_of_service_version: z.string().trim().max(20).optional(),
   /** Alias legado do onboarding Fundador — ignorado; não reinscreve no programa. */
   beta_terms_accepted: z.boolean().optional(),
 });
@@ -196,6 +202,16 @@ export const postHubOnboardingClinic = asyncHandler(async (req: Request, res: Re
   const parsed = hubOnboardingBodySchema.safeParse(req.body);
   if (!parsed.success) {
     throw new ValidationError(parsed.error.issues.map((i) => i.message).join('; '));
+  }
+
+  try {
+    assertOnboardingTermsAccepted({
+      trial_terms_accepted: parsed.data.trial_terms_accepted,
+      terms_of_service_accepted: parsed.data.terms_of_service_accepted,
+      terms_of_service_version: parsed.data.terms_of_service_version,
+    });
+  } catch (termsErr) {
+    throw new ValidationError((termsErr as Error).message);
   }
 
   const userId = req.user!.id;
@@ -342,6 +358,11 @@ export const postHubOnboardingClinic = asyncHandler(async (req: Request, res: Re
       subscription = await startClinicTrial({
         clinicId: finalClinicId,
         actorUserId: req.user!.id,
+        termsAcceptance: {
+          terms_of_service_version: HUB_TERMS_OF_SERVICE_VERSION,
+          terms_of_service_accepted_at: new Date().toISOString(),
+          terms_of_service_accepted_by_user_id: req.user!.id,
+        },
       });
     }
   } catch (subErr) {

@@ -14,10 +14,13 @@ import {
   Wallet,
 } from 'lucide-react';
 import { HubCheckbox } from '@petimi/hub-ui';
+import { HUB_TERMS_VERSION } from '../../content/hubTermsOfService';
 
 type Props = {
-  termsAccepted: boolean;
-  onTermsChange: (accepted: boolean) => void;
+  trialTermsAccepted: boolean;
+  onTrialTermsChange: (accepted: boolean) => void;
+  tosAccepted: boolean;
+  onTosChange: (accepted: boolean) => void;
   onBack: () => void;
   onStart: () => void;
   loading?: boolean;
@@ -45,12 +48,16 @@ const TRUST = [
 
 /** Última etapa do onboarding: boas-vindas ao trial de 30 dias (sem jargão interno). */
 const HubTrialPlanCard: React.FC<Props> = ({
-  termsAccepted,
-  onTermsChange,
+  trialTermsAccepted,
+  onTrialTermsChange,
+  tosAccepted,
+  onTosChange,
   onBack,
   onStart,
   loading = false,
 }) => {
+  const canStart = trialTermsAccepted && tosAccepted;
+
   return (
     <div className="hub-trial-welcome">
       <header className="hub-trial-welcome__hero">
@@ -108,17 +115,35 @@ const HubTrialPlanCard: React.FC<Props> = ({
 
       <HubCheckbox
         className="hub-onboarding-toggle-row hub-onboarding-field--full hub-trial-welcome__terms"
-        checked={termsAccepted}
-        onChange={onTermsChange}
+        checked={trialTermsAccepted}
+        onChange={onTrialTermsChange}
       >
         Li e concordo em iniciar meu período gratuito de 30 dias.
+      </HubCheckbox>
+
+      <HubCheckbox
+        className="hub-onboarding-toggle-row hub-onboarding-field--full hub-trial-welcome__terms"
+        checked={tosAccepted}
+        onChange={onTosChange}
+      >
+        Li e concordo com os{' '}
+        <a
+          className="hub-trial-welcome__tos-link"
+          href="/termos"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+        >
+          Termos de Serviço
+        </a>{' '}
+        do PetMi Hub (versão {HUB_TERMS_VERSION}).
       </HubCheckbox>
 
       <div className="hub-trial-welcome__actions">
         <button
           type="button"
           className="pet-wizard__btn pet-wizard__btn--primary hub-trial-welcome__cta"
-          disabled={!termsAccepted || loading}
+          disabled={!canStart || loading}
           onClick={onStart}
         >
           {loading ? 'Ativando…' : 'Começar meus 30 dias gratuitos'}

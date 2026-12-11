@@ -10,6 +10,7 @@ import HubOnboardingStepper from '../components/HubOnboardingStepper';
 import HubOnboardingFooter from '../components/HubOnboardingFooter';
 import HubTechnicalManagerField from '../components/HubTechnicalManagerField';
 import HubTrialPlanCard from '../components/onboarding/HubTrialPlanCard';
+import { HUB_TERMS_VERSION } from '../content/hubTermsOfService';
 import { hubSignupApi } from '../services/hubSignupApi';
 import { applyHubSessionContext, hubSessionApi } from '../services/hubSessionApi';
 import { formatCNPJ, validateCNPJ, BRAZILIAN_UF_COMBO_OPTIONS } from '../utils/brValidators';
@@ -32,6 +33,7 @@ const HubClinicOnboardingPage: React.FC = () => {
   const [technicalManagerSelf, setTechnicalManagerSelf] = useState(true);
   const [technicalManagerName, setTechnicalManagerName] = useState('');
   const [trialTermsAccepted, setTrialTermsAccepted] = useState(false);
+  const [tosAccepted, setTosAccepted] = useState(false);
 
   const selfDisplayName = getHubUserDisplayName(user);
 
@@ -98,7 +100,7 @@ const HubClinicOnboardingPage: React.FC = () => {
     technicalManagerResolved.length >= 2;
 
   const submit = async () => {
-    if (!clinicValid || !unitValid || !trialTermsAccepted) return;
+    if (!clinicValid || !unitValid || !trialTermsAccepted || !tosAccepted) return;
     setLoading(true);
     try {
       const res = await hubSignupApi.completeOnboarding({
@@ -123,6 +125,8 @@ const HubClinicOnboardingPage: React.FC = () => {
         },
         plan_slug: 'trial',
         trial_terms_accepted: true,
+        terms_of_service_accepted: true,
+        terms_of_service_version: HUB_TERMS_VERSION,
       });
       const clinicUser = res.clinicUser as Record<string, unknown>;
       markHubOnboardingComplete(clinicUser, String(res.unit.id));
@@ -373,8 +377,10 @@ const HubClinicOnboardingPage: React.FC = () => {
         {step === 2 ? (
           <section className="hub-onboarding-section-card hub-onboarding-section-card--trial">
             <HubTrialPlanCard
-              termsAccepted={trialTermsAccepted}
-              onTermsChange={setTrialTermsAccepted}
+              trialTermsAccepted={trialTermsAccepted}
+              onTrialTermsChange={setTrialTermsAccepted}
+              tosAccepted={tosAccepted}
+              onTosChange={setTosAccepted}
               onBack={() => setStep(1)}
               onStart={() => void submit()}
               loading={loading}

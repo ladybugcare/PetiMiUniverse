@@ -81,6 +81,7 @@ const ROUTES: RouteTitle[] = [
   { path: '/hub/onboarding/clinica', crumbs: [{ label: 'Configurar clínica' }] },
   { path: '/signup', crumbs: [{ label: 'Criar conta' }] },
   { path: '/email-confirmed', crumbs: [{ label: 'Confirmar e-mail' }] },
+  { path: '/termos', crumbs: [{ label: 'Termos de Serviço' }] },
   { path: '/hub/clinica', crumbs: [{ label: 'Clínica', to: '/hub/clinica' }, { label: 'Consultório' }] },
   {
     path: '/hub/leva-e-traz/monitoramento',

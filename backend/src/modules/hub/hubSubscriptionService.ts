@@ -1551,6 +1551,11 @@ export function canStartClinicTrial(
 export async function startClinicTrial(input: {
   clinicId: string;
   actorUserId: string;
+  termsAcceptance?: {
+    terms_of_service_version: string;
+    terms_of_service_accepted_at: string;
+    terms_of_service_accepted_by_user_id: string;
+  };
 }): Promise<ClinicHubSubscriptionRow> {
   let sub = await getClinicSubscription(input.clinicId);
   if (!sub) {
@@ -1599,6 +1604,16 @@ export async function startClinicTrial(input: {
         trial_ends_at: expiresAt,
         revenue_eligible: false,
         esencial_equivalent: true,
+        ...(input.termsAcceptance
+          ? {
+              trial_terms_accepted: true,
+              terms_of_service_accepted: true,
+              terms_of_service_version: input.termsAcceptance.terms_of_service_version,
+              terms_of_service_accepted_at: input.termsAcceptance.terms_of_service_accepted_at,
+              terms_of_service_accepted_by_user_id:
+                input.termsAcceptance.terms_of_service_accepted_by_user_id,
+            }
+          : {}),
       },
       isFounderProgramMember(sub),
     ),

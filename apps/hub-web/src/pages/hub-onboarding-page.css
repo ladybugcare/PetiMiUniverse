@@ -2930,3 +2930,90 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ——— Termos de Serviço (página pública) ——— */
+
+.hub-terms-page__inner {
+  max-width: 760px;
+}
+
+.hub-terms-page__card {
+  padding: 28px 28px 32px;
+}
+
+.hub-terms-page__head {
+  margin-bottom: 22px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #eadfd8;
+}
+
+.hub-terms-page__meta {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: #8a7b73;
+}
+
+.hub-terms-page__note {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f7f3ef;
+  border: 1px solid #ebe3dc;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #5c514c;
+}
+
+.hub-terms__section {
+  margin-top: 22px;
+}
+
+.hub-terms__title {
+  margin: 0 0 10px;
+  font-size: 17px;
+  font-weight: 750;
+  color: #2b211e;
+}
+
+.hub-terms__subtitle {
+  margin: 14px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #3d3330;
+}
+
+.hub-terms__p {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #4a403c;
+}
+
+.hub-terms__list {
+  margin: 0 0 10px;
+  padding-left: 1.2rem;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #4a403c;
+}
+
+.hub-terms__list li + li {
+  margin-top: 4px;
+}
+
+.hub-terms-page__footer-nav {
+  display: flex;
+  justify-content: center;
+  margin: 8px 0 24px;
+}
+
+.hub-trial-welcome__tos-link {
+  color: #b36b4d;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.hub-trial-welcome__tos-link:hover {
+  color: #9a5a40;
+}

@@ -29,6 +29,8 @@ export type HubOnboardingClinicPayload = {
   };
   plan_slug?: string;
   trial_terms_accepted?: boolean;
+  terms_of_service_accepted?: boolean;
+  terms_of_service_version?: string;
   /** Alias legado — onboarding não reinscreve no Programa Fundadores. */
   beta_terms_accepted?: boolean;
 };
