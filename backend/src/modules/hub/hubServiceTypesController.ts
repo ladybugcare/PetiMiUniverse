@@ -1002,12 +1002,18 @@ export const updateHubServiceType = async (req: Request, res: Response) => {
       }
     }
 
-    const nextName = name !== undefined ? name : existing.name;
+    const existingName = String(existing.name ?? '');
+    const nextName = name !== undefined ? name : existingName;
     const locked = code_locked !== undefined ? code_locked : Boolean(existing.code_locked);
-    const nameChanged = name !== undefined && name !== existing.name;
+    const nameChanged = name !== undefined && name !== existingName;
 
     if (nameChanged && !locked) {
-      const newCode = await ensureUniqueHubServiceTypeCode(supabaseAdmin, clinic_id, slugifyServiceNameToCode(nextName), id);
+      const newCode = await ensureUniqueHubServiceTypeCode(
+        supabaseAdmin,
+        clinic_id,
+        slugifyServiceNameToCode(nextName),
+        id,
+      );
       patch.code = newCode;
     }
 
