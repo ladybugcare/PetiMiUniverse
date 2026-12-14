@@ -23,14 +23,17 @@ export function HubWorkspaceVaccineCard({
   encounter,
   clinicId,
   readOnly,
+  /** Histórico da carteirinha: remover sem precisar reabrir atendimento. */
+  canEditHistory = false,
   onClinicalRefresh,
 }: {
   encounter: HubEncounter;
   clinicId: string;
   readOnly: boolean;
+  canEditHistory?: boolean;
   onClinicalRefresh?: () => void;
 }) {
-  const { showError, showSuccess } = useAlert();
+  const { showConfirm, showError, showSuccess } = useAlert();
   const [items, setItems] = useState<HubVaccination[]>([]);
   const [draft, setDraft] = useState(emptyDraft);
   const [submitting, setSubmitting] = useState(false);
@@ -66,6 +69,28 @@ export function HubWorkspaceVaccineCard({
 
   const nameOptions = useMemo(() => vaccineCardOptions(draft.vaccine_names), [draft.vaccine_names]);
   const blockReason = !encounter.pet_id ? 'Vincule um pet ao atendimento para registrar a carteirinha.' : null;
+
+  const removeCarteirinha = (v: HubVaccination) => {
+    if (!canEditHistory || v.source !== 'external') return;
+    showConfirm(
+      `Remover «${v.vaccine_name}» do histórico da carteirinha? Não mexe em estoque nem comanda.`,
+      () => {
+        void hubClinicalApi
+          .reverseVaccination(clinicId, v.id, { stock_disposition: 'applied' })
+          .then(() => {
+            showSuccess('Registro removido da carteirinha.');
+            return reload();
+          })
+          .then(() => {
+            onClinicalRefresh?.();
+          })
+          .catch((e: unknown) => {
+            showError((e as Error)?.message || 'Erro ao remover da carteirinha');
+          });
+      },
+      'Remover da carteirinha',
+    );
+  };
 
   const add = async () => {
     const names = uniqueVaccineNames(draft.vaccine_names);
@@ -218,6 +243,7 @@ export function HubWorkspaceVaccineCard({
                   <th>Origem</th>
                   <th>Aplicada em</th>
                   <th>Próxima dose</th>
+                  {canEditHistory ? <th className="hub-cws-exam-table__actions"> </th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -237,6 +263,19 @@ export function HubWorkspaceVaccineCard({
                       {v.administered_at ? v.administered_at.slice(0, 10) : '—'}
                     </td>
                     <td className="hub-clientes__muted">{v.next_dose_at ? v.next_dose_at.slice(0, 10) : '—'}</td>
+                    {canEditHistory ? (
+                      <td>
+                        {v.source === 'external' ? (
+                          <button
+                            type="button"
+                            className="hub-cws-registry__action"
+                            onClick={() => removeCarteirinha(v)}
+                          >
+                            Remover
+                          </button>
+                        ) : null}
+                      </td>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>
