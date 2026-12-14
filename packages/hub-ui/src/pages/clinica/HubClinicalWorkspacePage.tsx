@@ -971,6 +971,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                 encounter={encounter}
                 clinicId={clinicId!}
                 readOnly={readOnly}
+                canEditHistory={canWrite}
                 onClinicalRefresh={() => {
                   setAplicadoRegistryKey((k) => k + 1);
                   void load();
