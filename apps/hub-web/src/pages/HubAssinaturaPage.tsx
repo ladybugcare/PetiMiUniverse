@@ -32,6 +32,7 @@ import {
   type HubSubscriptionMe,
   type SoloPrimaryModule,
 } from '../services/hubSubscriptionApi';
+import { applyHubSubscriptionEntitlements } from '../services/hubSessionApi';
 import {
   HUB_PLAN_HIGHLIGHT,
   SOLO_PRIMARY_MODULE_DESCRIPTIONS,
@@ -217,6 +218,29 @@ const HubAssinaturaPage: React.FC = () => {
     const me = await hubSubscriptionApi.me();
     setData(me);
     setLoadError(null);
+    // Sidebar/guards leem hub_subscription no localStorage — sem isso o menu fica no trial antigo.
+    applyHubSubscriptionEntitlements(
+      me.subscription
+        ? {
+            status: me.subscription.status,
+            is_beta: me.subscription.is_beta,
+            base_plan_slug: me.subscription.base_plan_slug,
+            enabled_modules: me.subscription.enabled_modules,
+            beta_free_until: me.subscription.beta_free_until ?? null,
+            disabled_operational_areas: me.subscription.disabled_operational_areas,
+            max_units: me.subscription.max_units,
+            max_users: me.subscription.max_users,
+            usage: me.subscription.usage,
+            limits_exceeded: me.subscription.limits_exceeded,
+            access_mode: me.subscription.access_mode as
+              | 'full'
+              | 'soft_lock'
+              | 'read_history'
+              | undefined,
+            plan_config: me.subscription.plan_config ?? null,
+          }
+        : null,
+    );
     const catalog = mergeLaunchPaidPlans(me.paid_plans ?? []);
     setSelected((current) => {
       if (current && catalog.some((p) => p.slug === current)) return current;

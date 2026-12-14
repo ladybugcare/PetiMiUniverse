@@ -60,6 +60,43 @@ export type HubSessionContext = {
   features?: HubSessionFeatures;
 };
 
+function dispatchClinicStorageUpdated() {
+  try {
+    window.dispatchEvent(new Event('petimi:clinic-storage-updated'));
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Atualiza só o cache de entitlements (sidebar/guards) a partir do payload de /subscription.
+ * Evita menu stale após sync/checkout/ativação sem hard refresh.
+ */
+export function applyHubSubscriptionEntitlements(
+  subscription: HubSubscriptionSession | null | undefined,
+): void {
+  if (subscription) {
+    const entitlements: HubSubscriptionSession = {
+      status: subscription.status,
+      is_beta: subscription.is_beta,
+      base_plan_slug: subscription.base_plan_slug,
+      enabled_modules: subscription.enabled_modules || ['hub_core'],
+      beta_free_until: subscription.beta_free_until ?? null,
+      disabled_operational_areas: subscription.disabled_operational_areas || [],
+      max_units: subscription.max_units ?? null,
+      max_users: subscription.max_users ?? null,
+      usage: subscription.usage,
+      limits_exceeded: subscription.limits_exceeded,
+      access_mode: subscription.access_mode,
+      plan_config: subscription.plan_config ?? null,
+    };
+    localStorage.setItem('hub_subscription', JSON.stringify(entitlements));
+  } else {
+    localStorage.removeItem('hub_subscription');
+  }
+  dispatchClinicStorageUpdated();
+}
+
 export function applyHubSessionContext(ctx: HubSessionContext): string | null {
   if (ctx.clinicUser) {
     localStorage.setItem('clinic_user', JSON.stringify(ctx.clinicUser));
@@ -79,11 +116,7 @@ export function applyHubSessionContext(ctx: HubSessionContext): string | null {
   }
   const clinicId = ctx.clinicUser?.clinic_id || ctx.onboarding?.clinicId || null;
   if (clinicId) {
-    try {
-      window.dispatchEvent(new Event('petimi:clinic-storage-updated'));
-    } catch {
-      /* ignore */
-    }
+    dispatchClinicStorageUpdated();
   }
   return clinicId;
 }

@@ -29,6 +29,7 @@ export type HubSubscriptionMe = {
     founder_program_member?: boolean;
     base_plan_slug: string | null;
     enabled_modules: string[];
+    disabled_operational_areas?: string[];
     access_mode: string;
     commercial_restriction?: string | null;
     notice_code?: string | null;
@@ -43,6 +44,12 @@ export type HubSubscriptionMe = {
       exceeded: boolean;
     };
     limits_exceeded?: { units: boolean; users: boolean };
+    plan_config?: {
+      default_modules?: string[];
+      locked_modules?: boolean;
+      disabled_operational_areas?: string[];
+      unit_label?: string;
+    } | null;
     /** Só CADMIN */
     beta_free_until?: string | null;
     plan_name?: string | null;
