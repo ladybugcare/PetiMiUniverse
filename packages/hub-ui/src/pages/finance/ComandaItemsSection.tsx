@@ -172,7 +172,7 @@ export const ComandaItemsSection: React.FC<Props> = ({
       { value: '', label: '— Selecionar serviço —' },
       ...sorted.map((s) => ({
         value: s.id,
-        label: s.is_encounter_application ? `${s.name} · aplicação` : s.name,
+        label: s.is_encounter_application ? `${s.name} · medicação` : s.name,
       })),
     ];
   }, [serviceTypes, q]);

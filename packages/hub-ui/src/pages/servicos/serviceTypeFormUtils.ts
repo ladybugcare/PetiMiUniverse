@@ -62,7 +62,9 @@ export type FormState = {
   duration_input_unit: DurationInputUnit;
   description: string;
   allow_scheduling: boolean;
-  /** Só grupo Clínica: aparece no dropdown da Medicação. */
+  /** Só grupo Clínica: aparece em Serviços realizados na consulta. */
+  list_in_encounter_services: boolean;
+  /** Só grupo Clínica: aparece no dropdown da Medicação (taxa IM/IV/SC). */
   is_encounter_application: boolean;
   /** fixed = valor travado; variable = permite alterar na cobrança. */
   price_mode: 'fixed' | 'variable';
@@ -81,7 +83,7 @@ export const SERVICE_GROUP_HINTS: Record<string, string> = {
   hotel: 'Mesmo modelo por porte: um serviço «hotel» com tabela por tamanho do animal.',
   creche: 'Defina valores para dia completo e meio dia no mesmo serviço, quando activar a tabela de preços.',
   clinica:
-    'Consulta padrão e retorno no mesmo registro; ou marque «Aplicação na consulta» para IM/IV/SC (aparece só na Medicação).',
+    'Consulta, vacina cobrável etc. em Serviços realizados; taxa IM/IV/SC em Medicação. Dá para marcar os dois.',
   cirurgia: 'Precificação única (custo e venda) por serviço, salvo extensões futuras.',
   leva_traz:
     'Adicione faixas de quilometragem com nome e valores; indique se o valor é ida e volta ou por perna (busca/retorno).',
@@ -191,6 +193,7 @@ export function emptyForm(): FormState {
     duration_input_unit: 'min',
     description: '',
     allow_scheduling: true,
+    list_in_encounter_services: true,
     is_encounter_application: false,
     price_mode: 'fixed',
     price_min: '',
@@ -236,6 +239,10 @@ export function fromRow(t: HubServiceType): FormState {
     duration_input_unit: durationUnit,
     description: t.description ?? '',
     allow_scheduling: t.allow_scheduling !== false,
+    list_in_encounter_services:
+      t.list_in_encounter_services == null
+        ? !Boolean(t.is_encounter_application)
+        : Boolean(t.list_in_encounter_services),
     is_encounter_application: Boolean(t.is_encounter_application),
     price_mode: t.price_mode === 'variable' ? 'variable' : 'fixed',
     price_min:
@@ -304,6 +311,7 @@ export function applySvcGroupChange(prev: FormState, newGroup: string): FormStat
       cost_amount: formatMoneyNumberBrl(ref.cost),
       sale_amount: formatMoneyNumberBrl(ref.sale),
       pickup_price_scope: newGroup === 'leva_traz' ? prev.pickup_price_scope : 'round_trip',
+      list_in_encounter_services: newGroup === 'clinica' ? prev.list_in_encounter_services : true,
       is_encounter_application: newGroup === 'clinica' ? prev.is_encounter_application : false,
     };
   }
@@ -315,6 +323,7 @@ export function applySvcGroupChange(prev: FormState, newGroup: string): FormStat
     pricing_mode,
     pricing_matrix,
     pickup_price_scope: newGroup === 'leva_traz' ? prev.pickup_price_scope : 'round_trip',
+    list_in_encounter_services: newGroup === 'clinica' ? prev.list_in_encounter_services : true,
     is_encounter_application: newGroup === 'clinica' ? prev.is_encounter_application : false,
   };
 }

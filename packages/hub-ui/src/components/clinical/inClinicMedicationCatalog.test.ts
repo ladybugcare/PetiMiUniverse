@@ -3,6 +3,8 @@ import {
   isInternalSalePurpose,
   filterMedicationItemsForInClinic,
   filterEncounterApplicationServices,
+  filterListInEncounterServices,
+  isListedInEncounterServices,
 } from './inClinicMedicationCatalog';
 
 describe('inClinicMedicationCatalog', () => {
@@ -31,5 +33,36 @@ describe('inClinicMedicationCatalog', () => {
       { id: 'c', active: false, is_encounter_application: true },
     ];
     expect(filterEncounterApplicationServices(rows).map((r) => r.id)).toEqual(['a']);
+  });
+
+  it('list_in_encounter_services: dual, só comanda e só medicação', () => {
+    expect(
+      isListedInEncounterServices({
+        is_encounter_application: true,
+        list_in_encounter_services: true,
+      }),
+    ).toBe(true);
+    expect(
+      isListedInEncounterServices({
+        is_encounter_application: false,
+        list_in_encounter_services: true,
+      }),
+    ).toBe(true);
+    expect(
+      isListedInEncounterServices({
+        is_encounter_application: true,
+        list_in_encounter_services: false,
+      }),
+    ).toBe(false);
+    // Legado sem coluna: aplicação = fora de Serviços realizados
+    expect(isListedInEncounterServices({ is_encounter_application: true })).toBe(false);
+    expect(isListedInEncounterServices({ is_encounter_application: false })).toBe(true);
+
+    const rows = [
+      { id: 'dual', is_encounter_application: true, list_in_encounter_services: true },
+      { id: 'svc', is_encounter_application: false, list_in_encounter_services: true },
+      { id: 'med', is_encounter_application: true, list_in_encounter_services: false },
+    ];
+    expect(filterListInEncounterServices(rows).map((r) => r.id)).toEqual(['dual', 'svc']);
   });
 });

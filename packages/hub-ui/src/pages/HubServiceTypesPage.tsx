@@ -140,6 +140,7 @@ type FormState = {
   default_duration_minutes: string;
   description: string;
   allow_scheduling: boolean;
+  list_in_encounter_services: boolean;
   is_encounter_application: boolean;
   internal_notes: string;
   code_locked: boolean;
@@ -155,6 +156,7 @@ const emptyForm = (): FormState => ({
   default_duration_minutes: '',
   description: '',
   allow_scheduling: true,
+  list_in_encounter_services: true,
   is_encounter_application: false,
   internal_notes: '',
   code_locked: false,
@@ -179,6 +181,10 @@ const fromRow = (t: HubServiceType): FormState => {
     default_duration_minutes: t.default_duration_minutes != null ? String(t.default_duration_minutes) : '',
     description: t.description ?? '',
     allow_scheduling: t.allow_scheduling !== false,
+    list_in_encounter_services:
+      t.list_in_encounter_services == null
+        ? !Boolean(t.is_encounter_application)
+        : Boolean(t.list_in_encounter_services),
     is_encounter_application: Boolean(t.is_encounter_application),
     internal_notes: t.internal_notes ?? '',
     code_locked: Boolean(t.code_locked),
@@ -240,6 +246,7 @@ function applySvcGroupChange(prev: FormState, newGroup: string): FormState {
       pricing_matrix,
       cost_amount: formatMoneyNumberBrl(ref.cost),
       sale_amount: formatMoneyNumberBrl(ref.sale),
+      list_in_encounter_services: newGroup === 'clinica' ? prev.list_in_encounter_services : true,
       is_encounter_application: newGroup === 'clinica' ? prev.is_encounter_application : false,
     };
   }
@@ -249,6 +256,7 @@ function applySvcGroupChange(prev: FormState, newGroup: string): FormState {
     service_group: newGroup,
     pricing_mode,
     pricing_matrix,
+    list_in_encounter_services: newGroup === 'clinica' ? prev.list_in_encounter_services : true,
     is_encounter_application: newGroup === 'clinica' ? prev.is_encounter_application : false,
   };
 }
@@ -488,6 +496,14 @@ const HubServiceTypesPage: React.FC<HubServiceTypesPageProps> = ({ catalog = 'se
       showError('selecione o grupo.');
       return;
     }
+    if (
+      form.service_group === 'clinica' &&
+      !form.list_in_encounter_services &&
+      !form.is_encounter_application
+    ) {
+      showError('Marque pelo menos um destino: Serviços realizados e/ou taxa de Medicação.');
+      return;
+    }
     const dur = parseDuration();
     if (form.default_duration_minutes.trim() && dur == null) {
       showError('Duração inválida: use um número inteiro maior que zero ou deixe vazio.');
@@ -535,9 +551,14 @@ const HubServiceTypesPage: React.FC<HubServiceTypesPageProps> = ({ catalog = 'se
           pricing_matrix: pricingMatrixPayload,
           default_duration_minutes: dur,
           description: form.description.trim() || null,
-          allow_scheduling: form.is_encounter_application ? false : form.allow_scheduling,
+          allow_scheduling:
+            form.is_encounter_application && !form.list_in_encounter_services
+              ? false
+              : form.allow_scheduling,
           is_encounter_application:
             form.service_group === 'clinica' ? form.is_encounter_application : false,
+          list_in_encounter_services:
+            form.service_group === 'clinica' ? form.list_in_encounter_services : true,
           internal_notes: form.internal_notes.trim() || null,
         });
         showSuccess('Serviço criado');
@@ -551,9 +572,14 @@ const HubServiceTypesPage: React.FC<HubServiceTypesPageProps> = ({ catalog = 'se
           pricing_matrix: pricingMatrixPayload,
           default_duration_minutes: dur,
           description: form.description.trim() || null,
-          allow_scheduling: form.is_encounter_application ? false : form.allow_scheduling,
+          allow_scheduling:
+            form.is_encounter_application && !form.list_in_encounter_services
+              ? false
+              : form.allow_scheduling,
           is_encounter_application:
             form.service_group === 'clinica' ? form.is_encounter_application : false,
+          list_in_encounter_services:
+            form.service_group === 'clinica' ? form.list_in_encounter_services : true,
           internal_notes: form.internal_notes.trim() || null,
           code_locked: form.code_locked,
       });
@@ -826,7 +852,7 @@ const HubServiceTypesPage: React.FC<HubServiceTypesPageProps> = ({ catalog = 'se
                                 {t.name}
                                 {t.is_encounter_application ? (
                                   <span className="hub-clientes__pill hub-clientes__pill--active" style={{ marginLeft: 8, fontSize: 11 }}>
-                                    Aplicação
+                                    {t.list_in_encounter_services === false ? 'Só Medicação' : 'Medicação'}
                                   </span>
                                 ) : null}
                               </div>
@@ -1061,20 +1087,32 @@ const HubServiceTypesPage: React.FC<HubServiceTypesPageProps> = ({ catalog = 'se
 
                 {form.service_group === 'clinica' ? (
                   <div className="hub-clientes__field">
+                    <span className="hub-clientes__label">Onde este serviço aparece</span>
+                    <HubCheckbox
+                      checked={form.list_in_encounter_services}
+                      onChange={(list_in_encounter_services) =>
+                        setForm((f) => ({ ...f, list_in_encounter_services }))
+                      }
+                    >
+                      Serviços realizados (consulta / comanda)
+                    </HubCheckbox>
                     <HubCheckbox
                       checked={form.is_encounter_application}
                       onChange={(is_encounter_application) =>
-                        setForm((f) => ({
-                          ...f,
-                          is_encounter_application,
-                          allow_scheduling: is_encounter_application ? false : f.allow_scheduling,
-                        }))
+                        setForm((f) => {
+                          const next = { ...f, is_encounter_application };
+                          if (is_encounter_application && !f.list_in_encounter_services) {
+                            next.allow_scheduling = false;
+                          }
+                          return next;
+                        })
                       }
                     >
-                      Aplicação na consulta
+                      Taxa de Medicação (IM / IV / SC)
                     </HubCheckbox>
                     <p className="hub-clientes__muted" style={{ margin: '6px 0 0', fontSize: 13 }}>
-                      Marque para IM, IV, SC etc. Aparece no dropdown da Medicação.
+                      Pode marcar os dois. Vacina cobrável costuma ir só em Serviços realizados; taxa IM/IV/SC só em
+                      Medicação — ou ambos.
                     </p>
                   </div>
                 ) : null}

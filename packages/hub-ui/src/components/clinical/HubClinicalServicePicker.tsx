@@ -6,6 +6,7 @@ import {
   filterServicesByClinicalGroup,
   formatServicePriceLabel,
 } from './clinicalServiceCatalog';
+import { filterListInEncounterServices } from './inClinicMedicationCatalog';
 
 export type ClinicalServicePick = {
   hub_service_type_id: string;
@@ -23,8 +24,11 @@ type Props = {
   /** Quando true, mostra campo de valor se o serviço for price_mode=variable (ou sempre se forcePriceInput). */
   allowPriceOverride?: boolean;
   forcePriceInput?: boolean;
-  /** Exclui serviços de aplicação na consulta (fluxo Medicação). */
-  excludeEncounterApplication?: boolean;
+  /**
+   * Só serviços listáveis em Serviços realizados.
+   * (Taxas só-Medicação ficam de fora; dual aparece aqui e na Medicação.)
+   */
+  requireListInEncounterServices?: boolean;
   id?: string;
 };
 
@@ -38,7 +42,7 @@ export function HubClinicalServicePicker({
   disabled,
   allowPriceOverride = true,
   forcePriceInput = false,
-  excludeEncounterApplication = false,
+  requireListInEncounterServices = false,
   id = 'clinical-svc',
 }: Props) {
   const [services, setServices] = useState<HubServiceType[]>([]);
@@ -50,14 +54,14 @@ export function HubClinicalServicePicker({
       .list(clinicId)
       .then((r) => {
         let filtered = filterServicesByClinicalGroup(r.service_types ?? [], group);
-        if (excludeEncounterApplication) {
-          filtered = filtered.filter((s) => !s.is_encounter_application);
+        if (requireListInEncounterServices) {
+          filtered = filterListInEncounterServices(filtered);
         }
         setServices(filtered.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
       })
       .catch(() => setServices([]))
       .finally(() => setLoading(false));
-  }, [clinicId, group, excludeEncounterApplication]);
+  }, [clinicId, group, requireListInEncounterServices]);
 
   const selected = services.find((s) => s.id === value.hub_service_type_id) ?? null;
   const isVariable = selected?.price_mode === 'variable' || forcePriceInput;

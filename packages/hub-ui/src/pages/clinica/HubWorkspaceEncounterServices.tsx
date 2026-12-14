@@ -186,7 +186,7 @@ export function HubWorkspaceEncounterServices({
             onChange={setPick}
             label="Adicionar serviço"
             disabled={submitting}
-            excludeEncounterApplication
+            requireListInEncounterServices
             id="encounter-svc"
           />
           <div className="hub-clinic-field hub-cws-field-tight">

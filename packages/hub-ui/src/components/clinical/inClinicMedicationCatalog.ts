@@ -17,3 +17,23 @@ export function filterEncounterApplicationServices<
 >(services: T[]): T[] {
   return services.filter((s) => s.active && Boolean(s.is_encounter_application));
 }
+
+/** Serviços realizados: dual ou só-comanda; exclui taxas só-Medicação. */
+export function isListedInEncounterServices(s: {
+  is_encounter_application?: boolean | null;
+  list_in_encounter_services?: boolean | null;
+}): boolean {
+  if (s.list_in_encounter_services == null) {
+    return !Boolean(s.is_encounter_application);
+  }
+  return Boolean(s.list_in_encounter_services);
+}
+
+export function filterListInEncounterServices<
+  T extends {
+    is_encounter_application?: boolean | null;
+    list_in_encounter_services?: boolean | null;
+  },
+>(services: T[]): T[] {
+  return services.filter(isListedInEncounterServices);
+}

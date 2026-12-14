@@ -77,8 +77,10 @@ const createServiceTypeBodySchema = z
     /** Matriz opcional (porte, período, consulta, km); alinhada a `service_group`. */
     pricing_matrix: z.unknown().optional().nullable(),
     is_addon: z.boolean().optional(),
-    /** Aplicação na consulta (grupo clínica); aparece no dropdown da Medicação. */
+    /** Taxa de Medicação IM/IV/SC (grupo clínica); aparece no dropdown da Medicação. */
     is_encounter_application: z.boolean().optional(),
+    /** Aparece em Serviços realizados na consulta. Independente da taxa de Medicação. */
+    list_in_encounter_services: z.boolean().optional(),
     /** Leva e Traz: valor cadastrado é ida+volta ou por perna. */
     pickup_price_scope: z.enum(['round_trip', 'per_leg']).optional(),
     /** fixed = valor travado; variable = permite informar na cobrança (com faixa opcional). */
@@ -120,6 +122,7 @@ const updateServiceTypeBodySchema = z
     pricing_matrix: z.unknown().optional().nullable(),
     is_addon: z.boolean().optional(),
     is_encounter_application: z.boolean().optional(),
+    list_in_encounter_services: z.boolean().optional(),
     pickup_price_scope: z.enum(['round_trip', 'per_leg']).optional(),
     price_mode: z.enum(['fixed', 'variable']).optional(),
     price_min: moneyAmountSchema.optional().nullable(),
@@ -137,7 +140,7 @@ const updateServiceTypeBodySchema = z
   });
 
 const SELECT_FIELDS =
-  'id, clinic_id, code, name, service_group, cost_amount, sale_amount, pricing_matrix, pickup_price_scope, price_mode, price_min, price_max, checklist_items, default_duration_minutes, active, allow_scheduling, is_addon, is_encounter_application, agenda_color, description, internal_notes, code_locked, created_at, updated_at, deleted_at';
+  'id, clinic_id, code, name, service_group, cost_amount, sale_amount, pricing_matrix, pickup_price_scope, price_mode, price_min, price_max, checklist_items, default_duration_minutes, active, allow_scheduling, is_addon, is_encounter_application, list_in_encounter_services, agenda_color, description, internal_notes, code_locked, created_at, updated_at, deleted_at';
 
 /** Sem `pickup_price_scope` — fallback se a migração 087 ainda não foi aplicada. */
 const SELECT_FIELDS_LEGACY =
@@ -149,7 +152,11 @@ const SELECT_FIELDS_NO_APPLICATION =
 
 /** Sem price_mode — fallback se a migração 108 ainda não foi aplicada. */
 const SELECT_FIELDS_NO_PRICE_MODE =
-  'id, clinic_id, code, name, service_group, cost_amount, sale_amount, pricing_matrix, pickup_price_scope, default_duration_minutes, active, allow_scheduling, is_addon, is_encounter_application, agenda_color, description, internal_notes, code_locked, created_at, updated_at, deleted_at';
+  'id, clinic_id, code, name, service_group, cost_amount, sale_amount, pricing_matrix, pickup_price_scope, default_duration_minutes, active, allow_scheduling, is_addon, is_encounter_application, list_in_encounter_services, agenda_color, description, internal_notes, code_locked, created_at, updated_at, deleted_at';
+
+/** Sem `list_in_encounter_services` — fallback se a migração 216 ainda não foi aplicada. */
+const SELECT_FIELDS_NO_LIST_IN_SERVICES =
+  'id, clinic_id, code, name, service_group, cost_amount, sale_amount, pricing_matrix, pickup_price_scope, price_mode, price_min, price_max, checklist_items, default_duration_minutes, active, allow_scheduling, is_addon, is_encounter_application, agenda_color, description, internal_notes, code_locked, created_at, updated_at, deleted_at';
 
 function isMissingPickupPriceScopeColumn(error: { message?: string; code?: string } | null | undefined): boolean {
   const msg = String(error?.message ?? '');
@@ -159,6 +166,11 @@ function isMissingPickupPriceScopeColumn(error: { message?: string; code?: strin
 function isMissingEncounterApplicationColumn(error: { message?: string; code?: string } | null | undefined): boolean {
   const msg = String(error?.message ?? '');
   return msg.includes('is_encounter_application') && (msg.includes('does not exist') || error?.code === '42703');
+}
+
+function isMissingListInEncounterServicesColumn(error: { message?: string; code?: string } | null | undefined): boolean {
+  const msg = String(error?.message ?? '');
+  return msg.includes('list_in_encounter_services') && (msg.includes('does not exist') || error?.code === '42703');
 }
 
 function isMissingPriceModeColumn(error: { message?: string; code?: string } | null | undefined): boolean {
@@ -176,7 +188,7 @@ function isMissingChecklistItemsColumn(error: { message?: string; code?: string 
 
 /** SELECT sem `checklist_items` — fallback se a migração 116 ainda não foi aplicada. */
 const SELECT_FIELDS_NO_CHECKLIST =
-  'id, clinic_id, code, name, service_group, cost_amount, sale_amount, pricing_matrix, pickup_price_scope, price_mode, price_min, price_max, default_duration_minutes, active, allow_scheduling, is_addon, is_encounter_application, agenda_color, description, internal_notes, code_locked, created_at, updated_at, deleted_at';
+  'id, clinic_id, code, name, service_group, cost_amount, sale_amount, pricing_matrix, pickup_price_scope, price_mode, price_min, price_max, default_duration_minutes, active, allow_scheduling, is_addon, is_encounter_application, list_in_encounter_services, agenda_color, description, internal_notes, code_locked, created_at, updated_at, deleted_at';
 
 function normalizeServiceTypeChecklistItems(
   items: Array<{ key?: string; label: string; default_checked?: boolean }> | null | undefined,
@@ -213,13 +225,23 @@ type ServiceTypeRow = Record<string, unknown> & {
   service_group?: string | null;
   pickup_price_scope?: string | null;
   is_encounter_application?: boolean | null;
+  list_in_encounter_services?: boolean | null;
 };
 
-function withDefaultEncounterApplication<T extends ServiceTypeRow>(rows: T[]): Array<T & { is_encounter_application: boolean }> {
-  return rows.map((r) => ({
-    ...r,
-    is_encounter_application: Boolean(r.is_encounter_application),
-  }));
+function withDefaultEncounterApplication<
+  T extends ServiceTypeRow,
+>(rows: T[]): Array<T & { is_encounter_application: boolean; list_in_encounter_services: boolean }> {
+  return rows.map((r) => {
+    const isApp = Boolean(r.is_encounter_application);
+    // Sem coluna 216: legado = aplicação só-Medicação (fora de Serviços realizados).
+    const listIn =
+      r.list_in_encounter_services == null ? !isApp : Boolean(r.list_in_encounter_services);
+    return {
+      ...r,
+      is_encounter_application: isApp,
+      list_in_encounter_services: listIn,
+    };
+  });
 }
 
 function withDefaultPickupPriceScope<T extends ServiceTypeRow>(rows: T[]): Array<T & { pickup_price_scope: string }> {
@@ -390,6 +412,24 @@ export const listHubServiceTypes = async (req: Request, res: Response) => {
       error = legacy.error;
     }
 
+    if (error && isMissingListInEncounterServicesColumn(error)) {
+      console.warn(
+        '[hub_service_types] list: coluna list_in_encounter_services ausente — aplique a migração 216. Usando SELECT sem o campo.',
+      );
+      let qNoList = supabaseAdmin
+        .from('hub_service_types')
+        .select(SELECT_FIELDS_NO_LIST_IN_SERVICES)
+        .eq('clinic_id', clinic_id)
+        .eq('is_addon', addonsOnly)
+        .order('name', { ascending: true });
+      if (!includeArchived) {
+        qNoList = qNoList.is('deleted_at', null);
+      }
+      const noList = await qNoList;
+      data = (noList.data as unknown[] | null) ?? null;
+      error = noList.error;
+    }
+
     if (error && isMissingEncounterApplicationColumn(error)) {
       console.warn(
         '[hub_service_types] list: coluna is_encounter_application ausente — aplique a migração 106. Usando SELECT sem o campo.',
@@ -466,6 +506,7 @@ export const createHubServiceType = async (req: Request, res: Response) => {
       pricing_matrix: pricing_matrix_raw,
       is_addon: is_addon_raw,
       is_encounter_application: is_encounter_application_raw,
+      list_in_encounter_services: list_in_encounter_services_raw,
       pickup_price_scope: pickup_price_scope_raw,
       price_mode: price_mode_raw,
       price_min: price_min_raw,
@@ -484,6 +525,13 @@ export const createHubServiceType = async (req: Request, res: Response) => {
     const group = service_group;
     const is_encounter_application =
       !is_addon && group === 'clinica' && is_encounter_application_raw === true;
+    // Clínica: default true (aparece em Serviços realizados). Fora de clínica / adicional: sempre true no DB (irrelevante).
+    const list_in_encounter_services =
+      is_addon || group !== 'clinica'
+        ? true
+        : list_in_encounter_services_raw === undefined
+          ? true
+          : list_in_encounter_services_raw === true;
     const pickup_price_scope =
       group === 'leva_traz' && pickup_price_scope_raw === 'per_leg' ? 'per_leg' : 'round_trip';
     const price_mode = price_mode_raw === 'variable' ? 'variable' : 'fixed';
@@ -498,7 +546,14 @@ export const createHubServiceType = async (req: Request, res: Response) => {
 
     if (is_encounter_application_raw === true && (is_addon || group !== 'clinica')) {
       return res.status(400).json({
-        error: 'Aplicação na consulta só pode ser marcada em serviços do grupo Clínica (não em adicionais).',
+        error: 'Taxa de Medicação só pode ser marcada em serviços do grupo Clínica (não em adicionais).',
+      });
+    }
+
+    if (!is_addon && group === 'clinica' && !list_in_encounter_services && !is_encounter_application) {
+      return res.status(400).json({
+        error:
+          'Marque pelo menos um destino: Serviços realizados e/ou taxa de Medicação (IM/IV/SC).',
       });
     }
 
@@ -566,9 +621,15 @@ export const createHubServiceType = async (req: Request, res: Response) => {
       price_min,
       price_max,
       description: description ?? null,
-      allow_scheduling: is_addon ? false : is_encounter_application ? false : (allow_scheduling ?? true),
+      // Só-Medicação: não agenda. Dual ou só Serviços: respeita o toggle.
+      allow_scheduling: is_addon
+        ? false
+        : is_encounter_application && !list_in_encounter_services
+          ? false
+          : (allow_scheduling ?? true),
       is_addon,
       is_encounter_application,
+      list_in_encounter_services,
       agenda_color: null,
       internal_notes: internal_notes ?? null,
       code_locked: false,
@@ -618,12 +679,27 @@ export const createHubServiceType = async (req: Request, res: Response) => {
       error = noPrice.error;
     }
 
+    if (error && isMissingListInEncounterServicesColumn(error)) {
+      console.warn(
+        '[hub_service_types] create: coluna list_in_encounter_services ausente — aplique a migração 216. Inserindo sem o campo.',
+      );
+      const { list_in_encounter_services: _omitList, ...rowNoList } = row;
+      const noList = await supabaseAdmin
+        .from('hub_service_types')
+        .insert([rowNoList])
+        .select(SELECT_FIELDS_NO_LIST_IN_SERVICES)
+        .single();
+      data = (noList.data as Record<string, unknown> | null) ?? null;
+      error = noList.error;
+    }
+
     if (error && isMissingEncounterApplicationColumn(error)) {
       console.warn(
         '[hub_service_types] create: coluna is_encounter_application ausente — aplique a migração 106. Inserindo sem o campo.',
       );
       const {
         is_encounter_application: _omitApp,
+        list_in_encounter_services: _omitList2,
         price_mode: _pm2,
         price_min: _pmin2,
         price_max: _pmax2,
@@ -642,7 +718,12 @@ export const createHubServiceType = async (req: Request, res: Response) => {
       console.warn(
         '[hub_service_types] create: coluna pickup_price_scope ausente — aplique a migração 087. Inserindo sem o campo.',
       );
-      const { pickup_price_scope: _omit, is_encounter_application: _omitApp2, ...rowLegacy } = row;
+      const {
+        pickup_price_scope: _omit,
+        is_encounter_application: _omitApp2,
+        list_in_encounter_services: _omitList3,
+        ...rowLegacy
+      } = row;
       const legacy = await supabaseAdmin
         .from('hub_service_types')
         .insert([rowLegacy])
@@ -712,6 +793,7 @@ export const updateHubServiceType = async (req: Request, res: Response) => {
       pricing_matrix: pricing_matrix_raw,
       is_addon: is_addon_patch,
       is_encounter_application: is_encounter_application_patch,
+      list_in_encounter_services: list_in_encounter_services_patch,
       pickup_price_scope: pickup_price_scope_raw,
       price_mode: price_mode_raw,
       price_min: price_min_raw,
@@ -741,6 +823,7 @@ export const updateHubServiceType = async (req: Request, res: Response) => {
       pricing_matrix_raw === undefined &&
       is_addon_patch === undefined &&
       is_encounter_application_patch === undefined &&
+      list_in_encounter_services_patch === undefined &&
       pickup_price_scope_raw === undefined &&
       price_mode_raw === undefined &&
       price_min_raw === undefined &&
@@ -750,13 +833,34 @@ export const updateHubServiceType = async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Nenhum campo para atualizar' });
     }
 
-    const { data: existing, error: fetchErr } = await supabaseAdmin
-      .from('hub_service_types')
-      .select('id, clinic_id, code, name, code_locked, deleted_at, service_group, is_addon, is_encounter_application, sale_amount')
-      .eq('id', id)
-      .maybeSingle();
-
-    if (fetchErr || !existing) {
+    let existing: Record<string, unknown> | null = null;
+    {
+      const firstFetch = await supabaseAdmin
+        .from('hub_service_types')
+        .select(
+          'id, clinic_id, code, name, code_locked, deleted_at, service_group, is_addon, is_encounter_application, list_in_encounter_services, sale_amount',
+        )
+        .eq('id', id)
+        .maybeSingle();
+      if (firstFetch.error && isMissingListInEncounterServicesColumn(firstFetch.error)) {
+        const legacyFetch = await supabaseAdmin
+          .from('hub_service_types')
+          .select(
+            'id, clinic_id, code, name, code_locked, deleted_at, service_group, is_addon, is_encounter_application, sale_amount',
+          )
+          .eq('id', id)
+          .maybeSingle();
+        if (legacyFetch.error || !legacyFetch.data) {
+          return res.status(404).json({ error: 'Tipo não encontrado' });
+        }
+        existing = legacyFetch.data as Record<string, unknown>;
+      } else if (firstFetch.error || !firstFetch.data) {
+        return res.status(404).json({ error: 'Tipo não encontrado' });
+      } else {
+        existing = firstFetch.data as Record<string, unknown>;
+      }
+    }
+    if (!existing) {
       return res.status(404).json({ error: 'Tipo não encontrado' });
     }
     if (existing.clinic_id !== clinic_id) {
@@ -783,28 +887,44 @@ export const updateHubServiceType = async (req: Request, res: Response) => {
     if (is_addon_patch !== undefined) patch.is_addon = is_addon_patch;
     const nextIsAddon = is_addon_patch !== undefined ? is_addon_patch : existingIsAddon;
     const nextGroup = (service_group !== undefined ? service_group : existing.service_group) as string;
-    const existingIsApp = Boolean(
-      (existing as { is_encounter_application?: boolean }).is_encounter_application,
-    );
+    const existingIsApp = Boolean(existing.is_encounter_application);
+    const existingListInRaw = existing.list_in_encounter_services as boolean | null | undefined;
+    const existingListIn =
+      existingListInRaw == null ? !existingIsApp : Boolean(existingListInRaw);
     let nextIsApp =
       is_encounter_application_patch !== undefined ? is_encounter_application_patch : existingIsApp;
+    let nextListIn =
+      list_in_encounter_services_patch !== undefined
+        ? list_in_encounter_services_patch
+        : existingListIn;
     if (nextIsAddon || nextGroup !== 'clinica') {
       nextIsApp = false;
+      nextListIn = true;
     }
     if (
       is_encounter_application_patch === true &&
       (nextIsAddon || nextGroup !== 'clinica')
     ) {
       return res.status(400).json({
-        error: 'Aplicação na consulta só pode ser marcada em serviços do grupo Clínica (não em adicionais).',
+        error: 'Taxa de Medicação só pode ser marcada em serviços do grupo Clínica (não em adicionais).',
+      });
+    }
+    if (!nextIsAddon && nextGroup === 'clinica' && !nextListIn && !nextIsApp) {
+      return res.status(400).json({
+        error:
+          'Marque pelo menos um destino: Serviços realizados e/ou taxa de Medicação (IM/IV/SC).',
       });
     }
     if (is_encounter_application_patch !== undefined || nextIsApp !== existingIsApp) {
       patch.is_encounter_application = nextIsApp;
     }
+    if (list_in_encounter_services_patch !== undefined || nextListIn !== existingListIn) {
+      patch.list_in_encounter_services = nextListIn;
+    }
+    const applicationOnly = nextIsApp && !nextListIn;
     if (allow_scheduling !== undefined) {
-      patch.allow_scheduling = nextIsAddon || nextIsApp ? false : allow_scheduling;
-    } else if (nextIsAddon || (nextIsApp && is_encounter_application_patch === true)) {
+      patch.allow_scheduling = nextIsAddon || applicationOnly ? false : allow_scheduling;
+    } else if (nextIsAddon || (applicationOnly && is_encounter_application_patch === true)) {
       patch.allow_scheduling = false;
     }
     if (internal_notes !== undefined) patch.internal_notes = internal_notes;
@@ -927,6 +1047,23 @@ export const updateHubServiceType = async (req: Request, res: Response) => {
       error = noCl.error;
     }
 
+    if (error && isMissingListInEncounterServicesColumn(error)) {
+      console.warn(
+        '[hub_service_types] update: coluna list_in_encounter_services ausente — aplique a migração 216. Atualizando sem o campo.',
+      );
+      const patchNoList = { ...patch };
+      delete patchNoList.list_in_encounter_services;
+      const noList = await supabaseAdmin
+        .from('hub_service_types')
+        .update(patchNoList)
+        .eq('id', id)
+        .eq('clinic_id', clinic_id)
+        .select(SELECT_FIELDS_NO_LIST_IN_SERVICES)
+        .single();
+      data = (noList.data as Record<string, unknown> | null) ?? null;
+      error = noList.error;
+    }
+
     if (error && isMissingPickupPriceScopeColumn(error)) {
       console.warn(
         '[hub_service_types] update: coluna pickup_price_scope ausente — aplique a migração 087. Atualizando sem o campo.',
@@ -934,6 +1071,7 @@ export const updateHubServiceType = async (req: Request, res: Response) => {
       const patchLegacy = { ...patch };
       delete patchLegacy.pickup_price_scope;
       delete patchLegacy.is_encounter_application;
+      delete patchLegacy.list_in_encounter_services;
       const legacy = await supabaseAdmin
         .from('hub_service_types')
         .update(patchLegacy)
@@ -951,6 +1089,7 @@ export const updateHubServiceType = async (req: Request, res: Response) => {
       );
       const patchNoApp = { ...patch };
       delete patchNoApp.is_encounter_application;
+      delete patchNoApp.list_in_encounter_services;
       const noApp = await supabaseAdmin
         .from('hub_service_types')
         .update(patchNoApp)

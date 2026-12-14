@@ -409,6 +409,12 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 
 213. **`213_hub_platform_commercial_proposals.sql`** — Propostas comerciais versionadas + itens (plano/módulo/extensão/capacidade). Aceite CADMIN aplica valor negociado sem cobrança MP automática. Executar depois de 212.
 
+214. **`214_hub_capacity_locks_and_founder_flag.sql`** — Capacidade / locks e flag de fundador. Executar depois de 213.
+
+215. **`215_hub_capacity_exclude_inactive_staff.sql`** — Capacidade exclui staff inativo. Executar depois de 214.
+
+216. **`216_alter_hub_service_types_list_in_encounter_services.sql`** — Coluna `list_in_encounter_services` em `hub_service_types`: Serviços realizados independente de `is_encounter_application` (taxa de Medicação). Backfill: taxas só-Medicação ficam com `list_in_encounter_services = false`. Executar depois de 106.
+
 ### Fiscal — rascunhos aguardando aprovação (`pending_approval_fiscal/`)
 
 > **NÃO APLICAR** até GO formal de `ADR-F02` / `ADR-F03`. Numeração reservada **195–198** para não colidir com G-03 (194/199).

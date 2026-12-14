@@ -41,17 +41,43 @@ async function loadServiceType(
   serviceTypeId: string,
   expectedGroup?: 'cirurgia' | 'internacao' | 'clinica',
 ): Promise<
-  ServicePriceModeRow & { service_group: string; is_encounter_application?: boolean | null }
+  ServicePriceModeRow & {
+    service_group: string;
+    is_encounter_application?: boolean | null;
+    list_in_encounter_services?: boolean | null;
+  }
 > {
-  const { data, error } = await supabaseAdmin
-    .from('hub_service_types')
-    .select(
-      'id, name, sale_amount, price_mode, price_min, price_max, service_group, active, deleted_at, is_encounter_application',
-    )
-    .eq('id', serviceTypeId)
-    .eq('clinic_id', clinicId)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
+  let data: Record<string, unknown> | null = null;
+  {
+    const first = await supabaseAdmin
+      .from('hub_service_types')
+      .select(
+        'id, name, sale_amount, price_mode, price_min, price_max, service_group, active, deleted_at, is_encounter_application, list_in_encounter_services',
+      )
+      .eq('id', serviceTypeId)
+      .eq('clinic_id', clinicId)
+      .maybeSingle();
+    if (
+      first.error &&
+      String(first.error.message || '').includes('list_in_encounter_services') &&
+      (String(first.error.message || '').includes('does not exist') || first.error.code === '42703')
+    ) {
+      const legacy = await supabaseAdmin
+        .from('hub_service_types')
+        .select(
+          'id, name, sale_amount, price_mode, price_min, price_max, service_group, active, deleted_at, is_encounter_application',
+        )
+        .eq('id', serviceTypeId)
+        .eq('clinic_id', clinicId)
+        .maybeSingle();
+      if (legacy.error) throw new Error(legacy.error.message);
+      data = (legacy.data as Record<string, unknown> | null) ?? null;
+    } else if (first.error) {
+      throw new Error(first.error.message);
+    } else {
+      data = (first.data as Record<string, unknown> | null) ?? null;
+    }
+  }
   if (!data || data.deleted_at) throw new Error('Serviço não encontrado');
   if (data.active === false) throw new Error('Serviço inativo');
   const group = String(data.service_group ?? '');
@@ -61,6 +87,7 @@ async function loadServiceType(
   return data as ServicePriceModeRow & {
     service_group: string;
     is_encounter_application?: boolean | null;
+    list_in_encounter_services?: boolean | null;
   };
 }
 
@@ -800,15 +827,20 @@ export const createHubEncounterService = async (req: Request, res: Response) => 
   let service: ServicePriceModeRow & {
     service_group: string;
     is_encounter_application?: boolean | null;
+    list_in_encounter_services?: boolean | null;
   };
   try {
     service = await loadServiceType(b.clinic_id, b.hub_service_type_id, 'clinica');
   } catch (e) {
     return res.status(400).json({ error: (e as Error).message });
   }
-  if (service.is_encounter_application) {
+  const listIn =
+    service.list_in_encounter_services == null
+      ? !Boolean(service.is_encounter_application)
+      : Boolean(service.list_in_encounter_services);
+  if (!listIn) {
     return res.status(400).json({
-      error: 'Serviço de aplicação na consulta: use o fluxo Medicação (Aplicado agora).',
+      error: 'Este serviço é só taxa de Medicação: use Aplicado agora → Medicação.',
     });
   }
 

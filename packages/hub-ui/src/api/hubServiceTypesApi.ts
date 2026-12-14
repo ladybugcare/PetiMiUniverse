@@ -32,8 +32,10 @@ export interface HubServiceType {
   updated_at: string;
   deleted_at?: string | null;
   is_addon?: boolean;
-  /** Aplicação na consulta (grupo Clínica). Migration 106. */
+  /** Taxa de Medicação IM/IV/SC (grupo Clínica). Migration 106. */
   is_encounter_application?: boolean;
+  /** Aparece em Serviços realizados. Migration 216. Independente da taxa de Medicação. */
+  list_in_encounter_services?: boolean;
   /** fixed = valor de catálogo; variable = permite alterar na cobrança. Migration 108. */
   price_mode?: 'fixed' | 'variable';
   price_min?: number | null;
@@ -94,6 +96,7 @@ export const hubServiceTypesApi = {
     pickup_price_scope?: 'round_trip' | 'per_leg';
     is_addon?: boolean;
     is_encounter_application?: boolean;
+    list_in_encounter_services?: boolean;
     price_mode?: 'fixed' | 'variable';
     price_min?: number | null;
     price_max?: number | null;
@@ -124,6 +127,7 @@ export const hubServiceTypesApi = {
       pickup_price_scope?: 'round_trip' | 'per_leg';
       is_addon?: boolean;
       is_encounter_application?: boolean;
+      list_in_encounter_services?: boolean;
       price_mode?: 'fixed' | 'variable';
       price_min?: number | null;
       price_max?: number | null;

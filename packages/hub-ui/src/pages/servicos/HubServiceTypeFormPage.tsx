@@ -284,6 +284,14 @@ const HubServiceTypeFormPage: React.FC<HubServiceTypeFormPageProps> = ({ catalog
       } else if (form.default_duration_minutes.trim() && parseDurationForPayload() == null) {
         return 'Duração inválida: em minutos use um inteiro ≥ 1; em horas use um valor > 0 (ex.: 1,5). Ou deixe vazio.';
       }
+      if (
+        !isAddon &&
+        form.service_group === 'clinica' &&
+        !form.list_in_encounter_services &&
+        !form.is_encounter_application
+      ) {
+        return 'Marque pelo menos um destino: Serviços realizados e/ou taxa de Medicação.';
+      }
     }
     if (step === pricingStepIndex) {
       if (form.pricing_mode === 'matrix' && form.pricing_matrix) {
@@ -340,10 +348,16 @@ const HubServiceTypeFormPage: React.FC<HubServiceTypeFormPageProps> = ({ catalog
         form.service_group === 'leva_traz' ? form.pickup_price_scope : 'round_trip',
       default_duration_minutes: dur,
       description: form.description.trim() || null,
-      allow_scheduling: isAddon ? false : form.is_encounter_application ? false : form.allow_scheduling,
+      allow_scheduling: isAddon
+        ? false
+        : form.is_encounter_application && !form.list_in_encounter_services
+          ? false
+          : form.allow_scheduling,
       internal_notes: form.internal_notes.trim() || null,
       is_addon: isAddon,
       is_encounter_application: isAddon || form.service_group !== 'clinica' ? false : form.is_encounter_application,
+      list_in_encounter_services:
+        isAddon || form.service_group !== 'clinica' ? true : form.list_in_encounter_services,
       price_mode: form.price_mode,
       price_min:
         form.price_mode === 'variable' ? parseMoneyInput(form.price_min) : null,
@@ -554,22 +568,43 @@ const HubServiceTypeFormPage: React.FC<HubServiceTypeFormPageProps> = ({ catalog
                   )}
                   {!isAddon && form.service_group === 'clinica' ? (
                     <div className="pet-wizard__field--full">
+                      <span className="pet-wizard__label">Onde este serviço aparece</span>
+                      <HubCheckbox
+                        className="hub-servicos__check-row"
+                        checked={form.list_in_encounter_services}
+                        onChange={(list_in_encounter_services) =>
+                          setForm((f) => ({
+                            ...f,
+                            list_in_encounter_services,
+                          }))
+                        }
+                      >
+                        Serviços realizados (consulta / comanda)
+                      </HubCheckbox>
                       <HubCheckbox
                         className="hub-servicos__check-row"
                         checked={form.is_encounter_application}
                         onChange={(is_encounter_application) =>
-                          setForm((f) => ({
-                            ...f,
-                            is_encounter_application,
-                            allow_scheduling: is_encounter_application ? false : f.allow_scheduling,
-                          }))
+                          setForm((f) => {
+                            const next = { ...f, is_encounter_application };
+                            if (is_encounter_application && !f.list_in_encounter_services) {
+                              next.allow_scheduling = false;
+                            }
+                            return next;
+                          })
                         }
                       >
-                        Aplicação na consulta
+                        Taxa de Medicação (IM / IV / SC)
                       </HubCheckbox>
                       <p className="hub-servicos__margin-info" style={{ marginTop: 6 }}>
-                        Marque para IM, IV, SC etc. Aparece só no dropdown da Medicação e entra na comanda como taxa de aplicação.
+                        Pode marcar os dois. Vacina cobrável costuma ir só em Serviços realizados; taxa de aplicação de
+                        medicamento só em Medicação — ou ambos, se fizer sentido na clínica.
                       </p>
+                      {!form.list_in_encounter_services && !form.is_encounter_application ? (
+                        <p className="hub-servicos__margin-info" style={{ marginTop: 6, color: 'var(--hub-danger, #b91c1c)' }}>
+                          Marque pelo menos um destino.
+                        </p>
+                      ) : null}
                     </div>
                   ) : null}
                   {!isAddon && form.service_group === 'banho_tosa' ? (
@@ -890,8 +925,15 @@ const HubServiceTypeFormPage: React.FC<HubServiceTypeFormPageProps> = ({ catalog
                         ) : null}
                         {!isAddon && form.service_group === 'clinica' ? (
                           <div>
-                            <dt>Aplicação na consulta</dt>
-                            <dd>{form.is_encounter_application ? 'Sim' : 'Não'}</dd>
+                            <dt>Onde aparece</dt>
+                            <dd>
+                              {[
+                                form.list_in_encounter_services ? 'Serviços realizados' : null,
+                                form.is_encounter_application ? 'Taxa de Medicação' : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ') || '—'}
+                            </dd>
                           </div>
                         ) : null}
                         {form.description.trim() ? (
