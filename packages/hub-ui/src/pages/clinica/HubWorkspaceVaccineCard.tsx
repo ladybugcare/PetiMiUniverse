@@ -268,7 +268,7 @@ export function HubWorkspaceVaccineCard({
                         {v.source === 'external' ? (
                           <button
                             type="button"
-                            className="hub-cws-registry__action"
+                            className="hub-clientes__btn hub-clientes__btn--danger-outline hub-clientes__btn--sm"
                             onClick={() => removeCarteirinha(v)}
                           >
                             Remover

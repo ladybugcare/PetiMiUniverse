@@ -613,17 +613,23 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                             />
                             {v.notes ? <p className="hub-rx-card__notes">{v.notes}</p> : null}
                             {canWrite && clinicId ? (
-                              <button
-                                type="button"
-                                className="hub-cws-registry__action"
-                                onClick={() =>
-                                  reversePreventive('vaccination', v.id, v.vaccine_name, {
-                                    fromCarteirinha: group === 'external',
-                                  })
-                                }
-                              >
-                                {group === 'external' ? 'Remover' : 'Estornar'}
-                              </button>
+                              <div className="hub-clinic-records__chip-row">
+                                <button
+                                  type="button"
+                                  className={
+                                    group === 'external'
+                                      ? 'hub-clientes__btn hub-clientes__btn--danger-outline hub-clientes__btn--sm'
+                                      : 'hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm'
+                                  }
+                                  onClick={() =>
+                                    reversePreventive('vaccination', v.id, v.vaccine_name, {
+                                      fromCarteirinha: group === 'external',
+                                    })
+                                  }
+                                >
+                                  {group === 'external' ? 'Remover' : 'Estornar'}
+                                </button>
+                              </div>
                             ) : null}
                           </li>
                         ))}
@@ -671,17 +677,23 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                             />
                             {d.notes ? <p className="hub-rx-card__notes">{d.notes}</p> : null}
                             {canWrite && clinicId ? (
-                              <button
-                                type="button"
-                                className="hub-cws-registry__action"
-                                onClick={() =>
-                                  reversePreventive('deworming', d.id, d.product_name, {
-                                    fromCarteirinha: d.source === 'external',
-                                  })
-                                }
-                              >
-                                {d.source === 'external' ? 'Remover' : 'Estornar'}
-                              </button>
+                              <div className="hub-clinic-records__chip-row">
+                                <button
+                                  type="button"
+                                  className={
+                                    d.source === 'external'
+                                      ? 'hub-clientes__btn hub-clientes__btn--danger-outline hub-clientes__btn--sm'
+                                      : 'hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm'
+                                  }
+                                  onClick={() =>
+                                    reversePreventive('deworming', d.id, d.product_name, {
+                                      fromCarteirinha: d.source === 'external',
+                                    })
+                                  }
+                                >
+                                  {d.source === 'external' ? 'Remover' : 'Estornar'}
+                                </button>
+                              </div>
                             ) : null}
                           </li>
                         ))}
