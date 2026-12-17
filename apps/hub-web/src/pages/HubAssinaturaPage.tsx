@@ -99,6 +99,9 @@ function humanizeCheckoutError(raw: string): string {
   if (/both payer and collector must be real or test users/i.test(msg)) {
     return 'Não foi possível abrir o pagamento neste ambiente de testes do Mercado Pago. Tente de novo em instantes ou fale com o suporte PetMi.';
   }
+  if (/cancele-a de forma efetiva|cancele.*antes de criar outra/i.test(msg)) {
+    return 'Para mudar de plano, cancele a renovação da assinatura atual e contrate o novo plano em seguida. Troca automática ainda não está disponível.';
+  }
   if (/já existe|em andamento|conflito|preapproval|recorrência|aguardando/i.test(msg)) {
     return 'Já existe uma contratação em andamento para este estabelecimento. Aguarde a confirmação ou sincronize o retorno do Mercado Pago — não abriremos outra cobrança.';
   }
@@ -128,6 +131,19 @@ function periodStillActive(iso: string | null | undefined): boolean {
   if (!iso) return false;
   const t = new Date(iso).getTime();
   return !Number.isNaN(t) && t > Date.now();
+}
+
+/**
+ * Assinatura paga ainda com recorrência: novo checkout de *outro* plano precisa
+ * cancelar antes (MVP sem upgrade in-place). Mesmo plano em past_due segue no retry.
+ */
+function needsCancelBeforePlanChange(
+  sub: HubSubscriptionMe['subscription'],
+  targetSlug: string | null | undefined,
+): boolean {
+  if (!sub || !targetSlug || targetSlug === 'enterprise') return false;
+  if (sub.status !== 'active' && sub.status !== 'past_due') return false;
+  return targetSlug !== sub.base_plan_slug;
 }
 
 function commercialPhaseOf(sub: HubSubscriptionMe['subscription']): CommercialPhase {
@@ -194,6 +210,9 @@ const HubAssinaturaPage: React.FC = () => {
   const [proposalsHistory, setProposalsHistory] = useState<HubCommercialProposal[]>([]);
   const [hasProposalsTab, setHasProposalsTab] = useState(false);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [changePlanGuideOpen, setChangePlanGuideOpen] = useState(false);
+  /** Após cancelar pela guia de troca, reforça o próximo passo (contratar). */
+  const [pendingPlanAfterCancel, setPendingPlanAfterCancel] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [review, setReview] = useState<ReviewState | null>(null);
   const [paymentAuth, setPaymentAuth] = useState(false);
@@ -305,9 +324,19 @@ const HubAssinaturaPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const openChangePlanGuide = (planSlug?: string | null) => {
+    const slug = planSlug || selected;
+    if (slug && slug !== 'enterprise') setSelected(slug);
+    setChangePlanGuideOpen(true);
+  };
+
   const openReviewForPlan = (planSlug: string) => {
     if (!planSlug || planSlug === 'enterprise') return;
     setSelected(planSlug);
+    if (needsCancelBeforePlanChange(data?.subscription ?? null, planSlug)) {
+      setChangePlanGuideOpen(true);
+      return;
+    }
     setPaymentAuth(false);
     setReview({
       planSlug,
@@ -339,6 +368,11 @@ const HubAssinaturaPage: React.FC = () => {
 
   const confirmCheckout = async () => {
     if (!review || !paymentAuth || checkoutLockRef.current) return;
+    if (needsCancelBeforePlanChange(data?.subscription ?? null, review.planSlug)) {
+      closeReview();
+      setChangePlanGuideOpen(true);
+      return;
+    }
     checkoutLockRef.current = true;
     setPaying(true);
     // Nova chave a cada clique — retry no mesmo drawer não reutiliza intent morto.
@@ -375,16 +409,35 @@ const HubAssinaturaPage: React.FC = () => {
 
   const confirmCancelSub = async () => {
     const ends = sub?.current_period_end ? formatDateLong(sub.current_period_end) : null;
+    const nextPlanSlug = pendingPlanAfterCancel;
+    const nextPlanName = nextPlanSlug
+      ? commercialPlanDisplayName(
+          nextPlanSlug,
+          paidPlans.find((p) => p.slug === nextPlanSlug)?.name,
+        )
+      : null;
     setBusy('cancel');
     try {
       await hubSubscriptionApi.cancel();
       setCancelModalOpen(false);
+      setChangePlanGuideOpen(false);
+      setPendingPlanAfterCancel(null);
       await load();
-      showSuccess(
-        ends
-          ? `Renovação desativada. Você continua com acesso integral até ${ends}.`
-          : 'Assinatura em encerramento. Renovação automática desativada.',
-      );
+      if (nextPlanSlug) {
+        setSelected(nextPlanSlug);
+        setActiveTab('planos');
+        showSuccess(
+          ends
+            ? `Renovação desativada. Acesso integral até ${ends}. Agora você pode contratar o ${nextPlanName} — a cobrança do novo plano começa na contratação.`
+            : `Renovação desativada. Agora você pode contratar o ${nextPlanName}.`,
+        );
+      } else {
+        showSuccess(
+          ends
+            ? `Renovação desativada. Você continua com acesso integral até ${ends}.`
+            : 'Assinatura em encerramento. Renovação automática desativada.',
+        );
+      }
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Não foi possível cancelar');
     } finally {
@@ -589,12 +642,14 @@ const HubAssinaturaPage: React.FC = () => {
               canCheckout={Boolean(data.can_checkout)}
               mpConfigured={Boolean(data.mercado_pago_configured)}
               selectedIsCurrent={selectedIsCurrent}
+              requiresPlanChangeGuide={needsCancelBeforePlanChange(sub ?? null, selected)}
               selectedPlan={selectedPlan}
               planOffers={planOffers}
               isFounder={isFounder}
               onSelect={setSelected}
               onSoloModule={setSoloModule}
               onOpenReview={openReview}
+              onOpenPlanChangeGuide={() => openChangePlanGuide(selected)}
               onGoProposals={() => setActiveTab('propostas')}
               onAcceptProposal={(p) => openAcceptModal(p)}
             />
@@ -671,6 +726,31 @@ const HubAssinaturaPage: React.FC = () => {
         }}
       />
 
+      <ChangePlanGuideModal
+        open={changePlanGuideOpen}
+        currentPlanName={
+          sub
+            ? commercialPlanDisplayName(sub.negotiated_plan_slug || sub.base_plan_slug, sub.plan_name)
+            : '—'
+        }
+        targetPlanName={
+          selected
+            ? commercialPlanDisplayName(
+                selected,
+                paidPlans.find((p) => p.slug === selected)?.name,
+              )
+            : 'novo plano'
+        }
+        accessUntil={sub?.current_period_end ?? null}
+        canCancel={canCancel}
+        onClose={() => setChangePlanGuideOpen(false)}
+        onCancelRenewal={() => {
+          setPendingPlanAfterCancel(selected);
+          setChangePlanGuideOpen(false);
+          setCancelModalOpen(true);
+        }}
+      />
+
       <CancelSubscriptionModal
         open={cancelModalOpen}
         busy={busy === 'cancel'}
@@ -684,7 +764,10 @@ const HubAssinaturaPage: React.FC = () => {
           sub?.chargeable_monthly_cents ?? sub?.override_monthly_cents ?? sub?.monthly_price_cents ?? null
         }
         accessUntil={sub?.current_period_end ?? null}
-        onKeep={() => setCancelModalOpen(false)}
+        onKeep={() => {
+          setCancelModalOpen(false);
+          setPendingPlanAfterCancel(null);
+        }}
         onConfirm={() => {
           void confirmCancelSub();
         }}
@@ -1180,12 +1263,14 @@ function PlanosTab({
   canCheckout,
   mpConfigured,
   selectedIsCurrent,
+  requiresPlanChangeGuide,
   selectedPlan,
   planOffers,
   isFounder,
   onSelect,
   onSoloModule,
   onOpenReview,
+  onOpenPlanChangeGuide,
   onGoProposals,
   onAcceptProposal,
 }: {
@@ -1199,12 +1284,14 @@ function PlanosTab({
   canCheckout: boolean;
   mpConfigured: boolean;
   selectedIsCurrent: boolean;
+  requiresPlanChangeGuide: boolean;
   selectedPlan: HubPaidPlan | null;
   planOffers: Map<string, PlanCommercialOffer>;
   isFounder: boolean;
   onSelect: (slug: string) => void;
   onSoloModule: (m: SoloPrimaryModule) => void;
   onOpenReview: () => void;
+  onOpenPlanChangeGuide: () => void;
   onGoProposals: () => void;
   onAcceptProposal: (p: HubCommercialProposal) => void;
 }) {
@@ -1220,6 +1307,9 @@ function PlanosTab({
           <h2 className="hub-assinatura__panel-title">Planos e preços</h2>
           <p className="hub-assinatura__panel-lead">
             Explore e compare. Condições negociadas aparecem só no plano correspondente.
+            {requiresPlanChangeGuide
+              ? ' Troca de plano não é automática: cancele a renovação atual e contrate o novo.'
+              : ''}
           </p>
         </div>
 
@@ -1319,6 +1409,19 @@ function PlanosTab({
             >
               Revisar e aceitar proposta · {selectedPlan?.name || selectedOffer.view.planName}
             </button>
+          ) : requiresPlanChangeGuide ? (
+            <button
+              type="button"
+              className="pet-wizard__btn pet-wizard__btn--primary"
+              disabled={!selectedPlan || selectedIsCurrent || paying || reviewOpen}
+              onClick={onOpenPlanChangeGuide}
+            >
+              {selectedIsCurrent
+                ? 'Este já é o plano atual'
+                : selectedPlan
+                  ? `Como mudar para ${selectedPlan.name}`
+                  : 'Selecione um plano'}
+            </button>
           ) : checkoutEligible ? (
             <button
               type="button"
@@ -1331,7 +1434,9 @@ function PlanosTab({
                 : selectedPlan
                   ? selectedOffer?.checkoutUsesNegotiated
                     ? `Continuar para pagamento · ${formatPlanPrice(selectedOffer.view.negotiatedCents)}/mês`
-                    : `Revisar contratação · ${selectedPlan.name}`
+                    : sub?.status === 'canceled'
+                      ? `Contratar · ${selectedPlan.name}`
+                      : `Revisar contratação · ${selectedPlan.name}`
                   : 'Selecione um plano'}
             </button>
           ) : selectedOffer?.requiresAccept ? (
@@ -1968,6 +2073,95 @@ function ProposalCard({
         ) : null}
       </div>
     </article>
+  );
+}
+
+function ChangePlanGuideModal({
+  open,
+  currentPlanName,
+  targetPlanName,
+  accessUntil,
+  canCancel,
+  onClose,
+  onCancelRenewal,
+}: {
+  open: boolean;
+  currentPlanName: string;
+  targetPlanName: string;
+  accessUntil: string | null;
+  canCancel: boolean;
+  onClose: () => void;
+  onCancelRenewal: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <HubModal
+      open
+      onClose={onClose}
+      size="md"
+      title="Troca de plano ainda não é automática"
+      subtitle="No MVP não fazemos upgrade ou downgrade na mesma assinatura. Para mudar, cancele a renovação atual e contrate o novo plano."
+      footer={
+        <div className="hub-assinatura__modal-footer hub-assinatura__modal-footer--stack">
+          {canCancel ? (
+            <button
+              type="button"
+              className="pet-wizard__btn pet-wizard__btn--primary"
+              onClick={onCancelRenewal}
+            >
+              Cancelar renovação e seguir
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={
+              canCancel
+                ? 'pet-wizard__btn pet-wizard__btn--outline'
+                : 'pet-wizard__btn pet-wizard__btn--primary'
+            }
+            onClick={onClose}
+          >
+            Entendi
+          </button>
+        </div>
+      }
+    >
+      <div className="hub-assinatura__cancel-modal">
+        <div className="hub-assinatura__cancel-modal-icon" aria-hidden>
+          <CreditCard size={22} strokeWidth={1.75} />
+        </div>
+        <dl className="hub-assinatura__cancel-summary">
+          <div>
+            <dt>Plano atual</dt>
+            <dd>{currentPlanName}</dd>
+          </div>
+          <div>
+            <dt>Plano desejado</dt>
+            <dd>{targetPlanName}</dd>
+          </div>
+          <div>
+            <dt>Acesso após cancelar a renovação</dt>
+            <dd>{accessUntil ? formatDate(accessUntil) : 'Até o fim do período pago'}</dd>
+          </div>
+        </dl>
+        <ol className="hub-assinatura__change-plan-steps">
+          <li>
+            <strong>1. Cancelar a renovação</strong>
+            <span>
+              A recorrência atual encerra. Você mantém o plano atual até o fim do período já pago
+              {accessUntil ? ` (${formatDateLong(accessUntil)})` : ''}.
+            </span>
+          </li>
+          <li>
+            <strong>2. Contratar o {targetPlanName}</strong>
+            <span>
+              Depois do cancelamento, volte em Planos e contrate. A cobrança do novo plano começa na
+              contratação — não há crédito automático dos dias restantes.
+            </span>
+          </li>
+        </ol>
+      </div>
+    </HubModal>
   );
 }
 

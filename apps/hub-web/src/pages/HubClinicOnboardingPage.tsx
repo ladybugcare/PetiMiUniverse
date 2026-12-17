@@ -14,7 +14,7 @@ import { HUB_TERMS_VERSION } from '../content/hubTermsOfService';
 import { hubSignupApi } from '../services/hubSignupApi';
 import { applyHubSessionContext, hubSessionApi } from '../services/hubSessionApi';
 import { formatCNPJ, validateCNPJ, BRAZILIAN_UF_COMBO_OPTIONS } from '../utils/brValidators';
-import { markHubOnboardingComplete } from '../utils/hubOnboardingState';
+import { markHubOnboardingComplete, needsHubClinicOnboarding } from '../utils/hubOnboardingState';
 import { getHubUserDisplayName } from '../utils/hubUserDisplay';
 
 const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
@@ -24,10 +24,11 @@ const ONBOARDING_STEPS = ['Organização', 'Primeira unidade', 'Período gratuit
 
 const HubClinicOnboardingPage: React.FC = () => {
   const navigate = useNavigate();
-  const { user, setAuthFromLogin } = useAuth();
+  const { user, setAuthFromLogin, logout } = useAuth();
   const { showError, showSuccess, showConfirm } = useAlert();
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [checkingDone, setCheckingDone] = useState(false);
   const [sameAddress, setSameAddress] = useState(true);
   const [isMainUnit, setIsMainUnit] = useState(true);
   const [technicalManagerSelf, setTechnicalManagerSelf] = useState(true);
@@ -36,6 +37,32 @@ const HubClinicOnboardingPage: React.FC = () => {
   const [tosAccepted, setTosAccepted] = useState(false);
 
   const selfDisplayName = getHubUserDisplayName(user);
+
+  // Se o onboarding já foi concluído (ex.: em staging com o mesmo BD), não ficar preso aqui.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!needsHubClinicOnboarding()) {
+        navigate('/hub/dashboard', { replace: true });
+        return;
+      }
+      try {
+        const ctx = await hubSessionApi.getContext();
+        if (cancelled) return;
+        applyHubSessionContext(ctx);
+        if (!ctx.onboarding?.needsOnboarding) {
+          navigate('/hub/dashboard', { replace: true });
+          return;
+        }
+      } catch {
+        /* mantém formulário se a API falhar; localStorage já foi checado */
+      }
+      if (!cancelled) setCheckingDone(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [navigate]);
 
   const [clinic, setClinic] = useState({
     name: '',
@@ -161,9 +188,15 @@ const HubClinicOnboardingPage: React.FC = () => {
   const exitConfirm = () =>
     showConfirm(
       'Sair da configuração? Você pode concluir o cadastro do estabelecimento mais tarde ao entrar de novo.',
-      () => navigate('/login', { replace: true }),
-      'Cancelar configuração',
+      () => {
+        void logout().then(() => navigate('/login', { replace: true }));
+      },
+      'Sair da configuração',
     );
+
+  if (!checkingDone) {
+    return <div style={{ padding: 24 }}>Carregando…</div>;
+  }
 
   return (
     <div className="hub-onboarding-page-root">
@@ -269,6 +302,8 @@ const HubClinicOnboardingPage: React.FC = () => {
               </div>
             </div>
             <HubOnboardingFooter
+              onCancel={exitConfirm}
+              cancelLabel="Sair"
               primaryLabel="Continuar"
               primaryDisabled={!clinicValid}
               onPrimary={goToUnitStep}
@@ -364,6 +399,7 @@ const HubClinicOnboardingPage: React.FC = () => {
             </HubCheckbox>
             <HubOnboardingFooter
               onCancel={exitConfirm}
+              cancelLabel="Sair"
               showBack
               onBack={() => setStep(0)}
               backLabel="Anterior"
@@ -381,6 +417,7 @@ const HubClinicOnboardingPage: React.FC = () => {
               onTrialTermsChange={setTrialTermsAccepted}
               tosAccepted={tosAccepted}
               onTosChange={setTosAccepted}
+              onCancel={exitConfirm}
               onBack={() => setStep(1)}
               onStart={() => void submit()}
               loading={loading}

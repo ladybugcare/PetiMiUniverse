@@ -385,12 +385,21 @@
   color: #8a7b73;
 }
 
-.hub-trial-welcome__back {
+.hub-trial-welcome__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.hub-trial-welcome__back,
+.hub-trial-welcome__exit {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  margin: 0 auto;
+  margin: 0;
   padding: 4px 8px;
   border: 0;
   background: transparent;
@@ -400,11 +409,13 @@
   cursor: pointer;
 }
 
-.hub-trial-welcome__back:hover:not(:disabled) {
+.hub-trial-welcome__back:hover:not(:disabled),
+.hub-trial-welcome__exit:hover:not(:disabled) {
   color: #b36b4d;
 }
 
-.hub-trial-welcome__back:disabled {
+.hub-trial-welcome__back:disabled,
+.hub-trial-welcome__exit:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -2923,6 +2934,33 @@
   flex-shrink: 0;
   margin-top: 1px;
   color: #6f8f6a;
+}
+
+.hub-assinatura__change-plan-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hub-assinatura__change-plan-steps li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #4a403c;
+}
+
+.hub-assinatura__change-plan-steps strong {
+  color: #3d3330;
+  font-weight: 700;
+}
+
+.hub-assinatura__change-plan-steps span {
+  color: #5c524e;
 }
 
 @media (max-width: 640px) {

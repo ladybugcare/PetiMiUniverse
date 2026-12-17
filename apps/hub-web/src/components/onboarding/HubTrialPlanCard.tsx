@@ -21,6 +21,7 @@ type Props = {
   onTrialTermsChange: (accepted: boolean) => void;
   tosAccepted: boolean;
   onTosChange: (accepted: boolean) => void;
+  onCancel?: () => void;
   onBack: () => void;
   onStart: () => void;
   loading?: boolean;
@@ -52,6 +53,7 @@ const HubTrialPlanCard: React.FC<Props> = ({
   onTrialTermsChange,
   tosAccepted,
   onTosChange,
+  onCancel,
   onBack,
   onStart,
   loading = false,
@@ -153,10 +155,22 @@ const HubTrialPlanCard: React.FC<Props> = ({
           Você poderá escolher seu plano ao final do período gratuito. Nenhuma cobrança será
           realizada sem sua autorização.
         </p>
-        <button type="button" className="hub-trial-welcome__back" onClick={onBack} disabled={loading}>
-          <ChevronLeft size={16} strokeWidth={2} aria-hidden />
-          Voltar à etapa anterior
-        </button>
+        <div className="hub-trial-welcome__nav">
+          <button type="button" className="hub-trial-welcome__back" onClick={onBack} disabled={loading}>
+            <ChevronLeft size={16} strokeWidth={2} aria-hidden />
+            Voltar à etapa anterior
+          </button>
+          {onCancel ? (
+            <button
+              type="button"
+              className="hub-trial-welcome__exit"
+              onClick={onCancel}
+              disabled={loading}
+            >
+              Sair
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );

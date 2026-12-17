@@ -46,27 +46,54 @@ const HubLoginPage: React.FC = () => {
   }, []);
 
   // Se a rota protegida redirecionou cedo demais e a sessão hidratou depois, volta ao Hub.
+  // Reidrata /session/context para não mandar de novo ao onboarding com localStorage stale.
   useEffect(() => {
     if (authLoading || !user || isInviteLogin) return;
-    if (redirectAfterLogin) {
-      navigate(redirectAfterLogin, { replace: true });
-      return;
-    }
-    try {
-      const raw = localStorage.getItem('clinic_user');
-      const clinicUser = raw ? JSON.parse(raw) : null;
-      const dest = getHubPostLoginDestination(
-        { user, clinicUser, session: null },
-        vetBase || undefined,
-      );
-      if (dest.type === 'external') {
-        window.location.replace(dest.url);
-      } else {
-        navigate(dest.path, { replace: true });
+    let cancelled = false;
+    (async () => {
+      if (redirectAfterLogin) {
+        navigate(redirectAfterLogin, { replace: true });
+        return;
       }
-    } catch {
-      navigate('/hub/dashboard', { replace: true });
-    }
+      try {
+        try {
+          const ctx = await hubSessionApi.getContext();
+          if (cancelled) return;
+          applyHubSessionContext(ctx);
+          const dest = getHubPostLoginDestination(
+            { user, clinicUser: ctx.clinicUser, onboarding: ctx.onboarding, session: null },
+            vetBase || undefined,
+          );
+          if (dest.type === 'external') {
+            window.location.replace(dest.url);
+          } else {
+            navigate(dest.path, { replace: true });
+          }
+          return;
+        } catch {
+          /* fallback: cache local */
+        }
+        if (cancelled) return;
+        const raw = localStorage.getItem('clinic_user');
+        const clinicUser = raw ? JSON.parse(raw) : null;
+        const rawOnb = localStorage.getItem('clinicOnboarding');
+        const onboarding = rawOnb ? JSON.parse(rawOnb) : null;
+        const dest = getHubPostLoginDestination(
+          { user, clinicUser, onboarding, session: null },
+          vetBase || undefined,
+        );
+        if (dest.type === 'external') {
+          window.location.replace(dest.url);
+        } else {
+          navigate(dest.path, { replace: true });
+        }
+      } catch {
+        if (!cancelled) navigate('/hub/dashboard', { replace: true });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [authLoading, user, isInviteLogin, redirectAfterLogin, navigate]);
 
   useEffect(() => {
@@ -88,9 +115,15 @@ const HubLoginPage: React.FC = () => {
       })) as Record<string, unknown>;
       await setAuthFromLogin(data);
 
+      let destPayload: Record<string, unknown> = data;
       try {
         const ctx = await hubSessionApi.getContext();
         applyHubSessionContext(ctx);
+        destPayload = {
+          ...data,
+          clinicUser: ctx.clinicUser ?? data.clinicUser,
+          onboarding: ctx.onboarding ?? data.onboarding,
+        };
       } catch {
         /* login payload já trouxe clinic_user quando disponível */
       }
@@ -112,7 +145,7 @@ const HubLoginPage: React.FC = () => {
         return;
       }
 
-      const dest = getHubPostLoginDestination(data, vetBase || undefined);
+      const dest = getHubPostLoginDestination(destPayload, vetBase || undefined);
       if (dest.type === 'external') {
         window.location.replace(dest.url);
       } else {
