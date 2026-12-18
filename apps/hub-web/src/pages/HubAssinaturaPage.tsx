@@ -493,10 +493,10 @@ const HubAssinaturaPage: React.FC = () => {
   const paymentPending = sub?.status === 'pending_payment' && phase === 'awaiting_payment';  const sentProposals = proposalsAvailable.filter(
     (p) => p.status === 'sent' || p.lifecycle === 'available',
   );
-  /** Destaque: oferta disponível, ou proposta aplicada (sem CTA de 1º pagamento). */
+  /** Destaque: oferta disponível, ou proposta aplicada (inclui trial — checkout ainda pendente). */
   const highlightProposal =
     sentProposals[0] ??
-    (phase === 'awaiting_payment'
+    (phase === 'awaiting_payment' || phase === 'trialing'
       ? proposalsApplied.find((p) => p.status === 'accepted') ?? null
       : phase === 'closing' || phase === 'active' || phase === 'past_due'
         ? proposalsApplied[0] ?? null
@@ -1204,7 +1204,7 @@ function MinhaAssinaturaTab({
             </span>
             <div>
               <strong>
-                {highlightProposal.status === 'accepted' && awaitingPayment
+                {highlightProposal.status === 'accepted' && (awaitingPayment || onTrial)
                   ? 'Proposta aceita — falta o pagamento'
                   : highlightProposal.status === 'accepted'
                     ? 'Proposta vinculada ao contrato'
@@ -1215,11 +1215,13 @@ function MinhaAssinaturaTab({
                   ? hasMpLink
                     ? 'Se a autorização no Mercado Pago não concluiu, você pode abrir o pagamento de novo — usamos o mesmo vínculo, sem criar outra cobrança.'
                     : 'O acordo já está registrado. Autorize no Mercado Pago para ativar a mensalidade negociada.'
-                  : highlightProposal.status === 'accepted'
-                    ? 'Esta proposta permanece associada ao contrato vigente.'
-                    : isFounder
-                      ? 'Sua proposta exclusiva de Parceiro Fundador já está disponível.'
-                      : 'Há uma proposta comercial aguardando o seu aceite.'}
+                  : highlightProposal.status === 'accepted' && onTrial
+                    ? 'O acordo já está registrado. Autorize no Mercado Pago para contratar com o valor negociado.'
+                    : highlightProposal.status === 'accepted'
+                      ? 'Esta proposta permanece associada ao contrato vigente.'
+                      : isFounder
+                        ? 'Sua proposta exclusiva de Parceiro Fundador já está disponível.'
+                        : 'Há uma proposta comercial aguardando o seu aceite.'}
               </p>
             </div>
           </div>
@@ -1228,17 +1230,20 @@ function MinhaAssinaturaTab({
               {highlightView.planName} por {formatPlanPrice(highlightView.negotiatedCents)}
               <span>/mês</span>
             </span>
-            {highlightProposal.status === 'accepted' && awaitingPayment && checkoutEligible ? (
+            {highlightProposal.status === 'accepted' &&
+            (awaitingPayment || onTrial) &&
+            checkoutEligible &&
+            !hasMpLink ? (
               <button
                 type="button"
                 className="pet-wizard__btn pet-wizard__btn--primary"
                 onClick={() => onContinuePayment(highlightView.planSlug)}
               >
-                {retryPaymentLabel}
+                {onTrial ? 'Continuar para autorização de pagamento' : retryPaymentLabel}
               </button>
             ) : (
               <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoProposals}>
-                {awaitingPayment
+                {awaitingPayment || onTrial
                   ? 'Ver proposta aceita'
                   : isClosing
                     ? 'Ver proposta vinculada'
@@ -1632,7 +1637,7 @@ function PropostasTab({
               ))}
             </div>
           </div>
-        ) : (
+        ) : applied.length === 0 ? (
           <div className="hub-assinatura__empty-hero hub-assinatura__empty-hero--inset">
             <span className="hub-assinatura__empty-orb" aria-hidden>
               <Gift size={28} strokeWidth={1.5} />
@@ -1653,7 +1658,7 @@ function PropostasTab({
               </button>
             ) : null}
           </div>
-        )}
+        ) : null}
 
         {applied.length > 0 ? (
           <div className="hub-assinatura__proposal-section">
@@ -1915,7 +1920,8 @@ function ProposalCard({
     lifecycle === 'applied' &&
     proposal.status === 'accepted' &&
     checkoutEligible &&
-    phase === 'awaiting_payment';
+    (phase === 'awaiting_payment' || phase === 'trialing') &&
+    !hasMpLink;
   const showRetryAfterRefusal =
     needsPaymentCta && (hasRejectedPayment || (hasMpLink && phase === 'awaiting_payment'));
   const isFounderOffer =
@@ -2028,11 +2034,13 @@ function ProposalCard({
                 ? 'Condição aplicada na assinatura ativa'
                 : lifecycle === 'applied' && phase === 'past_due'
                   ? 'Condição vigente — cobrança em atraso'
-                  : lifecycle === 'applied' && phase === 'awaiting_payment'
-                    ? hasRejectedPayment
-                      ? 'Pagamento não concluído — você pode tentar de novo'
-                      : 'Aguardando autorização no Mercado Pago'
-                    : 'Proposta vinculada ao contrato'}
+                  : lifecycle === 'applied' && phase === 'trialing'
+                    ? 'Acordo aceito no trial — autorize o pagamento no Mercado Pago (cobrança só após o trial, se ainda vigente)'
+                    : lifecycle === 'applied' && phase === 'awaiting_payment'
+                      ? hasRejectedPayment
+                        ? 'Pagamento não concluído — você pode tentar de novo'
+                        : 'Aguardando autorização no Mercado Pago'
+                      : 'Proposta vinculada ao contrato'}
         </p>
         {lifecycle === 'available' && proposal.status === 'sent' ? (
           <>
@@ -2960,10 +2968,12 @@ function buildPlanOffersBySlug(opts: {
   for (const [slug, { proposal, lifecycle }] of bySlug) {
     const view = buildProposalView(proposal, opts.paidPlans);
     const requiresAccept = lifecycle === 'available';
+    // Trial incluso: contratação antecipada usa o valor negociado (cobrança pode ser adiada).
     // Em encerramento: exibe condição aplicada, sem CTA de novo pagamento negociado.
     const checkoutUsesNegotiated =
       lifecycle === 'applied' &&
       (opts.phase === 'awaiting_payment' ||
+        opts.phase === 'trialing' ||
         opts.phase === 'active' ||
         opts.phase === 'past_due');
     map.set(slug, {
@@ -2988,7 +2998,8 @@ function buildPlanOffersBySlug(opts: {
   const canReuseOverride =
     opts.phase === 'active' ||
     opts.phase === 'past_due' ||
-    opts.phase === 'awaiting_payment';
+    opts.phase === 'awaiting_payment' ||
+    opts.phase === 'trialing';
   if (
     canReuseOverride &&
     negotiatedSlug &&
@@ -3071,6 +3082,9 @@ function proposalStatusLabel(
     if (opts.phase === 'closing') return { label: 'Vinculada · em encerramento', tone: 'ok' };
     if (opts.phase === 'canceled') return { label: 'Associada ao contrato encerrado', tone: 'muted' };
     if (opts.phase === 'past_due') return { label: 'Vigente · pagamento em atraso', tone: 'wait' };
+    if (opts.phase === 'trialing') {
+      return { label: 'Aceita · finalize no Mercado Pago', tone: 'wait' };
+    }
     if (opts.phase === 'awaiting_payment' || opts.paymentPending) {
       if (opts.hasRejectedPayment) {
         return { label: 'Aceita · pagamento não concluído', tone: 'wait' };
