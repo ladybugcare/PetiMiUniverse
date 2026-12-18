@@ -131,6 +131,32 @@ describe('hubPlatformCheckout helpers (Fase 1A)', () => {
     else delete process.env.HUB_MP_HOMOLOG_PAYER_EMAIL;
   });
 
+  it('resolveCheckoutPayerEmail prefere requestedPayerEmail em produção', () => {
+    const prevToken = process.env.MERCADOPAGO_ACCESS_TOKEN;
+    const prevEnv = process.env.HUB_MP_PROVIDER_ENV;
+    process.env.HUB_MP_PROVIDER_ENV = 'prod';
+    const account = 'admin@clinica.com';
+    const payer = 'financeiro@clinica.com';
+    expect(
+      resolveCheckoutPayerEmail({
+        accountEmail: account,
+        requestedPayerEmail: payer,
+        isHomologClinic: false,
+      }),
+    ).toBe(payer);
+    expect(
+      resolveCheckoutPayerEmail({
+        accountEmail: account,
+        requestedPayerEmail: '  ',
+        isHomologClinic: false,
+      }),
+    ).toBe(account);
+    if (prevToken !== undefined) process.env.MERCADOPAGO_ACCESS_TOKEN = prevToken;
+    else delete process.env.MERCADOPAGO_ACCESS_TOKEN;
+    if (prevEnv !== undefined) process.env.HUB_MP_PROVIDER_ENV = prevEnv;
+    else delete process.env.HUB_MP_PROVIDER_ENV;
+  });
+
   it('isDefinitiveMpCreateRejection reconhece payer/collector e marca 4xx', () => {
     expect(
       isDefinitiveMpCreateRejection('Both payer and collector must be real or test users'),

@@ -174,13 +174,22 @@ const checkoutBody = z
     primary_module: z.enum(SOLO_PRIMARY_MODULE_OPTIONS).optional(),
     /** Obrigatório na contratação antecipada durante trial. */
     financial_authorization: z.boolean().optional(),
+    /**
+     * E-mail do pagador no Mercado Pago (pode diferir do login Hub).
+     * Persistido só no checkout intent — não altera o cadastro do usuário.
+     */
+    payer_email: z.string().trim().email('Informe um e-mail válido para pagamento.').max(254).optional(),
   })
   .strict();
 
 /** POST /api/hub/subscription/checkout — intent Hub-first + preapproval MP (Fase 1A). */
 export const postHubSubscriptionCheckout = asyncHandler(async (req: Request, res: Response) => {
   const parsed = checkoutBody.safeParse(req.body);
-  if (!parsed.success) throw new ValidationError('Informe o plano.');
+  if (!parsed.success) {
+    const payerIssue = parsed.error.issues.find((i) => i.path[0] === 'payer_email');
+    if (payerIssue) throw new ValidationError(payerIssue.message || 'Informe um e-mail válido para pagamento.');
+    throw new ValidationError('Informe o plano.');
+  }
 
   const clinic = await clinicForUser(req.user!.id);
   if (!clinic) throw new ValidationError('Nenhuma clínica vinculada a esta conta.');
@@ -189,7 +198,9 @@ export const postHubSubscriptionCheckout = asyncHandler(async (req: Request, res
   }
 
   const email = req.user!.email?.trim();
-  if (!email) throw new ValidationError('A conta precisa de um e-mail para o Mercado Pago.');
+  if (!email && !parsed.data.payer_email) {
+    throw new ValidationError('Informe o e-mail para pagamento no Mercado Pago.');
+  }
 
   if (parsed.data.plan_slug === VET_SOLO_PLAN_SLUG && !parsed.data.primary_module) {
     throw new ValidationError(
@@ -204,9 +215,13 @@ export const postHubSubscriptionCheckout = asyncHandler(async (req: Request, res
   // Sem query: o MP anexa `?preapproval_id=…`. Com `?retorno=1` vira `?retorno=1?preapproval_id=` e o FE não sincroniza.
   const backUrl = `${hubWebBase()}/hub/assinatura`;
   const payerEmail = resolveCheckoutPayerEmail({
-    accountEmail: email,
+    accountEmail: email || '',
+    requestedPayerEmail: parsed.data.payer_email,
     isHomologClinic: isBillingHomologClinic(clinic.clinicId),
   });
+  if (!payerEmail) {
+    throw new ValidationError('Informe o e-mail para pagamento no Mercado Pago.');
+  }
 
   try {
     const result = await runPlatformCheckout({

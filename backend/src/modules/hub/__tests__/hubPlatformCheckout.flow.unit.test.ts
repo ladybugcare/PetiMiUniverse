@@ -16,6 +16,7 @@ jest.mock('../../../config/supabase.js', () => ({
 
 const mockCreatePreapproval = jest.fn();
 const mockFetchPreapproval = jest.fn();
+const mockCancelPreapproval = jest.fn();
 const mockConfigured = jest.fn(() => true);
 const mockCheckoutUrl = jest.fn((p: { init_point?: string; sandbox_init_point?: string }) => {
   return p.init_point || p.sandbox_init_point || null;
@@ -25,9 +26,26 @@ const mockAccessToken = jest.fn(() => 'TEST-token');
 jest.mock('../hubMercadoPago.js', () => ({
   createMercadoPagoPreapproval: (...args: unknown[]) => mockCreatePreapproval(...args),
   fetchMercadoPagoPreapproval: (...args: unknown[]) => mockFetchPreapproval(...args),
+  cancelMercadoPagoPreapproval: (...args: unknown[]) => mockCancelPreapproval(...args),
   mercadoPagoConfigured: () => mockConfigured(),
   mercadoPagoAccessToken: () => mockAccessToken(),
+  mercadoPagoProviderEnvFromToken: () => 'test' as const,
+  normalizeCheckoutPayerEmail: (email: string | null | undefined) =>
+    String(email || '')
+      .trim()
+      .toLowerCase(),
+  isDefinitiveMpCreateRejection: () => false,
   preapprovalCheckoutUrl: (...args: unknown[]) => mockCheckoutUrl(...(args as [never])),
+  MercadoPagoApiError: class MercadoPagoApiError extends Error {
+    httpStatus: number;
+    constructor(message: string, httpStatus: number) {
+      super(message);
+      this.httpStatus = httpStatus;
+    }
+    get isDefinitiveClientRejection() {
+      return this.httpStatus >= 400 && this.httpStatus < 500;
+    }
+  },
 }));
 
 const mockGetSub = jest.fn();

@@ -926,8 +926,127 @@
   gap: 14px;
 }
 
-.hub-assinatura__solo {
+.hub-assinatura__choices--browse .hub-plan-offer--current {
+  box-shadow: 0 0 0 2px rgba(46, 125, 90, 0.28);
+}
+
+.hub-assinatura__plans-cta {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid #eadfd8;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.hub-assinatura__plans-cta-idle {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 520px;
+  color: #3d3330;
+}
+
+.hub-assinatura__plans-cta-idle strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.hub-assinatura__plans-cta-idle p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: #6b5f5a;
+  line-height: 1.4;
+}
+
+.hub-assinatura__plans-cta-idle svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #2e7d5a;
+}
+
+.hub-assinatura__solo--locked {
+  background: #faf7f4;
+  border: 1px solid #eadfd8;
+  border-radius: 14px;
+  padding: 14px 16px 12px;
+}
+
+.hub-assinatura__solo-locked-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid #e4d8d0;
+}
+
+.hub-assinatura__solo-locked-card strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 700;
+  color: #2b211e;
+}
+
+.hub-assinatura__solo-locked-card p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: #6b5f5a;
+  line-height: 1.4;
+}
+
+.hub-assinatura__solo-locked-pill {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #2e7d5a;
+  background: rgba(46, 125, 90, 0.1);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.hub-assinatura__solo-locked-hint,
+.hub-assinatura__solo-help {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: #6b5f5a;
+  line-height: 1.4;
+}
+
+.hub-assinatura__payment-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 18px;
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid #f0c9a8;
+  background: linear-gradient(135deg, #fff8f2 0%, #fff 70%);
+}
+
+.hub-assinatura__payment-banner strong {
+  display: block;
+  font-size: 15px;
+  color: #2b211e;
+}
+
+.hub-assinatura__payment-banner p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #6b5f5a;
+  line-height: 1.4;
+  max-width: 46ch;
+}
+
+.hub-assinatura__solo {  display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 14px 16px;
@@ -1007,6 +1126,28 @@
   font-size: 15px;
   font-weight: 650;
   color: #2b211e;
+}
+
+.hub-assinatura__payer-email {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.hub-assinatura__payer-email-input {
+  width: 100%;
+  max-width: 420px;
+}
+
+.hub-assinatura__payer-email-hint {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #6b5f5a;
+}
+
+.hub-assinatura__payer-email-hint--err {
+  color: #b42318;
 }
 
 .hub-assinatura__auth-check {

@@ -18,6 +18,7 @@ import {
   Stethoscope,
   Users,
 } from 'lucide-react';
+import { useAuth } from '@petimi/web-core';
 import { HubModal, HubSidePanel, HubTabs, useAlert } from '@petimi/hub-ui';
 import '@petimi/hub-ui/pages/clientes/clientes.css';
 import '@petimi/hub-ui/pages/pets/wizard/pet-wizard.css';
@@ -80,7 +81,29 @@ type ReviewState = {
   planSlug: string;
   soloModule?: SoloPrimaryModule;
   idempotencyKey: string;
+  /** E-mail do pagador MP — pode diferir do login; não altera cadastro Hub. */
+  payerEmail: string;
 };
+
+function isValidPayerEmail(raw: string): boolean {
+  const v = raw.trim();
+  if (!v || v.length > 254) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+}
+
+/** Infere o módulo incluso do Solo a partir dos módulos habilitados na assinatura. */
+function inferSoloPrimaryFromModules(modules: string[] | null | undefined): SoloPrimaryModule {
+  const set = new Set(modules || []);
+  if (set.has('clinic')) return 'clinic';
+  if (set.has('grooming')) return 'grooming';
+  if (set.has('boarding')) return 'boarding';
+  if (set.has('pickup') || set.has('leva_traz')) return 'pickup';
+  return 'clinic';
+}
+
+function defaultCheckoutPlanSlug(sub: HubSubscriptionMe['subscription']): string {
+  return sub?.negotiated_plan_slug || sub?.base_plan_slug || 'solo';
+}
 
 function newIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
@@ -197,6 +220,7 @@ function stripMercadoPagoReturnParams(searchParams: URLSearchParams): URLSearchP
 
 const HubAssinaturaPage: React.FC = () => {
   const { showError, showSuccess } = useAlert();
+  const { user } = useAuth();
   const [params, setParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -267,6 +291,9 @@ const HubAssinaturaPage: React.FC = () => {
       if (currentSlug && catalog.some((p) => p.slug === currentSlug)) return currentSlug;
       return null;
     });
+    if (me.subscription?.base_plan_slug === 'vet_solo') {
+      setSoloModule(inferSoloPrimaryFromModules(me.subscription.enabled_modules));
+    }
     if (me.can_manage_billing) {
       try {
         const [payRes, propRes] = await Promise.all([
@@ -342,6 +369,7 @@ const HubAssinaturaPage: React.FC = () => {
       planSlug,
       soloModule: planSlug === 'vet_solo' ? soloModule : undefined,
       idempotencyKey: newIdempotencyKey(),
+      payerEmail: String((user as { email?: string | null } | null)?.email || '').trim(),
     });
     // Mantém a aba de origem (Planos / Propostas / Minha) sob o drawer.
   };
@@ -366,8 +394,16 @@ const HubAssinaturaPage: React.FC = () => {
     );
   };
 
+  const setReviewPayerEmail = (payerEmail: string) => {
+    setReview((current) => (current ? { ...current, payerEmail } : current));
+  };
+
   const confirmCheckout = async () => {
     if (!review || !paymentAuth || checkoutLockRef.current) return;
+    if (!isValidPayerEmail(review.payerEmail)) {
+      showError('Informe um e-mail válido para pagamento no Mercado Pago.');
+      return;
+    }
     if (needsCancelBeforePlanChange(data?.subscription ?? null, review.planSlug)) {
       closeReview();
       setChangePlanGuideOpen(true);
@@ -377,13 +413,17 @@ const HubAssinaturaPage: React.FC = () => {
     setPaying(true);
     // Nova chave a cada clique — retry no mesmo drawer não reutiliza intent morto.
     const attemptKey = newIdempotencyKey();
-    setReview((current) => (current ? { ...current, idempotencyKey: attemptKey } : current));
+    const payerEmail = review.payerEmail.trim();
+    setReview((current) =>
+      current ? { ...current, idempotencyKey: attemptKey, payerEmail } : current,
+    );
     try {
       const onTrial = data?.subscription?.status === 'trialing';
       const res = await hubSubscriptionApi.checkout(review.planSlug, {
         idempotencyKey: attemptKey,
         primaryModule: review.planSlug === 'vet_solo' ? review.soloModule : undefined,
         financialAuthorization: onTrial || paymentAuth ? true : undefined,
+        payerEmail,
       });
       window.location.assign(res.init_point);
     } catch (e: unknown) {
@@ -484,12 +524,14 @@ const HubAssinaturaPage: React.FC = () => {
       (data.billing_homolog || onTrial || sub?.status === 'active' || !isFounder),
   );
   const selectedPlan = paidPlans.find((plan) => plan.slug === selected) ?? null;
-  const selectedIsCurrent = Boolean(
-    selected && selected === sub?.base_plan_slug && sub?.status === 'active',
-  );
   const notice = statusNotice(sub ?? null);
   const canStartTrial = Boolean(data?.can_manage_billing && data?.can_start_trial);
   const phase = commercialPhaseOf(sub ?? null);
+  const selectedIsCurrent = Boolean(
+    selected &&
+      selected === sub?.base_plan_slug &&
+      (sub?.status === 'active' || sub?.status === 'past_due' || phase === 'closing'),
+  );
   const paymentPending = sub?.status === 'pending_payment' && phase === 'awaiting_payment';  const sentProposals = proposalsAvailable.filter(
     (p) => p.status === 'sent' || p.lifecycle === 'available',
   );
@@ -617,9 +659,7 @@ const HubAssinaturaPage: React.FC = () => {
               hasMpLink={Boolean(sub?.has_mercadopago_link)}
               onCancel={() => setCancelModalOpen(true)}
               onReactivate={() => {
-                const slug = sub?.negotiated_plan_slug || sub?.base_plan_slug || 'solo';
-                setActiveTab('planos');
-                openReviewForPlan(slug);
+                openReviewForPlan(defaultCheckoutPlanSlug(sub ?? null));
               }}
               onStartTrial={() => {
                 void startTrial();
@@ -636,6 +676,7 @@ const HubAssinaturaPage: React.FC = () => {
               selected={selected}
               soloModule={soloModule}
               sub={sub ?? null}
+              phase={phase}
               paying={paying}
               reviewOpen={Boolean(review)}
               checkoutEligible={checkoutEligible}
@@ -665,9 +706,11 @@ const HubAssinaturaPage: React.FC = () => {
               offer={reviewOffer?.checkoutUsesNegotiated ? reviewOffer : null}
               sub={sub ?? null}
               onTrial={onTrial}
+              payerEmail={review.payerEmail}
               paymentAuth={paymentAuth}
               paying={paying}
               onSoloModule={setReviewSoloModule}
+              onPayerEmailChange={setReviewPayerEmail}
               onPaymentAuthChange={setPaymentAuth}
               onClose={closeReview}
               onConfirm={() => {
@@ -1125,10 +1168,7 @@ function MinhaAssinaturaTab({
                   className="pet-wizard__btn pet-wizard__btn--primary"
                   onClick={() =>
                     onContinuePayment(
-                      highlightView?.planSlug ||
-                        sub.negotiated_plan_slug ||
-                        sub.base_plan_slug ||
-                        'solo',
+                      highlightView?.planSlug || defaultCheckoutPlanSlug(sub),
                     )
                   }
                 >
@@ -1142,17 +1182,34 @@ function MinhaAssinaturaTab({
               ) : null}
               {!awaitingPayment && isPaidActive ? (
                 <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoPlans}>
-                  Ver planos
+                  Comparar planos
                 </button>
               ) : null}
               {!awaitingPayment && isEnded && checkoutEligible ? (
-                <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoPlans}>
+                <button
+                  type="button"
+                  className="pet-wizard__btn pet-wizard__btn--primary"
+                  onClick={() => onContinuePayment(defaultCheckoutPlanSlug(sub))}
+                >
                   Contratar novamente
                 </button>
               ) : null}
-              {!awaitingPayment && !isPaidActive && !isEnded && checkoutEligible ? (
-                <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoPlans}>
-                  Contratar plano
+              {!awaitingPayment && onTrial && checkoutEligible ? (
+                <button
+                  type="button"
+                  className="pet-wizard__btn pet-wizard__btn--primary"
+                  onClick={() => onContinuePayment(defaultCheckoutPlanSlug(sub))}
+                >
+                  Continuar para pagamento
+                </button>
+              ) : null}
+              {!awaitingPayment && !isPaidActive && !isEnded && !onTrial && checkoutEligible ? (
+                <button
+                  type="button"
+                  className="pet-wizard__btn pet-wizard__btn--primary"
+                  onClick={() => onContinuePayment(defaultCheckoutPlanSlug(sub))}
+                >
+                  Revisar contratação
                 </button>
               ) : null}
               {!awaitingPayment && !isPaidActive && !isEnded && !checkoutEligible ? (
@@ -1232,22 +1289,21 @@ function MinhaAssinaturaTab({
             </span>
             {highlightProposal.status === 'accepted' &&
             (awaitingPayment || onTrial) &&
-            checkoutEligible &&
-            !hasMpLink ? (
+            checkoutEligible ? (
               <button
                 type="button"
                 className="pet-wizard__btn pet-wizard__btn--primary"
                 onClick={() => onContinuePayment(highlightView.planSlug)}
               >
-                {onTrial ? 'Continuar para autorização de pagamento' : retryPaymentLabel}
+                {onTrial
+                  ? 'Continuar para autorização de pagamento'
+                  : hasMpLink
+                    ? 'Tentar pagamento novamente'
+                    : 'Continuar para pagamento'}
               </button>
             ) : (
-              <button type="button" className="pet-wizard__btn pet-wizard__btn--primary" onClick={onGoProposals}>
-                {awaitingPayment || onTrial
-                  ? 'Ver proposta aceita'
-                  : isClosing
-                    ? 'Ver proposta vinculada'
-                    : 'Ver minha proposta'}
+              <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoProposals}>
+                {isClosing ? 'Ver proposta vinculada' : 'Ver minha proposta'}
               </button>
             )}
           </div>
@@ -1262,6 +1318,7 @@ function PlanosTab({
   selected,
   soloModule,
   sub,
+  phase,
   paying,
   reviewOpen,
   checkoutEligible,
@@ -1283,6 +1340,7 @@ function PlanosTab({
   selected: string | null;
   soloModule: SoloPrimaryModule;
   sub: HubSubscriptionMe['subscription'];
+  phase: CommercialPhase;
   paying: boolean;
   reviewOpen: boolean;
   checkoutEligible: boolean;
@@ -1303,28 +1361,56 @@ function PlanosTab({
   const selectedOffer = selected ? planOffers.get(selected) ?? null : null;
   const enterpriseWhatsappHref =
     selected === 'enterprise' ? getHubEnterpriseWhatsappHref() : null;
+  const hasActivePaid =
+    sub?.status === 'active' || sub?.status === 'past_due' || phase === 'closing';
+  const contractedSolo =
+    selected === 'vet_solo' &&
+    selectedIsCurrent &&
+    (sub?.status === 'active' || sub?.status === 'past_due' || phase === 'closing');
+  /** Só permite escolher módulo quando o Solo ainda não é o plano vigente. */
+  const soloSelectable =
+    selected === 'vet_solo' && !contractedSolo && !paying && !reviewOpen;
+  const panelLead = hasActivePaid
+    ? requiresPlanChangeGuide
+      ? 'Seu plano atual está marcado abaixo. Para mudar, cancele a renovação e contrate o novo — não há upgrade automático.'
+      : 'Compare opções. O plano atual fica destacado; a troca não é automática neste MVP.'
+    : phase === 'awaiting_payment'
+      ? 'Há um pagamento pendente. Se já aceitou uma proposta, prefira continuar o checkout pela aba Propostas ou Minha assinatura.'
+      : 'Escolha um plano para revisar a contratação. Condições negociadas aparecem só no plano correspondente.';
 
   return (
     <div className="hub-assinatura__tab-body">
       <section className="hub-assinatura__panel hub-assinatura__panel--plans">
         <div className="hub-assinatura__panel-head">
-          <p className="hub-assinatura__eyebrow">Catálogo</p>
-          <h2 className="hub-assinatura__panel-title">Planos e preços</h2>
-          <p className="hub-assinatura__panel-lead">
-            Explore e compare. Condições negociadas aparecem só no plano correspondente.
-            {requiresPlanChangeGuide
-              ? ' Troca de plano não é automática: cancele a renovação atual e contrate o novo.'
-              : ''}
+          <p className="hub-assinatura__eyebrow">
+            {hasActivePaid ? 'Comparar' : 'Contratar'}
           </p>
+          <h2 className="hub-assinatura__panel-title">Planos e preços</h2>
+          <p className="hub-assinatura__panel-lead">{panelLead}</p>
         </div>
 
-        <div className="hub-assinatura__choices hub-assinatura__choices--grid" role="radiogroup" aria-label="Planos">
+        <div
+          className={[
+            'hub-assinatura__choices',
+            'hub-assinatura__choices--grid',
+            hasActivePaid ? 'hub-assinatura__choices--browse' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          role="radiogroup"
+          aria-label="Planos"
+        >
           {paidPlans.map((plan) => (
             <PaidPlanCard
               key={plan.slug}
               plan={plan}
               selected={selected === plan.slug}
-              current={plan.slug === sub?.base_plan_slug && sub?.status === 'active'}
+              current={
+                plan.slug === sub?.base_plan_slug &&
+                (sub?.status === 'active' ||
+                  sub?.status === 'past_due' ||
+                  phase === 'closing')
+              }
               disabled={paying || reviewOpen}
               offer={planOffers.get(plan.slug) ?? null}
               onSelect={onSelect}
@@ -1362,35 +1448,65 @@ function PlanosTab({
         </div>
 
         {selected === 'vet_solo' ? (
-          <div className="hub-assinatura__solo" role="radiogroup" aria-label="Módulo incluso no Solo">
-            <p className="hub-assinatura__solo-label">Escolha o módulo incluso no Solo</p>
-            <div className="hub-assinatura__solo-cards">
-              {SOLO_MODULES.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  role="radio"
-                  aria-checked={soloModule === m}
-                  className={[
-                    'hub-assinatura__solo-card',
-                    soloModule === m ? 'hub-assinatura__solo-card--on' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  disabled={paying || reviewOpen}
-                  onClick={() => onSoloModule(m)}
-                >
-                  <span className="hub-assinatura__solo-card-icon">{SOLO_ICONS[m]}</span>
-                  <span className="hub-assinatura__solo-card-name">{SOLO_PRIMARY_MODULE_LABELS[m]}</span>
-                  <span className="hub-assinatura__solo-card-desc">{SOLO_PRIMARY_MODULE_DESCRIPTIONS[m]}</span>
-                </button>
-              ))}
+          contractedSolo ? (
+            <div className="hub-assinatura__solo hub-assinatura__solo--locked" aria-label="Módulo incluso no Solo">
+              <p className="hub-assinatura__solo-label">Módulo incluso no seu Solo</p>
+              <div className="hub-assinatura__solo-locked-card">
+                <span className="hub-assinatura__solo-card-icon" aria-hidden>
+                  {SOLO_ICONS[soloModule]}
+                </span>
+                <div>
+                  <strong>{SOLO_PRIMARY_MODULE_LABELS[soloModule]}</strong>
+                  <p>{SOLO_PRIMARY_MODULE_DESCRIPTIONS[soloModule]}</p>
+                </div>
+                <span className="hub-assinatura__solo-locked-pill">Contratado</span>
+              </div>
+              <p className="hub-assinatura__solo-locked-hint">
+                O módulo incluso não muda enquanto este Solo estiver ativo.
+              </p>
             </div>
-          </div>
+          ) : (
+            <div className="hub-assinatura__solo" role="radiogroup" aria-label="Módulo incluso no Solo">
+              <p className="hub-assinatura__solo-label">Escolha o módulo incluso no Solo</p>
+              <p className="hub-assinatura__card-sub hub-assinatura__solo-help">
+                Essa escolha entra na contratação. Depois de ativo, o módulo incluso não pode ser trocado por aqui.
+              </p>
+              <div className="hub-assinatura__solo-cards">
+                {SOLO_MODULES.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="radio"
+                    aria-checked={soloModule === m}
+                    className={[
+                      'hub-assinatura__solo-card',
+                      soloModule === m ? 'hub-assinatura__solo-card--on' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    disabled={!soloSelectable}
+                    onClick={() => onSoloModule(m)}
+                  >
+                    <span className="hub-assinatura__solo-card-icon">{SOLO_ICONS[m]}</span>
+                    <span className="hub-assinatura__solo-card-name">{SOLO_PRIMARY_MODULE_LABELS[m]}</span>
+                    <span className="hub-assinatura__solo-card-desc">{SOLO_PRIMARY_MODULE_DESCRIPTIONS[m]}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )
         ) : null}
 
-        <div className="hub-assinatura__actions hub-assinatura__actions--row">
-          {selected === 'enterprise' ? (
+        <div className="hub-assinatura__plans-cta">
+          {selectedIsCurrent ? (
+            <div className="hub-assinatura__plans-cta-idle">
+              <CheckCircle2 size={18} strokeWidth={1.75} aria-hidden />
+              <div>
+                <strong>Este já é o seu plano atual</strong>
+                <p>Para ver detalhes e cobranças, use a aba Minha assinatura.</p>
+              </div>
+            </div>
+          ) : selected === 'enterprise' ? (
             enterpriseWhatsappHref ? (
               <a
                 className="pet-wizard__btn pet-wizard__btn--primary"
@@ -1418,31 +1534,25 @@ function PlanosTab({
             <button
               type="button"
               className="pet-wizard__btn pet-wizard__btn--primary"
-              disabled={!selectedPlan || selectedIsCurrent || paying || reviewOpen}
+              disabled={!selectedPlan || paying || reviewOpen}
               onClick={onOpenPlanChangeGuide}
             >
-              {selectedIsCurrent
-                ? 'Este já é o plano atual'
-                : selectedPlan
-                  ? `Como mudar para ${selectedPlan.name}`
-                  : 'Selecione um plano'}
+              {selectedPlan ? `Como mudar para ${selectedPlan.name}` : 'Selecione um plano'}
             </button>
           ) : checkoutEligible ? (
             <button
               type="button"
               className="pet-wizard__btn pet-wizard__btn--primary"
-              disabled={!selectedPlan || selectedIsCurrent || paying || reviewOpen}
+              disabled={!selectedPlan || paying || reviewOpen}
               onClick={onOpenReview}
             >
-              {selectedIsCurrent
-                ? 'Este já é o plano atual'
-                : selectedPlan
-                  ? selectedOffer?.checkoutUsesNegotiated
-                    ? `Continuar para pagamento · ${formatPlanPrice(selectedOffer.view.negotiatedCents)}/mês`
-                    : sub?.status === 'canceled'
-                      ? `Contratar · ${selectedPlan.name}`
-                      : `Revisar contratação · ${selectedPlan.name}`
-                  : 'Selecione um plano'}
+              {selectedPlan
+                ? selectedOffer?.checkoutUsesNegotiated
+                  ? `Continuar para pagamento · ${formatPlanPrice(selectedOffer.view.negotiatedCents)}/mês`
+                  : sub?.status === 'canceled'
+                    ? `Contratar · ${selectedPlan.name}`
+                    : `Revisar contratação · ${selectedPlan.name}`
+                : 'Selecione um plano'}
             </button>
           ) : selectedOffer?.requiresAccept ? (
             <button type="button" className="pet-wizard__btn pet-wizard__btn--outline" onClick={onGoProposals}>
@@ -1460,7 +1570,7 @@ function PlanosTab({
         </div>
       </section>
 
-      {selectedOffer ? (
+      {selectedOffer && !selectedIsCurrent ? (
         <aside className="hub-assinatura__plan-offer-note" aria-live="polite">
           <p className="hub-assinatura__plan-offer-note-kicker">
             {selectedOffer.isFounderOffer || isFounder
@@ -1605,6 +1715,16 @@ function PropostasTab({
 
   const onlyHistory = available.length === 0 && applied.length === 0 && history.length > 0;
 
+  const appliedAccepted = applied.find((p) => p.status === 'accepted') ?? null;
+  const paymentPlanSlug = appliedAccepted
+    ? buildProposalView(appliedAccepted, paidPlans).planSlug
+    : null;
+  const showPaymentBanner =
+    canManage &&
+    checkoutEligible &&
+    Boolean(paymentPlanSlug) &&
+    (phase === 'awaiting_payment' || phase === 'trialing');
+
   return (
     <div className="hub-assinatura__tab-body">
       <section className="hub-assinatura__shell hub-assinatura__shell--proposals">
@@ -1612,6 +1732,30 @@ function PropostasTab({
           <h2 className="hub-assinatura__panel-title">Suas propostas</h2>
           <p className="hub-assinatura__panel-lead">{propostasLead(phase)}</p>
         </header>
+
+        {showPaymentBanner && paymentPlanSlug ? (
+          <div className="hub-assinatura__payment-banner" role="status">
+            <div>
+              <strong>
+                {phase === 'trialing'
+                  ? 'Proposta aceita — falta autorizar o pagamento'
+                  : 'Falta concluir o pagamento'}
+              </strong>
+              <p>
+                {hasMpLink
+                  ? 'Abra de novo o Mercado Pago com o mesmo e-mail do pagador. Não criamos outra cobrança automaticamente.'
+                  : 'Autorize no Mercado Pago para ativar a mensalidade negociada.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="pet-wizard__btn pet-wizard__btn--primary"
+              onClick={() => onContinuePayment(paymentPlanSlug)}
+            >
+              {hasMpLink ? 'Tentar pagamento novamente' : 'Continuar para pagamento'}
+            </button>
+          </div>
+        ) : null}
 
         {available.length > 0 ? (
           <div className="hub-assinatura__proposal-section">
@@ -1920,10 +2064,8 @@ function ProposalCard({
     lifecycle === 'applied' &&
     proposal.status === 'accepted' &&
     checkoutEligible &&
-    (phase === 'awaiting_payment' || phase === 'trialing') &&
-    !hasMpLink;
-  const showRetryAfterRefusal =
-    needsPaymentCta && (hasRejectedPayment || (hasMpLink && phase === 'awaiting_payment'));
+    (phase === 'awaiting_payment' || phase === 'trialing');
+  const showRetryLabel = hasRejectedPayment || hasMpLink;
   const isFounderOffer =
     isFounder || /fundador/i.test(proposal.title || '') || /fundador/i.test(proposal.notes || '');
 
@@ -2061,12 +2203,14 @@ function ProposalCard({
         {needsPaymentCta ? (
           <button
             type="button"
-            className="pet-wizard__btn pet-wizard__btn--primary"
+            className="pet-wizard__btn pet-wizard__btn--primary hub-assinatura__btn-block"
             onClick={() => onContinuePayment(view.planSlug)}
           >
-            {showRetryAfterRefusal || hasMpLink
+            {showRetryLabel
               ? 'Tentar pagamento novamente'
-              : 'Continuar para autorização de pagamento'}
+              : phase === 'trialing'
+                ? 'Continuar para autorização de pagamento'
+                : 'Continuar para pagamento'}
           </button>
         ) : null}
         {proposal.status === 'accepted' && phase === 'active' ? (
@@ -2418,9 +2562,11 @@ function CheckoutReviewDrawer({
   offer,
   sub,
   onTrial,
+  payerEmail,
   paymentAuth,
   paying,
   onSoloModule,
+  onPayerEmailChange,
   onPaymentAuthChange,
   onClose,
   onConfirm,
@@ -2433,13 +2579,20 @@ function CheckoutReviewDrawer({
   offer: PlanCommercialOffer | null;
   sub: HubSubscriptionMe['subscription'];
   onTrial: boolean;
+  payerEmail: string;
   paymentAuth: boolean;
   paying: boolean;
   onSoloModule: (m: SoloPrimaryModule) => void;
+  onPayerEmailChange: (v: string) => void;
   onPaymentAuthChange: (v: boolean) => void;
   onClose: () => void;
   onConfirm: () => void;
 }) {
+  const payerEmailOk = isValidPayerEmail(payerEmail);
+  const soloLocked =
+    plan.slug === 'vet_solo' &&
+    sub?.base_plan_slug === 'vet_solo' &&
+    ['pending_payment', 'trialing', 'active', 'past_due'].includes(String(sub?.status || ''));
   const showStrike = catalogCents != null && priceCents != null && catalogCents !== priceCents;
   const sessionMatchesPlan =
     Boolean(sub) &&
@@ -2528,7 +2681,12 @@ function CheckoutReviewDrawer({
             <button
               type="button"
               className="pet-wizard__btn pet-wizard__btn--primary"
-              disabled={!paymentAuth || paying || (plan.slug === 'vet_solo' && !soloModule)}
+              disabled={
+                !paymentAuth ||
+                !payerEmailOk ||
+                paying ||
+                (plan.slug === 'vet_solo' && !soloModule && !soloLocked)
+              }
               onClick={onConfirm}
             >
               {paying ? 'Abrindo Mercado Pago…' : 'Continuar no Mercado Pago'}
@@ -2567,28 +2725,51 @@ function CheckoutReviewDrawer({
         {plan.slug === 'vet_solo' ? (
           <section className="hub-assinatura__checkout-section" aria-label="Módulo incluso no Solo">
             <h4 className="hub-assinatura__subhead">Módulo principal</h4>
-            <p className="hub-assinatura__card-sub">Escolha o módulo incluso no Solo.</p>
-            <div className="hub-assinatura__solo-cards hub-assinatura__solo-cards--drawer" role="radiogroup">
-              {SOLO_MODULES.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  role="radio"
-                  aria-checked={soloModule === m}
-                  className={[
-                    'hub-assinatura__solo-card',
-                    soloModule === m ? 'hub-assinatura__solo-card--on' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  disabled={paying}
-                  onClick={() => onSoloModule(m)}
+            {soloLocked && soloModule ? (
+              <>
+                <p className="hub-assinatura__card-sub">Módulo incluso já definido neste contrato.</p>
+                <div className="hub-assinatura__solo-locked-card">
+                  <span className="hub-assinatura__solo-card-icon" aria-hidden>
+                    {SOLO_ICONS[soloModule]}
+                  </span>
+                  <div>
+                    <strong>{SOLO_PRIMARY_MODULE_LABELS[soloModule]}</strong>
+                    <p>{SOLO_PRIMARY_MODULE_DESCRIPTIONS[soloModule]}</p>
+                  </div>
+                  <span className="hub-assinatura__solo-locked-pill">Definido</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="hub-assinatura__card-sub">Escolha o módulo incluso no Solo.</p>
+                <div
+                  className="hub-assinatura__solo-cards hub-assinatura__solo-cards--drawer"
+                  role="radiogroup"
                 >
-                  <span className="hub-assinatura__solo-card-icon">{SOLO_ICONS[m]}</span>
-                  <span className="hub-assinatura__solo-card-name">{SOLO_PRIMARY_MODULE_LABELS[m]}</span>
-                </button>
-              ))}
-            </div>
+                  {SOLO_MODULES.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      role="radio"
+                      aria-checked={soloModule === m}
+                      className={[
+                        'hub-assinatura__solo-card',
+                        soloModule === m ? 'hub-assinatura__solo-card--on' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      disabled={paying}
+                      onClick={() => onSoloModule(m)}
+                    >
+                      <span className="hub-assinatura__solo-card-icon">{SOLO_ICONS[m]}</span>
+                      <span className="hub-assinatura__solo-card-name">
+                        {SOLO_PRIMARY_MODULE_LABELS[m]}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </section>
         ) : null}
 
@@ -2668,6 +2849,32 @@ function CheckoutReviewDrawer({
               </dd>
             </div>
           </dl>
+        </section>
+
+        <section className="hub-assinatura__checkout-section" aria-label="E-mail para pagamento">
+          <h4 className="hub-assinatura__subhead">E-mail para pagamento</h4>
+          <p className="hub-assinatura__card-sub">
+            Use este mesmo e-mail no checkout do Mercado Pago — na conta logada ou ao continuar sem
+            conta.
+          </p>
+          <label className="hub-assinatura__payer-email">
+            <span className="hub-assinatura__micro-label">E-mail no Mercado Pago</span>
+            <input
+              type="email"
+              className="pet-wizard__input hub-assinatura__payer-email-input"
+              autoComplete="email"
+              inputMode="email"
+              value={payerEmail}
+              disabled={paying}
+              onChange={(e) => onPayerEmailChange(e.target.value)}
+              placeholder="seu@email.com"
+            />
+          </label>
+          {payerEmail.trim() && !payerEmailOk ? (
+            <p className="hub-assinatura__payer-email-hint hub-assinatura__payer-email-hint--err">
+              Informe um e-mail válido.
+            </p>
+          ) : null}
         </section>
 
         <section

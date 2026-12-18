@@ -28,6 +28,7 @@ import {
   type ClinicHubSubscriptionRow,
 } from './hubSubscriptionService.js';
 import {
+  cancelMercadoPagoPreapproval,
   createMercadoPagoPreapproval,
   fetchMercadoPagoPreapproval,
   isDefinitiveMpCreateRejection,
@@ -35,6 +36,7 @@ import {
   mercadoPagoConfigured,
   mercadoPagoProviderEnvFromToken,
   MercadoPagoApiError,
+  normalizeCheckoutPayerEmail,
   preapprovalCheckoutUrl,
   type MercadoPagoPreapproval,
 } from './hubMercadoPago.js';
@@ -716,7 +718,18 @@ export async function runPlatformCheckout(
   }
 
   // 2) Preapproval pendente/autorizado ainda cobrável → reusar link se possível; nunca criar outro
-  const blocking = await findBlockingPreapproval(input.clinicId);
+  //    Exceção: pending com payer_email diferente → cancela só o pending e libera novo create (sem duplicar cobrança).
+  let blocking = await findBlockingPreapproval(input.clinicId);
+  if (blocking) {
+    const released = await releasePendingPreapprovalForPayerEmailChange({
+      clinicId: input.clinicId,
+      blocking,
+      newPayerEmail: input.payerEmail,
+    });
+    if (released) {
+      blocking = null;
+    }
+  }
   if (blocking) {
     const remoteOk = await ensureRemoteStillBlocks(blocking.mp_preapproval_id);
     if (remoteOk.blocks) {
@@ -911,6 +924,77 @@ export async function runPlatformCheckout(
   });
 }
 
+/**
+ * Se há preapproval ainda `pending` (não autorizado) com e-mail de pagador diferente,
+ * cancela só essa tentativa remota e libera um novo create — sem tocar em authorized/paused.
+ */
+export async function releasePendingPreapprovalForPayerEmailChange(input: {
+  clinicId: string;
+  blocking: {
+    mp_preapproval_id: string;
+    status: string;
+    checkout_intent_id: string | null;
+  };
+  newPayerEmail: string;
+}): Promise<boolean> {
+  const st = String(input.blocking.status || '').toLowerCase();
+  if (st !== 'pending' && st !== 'pending_or_active_legacy') {
+    return false;
+  }
+
+  let previousEmail: string | null = null;
+  if (input.blocking.checkout_intent_id && input.blocking.checkout_intent_id !== 'legacy') {
+    const prevIntent = await fetchIntentById(input.blocking.checkout_intent_id);
+    previousEmail = prevIntent?.payer_email ?? null;
+  }
+
+  const prevNorm = normalizeCheckoutPayerEmail(previousEmail);
+  const nextNorm = normalizeCheckoutPayerEmail(input.newPayerEmail);
+  if (!nextNorm) return false;
+  // Mesmo e-mail (ou legado sem e-mail gravado e sem indício de correção) → mantém bloqueio/reuse.
+  if (prevNorm && prevNorm === nextNorm) return false;
+  if (!prevNorm && st === 'pending_or_active_legacy') return false;
+
+  try {
+    await cancelMercadoPagoPreapproval(input.blocking.mp_preapproval_id);
+  } catch {
+    // Sem confirmação de cancelamento → não libera (evita duplicar recorrência).
+    return false;
+  }
+
+  const now = new Date().toISOString();
+  await supabaseAdmin
+    .from('hub_platform_preapprovals')
+    .update({
+      chargeable_current: false,
+      status: 'cancelled',
+      cancelled_at: now,
+      updated_at: now,
+    })
+    .eq('mp_preapproval_id', input.blocking.mp_preapproval_id);
+
+  if (input.blocking.checkout_intent_id && input.blocking.checkout_intent_id !== 'legacy') {
+    await supabaseAdmin
+      .from('hub_platform_checkout_intents')
+      .update({
+        state: 'abandoned',
+        last_error: 'payer_email_corrected',
+        updated_at: now,
+      })
+      .eq('id', input.blocking.checkout_intent_id)
+      .in('state', ['created', 'mp_confirmed', 'mp_submitted', 'outcome_unknown']);
+  }
+
+  // Libera o ponteiro vigente para o próximo intent; histórico permanece em hub_platform_preapprovals.
+  await supabaseAdmin
+    .from('clinic_hub_subscriptions')
+    .update({ mp_preapproval_id: null, updated_at: now })
+    .eq('clinic_id', input.clinicId)
+    .eq('mp_preapproval_id', input.blocking.mp_preapproval_id);
+
+  return true;
+}
+
 async function ensureRemoteStillBlocks(
   mpPreapprovalId: string,
 ): Promise<{ blocks: boolean; status?: string }> {
@@ -967,6 +1051,19 @@ async function executeClaimedCreate(input: {
 
   if (input.intent.state !== 'created') {
     throw new HubCheckoutBlockedError(`Checkout em estado inválido: ${input.intent.state}`);
+  }
+
+  // Garante que o intent persiste o e-mail efetivamente enviado ao MP (correção no drawer).
+  const payerNorm = normalizeCheckoutPayerEmail(input.payerEmail);
+  if (
+    payerNorm &&
+    normalizeCheckoutPayerEmail(input.intent.payer_email) !== payerNorm
+  ) {
+    await supabaseAdmin
+      .from('hub_platform_checkout_intents')
+      .update({ payer_email: input.payerEmail.trim(), updated_at: new Date().toISOString() })
+      .eq('id', input.intent.id)
+      .eq('state', 'created');
   }
 
   const claimed = await claimCheckoutIntent(input.intent.id);

@@ -50,20 +50,31 @@ export class MercadoPagoApiError extends Error {
   }
 }
 
+/** Normaliza e-mail do pagador para comparação (trim + lower). */
+export function normalizeCheckoutPayerEmail(email: string | null | undefined): string {
+  return String(email || '').trim().toLowerCase();
+}
+
 /**
- * Em TEST + clínica de homologação, usa HUB_MP_HOMOLOG_PAYER_EMAIL (buyer de test_user).
- * Fora disso, sempre o e-mail da conta — não altera cadastro nem produção.
+ * Resolve o payer_email enviado ao MP.
+ * Preferência: e-mail informado no checkout (responsável financeiro) → e-mail da conta Hub.
+ * Em TEST + clínica de homologação, HUB_MP_HOMOLOG_PAYER_EMAIL ainda sobrescreve (buyer de test_user).
+ * Nunca altera o cadastro do usuário no Hub.
  */
 export function resolveCheckoutPayerEmail(input: {
   accountEmail: string;
+  /** E-mail do pagador informado no drawer (opcional). */
+  requestedPayerEmail?: string | null;
   isHomologClinic: boolean;
 }): string {
+  const requested = String(input.requestedPayerEmail || '').trim();
   const account = String(input.accountEmail || '').trim();
-  if (!account) return account;
-  if (mercadoPagoProviderEnvFromToken() !== 'test') return account;
-  if (!input.isHomologClinic) return account;
+  const base = requested || account;
+  if (!base) return base;
+  if (mercadoPagoProviderEnvFromToken() !== 'test') return base;
+  if (!input.isHomologClinic) return base;
   const override = String(process.env.HUB_MP_HOMOLOG_PAYER_EMAIL || '').trim();
-  return override || account;
+  return override || base;
 }
 
 /** Mensagens / marcas de rejeição MP em que sabemos que o preapproval não foi criado. */

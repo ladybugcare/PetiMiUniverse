@@ -130,6 +130,8 @@ export const hubSubscriptionApi = {
       idempotencyKey?: string;
       primaryModule?: SoloPrimaryModule;
       financialAuthorization?: boolean;
+      /** E-mail do pagador no MP — não altera o cadastro Hub. */
+      payerEmail?: string;
     },
   ) {
     const key =
@@ -143,6 +145,8 @@ export const hubSubscriptionApi = {
     };
     if (opts?.primaryModule) body.primary_module = opts.primaryModule;
     if (opts?.financialAuthorization) body.financial_authorization = true;
+    const payer = opts?.payerEmail?.trim();
+    if (payer) body.payer_email = payer;
     return apiRequest('/api/hub/subscription/checkout', {
       method: 'POST',
       body: JSON.stringify(body),
