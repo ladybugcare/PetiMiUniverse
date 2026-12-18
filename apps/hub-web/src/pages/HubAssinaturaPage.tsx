@@ -2724,24 +2724,23 @@ function CheckoutReviewDrawer({
 
         {plan.slug === 'vet_solo' ? (
           <section className="hub-assinatura__checkout-section" aria-label="Módulo incluso no Solo">
-            <h4 className="hub-assinatura__subhead">Módulo principal</h4>
+            <h4 className="hub-assinatura__checkout-section-title">Módulo principal</h4>
             {soloLocked && soloModule ? (
-              <>
-                <p className="hub-assinatura__card-sub">Módulo incluso já definido neste contrato.</p>
-                <div className="hub-assinatura__solo-locked-card">
-                  <span className="hub-assinatura__solo-card-icon" aria-hidden>
-                    {SOLO_ICONS[soloModule]}
-                  </span>
-                  <div>
-                    <strong>{SOLO_PRIMARY_MODULE_LABELS[soloModule]}</strong>
-                    <p>{SOLO_PRIMARY_MODULE_DESCRIPTIONS[soloModule]}</p>
-                  </div>
-                  <span className="hub-assinatura__solo-locked-pill">Definido</span>
+              <div className="hub-assinatura__solo-locked-card">
+                <span className="hub-assinatura__solo-card-icon" aria-hidden>
+                  {SOLO_ICONS[soloModule]}
+                </span>
+                <div>
+                  <strong>{SOLO_PRIMARY_MODULE_LABELS[soloModule]}</strong>
+                  <p>{SOLO_PRIMARY_MODULE_DESCRIPTIONS[soloModule]}</p>
                 </div>
-              </>
+                <span className="hub-assinatura__solo-locked-pill">Definido</span>
+              </div>
             ) : (
               <>
-                <p className="hub-assinatura__card-sub">Escolha o módulo incluso no Solo.</p>
+                <p className="hub-assinatura__checkout-section-lead">
+                  Escolha o módulo incluso no Solo.
+                </p>
                 <div
                   className="hub-assinatura__solo-cards hub-assinatura__solo-cards--drawer"
                   role="radiogroup"
@@ -2773,31 +2772,63 @@ function CheckoutReviewDrawer({
           </section>
         ) : null}
 
-        <section className="hub-assinatura__checkout-section">
-          <h4 className="hub-assinatura__subhead">Composição incluída</h4>
-          <ul className="hub-assinatura__modal-feat">
+        <section className="hub-assinatura__checkout-section" aria-label="Resumo do contrato">
+          <h4 className="hub-assinatura__checkout-section-title">Resumo</h4>
+          <ul className="hub-assinatura__checkout-summary">
             <li>
               <LayoutGrid size={16} strokeWidth={1.75} aria-hidden />
-              <span>
-                {moduleLabels.length === 1
-                  ? moduleLabels[0]
-                  : moduleLabels.length > 1
-                    ? `${moduleLabels.length} módulos: ${moduleLabels.join(', ')}`
-                    : formatCapabilitiesLine(caps)}
-              </span>
+              <div>
+                <span className="hub-assinatura__checkout-summary-label">Incluso</span>
+                <strong>
+                  {moduleLabels.length === 1
+                    ? moduleLabels[0]
+                    : moduleLabels.length > 1
+                      ? moduleLabels.join(', ')
+                      : formatCapabilitiesLine(caps)}
+                </strong>
+              </div>
             </li>
             <li>
               <Users size={16} strokeWidth={1.75} aria-hidden />
-              <span>{usersLine}</span>
+              <div>
+                <span className="hub-assinatura__checkout-summary-label">Equipe</span>
+                <strong>{usersLine}</strong>
+              </div>
             </li>
             <li>
               <Building2 size={16} strokeWidth={1.75} aria-hidden />
-              <span>{unitLabel}</span>
+              <div>
+                <span className="hub-assinatura__checkout-summary-label">Unidades</span>
+                <strong>{unitLabel}</strong>
+              </div>
             </li>
+            <li>
+              <Calendar size={16} strokeWidth={1.75} aria-hidden />
+              <div>
+                <span className="hub-assinatura__checkout-summary-label">Cobrança</span>
+                <strong>
+                  {onTrial
+                    ? 'Após o fim do período de avaliação'
+                    : 'Após autorização no Mercado Pago'}
+                </strong>
+              </div>
+            </li>
+            {validityIso ? (
+              <li>
+                <CalendarX2 size={16} strokeWidth={1.75} aria-hidden />
+                <div>
+                  <span className="hub-assinatura__checkout-summary-label">Validade da condição</span>
+                  <strong>até {formatDate(validityIso)}</strong>
+                </div>
+              </li>
+            ) : null}
             {isFounderOffer ? (
               <li>
                 <Award size={16} strokeWidth={1.75} aria-hidden />
-                <span>Condição comercial exclusiva de Fundador</span>
+                <div>
+                  <span className="hub-assinatura__checkout-summary-label">Condição</span>
+                  <strong>Parceiro Fundador</strong>
+                </div>
               </li>
             ) : null}
           </ul>
@@ -2807,12 +2838,8 @@ function CheckoutReviewDrawer({
               <strong>{formatPlanPrice(savings)}</strong>
             </div>
           ) : null}
-        </section>
-
-        {gratuities.length > 0 ? (
-          <section className="hub-assinatura__checkout-section">
-            <h4 className="hub-assinatura__subhead">Cortesias negociadas</h4>
-            <ul className="hub-assinatura__check-rows hub-assinatura__check-rows--gift">
+          {gratuities.length > 0 ? (
+            <ul className="hub-assinatura__check-rows hub-assinatura__check-rows--gift hub-assinatura__checkout-gratuities">
               {gratuities.map((g) => (
                 <li key={g.key}>
                   <Gift size={15} strokeWidth={1.75} aria-hidden />
@@ -2820,103 +2847,69 @@ function CheckoutReviewDrawer({
                 </li>
               ))}
             </ul>
-          </section>
-        ) : null}
-
-        <section className="hub-assinatura__checkout-section">
-          <h4 className="hub-assinatura__subhead">Vigência e cobrança</h4>
-          <dl className="hub-assinatura__review-dl hub-assinatura__review-dl--compact">
-            {validityIso ? (
-              <div>
-                <dt>Validade da condição</dt>
-                <dd>até {formatDate(validityIso)}</dd>
-              </div>
-            ) : null}
-            <div>
-              <dt>Início da cobrança</dt>
-              <dd>
-                {onTrial
-                  ? 'Somente após o fim do período de avaliação'
-                  : 'Após autorização no Mercado Pago'}
-              </dd>
-            </div>
-            <div>
-              <dt>Composição financeira</dt>
-              <dd>
-                {showStrike
-                  ? `${formatPlanPrice(priceCents)}/mês (tabela ${formatPlanPrice(catalogCents)})`
-                  : `${formatPlanPrice(priceCents)}/mês`}
-              </dd>
-            </div>
-          </dl>
-        </section>
-
-        <section className="hub-assinatura__checkout-section" aria-label="E-mail para pagamento">
-          <h4 className="hub-assinatura__subhead">E-mail para pagamento</h4>
-          <p className="hub-assinatura__card-sub">
-            Use este mesmo e-mail no checkout do Mercado Pago — na conta logada ou ao continuar sem
-            conta.
-          </p>
-          <label className="hub-assinatura__payer-email">
-            <span className="hub-assinatura__micro-label">E-mail no Mercado Pago</span>
-            <input
-              type="email"
-              className="pet-wizard__input hub-assinatura__payer-email-input"
-              autoComplete="email"
-              inputMode="email"
-              value={payerEmail}
-              disabled={paying}
-              onChange={(e) => onPayerEmailChange(e.target.value)}
-              placeholder="seu@email.com"
-            />
-          </label>
-          {payerEmail.trim() && !payerEmailOk ? (
-            <p className="hub-assinatura__payer-email-hint hub-assinatura__payer-email-hint--err">
-              Informe um e-mail válido.
-            </p>
           ) : null}
         </section>
 
-        <section
-          className="hub-assinatura__checkout-addons"
-          aria-label="Complementos futuros"
-        >
-          <h4 className="hub-assinatura__subhead">Complementos</h4>
-          <p className="hub-assinatura__card-sub">
-            Módulos adicionais, usuários e unidades extras poderão ser incluídos aqui no futuro.
-            Nesta etapa a mensalidade segue só a composição comercial já validada.
-          </p>
-          <ul className="hub-assinatura__checkout-addons-list">
-            <li aria-disabled="true">+ Módulo adicional — em breve</li>
-            <li aria-disabled="true">+ Usuários extras — em breve</li>
-            <li aria-disabled="true">+ Unidades extras — em breve</li>
-          </ul>
-        </section>
+        <section className="hub-assinatura__checkout-pay" aria-label="Pagamento">
+          <div className="hub-assinatura__checkout-pay-head">
+            <ShieldCheck size={18} strokeWidth={1.75} aria-hidden />
+            <div>
+              <h4 className="hub-assinatura__checkout-section-title">Pagamento no Mercado Pago</h4>
+              <p className="hub-assinatura__checkout-section-lead">
+                Informe o e-mail da conta que vai pagar. No checkout, use o mesmo e-mail — logada ou
+                continuando sem conta.
+              </p>
+            </div>
+          </div>
 
-        <div className="hub-assinatura__modal-safe">
-          <ShieldCheck size={18} strokeWidth={1.75} aria-hidden />
-          <div>
-            <strong>Autorização financeira</strong>
-            <p>
-              Ao continuar, você será redirecionado ao Mercado Pago. Nenhuma cobrança adicional é
-              criada neste painel — usamos o mesmo fluxo de checkout já existente.
+          <div className="hub-clientes__field hub-assinatura__payer-field">
+            <label className="hub-clientes__label" htmlFor="hub-checkout-payer-email">
+              E-mail para pagamento
+            </label>
+            <input
+              id="hub-checkout-payer-email"
+              type="email"
+              className="hub-clientes__input hub-assinatura__payer-email-input"
+              autoComplete="email"
+              inputMode="email"
+              spellCheck={false}
+              value={payerEmail}
+              disabled={paying}
+              onChange={(e) => onPayerEmailChange(e.target.value)}
+              placeholder="ex.: financeiro@clinica.com.br"
+              aria-invalid={payerEmail.trim().length > 0 && !payerEmailOk}
+              aria-describedby="hub-checkout-payer-email-hint"
+            />
+            <p
+              id="hub-checkout-payer-email-hint"
+              className={[
+                'hub-assinatura__payer-email-hint',
+                payerEmail.trim() && !payerEmailOk
+                  ? 'hub-assinatura__payer-email-hint--err'
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {payerEmail.trim() && !payerEmailOk
+                ? 'Informe um e-mail válido.'
+                : 'Pode ser diferente do login do Hub. Não alteramos o cadastro da sua conta.'}
             </p>
           </div>
-        </div>
 
-        <label className="hub-assinatura__auth-check">
-          <input
-            type="checkbox"
-            checked={paymentAuth}
-            onChange={(e) => onPaymentAuthChange(e.target.checked)}
-            disabled={paying}
-          />
-          <span>
-            Autorizo o PetMi Hub a iniciar a cobrança mensal via Mercado Pago conforme as condições
-            acima
-            {onTrial ? ' (após o trial)' : ''}.
-          </span>
-        </label>
+          <label className="hub-assinatura__auth-check">
+            <input
+              type="checkbox"
+              checked={paymentAuth}
+              onChange={(e) => onPaymentAuthChange(e.target.checked)}
+              disabled={paying}
+            />
+            <span>
+              Autorizo a cobrança mensal via Mercado Pago conforme as condições acima
+              {onTrial ? ' (após o trial)' : ''}.
+            </span>
+          </label>
+        </section>
       </div>
     </HubSidePanel>
   );
