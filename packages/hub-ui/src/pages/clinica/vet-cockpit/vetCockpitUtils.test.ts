@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clinicCursorFromYmd,
+  dayBoardItemFromHubAppointment,
   dayBoardPrimaryActionLabel,
   formatCockpitDayLabel,
   formatCockpitShortDate,
@@ -10,6 +12,7 @@ import {
   itemOperationalStatus,
   resolveDayBoardPrimaryAction,
 } from './vetCockpitUtils';
+import type { HubAppointment } from '../../../api/hubAgendaApi';
 
 describe('formatCockpitDayLabel', () => {
   const now = new Date(2026, 8, 3);
@@ -204,5 +207,63 @@ describe('itemOperationalStatus com cirurgia concluída', () => {
         surgery_status: 'completed',
       }),
     ).toBe('completed');
+  });
+});
+
+describe('clinicCursorFromYmd', () => {
+  it('monta o cursor local do dia pedido', () => {
+    const cursor = clinicCursorFromYmd('2026-11-18');
+    expect(cursor).not.toBeNull();
+    expect(cursor?.getFullYear()).toBe(2026);
+    expect(cursor?.getMonth()).toBe(10);
+    expect(cursor?.getDate()).toBe(18);
+  });
+
+  it('rejeita data inválida', () => {
+    expect(clinicCursorFromYmd('18/11/2026')).toBeNull();
+    expect(clinicCursorFromYmd('2026-13-01')).toBeNull();
+  });
+});
+
+describe('dayBoardItemFromHubAppointment', () => {
+  it('vira slot da fila quando ainda não há atendimento', () => {
+    const item = dayBoardItemFromHubAppointment({
+      id: 'appt-maya',
+      clinic_id: 'c1',
+      unit_id: null,
+      hub_service_type_id: 'svc-1',
+      hub_staff_member_id: 'staff-1',
+      pet_id: 'pet-maya',
+      guardian_id: 'g1',
+      starts_at: '2026-11-18T19:00:00.000Z',
+      ends_at: '2026-11-18T20:00:00.000Z',
+      status: 'checked_in',
+      resource_label: null,
+      notes: null,
+      appointment_kind: 'standard',
+      title: 'Internação — diária · Maya',
+      description: null,
+      series_id: null,
+      series_occurrence_date: null,
+      created_at: '2026-11-18T12:00:00.000Z',
+      updated_at: '2026-11-18T12:00:00.000Z',
+      service_type: {
+        name: 'Internação — diária',
+        code: 'INT',
+        service_group: 'internacao',
+        agenda_color: null,
+        default_duration_minutes: 60,
+      },
+      staff_member: { full_name: 'Diana Paixão', agenda_color: null },
+      pet: { name: 'Maya' },
+      guardian: { full_name: 'Tiago Ferreira' },
+      unit: null,
+      services: [],
+      hub_encounter_id: null,
+    } as HubAppointment);
+    expect(item.kind).toBe('appointment_slot');
+    expect(item.appointment_id).toBe('appt-maya');
+    expect(item.pet?.name).toBe('Maya');
+    expect(item.encounter_id).toBeUndefined();
   });
 });

@@ -26,8 +26,11 @@ import { useMyStaffMember } from '../../../hooks/useMyStaffMember';
 import { redirectAwayFromHub } from '../../../utils/redirectAwayFromHub';
 import { getSelectedUnitId } from '../../../utils/useSelectedUnitId';
 import { dayRangeIsoLocal } from '../../agenda/agendaFilters';
+import { hubAgendaApi } from '../../../api/hubAgendaApi';
 import type { NewAppointmentInitial } from '../../agenda/NewAppointmentModal';
 import type { CareLocationValue } from '../../../components/CareLocationFields';
+import { continueOpenClinicalPresencePath } from '../../../utils/petOpenClinicalPresence';
+import { ymdSaoPauloFromIso } from '../../../utils/ymdSaoPaulo';
 import StartEncounterModal from '../StartEncounterModal';
 import { OpenClinicalPresenceDialogHost } from '../OpenClinicalPresenceDialogHost';
 import { useOpenClinicalPresenceFlow } from '../useOpenClinicalPresenceFlow';
@@ -44,8 +47,10 @@ import VetCockpitHistory from './VetCockpitHistory';
 import VetCockpitQueue from './VetCockpitQueue';
 import VetCockpitPatientPanel, { type VetCockpitDrawerSection } from './VetCockpitPatientPanel';
 import {
+  clinicCursorFromYmd,
   cockpitEncounterPath,
   computeTurnSummary,
+  dayBoardItemFromHubAppointment,
   formatCockpitDayLabel,
   isDayBoardHospitalization,
   isDayBoardSurgery,
@@ -79,8 +84,9 @@ const HubVetCockpitPage: React.FC = () => {
   const canWrite = hasPermission('hub.clinic.write');
   const accessAllowed = hasPermission('hub.clinic.read');
 
-  const [cursor, setCursor] = useState(() => new Date());
+  const [cursor, setCursor] = useState(() => clinicCursorFromYmd(searchParams.get('date')) ?? new Date());
   const [items, setItems] = useState<DayBoardItem[]>([]);
+  const [loadedDateYmd, setLoadedDateYmd] = useState<string | null>(null);
   const [selected, setSelected] = useState<DayBoardItem | null>(null);
   const [patientContext, setPatientContext] = useState<VetCockpitPatientContext | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
@@ -113,21 +119,27 @@ const HubVetCockpitPage: React.FC = () => {
     clinicId && staffId ? `${clinicId}:${staffId}` : null,
   );
   const contextPetIdRef = useRef<string | null>(null);
+  const resumeBusyRef = useRef<string | null>(null);
 
   const loadQueue = useCallback(async () => {
     if (!clinicId || !staffId) {
       setItems([]);
+      setLoadedDateYmd(null);
       finish();
       return;
     }
+    const requestedYmd = dayRange.dateYmd;
+    setLoadedDateYmd((prev) => (prev === requestedYmd ? prev : null));
     begin();
     try {
       const res = await hubEncountersApi.dayBoard(clinicId, dayRange, { staffId });
       setItems(res.items ?? []);
+      setLoadedDateYmd(requestedYmd);
       succeed();
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Erro ao carregar fila');
       setItems([]);
+      setLoadedDateYmd(requestedYmd);
     } finally {
       finish();
     }
@@ -167,17 +179,86 @@ const HubVetCockpitPage: React.FC = () => {
 
   useEffect(() => {
     const resumeId = searchParams.get('start_appointment_id');
-    if (!resumeId || items.length === 0) return;
-    const found = items.find((row) => row.appointment_id === resumeId) ?? null;
-    if (found && !found.encounter_id) {
-      setSelected(found);
-      setStartModalItem(found);
+    const dateYmd = searchParams.get('date');
+    if (!resumeId || !dateYmd) return;
+    const nextCursor = clinicCursorFromYmd(dateYmd);
+    if (!nextCursor) return;
+    setCockpitTab('hoje');
+    setCursor((prev) => (dayRangeIsoLocal(prev).dateYmd === dateYmd ? prev : nextCursor));
+  }, [searchParams]);
+
+  useEffect(() => {
+    const resumeId = searchParams.get('start_appointment_id');
+    if (!resumeId) {
+      resumeBusyRef.current = null;
+      return;
     }
-    const next = new URLSearchParams(searchParams);
-    next.delete('start_appointment_id');
-    next.delete('resume_start');
-    setSearchParams(next, { replace: true });
-  }, [items, searchParams, setSearchParams]);
+    if (!clinicId || !staffId) return;
+    const dateYmd = searchParams.get('date');
+    if (dateYmd && dayRange.dateYmd !== dateYmd) return;
+    if (loadedDateYmd !== dayRange.dateYmd) return;
+    if (resumeBusyRef.current === resumeId) return;
+    resumeBusyRef.current = resumeId;
+
+    let cancelled = false;
+    const stripResumeParams = () => {
+      const next = new URLSearchParams(searchParams);
+      next.delete('start_appointment_id');
+      next.delete('resume_start');
+      next.delete('date');
+      setSearchParams(next, { replace: true });
+    };
+
+    const openFound = (found: DayBoardItem) => {
+      setSelected(found);
+      writeStoredSelection(itemKey(found));
+      if (found.encounter_id) {
+        navigate(cockpitEncounterPath(found.encounter_id), { state: { from: 'cockpit' } });
+        return;
+      }
+      setStartModalItem(found);
+    };
+
+    void (async () => {
+      let found = items.find((row) => row.appointment_id === resumeId) ?? null;
+      if (!found) {
+        try {
+          const listed = await hubAgendaApi.list({
+            clinic_id: clinicId,
+            from: dayRange.from,
+            to: dayRange.to,
+          });
+          const appt = (listed.appointments ?? []).find((row) => row.id === resumeId) ?? null;
+          if (appt) found = dayBoardItemFromHubAppointment(appt);
+        } catch {
+          found = null;
+        }
+      }
+      if (cancelled) return;
+      if (found) openFound(found);
+      else {
+        showError(
+          'Não achei o encaixe em aberto nesta fila. Confira a data do atendimento e tente continuar de novo.',
+        );
+      }
+      stripResumeParams();
+    })();
+
+    return () => {
+      cancelled = true;
+      if (resumeBusyRef.current === resumeId) resumeBusyRef.current = null;
+    };
+  }, [
+    clinicId,
+    staffId,
+    dayRange,
+    items,
+    loadedDateYmd,
+    navigate,
+    searchParams,
+    setSearchParams,
+    showError,
+  ]);
 
   useEffect(() => {
     if (!clinicId || !accessAllowed) return;
@@ -278,15 +359,16 @@ const HubVetCockpitPage: React.FC = () => {
     clinicId,
     retryLabel: 'iniciar este',
     returnTo: '/hub/clinica',
-    onContinueAppointment: (appointmentId) => {
+    onContinueAppointment: (appointmentId, conflict) => {
+      const conflictDay = ymdSaoPauloFromIso(conflict.started_at);
       const found = items.find((row) => row.appointment_id === appointmentId) ?? null;
-      if (found) {
+      if (found && (!conflictDay || conflictDay === dayRange.dateYmd)) {
         setSelected(found);
         if (found.encounter_id) openEncounter(found.encounter_id);
         else setStartModalItem(found);
         return;
       }
-      navigate(`/hub/clinica?start_appointment_id=${encodeURIComponent(appointmentId)}`);
+      navigate(continueOpenClinicalPresencePath(conflict));
     },
   });
 

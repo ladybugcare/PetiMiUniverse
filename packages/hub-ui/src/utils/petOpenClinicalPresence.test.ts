@@ -133,6 +133,23 @@ describe('petOpenClinicalPresence', () => {
 
     expect(
       continueOpenClinicalPresencePath({
+        open_kind: 'appointment',
+        open_id: 'appt-2',
+        open_status: 'checked_in',
+        hub_appointment_id: 'appt-2',
+        title: 'Internação — diária · Maya',
+        started_at: '2026-11-18T19:00:00+00:00',
+        linked_hospitalization_id: null,
+        linked_surgery_id: null,
+        can_complete: false,
+        can_cancel: true,
+        cancel_block_reason: null,
+        complete_block_reason: null,
+      }),
+    ).toBe('/hub/clinica?start_appointment_id=appt-2&date=2026-11-18');
+
+    expect(
+      continueOpenClinicalPresencePath({
         open_kind: 'encounter',
         open_id: 'enc-1',
         open_status: 'in_progress',

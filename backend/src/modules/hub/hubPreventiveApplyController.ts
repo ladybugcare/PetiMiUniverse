@@ -12,6 +12,7 @@ import {
 } from './hubInventoryStockUtils.js';
 import { assertPetInClinic, assertStaffInClinic } from './hubTenantAsserts';
 import { reversePreventiveRecordsForEncounter } from './hubPreventiveReversal';
+import { normalizeServiceGroupSlug } from './appointmentBlockRules';
 
 /** Import dinâmico evita ciclo routes → preventive → encounters/clinical → routes. */
 async function loadOrchestrationHandlers() {
@@ -91,6 +92,75 @@ function todayYmd(): string {
   return `${y}-${m}-${day}`;
 }
 
+function foldServiceName(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Resolve o serviço clínico do preventivo: o enviado pelo cliente, ou um item
+ * coerente do catálogo (vacina/aplicação ou vermífugo). Não cai no primeiro nome.
+ */
+async function resolvePreventiveClinicalServiceTypeId(opts: {
+  clinicId: string;
+  kind: 'vaccine' | 'deworming';
+  explicitId?: string | null;
+}): Promise<{ id: string } | { error: string }> {
+  if (opts.explicitId) {
+    const { data } = await supabaseAdmin
+      .from('hub_service_types')
+      .select('id, service_group, active, deleted_at')
+      .eq('id', opts.explicitId)
+      .eq('clinic_id', opts.clinicId)
+      .is('deleted_at', null)
+      .maybeSingle();
+    const group = normalizeServiceGroupSlug(
+      (data as { service_group?: string } | null)?.service_group,
+    );
+    const active = (data as { active?: boolean } | null)?.active !== false;
+    if (!data || !active || !['clinica', 'internacao', 'cirurgia'].includes(group)) {
+      return { error: 'O tipo de serviço deve ser da área Clínica, Internação ou Cirurgia.' };
+    }
+    return { id: opts.explicitId };
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('hub_service_types')
+    .select('id, name, service_group, active')
+    .eq('clinic_id', opts.clinicId)
+    .eq('service_group', 'clinica')
+    .eq('active', true)
+    .is('deleted_at', null);
+  if (error) throw error;
+
+  const rows = ((data ?? []) as Array<{ id: string; name: string }>).map((row) => ({
+    id: row.id,
+    name: foldServiceName(String(row.name ?? '')),
+  }));
+
+  const pick = (pred: (name: string) => boolean) => rows.find((row) => pred(row.name))?.id ?? null;
+
+  const matched =
+    opts.kind === 'vaccine'
+      ? pick((name) => /^vacina\b/.test(name)) ||
+        pick((name) => /antirrab/.test(name)) ||
+        pick((name) => /aplica/.test(name)) ||
+        pick((name) => /vacina/.test(name))
+      : pick((name) => /vermifug/.test(name));
+
+  if (matched) return { id: matched };
+
+  return {
+    error:
+      opts.kind === 'vaccine'
+        ? 'Cadastre um serviço clínico de vacinação (Vacina ou Aplicação) para aplicar o preventivo.'
+        : 'Cadastre um serviço clínico de vermifugação para aplicar o preventivo.',
+  };
+}
+
 async function cancelEncounterAndCase(opts: {
   clinicId: string;
   encounterId: string;
@@ -150,6 +220,7 @@ export const applyHubPreventive = async (req: Request, res: Response) => {
       weight_kg: z.number().positive().optional().nullable(),
       hub_inventory_item_id: uuidStr,
       hub_inventory_lot_id: uuidStr,
+      hub_service_type_id: uuidStr.optional().nullable(),
       product_name: z.string().trim().min(1).max(200),
       batch_number: z.string().trim().max(120).optional().nullable(),
       next_dose_at: ymd.optional().nullable(),
@@ -192,6 +263,23 @@ export const applyHubPreventive = async (req: Request, res: Response) => {
     1,
   );
   if (stockErr) return res.status(400).json({ error: stockErr });
+
+  let preventiveServiceTypeId: string;
+  try {
+    const resolved = await resolvePreventiveClinicalServiceTypeId({
+      clinicId: b.clinic_id,
+      kind: b.kind,
+      explicitId: b.hub_service_type_id,
+    });
+    if ('error' in resolved) {
+      return res.status(400).json({ error: resolved.error });
+    }
+    preventiveServiceTypeId = resolved.id;
+  } catch (resolveErr: unknown) {
+    return res.status(500).json({
+      error: (resolveErr as Error)?.message || 'Erro ao resolver o serviço clínico do preventivo.',
+    });
+  }
 
   // ── Presença aberta: cancela preventivo órfão; bloqueia outro clínico ──────
   const open = await findOpenClinicalPresenceForPet({
@@ -238,6 +326,7 @@ export const applyHubPreventive = async (req: Request, res: Response) => {
     unit_id: b.unit_id,
     guardian_id: b.guardian_id ?? null,
     hub_staff_member_id: b.hub_staff_member_id,
+    hub_service_type_id: preventiveServiceTypeId,
     encounter_type: 'procedure',
     chief_complaint: chiefComplaint,
     summary_notes: b.clinical_notes ?? null,

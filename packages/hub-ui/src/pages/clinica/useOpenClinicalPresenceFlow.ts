@@ -26,7 +26,7 @@ type Options = {
   retryLabel?: string;
   returnTo?: string;
   appointmentIdToResume?: string | null;
-  onContinueAppointment?: (appointmentId: string) => void;
+  onContinueAppointment?: (appointmentId: string, conflict: OpenClinicalPresenceConflict) => void;
 };
 
 export function useOpenClinicalPresenceFlow(opts: Options) {
@@ -97,7 +97,7 @@ export function useOpenClinicalPresenceFlow(opts: Options) {
     const current = conflict;
     setConflict(null);
     if (current.open_kind === 'appointment' && opts.onContinueAppointment) {
-      opts.onContinueAppointment(current.open_id);
+      opts.onContinueAppointment(current.open_id, current);
       return;
     }
     navigate(continueOpenClinicalPresencePath(current));

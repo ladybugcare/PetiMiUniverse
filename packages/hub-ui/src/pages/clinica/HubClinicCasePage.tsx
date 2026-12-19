@@ -24,6 +24,7 @@ import { getSelectedUnitId } from '../../utils/useSelectedUnitId';
 import { useAlert } from '../../components/AlertProvider';
 import { OpenClinicalPresenceDialogHost } from './OpenClinicalPresenceDialogHost';
 import { useOpenClinicalPresenceFlow } from './useOpenClinicalPresenceFlow';
+import ClinicWalkInPanel, { type ClinicWalkInSubmitPayload } from './ClinicWalkInPanel';
 import { HubLoading } from '../../components/HubLoading';
 import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
 import {
@@ -213,6 +214,8 @@ const HubClinicCasePage: React.FC = () => {
   const [newStatus, setNewStatus] = useState<HubClinicalCaseStatus>('active');
   const [savingStatus, setSavingStatus] = useState(false);
   const [startingEncounter, setStartingEncounter] = useState(false);
+  const [walkInOpen, setWalkInOpen] = useState(false);
+  const [pendingReopenReason, setPendingReopenReason] = useState<string | null>(null);
   const presenceFlow = useOpenClinicalPresenceFlow({
     clinicId,
     retryLabel: 'iniciar este',
@@ -387,7 +390,10 @@ const HubClinicCasePage: React.FC = () => {
     summaryInputRef.current?.focus();
   }, [editingSummary]);
 
-  const startEncounterInCase = async (reopenReasonValue?: string) => {
+  const startEncounterInCase = async (
+    intake: ClinicWalkInSubmitPayload,
+    reopenReasonValue?: string,
+  ) => {
     if (!clinicId || !clinicalCase || !canWrite || startingEncounter) return;
     if (clinicalCase.status === 'cancelled') {
       showError('Caso cancelado não pode receber atendimento. Abra um caso novo.');
@@ -398,6 +404,10 @@ const HubClinicCasePage: React.FC = () => {
       showError('Selecione uma unidade no cabeçalho para abrir o atendimento.');
       return;
     }
+    if (!intake.hubServiceTypeId) {
+      showError('Selecione o serviço clínico para iniciar o atendimento.');
+      return;
+    }
     setStartingEncounter(true);
     try {
       const { encounter } = await hubEncountersApi.create({
@@ -405,12 +415,24 @@ const HubClinicCasePage: React.FC = () => {
         pet_id: clinicalCase.pet_id,
         hub_case_id: clinicalCase.id,
         unit_id: unitId,
+        guardian_id: intake.guardianId ?? clinicalCase.guardian_id_snapshot ?? null,
+        hub_staff_member_id: intake.staffId ?? null,
+        hub_service_type_id: intake.hubServiceTypeId,
+        chief_complaint: intake.complaint.trim() || null,
+        encounter_type: intake.entryKind === 'emergency' ? 'emergency' : 'consultation',
+        care_location_kind: intake.careLocation?.care_location_kind ?? 'own_unit',
+        hub_partner_clinic_id:
+          intake.careLocation?.care_location_kind === 'partner_clinic'
+            ? intake.careLocation.hub_partner_clinic_id
+            : null,
         ...(reopenReasonValue ? { reopen_reason: reopenReasonValue } : {}),
       });
+      setWalkInOpen(false);
+      setPendingReopenReason(null);
       navigate(`/hub/clinica/atendimentos/${encounter.id}`);
     } catch (e: unknown) {
       if (
-        presenceFlow.handleError(e, () => startEncounterInCase(reopenReasonValue), {
+        presenceFlow.handleError(e, () => startEncounterInCase(intake, reopenReasonValue), {
           petId: clinicalCase.pet_id,
         })
       ) {
@@ -420,6 +442,21 @@ const HubClinicCasePage: React.FC = () => {
     } finally {
       setStartingEncounter(false);
     }
+  };
+
+  const openWalkInForCase = (reopenReasonValue?: string) => {
+    if (!clinicId || !clinicalCase || !canWrite) return;
+    if (clinicalCase.status === 'cancelled') {
+      showError('Caso cancelado não pode receber atendimento. Abra um caso novo.');
+      return;
+    }
+    const unitId = clinicalCase.unit_id || getSelectedUnitId();
+    if (!unitId) {
+      showError('Selecione uma unidade no cabeçalho para abrir o atendimento.');
+      return;
+    }
+    setPendingReopenReason(reopenReasonValue ?? null);
+    setWalkInOpen(true);
   };
 
   const requestNewEncounter = () => {
@@ -436,10 +473,10 @@ const HubClinicCasePage: React.FC = () => {
     }
     void (async () => {
       if (clinicalCase.pet_id) {
-        const blocked = await presenceFlow.preflight(clinicalCase.pet_id, null, () => startEncounterInCase());
+        const blocked = await presenceFlow.preflight(clinicalCase.pet_id, null, () => openWalkInForCase());
         if (blocked) return;
       }
-      await startEncounterInCase();
+      openWalkInForCase();
     })();
   };
 
@@ -473,10 +510,10 @@ const HubClinicCasePage: React.FC = () => {
     if (reopenAction === 'encounter') {
       setReopenOpen(false);
       if (clinicalCase?.pet_id) {
-        const blocked = await presenceFlow.preflight(clinicalCase.pet_id, null, () => startEncounterInCase(reason));
+        const blocked = await presenceFlow.preflight(clinicalCase.pet_id, null, () => openWalkInForCase(reason));
         if (blocked) return;
       }
-      await startEncounterInCase(reason);
+      openWalkInForCase(reason);
       return;
     }
     if (reopenAction === 'status') {
@@ -1494,6 +1531,27 @@ const HubClinicCasePage: React.FC = () => {
             </div>
           </div>
         </div>
+      ) : null}
+
+      {clinicId && clinicalCase ? (
+        <ClinicWalkInPanel
+          open={walkInOpen}
+          clinicId={clinicId}
+          mode="start_now"
+          lockPatient
+          presetPetId={clinicalCase.pet_id}
+          presetPetName={clinicalCase.pet?.name ?? null}
+          presetGuardianId={clinicalCase.guardian_id_snapshot}
+          presetGuardianName={clinicalCase.guardian_snapshot?.full_name ?? null}
+          onClose={() => {
+            setWalkInOpen(false);
+            setPendingReopenReason(null);
+          }}
+          onSubmit={async (payload) => {
+            await startEncounterInCase(payload, pendingReopenReason ?? undefined);
+          }}
+          submitting={startingEncounter}
+        />
       ) : null}
 
       <OpenClinicalPresenceDialogHost flow={presenceFlow} retryLabel="iniciar este" />

@@ -1,3 +1,5 @@
+import { ymdSaoPauloFromIso } from './ymdSaoPaulo';
+
 export const PET_OPEN_CLINICAL_CODE = 'PET_OPEN_CLINICAL_PRESENCE';
 
 export const PET_OPEN_CLINICAL_CONFIRM_TITLE = 'Pet já em atendimento';
@@ -124,5 +126,9 @@ export function continueOpenClinicalPresencePath(conflict: OpenClinicalPresenceC
   if (conflict.open_kind === 'encounter') {
     return `/hub/clinica/atendimentos/${conflict.open_id}`;
   }
-  return `/hub/clinica?start_appointment_id=${encodeURIComponent(conflict.open_id)}`;
+  const q = new URLSearchParams();
+  q.set('start_appointment_id', conflict.open_id);
+  const day = ymdSaoPauloFromIso(conflict.started_at);
+  if (day) q.set('date', day);
+  return `/hub/clinica?${q.toString()}`;
 }

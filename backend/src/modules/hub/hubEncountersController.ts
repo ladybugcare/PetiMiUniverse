@@ -180,7 +180,10 @@ const createEncounterSchema = z
     guardian_id: uuidStr.optional().nullable(),
     hub_appointment_id: uuidStr.optional().nullable(),
     hub_staff_member_id: uuidStr.optional().nullable(),
-    /** Walk-in: serviço nas áreas Clínica / Internação / Cirurgia (opcional na API; recomendado na UI). */
+    /**
+     * Sem `hub_appointment_id`, o serviço nas áreas Clínica / Internação / Cirurgia é obrigatório.
+     * Com slot prévio, o serviço já veio da agenda.
+     */
     hub_service_type_id: uuidStr.optional().nullable(),
     /**
      * @deprecated Espelho na agenda é o padrão quando não há `hub_appointment_id`.
@@ -302,29 +305,6 @@ async function assertOperationalClinicalServiceType(clinicId: string, serviceTyp
   if (!data) return false;
   const g = String((data as { service_group: string }).service_group || '');
   return (OPERATIONAL_CLINICAL_SERVICE_GROUPS as readonly string[]).includes(g);
-}
-
-/** Primeiro tipo ativo do grupo clínico (default `clinica`) para espelho na agenda. */
-async function findFirstOperationalClinicalServiceTypeId(
-  clinicId: string,
-  preferredGroup: 'clinica' | 'internacao' | 'cirurgia' = 'clinica',
-): Promise<string | null> {
-  const groups = [preferredGroup, ...OPERATIONAL_CLINICAL_SERVICE_GROUPS.filter((g) => g !== preferredGroup)];
-  for (const serviceGroup of groups) {
-    const { data, error } = await supabaseAdmin
-      .from('hub_service_types')
-      .select('id')
-      .eq('clinic_id', clinicId)
-      .eq('service_group', serviceGroup)
-      .eq('active', true)
-      .is('deleted_at', null)
-      .order('name', { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    if (error) throw error;
-    if (data?.id) return data.id as string;
-  }
-  return null;
 }
 
 type ClinicalAgendaKind = 'clinical_walk_in' | 'clinical_emergency';
@@ -1309,7 +1289,15 @@ export const createHubEncounter = async (req: Request, res: Response) => {
           return res.status(409).json(await openClinicalPresenceConflictPayload(b.clinic_id, open));
         }
       }
+    }
 
+    if (!b.hub_appointment_id && !b.hub_service_type_id) {
+      return res.status(400).json({
+        error: 'Selecione o serviço clínico para iniciar o atendimento.',
+      });
+    }
+
+    if (hasPet) {
       // Resolve ou cria o caso clínico apenas quando há pet.
       try {
         caseId = await resolveOrCreateClinicalCase({
@@ -1387,15 +1375,11 @@ export const createHubEncounter = async (req: Request, res: Response) => {
 
     // Sem slot prévio: sempre espelha na agenda para a recepção ver o pet no consultório.
     if (!effectiveApptId) {
-      let mirrorServiceTypeId = b.hub_service_type_id ?? null;
-      if (!mirrorServiceTypeId) {
-        mirrorServiceTypeId = await findFirstOperationalClinicalServiceTypeId(b.clinic_id, 'clinica');
-      }
+      const mirrorServiceTypeId = b.hub_service_type_id ?? null;
       if (!mirrorServiceTypeId) {
         await rollbackNewCase();
         return res.status(400).json({
-          error:
-            'Não há tipo de serviço ativo em Clínica, Internação ou Cirurgia. Cadastre um serviço nessas áreas para espelhar o atendimento na agenda.',
+          error: 'Selecione o serviço clínico para iniciar o atendimento.',
         });
       }
       if (!(await assertOperationalClinicalServiceType(b.clinic_id, mirrorServiceTypeId))) {
@@ -1447,6 +1431,7 @@ export const createHubEncounter = async (req: Request, res: Response) => {
       guardian_id: resolvedGuardianId,
       hub_appointment_id: effectiveApptId,
       hub_staff_member_id: b.hub_staff_member_id ?? null,
+      hub_service_type_id: b.hub_service_type_id ?? null,
       hub_case_id: caseId,
       encounter_type: encounterType,
       status: 'in_progress' as const,

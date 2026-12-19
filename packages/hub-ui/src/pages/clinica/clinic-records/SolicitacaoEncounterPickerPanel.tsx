@@ -10,6 +10,8 @@ import {
   type HubEncounter,
 } from '../../../api/hubClinicalApi';
 import type { HubPet } from '../../../api/hubPetsApi';
+import { hubServiceTypesApi } from '../../../api/hubServiceTypesApi';
+import { normalizeServiceGroupSlug } from '../../../utils/serviceTypeSlug';
 import { getSelectedUnitId } from '../../../utils/useSelectedUnitId';
 import { OpenClinicalPresenceDialogHost } from '../OpenClinicalPresenceDialogHost';
 import { useOpenClinicalPresenceFlow } from '../useOpenClinicalPresenceFlow';
@@ -74,6 +76,9 @@ export function SolicitacaoEncounterPickerPanel({
   const [caseMode, setCaseMode] = useState<'existing' | 'new'>('new');
   const [selectedCaseId, setSelectedCaseId] = useState('');
   const [newCaseTitle, setNewCaseTitle] = useState('');
+  const [serviceTypeId, setServiceTypeId] = useState('');
+  const [serviceOptions, setServiceOptions] = useState<HubComboboxOption[]>([]);
+  const [servicesLoading, setServicesLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const presenceFlow = useOpenClinicalPresenceFlow({
@@ -89,6 +94,7 @@ export function SolicitacaoEncounterPickerPanel({
     setError(null);
     setSubmitting(false);
     setSelectedCaseId('');
+    setServiceTypeId('');
     setNewCaseTitle(kind === 'exam' ? 'Pedido de exames' : 'Encaminhamento');
   }, [open, openEncounters.length, kind]);
 
@@ -110,6 +116,26 @@ export function SolicitacaoEncounterPickerPanel({
       .finally(() => setLoadingCases(false));
   }, [open, clinicId, pet.id]);
 
+  useEffect(() => {
+    if (!open || !clinicId) {
+      setServiceOptions([]);
+      return;
+    }
+    setServicesLoading(true);
+    void hubServiceTypesApi
+      .list(clinicId, false, false)
+      .then((r) => {
+        const rows = (r.service_types ?? []).filter((st) => {
+          if (st.active === false) return false;
+          if (st.deleted_at) return false;
+          return normalizeServiceGroupSlug(st.service_group) === 'clinica';
+        });
+        setServiceOptions(rows.map((st) => ({ value: st.id, label: st.name })));
+      })
+      .catch(() => setServiceOptions([]))
+      .finally(() => setServicesLoading(false));
+  }, [open, clinicId]);
+
   const caseOptions: HubComboboxOption[] = useMemo(
     () => activeCases.map((c) => ({ value: c.id, label: c.title })),
     [activeCases],
@@ -117,6 +143,7 @@ export function SolicitacaoEncounterPickerPanel({
 
   const canCreate =
     !submitting &&
+    Boolean(serviceTypeId) &&
     !(caseMode === 'existing' && !selectedCaseId && activeCases.length > 0);
 
   const buildCreateOpts = (): CaseCreateOpts => {
@@ -144,6 +171,8 @@ export function SolicitacaoEncounterPickerPanel({
         clinic_id: clinicId,
         pet_id: pet.id,
         unit_id: unitId,
+        guardian_id: pet.primary_guardian?.guardian_id ?? null,
+        hub_service_type_id: serviceTypeId,
         hub_case_id: opts.hub_case_id ?? null,
         create_new_case: opts.create_new_case,
         new_case_title: opts.new_case_title ?? null,
@@ -250,6 +279,27 @@ export function SolicitacaoEncounterPickerPanel({
           </div>
         ) : (
           <div className="nam-section nam-section--quick">
+            <div className="nam-field" style={{ marginBottom: 16 }}>
+              <label className="nam-label" htmlFor="solic-enc-service">
+                Serviço clínico
+              </label>
+              {serviceOptions.length === 0 && !servicesLoading ? (
+                <p className="nam-muted">
+                  Nenhum serviço clínico ativo. Configure em Serviços (grupo Clínica).
+                </p>
+              ) : (
+                <HubSearchableCombobox
+                  id="solic-enc-service"
+                  className="hub-combobox--clientes"
+                  options={serviceOptions}
+                  value={serviceTypeId}
+                  onChange={setServiceTypeId}
+                  placeholder={servicesLoading ? 'Carregando…' : 'Selecionar serviço…'}
+                  allowCreate={false}
+                  disabled={servicesLoading}
+                />
+              )}
+            </div>
             <div className="nam-intake-case-box">
               <p className="nam-label nam-intake-case-box__heading">Caso clínico</p>
               {loadingCases ? (

@@ -1,5 +1,6 @@
 import type { DayBoardItem } from '../../../api/hubClinicalApi';
 import type { HubEncounterOperationalPhase } from '../../../api/hubClinicalApi';
+import type { HubAppointment } from '../../../api/hubAgendaApi';
 
 const FINAL_STATUSES = new Set(['completed', 'done', 'cancelled']);
 
@@ -223,4 +224,59 @@ export function caseStatusLabel(status?: string | null): string {
   if (status === 'resolved') return 'Resolvido';
   if (status === 'cancelled') return 'Cancelado';
   return 'Em investigação';
+}
+
+/** Cursor local ao meio-dia para um YYYY-MM-DD (alinha com dayRangeIsoLocal). */
+export function clinicCursorFromYmd(ymd: string | null | undefined): Date | null {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+  const year = Number(ymd.slice(0, 4));
+  const month = Number(ymd.slice(5, 7));
+  const day = Number(ymd.slice(8, 10));
+  const cursor = new Date(year, month - 1, day, 12, 0, 0, 0);
+  if (cursor.getFullYear() !== year || cursor.getMonth() !== month - 1 || cursor.getDate() !== day) {
+    return null;
+  }
+  return cursor;
+}
+
+export function dayBoardItemFromHubAppointment(appt: HubAppointment): DayBoardItem {
+  const encounterId = appt.hub_encounter_id ?? undefined;
+  return {
+    kind: encounterId ? 'encounter' : 'appointment_slot',
+    encounter_id: encounterId,
+    appointment_id: appt.id,
+    starts_at: appt.starts_at,
+    ends_at: appt.ends_at,
+    appointment_status: appt.status,
+    appointment_kind: appt.appointment_kind ?? null,
+    title: appt.title,
+    notes: appt.notes,
+    care_location_kind: appt.care_location_kind ?? undefined,
+    hub_partner_clinic_id: appt.hub_partner_clinic_id ?? null,
+    partner_clinic: appt.partner_clinic ?? null,
+    pet_id: appt.pet_id,
+    guardian_id: appt.guardian_id,
+    hub_staff_member_id: appt.hub_staff_member_id,
+    pet: appt.pet_id
+      ? {
+          id: appt.pet_id,
+          name: appt.pet?.name || 'Pet',
+          species: appt.pet?.species ?? undefined,
+          breed: appt.pet?.breed ?? null,
+        }
+      : null,
+    guardian: appt.guardian_id
+      ? { id: appt.guardian_id, full_name: appt.guardian?.full_name || 'Tutor' }
+      : null,
+    staff_member: appt.hub_staff_member_id
+      ? { id: appt.hub_staff_member_id, full_name: appt.staff_member?.full_name || 'Profissional' }
+      : null,
+    service_type: appt.hub_service_type_id
+      ? {
+          id: appt.hub_service_type_id,
+          name: appt.service_type?.name || 'Serviço',
+          service_group: appt.service_type?.service_group,
+        }
+      : null,
+  };
 }

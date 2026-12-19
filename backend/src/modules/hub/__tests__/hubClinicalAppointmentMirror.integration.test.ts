@@ -302,6 +302,7 @@ describe('Consultório → Agenda (espelho clínico)', () => {
           unit_id: TEST_UNIT_ID,
           pet_id: TEST_PET_ID,
           guardian_id: TEST_GUARDIAN_ID,
+          hub_service_type_id: CLINIC_SERVICE_TYPE_ID,
           create_new_case: true,
           new_case_title: 'Consulta avulsa',
         });
@@ -315,6 +316,49 @@ describe('Consultório → Agenda (espelho clínico)', () => {
         hub_service_type_id: CLINIC_SERVICE_TYPE_ID,
         pet_id: TEST_PET_ID,
       });
+    });
+
+    it('grava no slot o serviço enviado, mesmo quando outro item vem antes no catálogo', async () => {
+      const firstByNameId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+      const tables = baseTables();
+      tables.hub_service_types.unshift(
+        serviceType(firstByNameId, 'clinica', 'Abdominocentese'),
+      );
+      configureSupabaseMock({ tables });
+
+      const res = await request(app)
+        .post('/api/hub/encounters')
+        .send({
+          clinic_id: TEST_CLINIC_ID,
+          unit_id: TEST_UNIT_ID,
+          pet_id: TEST_PET_ID,
+          guardian_id: TEST_GUARDIAN_ID,
+          hub_service_type_id: CLINIC_SERVICE_TYPE_ID,
+          create_new_case: true,
+          new_case_title: 'Consulta explícita',
+        });
+
+      expect(res.status).toBe(201);
+      expect(appointmentsTable()).toHaveLength(1);
+      expect(appointmentsTable()[0]?.hub_service_type_id).toBe(CLINIC_SERVICE_TYPE_ID);
+      expect(appointmentsTable()[0]?.hub_service_type_id).not.toBe(firstByNameId);
+    });
+
+    it('devolve 400 quando falta o serviço clínico e não há appointment', async () => {
+      const res = await request(app)
+        .post('/api/hub/encounters')
+        .send({
+          clinic_id: TEST_CLINIC_ID,
+          unit_id: TEST_UNIT_ID,
+          pet_id: TEST_PET_ID,
+          guardian_id: TEST_GUARDIAN_ID,
+          create_new_case: true,
+          new_case_title: 'Consulta avulsa',
+        });
+
+      expect(res.status).toBe(400);
+      expect(String(res.body.error || '')).toMatch(/serviço clínico/i);
+      expect(appointmentsTable()).toHaveLength(0);
     });
   });
 

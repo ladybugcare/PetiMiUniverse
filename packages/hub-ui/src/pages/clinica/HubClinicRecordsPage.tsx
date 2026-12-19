@@ -36,6 +36,7 @@ import { SolicitacaoEncounterPickerPanel } from './clinic-records/SolicitacaoEnc
 import { defaultClinicalFlagLabel } from '../pets/petClinicalFlags';
 import { hasValidPetDeath, isPetEligibleForNewOp, type PetSituationFilter } from '../pets/petDeath';
 import StartEncounterModal from './StartEncounterModal';
+import ClinicWalkInPanel, { type ClinicWalkInSubmitPayload } from './ClinicWalkInPanel';
 import { OpenClinicalPresenceDialogHost } from './OpenClinicalPresenceDialogHost';
 import { useOpenClinicalPresenceFlow } from './useOpenClinicalPresenceFlow';
 import '../clientes/clientes.css';
@@ -132,6 +133,8 @@ const HubClinicRecordsPage: React.FC = () => {
   const [newFlagLabel, setNewFlagLabel] = useState('');
   const [startingEncounter, setStartingEncounter] = useState(false);
   const [startEncounterOpen, setStartEncounterOpen] = useState(false);
+  const [walkInOpen, setWalkInOpen] = useState(false);
+  const [walkInIntake, setWalkInIntake] = useState<ClinicWalkInSubmitPayload | null>(null);
   const presenceFlow = useOpenClinicalPresenceFlow({
     clinicId,
     petId: selectedId,
@@ -390,7 +393,9 @@ const HubClinicRecordsPage: React.FC = () => {
 
   const openStartEncounterModal = () => {
     if (!assertCanStartEncounter()) return;
-    setStartEncounterOpen(true);
+    setWalkInIntake(null);
+    setStartEncounterOpen(false);
+    setWalkInOpen(true);
   };
 
   useEffect(() => {
@@ -425,17 +430,34 @@ const HubClinicRecordsPage: React.FC = () => {
       showError('Selecione uma unidade no cabeçalho para abrir o atendimento.');
       return;
     }
+    if (!walkInIntake?.hubServiceTypeId) {
+      showError('Selecione o serviço clínico para iniciar o atendimento.');
+      setStartEncounterOpen(false);
+      setWalkInOpen(true);
+      return;
+    }
     setStartingEncounter(true);
     try {
       const { encounter } = await hubEncountersApi.create({
         clinic_id: clinicId,
         pet_id: selectedId,
         unit_id: unitId,
+        guardian_id: walkInIntake.guardianId ?? selectedPet?.primary_guardian?.guardian_id ?? null,
+        hub_staff_member_id: walkInIntake.staffId ?? null,
+        hub_service_type_id: walkInIntake.hubServiceTypeId,
+        chief_complaint: walkInIntake.complaint.trim() || null,
+        encounter_type: walkInIntake.entryKind === 'emergency' ? 'emergency' : 'consultation',
+        care_location_kind: walkInIntake.careLocation?.care_location_kind ?? 'own_unit',
+        hub_partner_clinic_id:
+          walkInIntake.careLocation?.care_location_kind === 'partner_clinic'
+            ? walkInIntake.careLocation.hub_partner_clinic_id
+            : null,
         hub_case_id: opts.hub_case_id ?? null,
         create_new_case: opts.create_new_case,
         new_case_title: opts.new_case_title ?? null,
       });
       setStartEncounterOpen(false);
+      setWalkInIntake(null);
       navigate(`/hub/clinica/atendimentos/${encounter.id}`, { state: { from: 'records' } });
     } catch (e: unknown) {
       if (
@@ -507,11 +529,33 @@ const HubClinicRecordsPage: React.FC = () => {
         onPreventiveCompleted={() => void loadPetClinical()}
       />
       {clinicId ? (
+        <ClinicWalkInPanel
+          open={walkInOpen}
+          clinicId={clinicId}
+          mode="start_now"
+          lockPatient
+          presetPetId={selectedPet?.id ?? selectedId}
+          presetPetName={selectedPet?.name ?? null}
+          presetGuardianId={selectedPet?.primary_guardian?.guardian_id ?? null}
+          presetGuardianName={selectedPet?.primary_guardian?.guardian_name ?? null}
+          onClose={() => setWalkInOpen(false)}
+          onSubmit={async (payload) => {
+            setWalkInIntake(payload);
+            setWalkInOpen(false);
+            setStartEncounterOpen(true);
+          }}
+          submitting={startingEncounter}
+        />
+      ) : null}
+      {clinicId ? (
         <StartEncounterModal
           open={startEncounterOpen}
           clinicId={clinicId}
           item={startEncounterBoardItem}
-          onClose={() => setStartEncounterOpen(false)}
+          onClose={() => {
+            setStartEncounterOpen(false);
+            setWalkInIntake(null);
+          }}
           onStart={startEncounterFromRecord}
           starting={startingEncounter}
           onPresenceConflict={(conflict) => {

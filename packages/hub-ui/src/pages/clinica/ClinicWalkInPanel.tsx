@@ -18,8 +18,17 @@ import {
   type CareLocationValue,
 } from '../../components/CareLocationFields';
 import { todayYmd } from './clinicalDisplay';
+import {
+  clinicWalkInPrimaryCtaLabel,
+  clinicWalkInRoutineHint,
+  shouldShowClinicWalkInScheduleStep,
+  type ClinicWalkInPanelMode,
+  type ClinicWalkInSubmitPayload,
+} from './clinicWalkInIntake';
 import '../agenda/new-appointment-modal.css';
 import './ClinicWalkInPanel.css';
+
+export type { ClinicWalkInPanelMode, ClinicWalkInSubmitPayload };
 
 type Props = {
   open: boolean;
@@ -27,6 +36,17 @@ type Props = {
   onClose: () => void;
   /** Pré-seleciona o profissional (ex.: usuário logado no consultório). */
   defaultStaffId?: string | null;
+  presetGuardianId?: string | null;
+  presetPetId?: string | null;
+  presetGuardianName?: string | null;
+  presetPetName?: string | null;
+  /** Trava tutor/pet quando o atendimento já parte do prontuário, ficha ou caso. */
+  lockPatient?: boolean;
+  /**
+   * `queue`: registra na fila (cockpit/recepção).
+   * `start_now`: inicia o atendimento na hora, sem agendar.
+   */
+  mode?: ClinicWalkInPanelMode;
   /** Abre a agenda principal em modo encaixe (recepção unificada). */
   onWalkInAgenda?: (initial: NewAppointmentInitial) => void;
   /** Abre a agenda para agendamento futuro (consulta de rotina). */
@@ -35,16 +55,7 @@ type Props = {
    * Chamado ao confirmar a entrada. Cria apenas um `hub_appointments` com status `checked_in`.
    * A seleção de caso clínico acontece mais tarde no modal "Iniciar atendimento".
    */
-  onSubmit: (payload: {
-    petId?: string | null;
-    guardianId?: string | null;
-    staffId?: string | null;
-    complaint: string;
-    hubServiceTypeId: string;
-    entryKind: 'routine' | 'emergency';
-    durationMinutes: number;
-    careLocation?: CareLocationValue;
-  }) => Promise<void>;
+  onSubmit: (payload: ClinicWalkInSubmitPayload) => Promise<void>;
   submitting: boolean;
 };
 
@@ -53,6 +64,12 @@ const ClinicWalkInPanel: React.FC<Props> = ({
   clinicId,
   onClose,
   defaultStaffId,
+  presetGuardianId,
+  presetPetId,
+  presetGuardianName,
+  presetPetName,
+  lockPatient = false,
+  mode = 'queue',
   onSubmit,
   onScheduleAgenda,
   onWalkInAgenda,
@@ -117,12 +134,17 @@ const ClinicWalkInPanel: React.FC<Props> = ({
       pendingPetIdRef.current = null;
       return;
     }
+    if (presetGuardianId) setGuardianId(presetGuardianId);
+    if (presetPetId) {
+      pendingPetIdRef.current = presetPetId;
+      setPetId(presetPetId);
+    }
     if (!clinicId) return;
     void hubStaffApi.list(clinicId).then((r) => {
       setStaff(r.staff ?? []);
       if (defaultStaffId) setStaffId(defaultStaffId);
     });
-  }, [open, clinicId, defaultStaffId]);
+  }, [open, clinicId, defaultStaffId, presetGuardianId, presetPetId]);
 
   useEffect(() => {
     if (!open || !clinicId) return;
@@ -146,6 +168,10 @@ const ClinicWalkInPanel: React.FC<Props> = ({
   useEffect(() => {
     if (!guardianId || !clinicId) {
       setGuardianPets([]);
+      if (lockPatient && presetPetId) {
+        setPetId(presetPetId);
+        return;
+      }
       setPetId('');
       return;
     }
@@ -164,7 +190,7 @@ const ClinicWalkInPanel: React.FC<Props> = ({
         return '';
       });
     });
-  }, [guardianId, clinicId]);
+  }, [guardianId, clinicId, lockPatient, presetPetId]);
 
   const applyQuickRegisterResult = useCallback(
     async (result: QuickRegisterSaveResult) => {
@@ -204,9 +230,19 @@ const ClinicWalkInPanel: React.FC<Props> = ({
   }, []);
 
   const guardianName = useMemo(
-    () => guardianOptions.find((g) => g.value === guardianId)?.label ?? '',
-    [guardianOptions, guardianId],
+    () =>
+      guardianOptions.find((g) => g.value === guardianId)?.label ||
+      presetGuardianName ||
+      '',
+    [guardianOptions, guardianId, presetGuardianName],
   );
+
+  const lockedPetName = useMemo(
+    () => guardianPets.find((p) => p.id === petId)?.name || presetPetName || '',
+    [guardianPets, petId, presetPetName],
+  );
+
+  const patientLocked = Boolean(lockPatient && presetPetId);
 
   const staffOptions: HubComboboxOption[] = useMemo(
     () => staff.filter((s) => s.active !== false).map((s) => ({ value: s.id, label: s.full_name })),
@@ -223,9 +259,12 @@ const ClinicWalkInPanel: React.FC<Props> = ({
     !submitting &&
     (entryKind === 'emergency' || routineAgendaMode === 'immediate') &&
     // Rotina: exige tutor e pet; emergência: pode abrir sem eles.
-    (entryKind === 'emergency' || (Boolean(guardianId) && Boolean(petId)));
+    // Com paciente travado, o pet já veio do prontuário/ficha/caso; o tutor pode ser resolvido na API.
+    (entryKind === 'emergency' ||
+      (Boolean(petId) && (Boolean(guardianId) || patientLocked)));
 
   const canScheduleAgenda =
+    mode !== 'start_now' &&
     Boolean(onScheduleAgenda) &&
     Boolean(guardianId) &&
     Boolean(petId) &&
@@ -233,6 +272,12 @@ const ClinicWalkInPanel: React.FC<Props> = ({
     !submitting &&
     entryKind === 'routine' &&
     routineAgendaMode === 'schedule';
+
+  const showScheduleStep = shouldShowClinicWalkInScheduleStep({
+    mode,
+    entryKind,
+    hasScheduleHandler: Boolean(onScheduleAgenda),
+  });
 
   const buildAgendaInitial = (): NewAppointmentInitial | null => {
     const st = clinicalServiceRows.find((x) => x.id === serviceTypeId);
@@ -266,7 +311,7 @@ const ClinicWalkInPanel: React.FC<Props> = ({
 
   const handleStartNow = () => {
     if (!canStartNow) return;
-    if (onWalkInAgenda) {
+    if (mode !== 'start_now' && onWalkInAgenda) {
       const initial = buildAgendaInitial();
       if (!initial) return;
       onWalkInAgenda(initial);
@@ -321,21 +366,27 @@ const ClinicWalkInPanel: React.FC<Props> = ({
       ) : (
         <button type="button" className="hub-btn hub-btn--primary nam-intake-footer-primary" disabled={!canStartNow} onClick={handleStartNow}>
           {submitting ? (
-            'Registrando…'
-          ) : onWalkInAgenda ? (
-            <>
-              <Zap size={18} strokeWidth={2} aria-hidden />
-              Registrar encaixe na agenda
-            </>
-          ) : entryKind === 'emergency' ? (
-            <>
-              <Zap size={18} strokeWidth={2} aria-hidden />
-              Registrar urgência na fila
-            </>
+            clinicWalkInPrimaryCtaLabel({
+              mode,
+              submitting: true,
+              usesAgendaWalkIn: Boolean(onWalkInAgenda),
+              entryKind,
+            })
           ) : (
             <>
-              <Stethoscope size={18} strokeWidth={2} aria-hidden />
-              Registrar na fila
+              {mode === 'start_now' ? (
+                <Stethoscope size={18} strokeWidth={2} aria-hidden />
+              ) : onWalkInAgenda || entryKind === 'emergency' ? (
+                <Zap size={18} strokeWidth={2} aria-hidden />
+              ) : (
+                <Stethoscope size={18} strokeWidth={2} aria-hidden />
+              )}
+              {clinicWalkInPrimaryCtaLabel({
+                mode,
+                submitting: false,
+                usesAgendaWalkIn: Boolean(onWalkInAgenda),
+                entryKind,
+              })}
             </>
           )}
         </button>
@@ -360,7 +411,14 @@ const ClinicWalkInPanel: React.FC<Props> = ({
                 <label className="nam-label" htmlFor="clinic-walkin-guardian">
                   Tutor
                 </label>
-                {guardiansLoading ? (
+                {patientLocked ? (
+                  <div className="nam-field-shell" role="status">
+                    <span className="nam-field-shell__icon" aria-hidden>
+                      <User size={18} strokeWidth={2} />
+                    </span>
+                    <span className="nam-field-shell__text">{guardianName || 'Tutor do pet'}</span>
+                  </div>
+                ) : guardiansLoading ? (
                   <div className="nam-field-shell nam-field-shell--waiting" aria-busy="true">
                     <span className="nam-field-shell__icon">
                       <Loader2 size={18} strokeWidth={2} className="nam-field-shell__spin" aria-hidden />
@@ -386,7 +444,14 @@ const ClinicWalkInPanel: React.FC<Props> = ({
                 <label className="nam-label" htmlFor={guardianId ? 'clinic-walkin-pet' : undefined}>
                   Pet
                 </label>
-                {guardianId ? (
+                {patientLocked ? (
+                  <div className="nam-field-shell" role="status">
+                    <span className="nam-field-shell__icon" aria-hidden>
+                      <Dog size={18} strokeWidth={2} />
+                    </span>
+                    <span className="nam-field-shell__text">{lockedPetName || 'Pet selecionado'}</span>
+                  </div>
+                ) : guardianId ? (
                   petOptions.length > 0 ? (
                     <HubSearchableCombobox
                       id="clinic-walkin-pet"
@@ -418,6 +483,7 @@ const ClinicWalkInPanel: React.FC<Props> = ({
               </div>
             </div>
 
+            {patientLocked ? null : (
             <button
               type="button"
               className="nam-quick-register-btn"
@@ -426,6 +492,7 @@ const ClinicWalkInPanel: React.FC<Props> = ({
               <Plus size={16} strokeWidth={2} aria-hidden />
               {guardianId ? 'Cadastrar outros pets' : 'Cadastrar tutor e pets'}
             </button>
+            )}
 
             <hr className="clinic-walkin__divider" />
 
@@ -464,16 +531,22 @@ const ClinicWalkInPanel: React.FC<Props> = ({
               </div>
               {entryKind === 'emergency' ? (
                 <p className="clinic-walkin__hint clinic-walkin__hint--emergency">
-                  Entra na fila como <strong>Aguardando</strong>. Tutor e pet são opcionais agora.
+                  {mode === 'start_now'
+                    ? 'O atendimento inicia agora. Tutor e pet já estão selecionados.'
+                    : (
+                      <>
+                        Entra na fila como <strong>Aguardando</strong>. Tutor e pet são opcionais agora.
+                      </>
+                    )}
                 </p>
               ) : (
                 <p className="clinic-walkin__hint clinic-walkin__hint--info">
-                  Tutor e pet são obrigatórios. Escolha atender agora ou agendar outro horário.
+                  {clinicWalkInRoutineHint(mode)}
                 </p>
               )}
             </div>
 
-            {entryKind === 'routine' && onScheduleAgenda ? (
+            {showScheduleStep ? (
               <div className="clinic-walkin__block">
                 <span className="clinic-walkin__block-label" id="clinic-walkin-next-label">
                   Próximo passo
@@ -576,6 +649,7 @@ const ClinicWalkInPanel: React.FC<Props> = ({
         </div>
       </div>
     </HubSidePanel>
+    {patientLocked ? null : (
     <ReceptionQuickRegisterPanel
       open={quickRegisterOpen}
       clinicId={clinicId}
@@ -588,6 +662,7 @@ const ClinicWalkInPanel: React.FC<Props> = ({
       }}
       onSaved={applyQuickRegisterResult}
     />
+    )}
     </>
   );
 };

@@ -101,6 +101,7 @@ import StartEncounterModal from '../clinica/StartEncounterModal';
 import { OpenClinicalPresenceDialogHost } from '../clinica/OpenClinicalPresenceDialogHost';
 import { useOpenClinicalPresenceFlow } from '../clinica/useOpenClinicalPresenceFlow';
 import { getSelectedUnitId } from '../../utils/useSelectedUnitId';
+import { continueOpenClinicalPresencePath } from '../../utils/petOpenClinicalPresence';
 import {
   AGENDA_FILTERS_STORAGE_KEY,
   loadAgendaPersistedFilters,
@@ -279,8 +280,8 @@ const HubAgendaPage: React.FC = () => {
     clinicId,
     retryLabel: 'iniciar este',
     returnTo: '/hub/appointments',
-    onContinueAppointment: (appointmentId) => {
-      navigate(`/hub/clinica?start_appointment_id=${encodeURIComponent(appointmentId)}`);
+    onContinueAppointment: (_appointmentId, conflict) => {
+      navigate(continueOpenClinicalPresencePath(conflict));
     },
   });
   const [agendaStarting, setAgendaStarting] = useState(false);
