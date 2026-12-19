@@ -16,6 +16,7 @@ export interface HubGuardianPet {
   coat_type: string | null;
   coat_color: string | null;
   birth_date: string | null;
+  avatar_url?: string | null;
 }
 
 export interface HubGuardian {

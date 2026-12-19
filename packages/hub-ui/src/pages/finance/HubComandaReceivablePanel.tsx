@@ -22,6 +22,7 @@ import { useAlert } from '../../components/AlertProvider';
 import { HubLoading, HubRefreshingBanner } from '../../components/HubLoading';
 import { useKeepContentLoad } from '../../hooks/useKeepContentLoad';
 import { useSelectedUnitId } from '../../utils/useSelectedUnitId';
+import { ymdSaoPaulo } from '../../utils/ymdSaoPaulo';
 import {
   emptyCardMachineFees,
   normalizeCardMachineFees,
@@ -218,7 +219,7 @@ export const HubComandaReceivablePanel: React.FC<HubComandaReceivablePanelProps>
   const [reversePrefillMerch, setReversePrefillMerch] = useState<MerchandiseReturnValue | null>(null);
   const [historicalOpen, setHistoricalOpen] = useState(false);
   const [historicalAmount, setHistoricalAmount] = useState('');
-  const [historicalDate, setHistoricalDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [historicalDate, setHistoricalDate] = useState(() => ymdSaoPaulo());
   const [historicalReason, setHistoricalReason] = useState('');
   const [lineServiceTypes, setLineServiceTypes] = useState<HubServiceType[]>([]);
   const [comandaPetNames, setComandaPetNames] = useState<string[]>([]);

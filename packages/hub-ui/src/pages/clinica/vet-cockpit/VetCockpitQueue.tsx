@@ -2,6 +2,7 @@ import React from 'react';
 import { AlertCircle, BedDouble, Clock, FlaskConical, Pill, Scissors } from 'lucide-react';
 import { HubRefreshingBanner } from '../../../components/HubLoading';
 import type { DayBoardItem } from '../../../api/hubClinicalApi';
+import { HubPetAvatar } from '../../../components/HubPetAvatar';
 import {
   formatQueueTime,
   isItemEmergency,
@@ -11,7 +12,6 @@ import {
   isDayBoardSurgery,
   itemOperationalStatus,
   itemStartsAt,
-  petInitials,
   VET_QUEUE_STATUS_LABEL,
 } from './vetCockpitUtils';
 
@@ -120,9 +120,11 @@ const VetCockpitQueue: React.FC<Props> = ({ items, selectedKey, onSelect, loadin
                     <span className="vet-cockpit-queue__service">{svc}</span>
                   </div>
                   <div className="vet-cockpit-queue__identity">
-                    <div className="vet-cockpit-queue__avatar" aria-hidden>
-                      {petInitials(petName)}
-                    </div>
+                    <HubPetAvatar
+                      name={petName}
+                      avatarUrl={item.pet?.avatar_url}
+                      className="vet-cockpit-queue__avatar"
+                    />
                     <div className="vet-cockpit-queue__identity-text">
                       <span className="vet-cockpit-queue__pet">{petName}</span>
                       <span className={`vet-cockpit-queue__pill ${statusPillClass(st)}`}>

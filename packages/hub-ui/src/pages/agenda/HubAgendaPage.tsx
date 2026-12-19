@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { RefreshCw, X } from 'lucide-react';
 import { apiRequest, useAuth, getStoredClinicId, usePermissions, type AppRole } from '@petimi/web-core';
 import { redirectAwayFromHub } from '../../utils/redirectAwayFromHub';
 import { useAlert } from '../../components/AlertProvider';
@@ -97,6 +98,8 @@ import {
 } from './scheduleConflict';
 import { hubComandaApi as hubComandaApiAgenda } from '../../api/hubComandaApi';
 import StartEncounterModal from '../clinica/StartEncounterModal';
+import { OpenClinicalPresenceDialogHost } from '../clinica/OpenClinicalPresenceDialogHost';
+import { useOpenClinicalPresenceFlow } from '../clinica/useOpenClinicalPresenceFlow';
 import { getSelectedUnitId } from '../../utils/useSelectedUnitId';
 import {
   AGENDA_FILTERS_STORAGE_KEY,
@@ -104,6 +107,12 @@ import {
   isUuid,
   type AgendaPersistedFilters,
 } from './agendaFilters';
+import {
+  clearSeriesEndingDismiss,
+  loadSeriesEndingDismiss,
+  saveSeriesEndingDismiss,
+  shouldShowSeriesEndingBanner,
+} from './seriesEndingBannerDismiss';
 
 const FILTERS_STORAGE_KEY = AGENDA_FILTERS_STORAGE_KEY;
 
@@ -241,6 +250,11 @@ const HubAgendaPage: React.FC = () => {
   const [seriesEndingSoon, setSeriesEndingSoon] = useState<HubSeriesEndingSoon[]>([]);
   const [seriesEndingLoaded, setSeriesEndingLoaded] = useState(false);
   const [seriesBannerExpanded, setSeriesBannerExpanded] = useState(false);
+  const [seriesBannerDismissedIds, setSeriesBannerDismissedIds] = useState<string[]>(() => {
+    const cid = getStoredClinicId();
+    if (!cid) return [];
+    return loadSeriesEndingDismiss(cid, toYmd(new Date()))?.seriesIds ?? [];
+  });
   const consumedRenewSeriesRef = useRef<string | null>(null);
   const [rawList, setRawList] = useState<AgendaAppointment[]>([]);
   const [reloadToken, setReloadToken] = useState(0);
@@ -261,6 +275,14 @@ const HubAgendaPage: React.FC = () => {
   const [createModalLayout, setCreateModalLayout] = useState<'default' | 'clinical_routine' | 'walk_in'>('default');
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
   const [agendaStartModalItem, setAgendaStartModalItem] = useState<DayBoardItem | null>(null);
+  const presenceFlow = useOpenClinicalPresenceFlow({
+    clinicId,
+    retryLabel: 'iniciar este',
+    returnTo: '/hub/appointments',
+    onContinueAppointment: (appointmentId) => {
+      navigate(`/hub/clinica?start_appointment_id=${encodeURIComponent(appointmentId)}`);
+    },
+  });
   const [agendaStarting, setAgendaStarting] = useState(false);
   const consumedQuoteRef = useRef<string | null>(null);
   const consumedPetCreateRef = useRef<string | null>(null);
@@ -1184,6 +1206,26 @@ const HubAgendaPage: React.FC = () => {
     return m;
   }, [seriesEndingSoon]);
 
+  const seriesBannerVisible = shouldShowSeriesEndingBanner(
+    seriesEndingSoon.map((s) => s.series_id),
+    seriesBannerDismissedIds,
+  );
+
+  const dismissSeriesBanner = useCallback(() => {
+    const ids = seriesEndingSoon.map((s) => s.series_id);
+    setSeriesBannerDismissedIds(ids);
+    setSeriesBannerExpanded(false);
+    if (clinicId) saveSeriesEndingDismiss(clinicId, toYmd(new Date()), ids);
+  }, [clinicId, seriesEndingSoon]);
+
+  useEffect(() => {
+    if (!clinicId) {
+      setSeriesBannerDismissedIds([]);
+      return;
+    }
+    setSeriesBannerDismissedIds(loadSeriesEndingDismiss(clinicId, toYmd(new Date()))?.seriesIds ?? []);
+  }, [clinicId]);
+
   const renewSeries = useCallback(
     (series: HubSeriesEndingSoon) => {
       const sampleAppt = allAppointments.find((a) => a.id === series.sample_appointment_id) ?? null;
@@ -1217,6 +1259,8 @@ const HubAgendaPage: React.FC = () => {
       return;
     }
 
+    setSeriesBannerDismissedIds([]);
+    if (clinicId) clearSeriesEndingDismiss(clinicId);
     setSeriesBannerExpanded(true);
     if (canWrite) renewSeries(series);
     clearParam();
@@ -1697,6 +1741,14 @@ const HubAgendaPage: React.FC = () => {
       setAgendaStartModalItem(null);
       navigate(`/hub/clinica/atendimentos/${encounter.id}`);
     } catch (e: unknown) {
+      if (
+        presenceFlow.handleError(e, () => handleAgendaStartEncounter(item, opts), {
+          petId: item.pet_id,
+          appointmentId: item.appointment_id,
+        })
+      ) {
+        return;
+      }
       showError((e as Error)?.message || 'Erro ao abrir na Clínica');
     } finally {
       setAgendaStarting(false);
@@ -2329,34 +2381,51 @@ const HubAgendaPage: React.FC = () => {
             </div>
           ) : null}
 
-          {seriesEndingSoon.length > 0 ? (
+          {seriesBannerVisible ? (
             <div className="hub-agenda__series-ending-banner" role="status">
               <div className="hub-agenda__series-ending-banner-head">
-                <div className="hub-agenda__series-ending-banner-text">
-                  <strong>Séries a renovar</strong>
-                  <span className="hub-clientes__muted">
-                    {seriesEndingSoon.length === 1
-                      ? '1 série precisa de renovação em breve'
-                      : `${seriesEndingSoon.length} séries precisam de renovação em breve`}
+                <div className="hub-agenda__series-ending-banner-lead">
+                  <span className="hub-agenda__series-ending-banner-icon" aria-hidden>
+                    <RefreshCw size={15} strokeWidth={2} />
                   </span>
+                  <div className="hub-agenda__series-ending-banner-text">
+                    <strong>Séries a renovar</strong>
+                    <span className="hub-agenda__series-ending-banner-meta">
+                      {seriesEndingSoon.length === 1
+                        ? '1 série precisa de renovação em breve'
+                        : `${seriesEndingSoon.length} séries precisam de renovação em breve`}
+                    </span>
+                  </div>
                 </div>
-                {seriesEndingSoon.length > 2 ? (
+                <div className="hub-agenda__series-ending-banner-actions">
+                  {seriesEndingSoon.length > 2 ? (
+                    <button
+                      type="button"
+                      className="hub-agenda__series-ending-toggle"
+                      aria-expanded={seriesBannerExpanded}
+                      onClick={() => setSeriesBannerExpanded((v) => !v)}
+                    >
+                      {seriesBannerExpanded ? 'Recolher' : `+${seriesEndingSoon.length - 2}`}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    className="hub-agenda__series-ending-toggle"
-                    aria-expanded={seriesBannerExpanded}
-                    onClick={() => setSeriesBannerExpanded((v) => !v)}
+                    className="hub-agenda__series-ending-close"
+                    aria-label="Fechar alerta de séries a renovar"
+                    onClick={dismissSeriesBanner}
                   >
-                    {seriesBannerExpanded ? 'Recolher' : `+${seriesEndingSoon.length - 2}`}
+                    <X size={16} strokeWidth={2} aria-hidden />
                   </button>
-                ) : null}
+                </div>
               </div>
               <ul className="hub-agenda__series-ending-list">
                 {(seriesBannerExpanded ? seriesEndingSoon : seriesEndingSoon.slice(0, 2)).map((s) => (
                   <li key={s.series_id} className="hub-agenda__series-ending-item">
-                    <span>
-                      {s.title?.trim() || 'Agendamento'} · {s.remaining_count}{' '}
-                      {s.remaining_count === 1 ? 'restante' : 'restantes'}
+                    <span className="hub-agenda__series-ending-item-title">
+                      {s.title?.trim() || 'Agendamento'}
+                    </span>
+                    <span className="hub-agenda__series-ending-item-meta">
+                      {s.remaining_count} {s.remaining_count === 1 ? 'restante' : 'restantes'}
                     </span>
                     {canWrite ? (
                       <button
@@ -2789,7 +2858,18 @@ const HubAgendaPage: React.FC = () => {
         onClose={() => setAgendaStartModalItem(null)}
         onStart={handleAgendaStartEncounter}
         starting={agendaStarting}
+        onPresenceConflict={(conflict) => {
+          const item = agendaStartModalItem;
+          presenceFlow.armRetry(
+            () => {
+              if (item) setAgendaStartModalItem(item);
+            },
+            { petId: item?.pet_id, appointmentId: item?.appointment_id },
+          );
+          presenceFlow.openConflict(conflict);
+        }}
       />
+      <OpenClinicalPresenceDialogHost flow={presenceFlow} retryLabel="iniciar este" />
     </div>
   );
 };

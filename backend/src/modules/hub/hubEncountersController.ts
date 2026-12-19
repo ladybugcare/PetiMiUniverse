@@ -35,6 +35,8 @@ import {
   PET_OPEN_CLINICAL_MSG,
 } from './hubClinicalOpenPresence';
 import { isOpenPresenceUniqueViolation } from './hubOpenPresenceUnique';
+import { hasMinimumClinicalContent } from './hubEncounterClinicalContent';
+import { findEncounterCancelBlockReason, describeOpenClinicalPresence } from './hubClinicalOpenPresence';
 import { dayBoardAssignedOrUnclaimedStaffOrFilter } from './hubDayBoardStaffFilter';
 import { resolveStaffIdForUser } from './hubStaffResolve';
 
@@ -399,10 +401,10 @@ async function createClinicalAgendaAppointment(params: {
       if (open) {
         const err = new Error(PET_OPEN_CLINICAL_MSG) as Error & {
           status?: number;
-          payload?: ReturnType<typeof openClinicalPresenceConflictPayload>;
+          payload?: Awaited<ReturnType<typeof openClinicalPresenceConflictPayload>>;
         };
         err.status = 409;
-        err.payload = openClinicalPresenceConflictPayload(open);
+        err.payload = await openClinicalPresenceConflictPayload(params.clinic_id, open);
         throw err;
       }
       const err = new Error(PET_OPEN_CLINICAL_MSG) as Error & { status?: number; code?: string };
@@ -474,7 +476,7 @@ async function enrichEncounter(row: Record<string, unknown>) {
     petId
       ? supabaseAdmin
           .from('hub_pets')
-          .select('id, name, species, breed, size_tier, birth_date, coat_type, behavior_tags, neutered')
+          .select('id, name, species, breed, size_tier, birth_date, coat_type, behavior_tags, neutered, avatar_url')
           .eq('id', petId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
@@ -555,7 +557,7 @@ async function enrichEncounters(rows: Record<string, unknown>[]) {
     petIds.length
       ? supabaseAdmin
           .from('hub_pets')
-          .select('id, name, species, breed, size_tier, birth_date, coat_type, behavior_tags, neutered')
+          .select('id, name, species, breed, size_tier, birth_date, coat_type, behavior_tags, neutered, avatar_url')
           .in('id', petIds)
       : Promise.resolve({ data: [] as Record<string, unknown>[] }),
     guIds.length
@@ -639,38 +641,6 @@ async function assertPetInClinic(clinicId: string, petId: string): Promise<boole
   return assertPetEligibleForNewOp(clinicId, petId);
 }
 
-function hasNonEmptyClinicalText(value: unknown): boolean {
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
-function hasMeaningfulClinicalValue(value: unknown): boolean {
-  if (value == null) return false;
-  if (typeof value === 'string') return value.trim().length > 0;
-  if (typeof value === 'number') return Number.isFinite(value);
-  if (typeof value === 'boolean') return true;
-  if (Array.isArray(value)) return value.some((item) => hasMeaningfulClinicalValue(item));
-  if (typeof value === 'object') {
-    return Object.values(value as Record<string, unknown>).some((item) => hasMeaningfulClinicalValue(item));
-  }
-  return false;
-}
-
-/** Mínimo clínico para finalizar: queixa/resumo ou SOAP (anamnese, exame, diagnóstico). */
-function hasMinimumClinicalContent(enc: {
-  chief_complaint?: string | null;
-  summary_notes?: string | null;
-  anamnesis?: unknown;
-  physical_exam?: unknown;
-  diagnosis?: unknown;
-}): boolean {
-  if (hasNonEmptyClinicalText(enc.chief_complaint) || hasNonEmptyClinicalText(enc.summary_notes)) {
-    return true;
-  }
-  if (hasMeaningfulClinicalValue(enc.anamnesis)) return true;
-  if (hasMeaningfulClinicalValue(enc.physical_exam)) return true;
-  if (hasMeaningfulClinicalValue(enc.diagnosis)) return true;
-  return false;
-}
 
 /**
  * Resolve a identidade faturável do atendimento: (guardian_id + pet_id) diretos no encounter
@@ -1117,6 +1087,36 @@ export const listHubEncounters = async (req: Request, res: Response) => {
   }
 };
 
+/** GET /encounters/open-presence — presença clínica aberta do pet (encounter ou encaixe). */
+export const getHubOpenClinicalPresence = async (req: Request, res: Response) => {
+  try {
+    const clinic_id = uuidStr.safeParse(req.query.clinic_id);
+    const pet_id = uuidStr.safeParse(req.query.pet_id);
+    if (!clinic_id.success || !pet_id.success) {
+      return res.status(400).json({ error: 'clinic_id e pet_id são obrigatórios' });
+    }
+    const excludeAppointmentId =
+      typeof req.query.exclude_appointment_id === 'string' && req.query.exclude_appointment_id
+        ? uuidStr.safeParse(req.query.exclude_appointment_id)
+        : null;
+    if (excludeAppointmentId && !excludeAppointmentId.success) {
+      return res.status(400).json({ error: 'exclude_appointment_id inválido' });
+    }
+
+    const open = await findOpenClinicalPresenceForPet({
+      clinicId: clinic_id.data,
+      petId: pet_id.data,
+      excludeAppointmentId: excludeAppointmentId?.success ? excludeAppointmentId.data : null,
+    });
+    if (!open) return res.json({ presence: null });
+    const presence = await describeOpenClinicalPresence(clinic_id.data, open);
+    return res.json({ presence });
+  } catch (e: unknown) {
+    console.error('getHubOpenClinicalPresence', e);
+    return res.status(500).json({ error: (e as Error)?.message || 'Erro ao consultar atendimento em aberto' });
+  }
+};
+
 export const getHubEncounter = async (req: Request, res: Response) => {
   try {
     const id = uuidStr.safeParse(req.params.id);
@@ -1186,7 +1186,7 @@ export const checkInHubClinicalWalkIn = async (req: Request, res: Response) => {
           petId: b.pet_id,
         });
         if (open) {
-          return res.status(409).json(openClinicalPresenceConflictPayload(open));
+          return res.status(409).json(await openClinicalPresenceConflictPayload(b.clinic_id, open));
         }
       }
     }
@@ -1221,7 +1221,7 @@ export const checkInHubClinicalWalkIn = async (req: Request, res: Response) => {
   } catch (e: unknown) {
     const conflict = e as Error & {
       status?: number;
-      payload?: ReturnType<typeof openClinicalPresenceConflictPayload>;
+      payload?: Awaited<ReturnType<typeof openClinicalPresenceConflictPayload>>;
       code?: string;
     };
     if (conflict.status === 409 && conflict.payload) {
@@ -1306,7 +1306,7 @@ export const createHubEncounter = async (req: Request, res: Response) => {
           excludeAppointmentId: b.hub_appointment_id ?? null,
         });
         if (open) {
-          return res.status(409).json(openClinicalPresenceConflictPayload(open));
+          return res.status(409).json(await openClinicalPresenceConflictPayload(b.clinic_id, open));
         }
       }
 
@@ -1422,7 +1422,7 @@ export const createHubEncounter = async (req: Request, res: Response) => {
         await rollbackNewCase();
         const conflict = slotErr as Error & {
           status?: number;
-          payload?: ReturnType<typeof openClinicalPresenceConflictPayload>;
+          payload?: Awaited<ReturnType<typeof openClinicalPresenceConflictPayload>>;
           code?: string;
         };
         if (conflict.status === 409 && conflict.payload) {
@@ -1465,7 +1465,7 @@ export const createHubEncounter = async (req: Request, res: Response) => {
           petId: b.pet_id,
           excludeAppointmentId: effectiveApptId,
         });
-        if (open) return res.status(409).json(openClinicalPresenceConflictPayload(open));
+        if (open) return res.status(409).json(await openClinicalPresenceConflictPayload(b.clinic_id, open));
         return res.status(409).json({ error: PET_OPEN_CLINICAL_MSG, code: PET_OPEN_CLINICAL_CODE });
       }
       return res.status(500).json({ error: error.message });
@@ -1615,6 +1615,7 @@ export const openHubEncounterFromAppointment = async (req: Request, res: Respons
 
     let caseId: string | null = null;
     let resolvedGuardianId: string | null = null;
+    const createdNewCase = Boolean(petId && intakeCreateNew);
 
     if (petId) {
       let apptGuardianId = (apptRow.guardian_id as string | null | undefined) ?? null;
@@ -1636,7 +1637,7 @@ export const openHubEncounterFromAppointment = async (req: Request, res: Respons
           excludeAppointmentId: hub_appointment_id,
         });
         if (open) {
-          return res.status(409).json(openClinicalPresenceConflictPayload(open));
+          return res.status(409).json(await openClinicalPresenceConflictPayload(clinic_id, open));
         }
       }
 
@@ -1683,7 +1684,27 @@ export const openHubEncounterFromAppointment = async (req: Request, res: Respons
       })
       .select(ENCOUNTER_SELECT)
       .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) {
+      if (createdNewCase && caseId) {
+        await supabaseAdmin
+          .from('hub_clinical_cases')
+          .update({ status: 'cancelled' })
+          .eq('id', caseId)
+          .eq('clinic_id', clinic_id)
+          .eq('status', 'active')
+          .is('deleted_at', null);
+      }
+      if (isOpenPresenceUniqueViolation(error) && petId) {
+        const open = await findOpenClinicalPresenceForPet({
+          clinicId: clinic_id,
+          petId,
+          excludeAppointmentId: hub_appointment_id,
+        });
+        if (open) return res.status(409).json(await openClinicalPresenceConflictPayload(clinic_id, open));
+        return res.status(409).json({ error: PET_OPEN_CLINICAL_MSG, code: PET_OPEN_CLINICAL_CODE });
+      }
+      return res.status(500).json({ error: error.message });
+    }
 
     await supabaseAdmin
       .from('hub_appointments')
@@ -1936,6 +1957,14 @@ export const patchHubEncounter = async (req: Request, res: Response) => {
     // Se o chamador informar explicitamente `preventive_stock_disposition: 'entry_error' | 'unsellable'`, respeita.
     // Se alguma aplicação já foi faturada, bloqueia o cancelamento (nada é estornado).
     if (patch.status === 'cancelled' && String(existing.status ?? '') !== 'cancelled') {
+      const cancelBlock = await findEncounterCancelBlockReason({
+        clinicId: b.clinic_id,
+        encounterId: id.data,
+        petId: existing.pet_id,
+      });
+      if (cancelBlock) {
+        return res.status(409).json({ error: cancelBlock, code: 'ENCOUNTER_CANCEL_BLOCKED' });
+      }
       const rawDisp = req.body?.preventive_stock_disposition;
       const stockDisposition =
         rawDisp === 'entry_error' || rawDisp === 'unsellable' || rawDisp === 'applied'

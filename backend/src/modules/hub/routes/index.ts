@@ -150,6 +150,7 @@ import {
 } from '../hubReportEmailSchedulesController';
 import { listHubStaff, getHubStaff, createHubStaff, patchHubStaff, inviteHubStaff, linkHubStaffAccount, getHubStaffPendingInvite } from '../hubStaffController';
 import { postHubStaffPhoto } from '../hubStaffPhotoController';
+import { postHubPetPhoto } from '../hubPetPhotoController';
 import {
   getHubStaffMe,
   patchHubStaffMe,
@@ -220,6 +221,7 @@ import {
   getHubEncountersDayBoard,
   listHubEncounters,
   getHubEncounter,
+  getHubOpenClinicalPresence,
   checkInHubClinicalWalkIn,
   createHubEncounter,
   openHubEncounterFromAppointment,
@@ -871,6 +873,14 @@ router.get(
   listHubPetProfileChanges,
 );
 
+router.post(
+  '/pets/:id/photo',
+  authenticateUser,
+  requirePermission(['hub.pets.write', 'hub.clinic.write']),
+  requireCoreOpsWrite,
+  postHubPetPhoto,
+);
+
 router.patch(
   '/pets/:id',
   authenticateUser,
@@ -1367,6 +1377,13 @@ router.get(
   getHubEncountersDayBoard
 );
 router.get('/encounters', authenticateUser, requirePermission('hub.clinic.read'), requireClinicModule, listHubEncounters);
+router.get(
+  '/encounters/open-presence',
+  authenticateUser,
+  requirePermission('hub.clinic.read'),
+  requireClinicModule,
+  getHubOpenClinicalPresence,
+);
 router.get('/encounters/:id', authenticateUser, requirePermission('hub.clinic.read'), requireClinicModule, getHubEncounter);
 router.post(
   '/encounters/check-in',

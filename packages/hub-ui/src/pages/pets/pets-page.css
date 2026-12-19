@@ -413,6 +413,7 @@
   font-weight: 700;
   letter-spacing: 0.02em;
   box-shadow: inset 0 0 0 1px rgba(108, 59, 42, 0.08);
+  overflow: hidden;
 }
 
 .hub-pets-detail__identity-body {
@@ -1890,6 +1891,7 @@ a.hub-pets-detail__history-row-title:hover {
   font-weight: 700;
   letter-spacing: 0.02em;
   box-shadow: inset 0 0 0 1px rgba(108, 59, 42, 0.08);
+  overflow: hidden;
 }
 
 .hub-pets-profile__summary-body {

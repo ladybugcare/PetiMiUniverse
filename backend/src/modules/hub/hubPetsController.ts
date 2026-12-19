@@ -91,7 +91,7 @@ const updateHubPetBodySchema = z.object({
 });
 
 const HUB_PET_SELECT_COLUMNS =
-  'id, petmi_pet_id, clinic_id, name, species, breed, sex, birth_date, notes, behavior_tags, neutered, size_tier, coat_color, coat_type, external_microchip, created_at, updated_at, deleted_at, deceased_at, death_type, death_cause, death_notes, death_source, death_ref_id, death_recorded_at, death_recorded_by, death_invalidated_at, death_invalidated_by, death_invalidation_reason';
+  'id, petmi_pet_id, clinic_id, name, species, breed, sex, birth_date, notes, behavior_tags, neutered, size_tier, coat_color, coat_type, external_microchip, avatar_url, created_at, updated_at, deleted_at, deceased_at, death_type, death_cause, death_notes, death_source, death_ref_id, death_recorded_at, death_recorded_by, death_invalidated_at, death_invalidated_by, death_invalidation_reason';
 
 const petSituationSchema = z.enum(['active', 'deceased', 'archived', 'all']).default('active');
 

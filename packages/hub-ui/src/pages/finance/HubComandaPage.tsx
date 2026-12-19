@@ -34,6 +34,7 @@ import { ComandaItemsSection } from './ComandaItemsSection';
 import HubComandaDetailLayout from './HubComandaDetailLayout';
 import { MarkExecutionModal, type MarkExecutionTarget } from './MarkExecutionModal';
 import { supportsMarkExecutionOrigin } from './caixaConferenceActions';
+import { ymdSaoPaulo } from '../../utils/ymdSaoPaulo';
 import {
   apiItemToDraft,
   computeLineTotal,
@@ -591,7 +592,7 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
       setSaving(true);
       try {
         await persistComanda();
-        const dueDate = new Date().toISOString().slice(0, 10);
+        const dueDate = ymdSaoPaulo();
         await hubComandaApi.checkout(comandaId, {
           clinic_id: clinicId,
           grouping: 'all',

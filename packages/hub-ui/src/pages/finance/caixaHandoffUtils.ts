@@ -1,6 +1,6 @@
 import { hubFinancialApi } from '../../api/hubFinancialApi';
 import { ymdSaoPaulo } from '../../utils/ymdSaoPaulo';
-import { canCaixaEditOpenComanda } from './hubComandaEditUtils';
+import { canCaixaEditOpenComanda, isCaixaChargeablePendingComanda } from './hubComandaEditUtils';
 
 const BALANCE_EPSILON = 0.02;
 
@@ -94,7 +94,5 @@ export async function enviarComandasAbertasAoFinanceiro(
 export function contarComandasAbertasEditaveis(
   comandas: Array<Record<string, unknown>>,
 ): number {
-  return comandas.filter(
-    (c) => c.status === 'aberta' && canCaixaEditOpenComanda(c),
-  ).length;
+  return comandas.filter((c) => isCaixaChargeablePendingComanda(c)).length;
 }

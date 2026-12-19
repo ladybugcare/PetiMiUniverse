@@ -23,11 +23,11 @@ const TEST_CLINIC_ID = '11111111-1111-4111-8111-111111111101';
 const TEST_UNIT_ID = '22222222-2222-4222-8222-222222222201';
 const CASH_SESSION_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa0001';
 
-function daysAgoIso(days: number, hourUtc = 15): string {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() - days);
-  d.setUTCHours(hourUtc, 0, 0, 0);
-  return d.toISOString();
+/** ISO ao meio-dia de São Paulo, N dias civis antes de hoje em SP. */
+function daysAgoIso(days: number): string {
+  const today = ymdSaoPaulo();
+  const [y, m, d] = today.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d - days, 15, 0, 0)).toISOString();
 }
 
 describe('appendHandoffErrorsToNotes', () => {
@@ -104,6 +104,7 @@ describe('closeCashSession / auto-close com handoff falho', () => {
   it('auto-close fecha com notes de pendência de handoff', async () => {
     const today = ymdSaoPaulo();
     expect(today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(ymdSaoPaulo(daysAgoIso(1)) < today).toBe(true);
 
     const result = await runAutoCloseOverdueJob({});
     expect(result.closed_count).toBe(1);
@@ -114,5 +115,26 @@ describe('closeCashSession / auto-close com handoff falho', () => {
     expect(String(sess?.notes ?? '')).toMatch(/Fechado automaticamente/);
     expect(String(sess?.notes ?? '')).toMatch(/Handoff com pendências/);
     expect(result.sessions[0]?.reason).toBe('handoff_errors:1');
+  });
+
+  it('auto-close grava nas notes comandas cobráveis que o handoff não enviou', async () => {
+    leavePendingMock.mockResolvedValue({
+      handoff_count: 0,
+      skipped_count: 1,
+      results: [],
+      errors: ['1 comanda cobrável permaneceu aberta no caixa após o handoff (6375cf2e) — R$ 5500,00'],
+    });
+    const result = await closeCashSession({
+      sessionId: CASH_SESSION_ID,
+      clinicId: TEST_CLINIC_ID,
+      closingBalance: null,
+      autoClosed: true,
+      abortOnHandoffErrors: false,
+    });
+    expect(result.cash_session.status).toBe('closed');
+    const sess = getMockSupabaseClient()._state.tables.hub_cash_sessions?.[0];
+    expect(String(sess?.notes ?? '')).toMatch(/Fechado automaticamente/);
+    expect(String(sess?.notes ?? '')).toMatch(/comanda cobrável permaneceu aberta/);
+    expect(String(sess?.notes ?? '')).toMatch(/5500/);
   });
 });

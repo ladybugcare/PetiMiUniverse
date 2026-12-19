@@ -36,6 +36,8 @@ import { SolicitacaoEncounterPickerPanel } from './clinic-records/SolicitacaoEnc
 import { defaultClinicalFlagLabel } from '../pets/petClinicalFlags';
 import { hasValidPetDeath, isPetEligibleForNewOp, type PetSituationFilter } from '../pets/petDeath';
 import StartEncounterModal from './StartEncounterModal';
+import { OpenClinicalPresenceDialogHost } from './OpenClinicalPresenceDialogHost';
+import { useOpenClinicalPresenceFlow } from './useOpenClinicalPresenceFlow';
 import '../clientes/clientes.css';
 import '../pets/pets-page.css';
 import './clinica-page.css';
@@ -130,6 +132,12 @@ const HubClinicRecordsPage: React.FC = () => {
   const [newFlagLabel, setNewFlagLabel] = useState('');
   const [startingEncounter, setStartingEncounter] = useState(false);
   const [startEncounterOpen, setStartEncounterOpen] = useState(false);
+  const presenceFlow = useOpenClinicalPresenceFlow({
+    clinicId,
+    petId: selectedId,
+    retryLabel: 'iniciar este',
+    returnTo: `/hub/clinica/prontuarios?petId=${encodeURIComponent(selectedId || '')}`,
+  });
   const [solicitacaoPickerKind, setSolicitacaoPickerKind] = useState<ClinicRecordsSolicitacaoKind | null>(
     null,
   );
@@ -385,6 +393,15 @@ const HubClinicRecordsPage: React.FC = () => {
     setStartEncounterOpen(true);
   };
 
+  useEffect(() => {
+    if (searchParams.get('resume_start') !== '1') return;
+    if (!selectedPet) return;
+    openStartEncounterModal();
+    const next = new URLSearchParams(searchParams);
+    next.delete('resume_start');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, selectedPet, setSearchParams]);
+
   /** Exame/encaminhamento: picker de atendimento → página dedicada. */
   const openSolicitacaoFromRecord = (kind: ClinicRecordsSolicitacaoKind) => {
     if (!assertCanStartEncounter()) return;
@@ -421,6 +438,13 @@ const HubClinicRecordsPage: React.FC = () => {
       setStartEncounterOpen(false);
       navigate(`/hub/clinica/atendimentos/${encounter.id}`, { state: { from: 'records' } });
     } catch (e: unknown) {
+      if (
+        presenceFlow.handleError(e, () => startEncounterFromRecord(_item, opts), {
+          petId: selectedId,
+        })
+      ) {
+        return;
+      }
       showError((e as Error)?.message || 'Erro ao iniciar atendimento');
       throw e;
     } finally {
@@ -490,8 +514,13 @@ const HubClinicRecordsPage: React.FC = () => {
           onClose={() => setStartEncounterOpen(false)}
           onStart={startEncounterFromRecord}
           starting={startingEncounter}
+          onPresenceConflict={(conflict) => {
+            presenceFlow.armRetry(() => setStartEncounterOpen(true), { petId: selectedId });
+            presenceFlow.openConflict(conflict);
+          }}
         />
       ) : null}
+      <OpenClinicalPresenceDialogHost flow={presenceFlow} retryLabel="iniciar este" />
       {clinicId && selectedPet && solicitacaoPickerKind ? (
         <SolicitacaoEncounterPickerPanel
           open

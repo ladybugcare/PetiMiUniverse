@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isPreviousDaySaoPaulo, ymdSaoPaulo } from './ymdSaoPaulo';
+import { isPreviousDaySaoPaulo, ymdSaoPaulo, ymdSaoPauloFromIso } from './ymdSaoPaulo';
 
 describe('ymdSaoPaulo', () => {
   it('formata dia civil em America/Sao_Paulo', () => {
@@ -10,6 +10,12 @@ describe('ymdSaoPaulo', () => {
     // 2026-03-15 03:00 UTC = 2026-03-15 00:00 em SP
     const midnightSp = new Date('2026-03-15T03:00:00.000Z');
     expect(ymdSaoPaulo(midnightSp)).toBe('2026-03-15');
+  });
+
+  it('converte ISO UTC para o dia civil de São Paulo', () => {
+    expect(ymdSaoPauloFromIso('2026-12-19T00:06:59.000Z')).toBe('2026-12-18');
+    expect(ymdSaoPauloFromIso('2026-12-18')).toBe('2026-12-18');
+    expect(ymdSaoPauloFromIso(null)).toBeNull();
   });
 });
 

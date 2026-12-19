@@ -5,7 +5,6 @@ import type {
 } from '../../api/hubFinancialApi';
 import {
   canCaixaCheckoutDayBoardItem,
-  canCaixaEditOpenComanda,
   isCaixaCarryoverPendingComanda,
   isCaixaOwnedDayBoardItem,
   isDayBoardPaidAndComplete,
@@ -205,13 +204,9 @@ export function buildBalcaoChargeQueue(input: {
   );
 
   for (const comanda of input.openComandas) {
-    if (!isCaixaCarryoverPendingComanda(comanda, input.todayYmd) && !canCaixaEditOpenComanda(comanda)) {
-      continue;
-    }
-    if (!canCaixaEditOpenComanda(comanda)) continue;
     const comandaId = String(comanda.id ?? '');
     if (!comandaId || seenComanda.has(comandaId) || dayBoardComandaIds.has(comandaId)) continue;
-    if (!isCaixaCarryoverPendingComanda(comanda, input.todayYmd)) continue;
+    if (!isCaixaCarryoverPendingComanda(comanda, input.todayYmd, { dayBoardComandaIds })) continue;
     seenComanda.add(comandaId);
     const originType = (comanda.origin_type as string | null) ?? null;
     const originId = (comanda.origin_id as string | null) ?? null;

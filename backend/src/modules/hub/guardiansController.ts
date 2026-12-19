@@ -158,6 +158,7 @@ export type HubGuardianPetRow = {
   coat_type: string | null;
   coat_color: string | null;
   birth_date: string | null;
+  avatar_url: string | null;
 };
 
 /** Evita HeadersOverflow no PostgREST (~16KB) em `.in('id', [muitos UUIDs])`. */
@@ -184,6 +185,7 @@ async function fetchPetsByGuardianIds(
     coat_type: string | null;
     coat_color: string | null;
     birth_date: string | null;
+    avatar_url: string | null;
     clinic_id: string;
     deleted_at: string | null;
     deceased_at: string | null;
@@ -200,7 +202,7 @@ async function fetchPetsByGuardianIds(
     const { data: chunk, error } = await supabaseAdmin
       .from('hub_pet_guardians')
       .select(
-        'guardian_id, role, hub_pets(id, name, species, breed, sex, size_tier, coat_type, coat_color, birth_date, clinic_id, deleted_at, deceased_at, death_invalidated_at)'
+        'guardian_id, role, hub_pets(id, name, species, breed, sex, size_tier, coat_type, coat_color, birth_date, avatar_url, clinic_id, deleted_at, deceased_at, death_invalidated_at)'
       )
       .in('guardian_id', part);
 
@@ -229,6 +231,7 @@ async function fetchPetsByGuardianIds(
       coat_type: pet.coat_type ?? null,
       coat_color: pet.coat_color?.trim() || null,
       birth_date: pet.birth_date ?? null,
+      avatar_url: pet.avatar_url?.trim() || null,
     });
     map.set(row.guardian_id, list);
   }

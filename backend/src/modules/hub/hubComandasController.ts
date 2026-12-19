@@ -109,10 +109,17 @@ import {
   CHARGEABLE_RECEIVABLE_STATUSES,
   isFinancialCancelWithoutReturn,
   receivableBillsComandaItem,
+  isReissueCancel,
   receivableKeepsComandaChargeable,
   receivableListableOnComanda,
   receivableResidualCountsTowardBalance,
 } from './hubReceivableCancelCoverage';
+import {
+  formatLeftoverChargeableHandoffNote,
+  isOpenComandaPendingCaixaCount,
+  resolveOrphanHandoffAction,
+  shouldHealStaleEmptyZeroComanda,
+} from './caixaPendingRules';
 import {
   billComandaCheckoutAtomic,
   buildCheckoutStockOuts,
@@ -1311,15 +1318,15 @@ export async function tryVoidComandaAfterSaleFinanciallyEnded(opts: {
 
 /**
  * Contagem usada pelo Financeiro / visão geral — alinhada ao caixa (edit_scopes.caixa + saldo).
- * Cura comandas fantasma (aberta sem saldo cobrável) no enriquecimento.
+ * Enrich em lote (sem heal N+1) para o status do caixa não estourar o tempo.
  */
 export async function countOpenComandasPendingCaixa(
   clinicId: string,
   unitId: string,
-): Promise<{ count: number; total: number }> {
+): Promise<{ count: number; total: number; ids: string[] }> {
   const { data: rows, error } = await supabaseAdmin
     .from('hub_comandas')
-    .select('id, total_amount, status, finance_handoff_at, origin_type, origin_id')
+    .select('id, total_amount, status, finance_handoff_at, origin_type, origin_id, opened_at')
     .eq('clinic_id', clinicId)
     .or(`unit_id.eq.${unitId},unit_id.is.null`)
     .eq('status', 'aberta')
@@ -1327,36 +1334,179 @@ export async function countOpenComandasPendingCaixa(
     .is('deleted_at', null);
   if (error) throw new Error(error.message);
 
+  const list = (rows ?? []) as Record<string, unknown>[];
+  if (!list.length) return { count: 0, total: 0, ids: [] };
+
+  const comandaIds = list.map((r) => r.id as string);
+  const { data: itemRows, error: itemsErr } = await supabaseAdmin
+    .from('hub_comanda_items')
+    .select('id, comanda_id, pet_id, description, sort_order, origin_type, origin_id, item_kind, line_total')
+    .in('comanda_id', comandaIds);
+  if (itemsErr) throw new Error(itemsErr.message);
+
+  const lightMap = await batchLightComandaConference(
+    clinicId,
+    list,
+    (itemRows ?? []) as Array<Record<string, unknown>>,
+  );
+
   let count = 0;
   let total = 0;
-  for (const row of rows ?? []) {
+  const ids: string[] = [];
+  for (const row of list) {
     const comandaId = row.id as string;
-    let { balance_due } = await computeComandaBalancePayload(comandaId, clinicId);
-    if (balance_due <= 0.02) {
-      try {
-        const voided = await tryVoidComandaAfterSaleFinanciallyEnded({
-          clinicId,
-          comandaId,
-          reason: 'Cura automática: sem saldo cobrável',
-        });
-        if (voided.comanda_status === 'cancelada') continue;
-        const closed = await tryAutoCloseComanda(comandaId, clinicId);
-        if (closed) continue;
-        ({ balance_due } = await computeComandaBalancePayload(comandaId, clinicId));
-      } catch (e) {
-        console.warn('[hub_comandas] countOpenComandasPendingCaixa heal', comandaId, e);
-      }
+    const conf = lightMap.get(comandaId);
+    const balance_due = Number(conf?.balance_due ?? row.total_amount ?? 0);
+    if (
+      !isOpenComandaPendingCaixaCount({
+        status: row.status,
+        finance_handoff_at: row.finance_handoff_at,
+        balance_due,
+        scopesCaixa: conf?.edit_scopes?.caixa ?? true,
+      })
+    ) {
+      continue;
     }
-    if (balance_due <= 0.02) continue;
-
-    const operational_complete = await isOperationalCompleteForComanda(row as Record<string, unknown>);
-    const scopes = computeComandaEditScopes(row as Record<string, unknown>, operational_complete, balance_due);
-    if (!scopes.caixa) continue;
-
     count += 1;
     total = round2(total + balance_due);
+    ids.push(comandaId);
   }
-  return { count, total: round2(total) };
+  return { count, total: round2(total), ids };
+}
+
+/** Cura best-effort: fantasma vazia antiga e handoff órfão. Fora do caminho crítico do status. */
+export async function healOpenComandaVisibilityBestEffort(
+  clinicId: string,
+  rows: Array<Record<string, unknown>>,
+): Promise<void> {
+  for (const row of rows) {
+    const comandaId = row.id ? String(row.id) : '';
+    if (!comandaId) continue;
+    try {
+      if (row.finance_handoff_at) {
+        await tryReleaseOrphanFinanceHandoff(comandaId, clinicId);
+        continue;
+      }
+      if (String(row.status ?? '') === 'aberta') {
+        await tryHealStaleEmptyZeroComanda(comandaId, clinicId);
+      }
+    } catch (e) {
+      console.warn('[hub_comandas] healOpenComandaVisibilityBestEffort', comandaId, e);
+    }
+  }
+}
+
+export async function tryHealStaleEmptyZeroComanda(comandaId: string, clinicId: string): Promise<boolean> {
+  const { data: comandaRow } = await supabaseAdmin
+    .from('hub_comandas')
+    .select('id, status, origin_type, total_amount, opened_at, finance_handoff_at')
+    .eq('id', comandaId)
+    .eq('clinic_id', clinicId)
+    .maybeSingle();
+  if (!comandaRow) return false;
+
+  const [{ data: items }, { data: receivables }] = await Promise.all([
+    supabaseAdmin
+      .from('hub_comanda_items')
+      .select('id, line_total')
+      .eq('comanda_id', comandaId)
+      .eq('clinic_id', clinicId),
+    supabaseAdmin
+      .from('hub_receivables')
+      .select('id, status')
+      .eq('comanda_id', comandaId)
+      .eq('clinic_id', clinicId)
+      .is('deleted_at', null),
+  ]);
+  const itemRows = items ?? [];
+  const chargeableItemCount = itemRows.filter((it) => Number(it.line_total ?? 0) > 0.02).length;
+  const activeReceivableCount = (receivables ?? []).filter((r) =>
+    receivableKeepsComandaChargeable(r as { status?: string }),
+  ).length;
+  if (
+    !shouldHealStaleEmptyZeroComanda({
+      status: comandaRow.status,
+      origin_type: comandaRow.origin_type,
+      total_amount: comandaRow.total_amount,
+      itemCount: itemRows.length,
+      chargeableItemCount,
+      activeReceivableCount,
+      opened_at: comandaRow.opened_at,
+    })
+  ) {
+    return false;
+  }
+
+  const now = new Date().toISOString();
+  const { error } = await supabaseAdmin
+    .from('hub_comandas')
+    .update({ status: 'cancelada', closed_at: now, financial_status: 'balanced' })
+    .eq('id', comandaId)
+    .eq('clinic_id', clinicId)
+    .eq('status', 'aberta');
+  if (error) throw new Error(error.message);
+  return true;
+}
+
+export async function tryReleaseOrphanFinanceHandoff(
+  comandaId: string,
+  clinicId: string,
+): Promise<'none' | 'release_to_caixa' | 'void_sale'> {
+  const { data: comandaRow } = await supabaseAdmin
+    .from('hub_comandas')
+    .select('*')
+    .eq('id', comandaId)
+    .eq('clinic_id', clinicId)
+    .maybeSingle();
+  if (!comandaRow) return 'none';
+
+  let siblings: Array<Record<string, unknown>> = [];
+  {
+    const primary = await supabaseAdmin
+      .from('hub_receivables')
+      .select('id, status, returned_amount, cancel_rebill')
+      .eq('comanda_id', comandaId)
+      .eq('clinic_id', clinicId)
+      .is('deleted_at', null);
+    if (primary.error && String(primary.error.message || '').includes('cancel_rebill')) {
+      const legacy = await supabaseAdmin
+        .from('hub_receivables')
+        .select('id, status, returned_amount')
+        .eq('comanda_id', comandaId)
+        .eq('clinic_id', clinicId)
+        .is('deleted_at', null);
+      siblings = (legacy.data ?? []) as Array<Record<string, unknown>>;
+    } else {
+      siblings = (primary.data ?? []) as Array<Record<string, unknown>>;
+    }
+  }
+
+  const action = resolveOrphanHandoffAction({
+    status: comandaRow.status,
+    finance_handoff_at: comandaRow.finance_handoff_at,
+    chargeableReceivableCount: siblings.filter((r) => receivableKeepsComandaChargeable(r)).length,
+    receivableCount: siblings.length,
+    hasReissueCancel: siblings.some((r) => isReissueCancel(r)),
+  });
+  if (action === 'none') return 'none';
+
+  if (action === 'void_sale') {
+    const voided = await tryVoidComandaAfterSaleFinanciallyEnded({
+      clinicId,
+      comandaId,
+      reason: 'Handoff órfão: venda encerrada sem recebível ativo',
+    });
+    if (voided.comanda_status === 'cancelada') return 'void_sale';
+  }
+
+  const { error } = await supabaseAdmin
+    .from('hub_comandas')
+    .update({ finance_handoff_at: null })
+    .eq('id', comandaId)
+    .eq('clinic_id', clinicId)
+    .eq('status', 'aberta');
+  if (error) throw new Error(error.message);
+  return 'release_to_caixa';
 }
 
 /** Fecha comanda aberta quando saldo quitado e sem itens em aberto. */
@@ -1389,7 +1539,11 @@ export async function tryAutoCloseComanda(comandaId: string, clinicId: string): 
   // Cobertura total por pacote: itens podem permanecer em open_item_ids (sem recebível).
   // Só fecha após resgate confirmado — aplicar pacote sozinho não encerra.
   if (balAfter > 0.02) return false;
-  if (itemCount === 0) return false;
+  if (itemCount === 0 || total <= 0.02) {
+    const healed = await tryHealStaleEmptyZeroComanda(comandaId, clinicId);
+    if (healed) return true;
+    if (itemCount === 0) return false;
+  }
   if (stillOpenItems) {
     if (!(hasPackageCoverage && total <= 0.02)) return false;
     const packageItemIds = (detail.items as Array<Record<string, unknown>>)
@@ -5569,6 +5723,18 @@ export async function leavePendingHandoffOpenComandasForUnit(
     handoffCount++;
   }
 
+  try {
+    const leftover = await countOpenComandasPendingCaixa(clinicId, unitId);
+    const leftoverNote = formatLeftoverChargeableHandoffNote({
+      count: leftover.count,
+      total: leftover.total,
+      ids: leftover.ids,
+    });
+    if (leftoverNote) errors.push(leftoverNote);
+  } catch (e) {
+    console.warn('[hub_comandas] leftover chargeable after handoff', e);
+  }
+
   return { handoff_count: handoffCount, skipped_count: skippedCount, results, errors };
 }
 
@@ -7235,6 +7401,11 @@ export const listHubComandas = async (req: Request, res: Response) => {
       return res.status(500).json({ error: error.message });
     }
     const rows = (data ?? []) as Record<string, unknown>[];
+    if (status === 'aberta' && rows.length > 0) {
+      void healOpenComandaVisibilityBestEffort(clinic_id, rows).catch((healErr) => {
+        console.warn('listHubComandas healOpenComandaVisibilityBestEffort', healErr);
+      });
+    }
     const enrichMode = cancellation_pending ? 'true' : enrich ?? 'false';
     const shouldEnrich = enrichMode === 'true' || enrichMode === 'light';
     const comandas = shouldEnrich

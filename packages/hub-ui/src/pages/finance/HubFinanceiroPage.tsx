@@ -17,6 +17,7 @@ import HubPaymentReversalPanel from './HubPaymentReversalPanel';
 import HubExpensesSection from './HubExpensesSection';
 import HubPayablesSection from './HubPayablesSection';
 import { FinanceDayBoardSection } from './FinanceDayBoardSection';
+import { nextOpenComandasAlertState } from './openComandasAlertState';
 import RecebeExceptionsSection from './RecebeExceptionsSection';
 import { useSelectedUnitId } from '../../utils/useSelectedUnitId';
 import '../clientes/clientes.css';
@@ -82,17 +83,25 @@ const HubFinanceiroPage: React.FC = () => {
   const loadOpenComandasAlert = useCallback(async () => {
     if (!clinicId || !unitId) {
       setOpenComandasCount(0);
+      setOpenComandasTotal(0);
       return;
     }
     try {
       const status = await hubFinancialApi.getCashSessionStatus(clinicId, unitId);
-      setOpenComandasCount(status.open_comandas_count ?? 0);
-      setOpenComandasTotal(status.open_comandas_total ?? 0);
+      const next = nextOpenComandasAlertState(
+        { count: 0, total: 0 },
+        {
+          ok: true,
+          count: status.open_comandas_count ?? 0,
+          total: status.open_comandas_total ?? 0,
+        },
+      );
+      setOpenComandasCount(next.count);
+      setOpenComandasTotal(next.total);
       setCashSessionOpen(status.cash_session?.status === 'open');
     } catch {
-      setOpenComandasCount(0);
-      setOpenComandasTotal(0);
-      setCashSessionOpen(null);
+      setOpenComandasCount((prev) => nextOpenComandasAlertState({ count: prev, total: 0 }, { ok: false }).count);
+      setOpenComandasTotal((prev) => nextOpenComandasAlertState({ count: 0, total: prev }, { ok: false }).total);
     }
   }, [clinicId, unitId]);
 

@@ -249,6 +249,7 @@
   background: rgba(200, 106, 77, 0.12);
   border: 1px solid rgba(200, 106, 77, 0.18);
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .hub-clinic-records__avatar--lg {

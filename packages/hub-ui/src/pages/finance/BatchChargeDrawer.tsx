@@ -14,6 +14,7 @@ import {
   HUB_PAYMENT_METHOD_LABELS,
 } from '../../utils/hubPaymentMethods';
 import { useSelectedUnitId } from '../../utils/useSelectedUnitId';
+import { ymdSaoPaulo } from '../../utils/ymdSaoPaulo';
 import {
   assertSameGuardian,
   sumBatchChargeAmount,
@@ -88,7 +89,7 @@ export const BatchChargeDrawer: React.FC<BatchChargeDrawerProps> = ({
   const [acceptedPaymentMethods, setAcceptedPaymentMethods] = useState<HubPaymentMethod[]>([]);
   const [cashSessionId, setCashSessionId] = useState<string | null>(cashSessionIdProp ?? null);
   const [sessionReady, setSessionReady] = useState(() => cashSessionIdProp !== undefined);
-  const [dueDate, setDueDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dueDate, setDueDate] = useState(() => ymdSaoPaulo());
   const [submitting, setSubmitting] = useState(false);
   /** Chaves de idempotência do último submit — reutilizadas após timeout/retry. */
   const idempotencyKeysRef = useRef<Record<string, string>>({});

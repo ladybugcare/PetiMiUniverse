@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BedDouble,
@@ -18,6 +18,11 @@ import { useAlert } from '../../../components/AlertProvider';
 import { HubLoading } from '../../../components/HubLoading';
 import { HubSearchableCombobox } from '../../../components/HubSearchableCombobox';
 import { HubTabs } from '../../../components/HubTabs';
+import {
+  HubImageLightbox,
+  isImageMimeType,
+  type HubLightboxImage,
+} from '../../../components/HubImageLightbox';
 import { ClinicRecordsTermsPanel } from './ClinicRecordsTermsPanel';
 import { HubPrescriptionHistoryList } from '../../../components/clinical/HubPrescriptionHistoryList';
 import { HubPreventiveApplyPanel } from '../HubPreventiveApplyPanel';
@@ -46,7 +51,8 @@ import { PetProfileHistoryList } from '../../pets/PetProfileHistoryList';
 import { PET_CLINICAL_FLAG_OPTIONS, defaultClinicalFlagLabel, neuteredLabel } from '../../pets/petClinicalFlags';
 import { behaviorTagLabel } from '../../pets/petBehaviorTags';
 import { hasValidPetDeath, isPetEligibleForNewOp, petSituationLabel } from '../../pets/petDeath';
-import { petInitials, sexLabel } from '../vet-cockpit/vetCockpitUtils';
+import { sexLabel } from '../vet-cockpit/vetCockpitUtils';
+import { HubPetAvatar } from '../../../components/HubPetAvatar';
 import { HOSP_STATUS_LABEL } from '../hospital/hospDisplay';
 import { SURGERY_STATUS_LABEL } from '../surgery/surgDisplay';
 import {
@@ -201,7 +207,21 @@ const ClinicRecordsDetail: React.FC<Props> = ({
   const [resultAttachmentOnly, setResultAttachmentOnly] = useState(false);
   const [preventiveOpen, setPreventiveOpen] = useState(false);
   const [dewormings, setDewormings] = useState<HubDeworming[]>([]);
+  const [lightbox, setLightbox] = useState<{ images: HubLightboxImage[]; index: number } | null>(null);
   const { showConfirm, showError, showSuccess } = useAlert();
+
+  const orphanAttachments = useMemo(
+    () => attachments.filter((a) => !a.hub_exam_id || !exams.some((ex) => ex.id === a.hub_exam_id)),
+    [attachments, exams],
+  );
+  const orphanImages = useMemo(
+    () => orphanAttachments.filter((a) => isImageMimeType(a.mime_type)),
+    [orphanAttachments],
+  );
+  const orphanFiles = useMemo(
+    () => orphanAttachments.filter((a) => !isImageMimeType(a.mime_type)),
+    [orphanAttachments],
+  );
 
   const reversePreventive = (
     kind: 'vaccination' | 'deworming',
@@ -331,9 +351,11 @@ const ClinicRecordsDetail: React.FC<Props> = ({
       <div className="hub-clinic-records__detail-scroll">
         <header className="hub-clinic-records__header">
           <div className="hub-clinic-records__title-row">
-            <div className="hub-clinic-records__avatar hub-clinic-records__avatar--lg" aria-hidden>
-              {petInitials(pet.name)}
-            </div>
+            <HubPetAvatar
+              name={pet.name}
+              avatarUrl={pet.avatar_url}
+              className="hub-clinic-records__avatar hub-clinic-records__avatar--lg"
+            />
             <div className="hub-clinic-records__title-text">
               <h1 className="hub-clinic-records__pet-name">
                 <Link
@@ -1007,12 +1029,41 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                   </RecordGroup>
                 ) : null}
 
-                {attachments.filter((a) => !a.hub_exam_id || !exams.some((ex) => ex.id === a.hub_exam_id)).length > 0 ? (
-                  <RecordGroup title="Anexos" hint="Arquivos do prontuário">
-                    <ul className="hub-rx-cards">
-                      {attachments
-                        .filter((a) => !a.hub_exam_id || !exams.some((ex) => ex.id === a.hub_exam_id))
-                        .map((a) => (
+                {orphanAttachments.length > 0 ? (
+                  <RecordGroup title="Anexos" hint="Fotos e arquivos do atendimento">
+                    {orphanImages.length > 0 ? (
+                      <div className="hub-cws-attach-grid" style={{ marginBottom: orphanFiles.length ? 16 : 0 }}>
+                        {orphanImages.map((a) => (
+                          <button
+                            key={a.id}
+                            type="button"
+                            className="hub-cws-attach-card hub-cws-attach-card--image"
+                            onClick={() => {
+                              const images: HubLightboxImage[] = orphanImages.map((img) => ({
+                                src: attachmentPublicUrl(img.storage_path),
+                                title: img.title || img.file_name,
+                              }));
+                              const index = Math.max(
+                                0,
+                                orphanImages.findIndex((img) => img.id === a.id),
+                              );
+                              setLightbox({ images, index });
+                            }}
+                          >
+                            <span className="hub-cws-attach-card__thumb">
+                              <img src={attachmentPublicUrl(a.storage_path)} alt="" loading="lazy" />
+                            </span>
+                            <span className="hub-cws-attach-card__name">{a.title || a.file_name}</span>
+                            <span className="hub-cws-attach-card__meta">
+                              {a.uploaded_at ? formatRecordDateTime(a.uploaded_at) : 'Imagem'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                    {orphanFiles.length > 0 ? (
+                      <ul className="hub-rx-cards">
+                        {orphanFiles.map((a) => (
                           <li key={a.id} className="hub-rx-card">
                             <div className="hub-rx-card__head">
                               <span className="hub-rx-kind hub-rx-kind--home">
@@ -1037,7 +1088,8 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                             </a>
                           </li>
                         ))}
-                    </ul>
+                      </ul>
+                    ) : null}
                   </RecordGroup>
                 ) : null}
               </div>
@@ -1290,6 +1342,14 @@ const ClinicRecordsDetail: React.FC<Props> = ({
           }}
         />
       ) : null}
+
+      <HubImageLightbox
+        open={Boolean(lightbox)}
+        images={lightbox?.images ?? []}
+        index={lightbox?.index ?? 0}
+        onClose={() => setLightbox(null)}
+        onIndexChange={(next) => setLightbox((prev) => (prev ? { ...prev, index: next } : prev))}
+      />
     </div>
   );
 };

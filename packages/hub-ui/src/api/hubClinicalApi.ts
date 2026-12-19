@@ -22,7 +22,14 @@ export type HubClinicalCase = {
   closed_at: string | null;
   created_at: string;
   updated_at: string;
-  pet?: { id: string; name: string; species?: string; breed?: string | null; birth_date?: string | null } | null;
+  pet?: {
+    id: string;
+    name: string;
+    species?: string;
+    breed?: string | null;
+    birth_date?: string | null;
+    avatar_url?: string | null;
+  } | null;
   primary_veterinarian?: { id: string; full_name: string } | null;
   guardian_snapshot?: { id: string; full_name: string } | null;
 };
@@ -40,6 +47,7 @@ export type HubEncounterPet = {
   coat_type?: string | null;
   behavior_tags?: string[] | null;
   neutered?: boolean | null;
+  avatar_url?: string | null;
 };
 
 export type HubEncounterOperationalPhase = 'awaiting_exams' | 'exams_returned';
@@ -546,6 +554,20 @@ export type DayBoardResponse = {
 };
 
 export const hubEncountersApi = {
+  openPresence(
+    clinicId: string,
+    petId: string,
+    opts?: { excludeAppointmentId?: string },
+  ) {
+    const q = new URLSearchParams({
+      clinic_id: clinicId,
+      pet_id: petId,
+    });
+    if (opts?.excludeAppointmentId) q.set('exclude_appointment_id', opts.excludeAppointmentId);
+    return apiRequest(`${encBase}/open-presence?${q}`) as Promise<{
+      presence: Record<string, unknown> | null;
+    }>;
+  },
   dayBoard(
     clinicId: string,
     range: { dateYmd: string; from: string; to: string },

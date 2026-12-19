@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   BedDouble,
@@ -22,6 +22,8 @@ import {
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { getSelectedUnitId } from '../../utils/useSelectedUnitId';
 import { useAlert } from '../../components/AlertProvider';
+import { OpenClinicalPresenceDialogHost } from './OpenClinicalPresenceDialogHost';
+import { useOpenClinicalPresenceFlow } from './useOpenClinicalPresenceFlow';
 import { HubLoading } from '../../components/HubLoading';
 import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
 import {
@@ -53,12 +55,17 @@ import {
 import { HubPrescriptionHistoryList } from '../../components/clinical/HubPrescriptionHistoryList';
 import { HubEncounterClinicalDocumentsList } from '../../components/clinical/HubEncounterClinicalDocumentsList';
 import {
+  HubImageLightbox,
+  isImageMimeType,
+  type HubLightboxImage,
+} from '../../components/HubImageLightbox';
+import {
   clinicalCaseDisplayTitle,
   clinicalCaseTitleFallbacks,
   isGenericClinicalCaseTitle,
 } from './clinicalCaseTitle';
 import { petAgeDetailedLabel } from '../pets/petAge';
-import { petInitials } from './vet-cockpit/vetCockpitUtils';
+import { HubPetAvatar } from '../../components/HubPetAvatar';
 import {
   encounterStatusLabel,
   encounterTypeLabel,
@@ -98,6 +105,25 @@ type TabId =
   | 'encaminhamentos'
   | 'anexos'
   | 'financeiro';
+
+const CASE_TAB_IDS: TabId[] = [
+  'resumo',
+  'timeline',
+  'atendimentos',
+  'prescricoes',
+  'vacinas',
+  'internacoes',
+  'cirurgias',
+  'exames',
+  'encaminhamentos',
+  'anexos',
+  'financeiro',
+];
+
+function tabFromSearchParam(raw: string | null): TabId | null {
+  if (!raw) return null;
+  return CASE_TAB_IDS.includes(raw as TabId) ? (raw as TabId) : null;
+}
 
 const STATUS_LABELS: Record<HubClinicalCaseStatus, string> = {
   active: 'Ativo',
@@ -158,6 +184,7 @@ const CASE_NAV: Array<{
 
 const HubClinicCasePage: React.FC = () => {
   const { caseId } = useParams<{ caseId: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const clinicId = getStoredClinicId();
   const navigate = useNavigate();
   const { showError, showSuccess } = useAlert();
@@ -167,7 +194,8 @@ const HubClinicCasePage: React.FC = () => {
   const canFinancial = hasPermission('hub.financial.read');
 
   const [clinicalCase, setClinicalCase] = useState<HubClinicalCase | null>(null);
-  const [tab, setTab] = useState<TabId>('resumo');
+  const [tab, setTab] = useState<TabId>(() => tabFromSearchParam(searchParams.get('tab')) ?? 'resumo');
+  const [lightbox, setLightbox] = useState<{ images: HubLightboxImage[]; index: number } | null>(null);
   const [timelineEvents, setTimelineEvents] = useState<HubClinicalTimelineEvent[]>([]);
   const [encounters, setEncounters] = useState<HubEncounter[]>([]);
   const [prescriptions, setPrescriptions] = useState<HubPrescription[]>([]);
@@ -185,6 +213,11 @@ const HubClinicCasePage: React.FC = () => {
   const [newStatus, setNewStatus] = useState<HubClinicalCaseStatus>('active');
   const [savingStatus, setSavingStatus] = useState(false);
   const [startingEncounter, setStartingEncounter] = useState(false);
+  const presenceFlow = useOpenClinicalPresenceFlow({
+    clinicId,
+    retryLabel: 'iniciar este',
+    returnTo: caseId ? `/hub/clinica/casos/${caseId}` : '/hub/clinica',
+  });
   const [reopenOpen, setReopenOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState('');
   const [reopenAction, setReopenAction] = useState<'encounter' | 'status' | 'internacao' | 'cirurgia' | null>(null);
@@ -281,6 +314,29 @@ const HubClinicCasePage: React.FC = () => {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    const fromUrl = tabFromSearchParam(searchParams.get('tab'));
+    if (fromUrl && fromUrl !== tab) setTab(fromUrl);
+    // Só reage à URL — evita loop com setSearchParams ao trocar aba.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  const selectTab = useCallback(
+    (next: TabId) => {
+      setTab(next);
+      setSearchParams(
+        (prev) => {
+          const q = new URLSearchParams(prev);
+          if (next === 'resumo') q.delete('tab');
+          else q.set('tab', next);
+          return q;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
   const titleFallbacks = useMemo(
     () => clinicalCaseTitleFallbacks(encounters, caseId),
     [encounters, caseId],
@@ -353,6 +409,13 @@ const HubClinicCasePage: React.FC = () => {
       });
       navigate(`/hub/clinica/atendimentos/${encounter.id}`);
     } catch (e: unknown) {
+      if (
+        presenceFlow.handleError(e, () => startEncounterInCase(reopenReasonValue), {
+          petId: clinicalCase.pet_id,
+        })
+      ) {
+        return;
+      }
       showError((e as Error)?.message || 'Erro ao criar atendimento');
     } finally {
       setStartingEncounter(false);
@@ -371,8 +434,23 @@ const HubClinicCasePage: React.FC = () => {
       setReopenOpen(true);
       return;
     }
-    void startEncounterInCase();
+    void (async () => {
+      if (clinicalCase.pet_id) {
+        const blocked = await presenceFlow.preflight(clinicalCase.pet_id, null, () => startEncounterInCase());
+        if (blocked) return;
+      }
+      await startEncounterInCase();
+    })();
   };
+
+  useEffect(() => {
+    if (searchParams.get('resume_start') !== '1') return;
+    if (!clinicalCase || !canWrite) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('resume_start');
+    setSearchParams(next, { replace: true });
+    requestNewEncounter();
+  }, [searchParams, clinicalCase, canWrite, setSearchParams]);
 
   const persistReopenAndGo = async (reason: string, dest: 'internacao' | 'cirurgia') => {
     if (!clinicId || !caseId || !clinicalCase) return;
@@ -394,6 +472,10 @@ const HubClinicCasePage: React.FC = () => {
     }
     if (reopenAction === 'encounter') {
       setReopenOpen(false);
+      if (clinicalCase?.pet_id) {
+        const blocked = await presenceFlow.preflight(clinicalCase.pet_id, null, () => startEncounterInCase(reason));
+        if (blocked) return;
+      }
       await startEncounterInCase(reason);
       return;
     }
@@ -609,9 +691,11 @@ const HubClinicCasePage: React.FC = () => {
       <header className="hub-clinic-case-page__hero">
         <div className="hub-clinic-case-page__hero-top">
           <div className="hub-clinic-case-page__identity">
-            <div className="hub-clinic-records__avatar hub-clinic-records__avatar--lg" aria-hidden>
-              {petInitials(petName)}
-            </div>
+            <HubPetAvatar
+              name={petName}
+              avatarUrl={clinicalCase.pet?.avatar_url}
+              className="hub-clinic-records__avatar hub-clinic-records__avatar--lg"
+            />
             <div className="hub-clinic-records__title-text">
               <p className="hub-clinic-records__kicker">Caso clínico</p>
               {editingTitle ? (
@@ -778,7 +862,7 @@ const HubClinicCasePage: React.FC = () => {
               key={stat.id}
               type="button"
               className="hub-clinic-records__stat hub-clinic-case-page__stat-btn"
-              onClick={() => setTab(stat.id)}
+              onClick={() => selectTab(stat.id)}
             >
               <stat.Icon size={16} aria-hidden />
               <span className="hub-clinic-records__stat-value">{stat.value}</span>
@@ -834,7 +918,7 @@ const HubClinicCasePage: React.FC = () => {
                 key={id}
                 type="button"
                 className={`hub-cws-rail__btn ${tab === id ? 'hub-cws-rail__btn--active' : ''}`}
-                onClick={() => setTab(id)}
+                onClick={() => selectTab(id)}
               >
                 <Icon size={18} className="hub-cws-rail__icon" aria-hidden />
                 <span className="hub-clinic-case-page__rail-label">{label}</span>
@@ -1246,20 +1330,70 @@ const HubClinicCasePage: React.FC = () => {
           {attachments.length === 0 ? (
             <p className="hub-clinic-records__tab-empty">Nenhum anexo dos atendimentos deste caso.</p>
           ) : (
-            <ul className="hub-clinic-records__list">
-              {attachments.map((a) => (
-                <li key={a.id}>
-                  <a href={attachmentPublicUrl(a.storage_path)} target="_blank" rel="noreferrer" className="hub-clientes__link">
-                    {a.title || a.file_name}
-                  </a>
-                  {a.uploaded_at ? (
-                    <span className="hub-clientes__muted" style={{ marginLeft: 8 }}>
-                      {String(a.uploaded_at).slice(0, 10)}
-                    </span>
+            (() => {
+              const imageItems = attachments.filter((a) => isImageMimeType(a.mime_type));
+              const otherItems = attachments.filter((a) => !isImageMimeType(a.mime_type));
+              const openImage = (attachment: HubClinicalAttachment) => {
+                const images: HubLightboxImage[] = imageItems.map((a) => ({
+                  src: attachmentPublicUrl(a.storage_path),
+                  title: a.title || a.file_name,
+                }));
+                const index = Math.max(
+                  0,
+                  imageItems.findIndex((a) => a.id === attachment.id),
+                );
+                setLightbox({ images, index });
+              };
+              return (
+                <>
+                  {imageItems.length > 0 ? (
+                    <div className="hub-cws-attach-block">
+                      <p className="hub-cws-attach-block__label">Fotos do caso</p>
+                      <div className="hub-cws-attach-grid">
+                        {imageItems.map((a) => (
+                          <button
+                            key={a.id}
+                            type="button"
+                            className="hub-cws-attach-card hub-cws-attach-card--image"
+                            onClick={() => openImage(a)}
+                          >
+                            <span className="hub-cws-attach-card__thumb">
+                              <img src={attachmentPublicUrl(a.storage_path)} alt="" loading="lazy" />
+                            </span>
+                            <span className="hub-cws-attach-card__name">{a.title || a.file_name}</span>
+                            <span className="hub-cws-attach-card__meta">
+                              {a.uploaded_at ? String(a.uploaded_at).slice(0, 10) : 'Imagem'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   ) : null}
-                </li>
-              ))}
-            </ul>
+                  {otherItems.length > 0 ? (
+                    <div className="hub-cws-attach-block">
+                      <p className="hub-cws-attach-block__label">Outros arquivos</p>
+                      <div className="hub-cws-attach-grid">
+                        {otherItems.map((a) => (
+                          <a
+                            key={a.id}
+                            href={attachmentPublicUrl(a.storage_path)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="hub-cws-attach-card"
+                          >
+                            <span className="hub-cws-attach-card__name">{a.title || a.file_name}</span>
+                            <span className="hub-cws-attach-card__meta">
+                              {a.mime_type || 'Arquivo'}
+                              {a.uploaded_at ? ` · ${String(a.uploaded_at).slice(0, 10)}` : ''}
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              );
+            })()
           )}
         </div>
       )}
@@ -1361,6 +1495,15 @@ const HubClinicCasePage: React.FC = () => {
           </div>
         </div>
       ) : null}
+
+      <OpenClinicalPresenceDialogHost flow={presenceFlow} retryLabel="iniciar este" />
+      <HubImageLightbox
+        open={Boolean(lightbox)}
+        images={lightbox?.images ?? []}
+        index={lightbox?.index ?? 0}
+        onClose={() => setLightbox(null)}
+        onIndexChange={(next) => setLightbox((prev) => (prev ? { ...prev, index: next } : prev))}
+      />
     </div>
   );
 };

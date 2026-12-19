@@ -38,6 +38,7 @@ import {
   filterEnabledPaymentMethods,
   paymentMethodLabel,
 } from '../../utils/hubPaymentMethods';
+import { ymdSaoPaulo } from '../../utils/ymdSaoPaulo';
 import {
   CheckoutDrawerActionTabs,
   CheckoutDrawerBillingShell,
@@ -129,7 +130,7 @@ export function ComandaCheckoutDrawer({
   const [grouping, setGrouping] = useState<'all' | 'by_pet'>('all');
   const [tutorGroupIdx, setTutorGroupIdx] = useState(0);
   const [action, setAction] = useState<CheckoutDrawerBillingAction>('receive_now');
-  const [dueDate, setDueDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dueDate, setDueDate] = useState(() => ymdSaoPaulo());
   const [paymentLines, setPaymentLines] = useState<CheckoutPaymentLine[]>([]);
   const [acceptedPaymentMethods, setAcceptedPaymentMethods] = useState<HubPaymentMethod[]>([]);
   const [cardMachineFees, setCardMachineFees] = useState<CardMachineFees>(emptyCardMachineFees);

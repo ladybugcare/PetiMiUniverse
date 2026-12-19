@@ -2,8 +2,6 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { supabaseAdmin } from '../../config/supabase';
 import {
-  PET_OPEN_CLINICAL_CODE,
-  PET_OPEN_CLINICAL_MSG,
   findOpenClinicalPresenceForPet,
   openClinicalPresenceConflictPayload,
 } from './hubClinicalOpenPresence';
@@ -223,16 +221,10 @@ export const applyHubPreventive = async (req: Request, res: Response) => {
         patchHubEncounter,
       });
     } else {
-      return res.status(409).json(openClinicalPresenceConflictPayload(open));
+      return res.status(409).json(await openClinicalPresenceConflictPayload(b.clinic_id, open));
     }
   } else if (open?.kind === 'appointment') {
-    return res.status(409).json({
-      error: PET_OPEN_CLINICAL_MSG,
-      code: PET_OPEN_CLINICAL_CODE,
-      open_kind: open.kind,
-      open_id: open.id,
-      open_status: open.status,
-    });
+    return res.status(409).json(await openClinicalPresenceConflictPayload(b.clinic_id, open));
   }
 
   const chiefComplaint = b.kind === 'vaccine' ? 'Vacinação' : 'Vermifugação';

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { User, Dog, Loader2, Stethoscope, Calendar, Siren, Info, Zap, Plus } from 'lucide-react';
+import { User, Dog, Loader2, Stethoscope, Calendar, Siren, Zap, Plus } from 'lucide-react';
 import { HubSidePanel } from '../../components/HubSidePanel';
 import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
 import type { HubComboboxOption } from '../../components/HubSearchableCombobox';
@@ -7,7 +7,7 @@ import { hubStaffApi, type HubStaffMember } from '../../api/hubStaffApi';
 import { HubCancelButton } from '../../components/HubCancelButton';
 import { hubGuardiansApi, type HubGuardianPet } from '../../api/hubGuardiansApi';
 import { hubServiceTypesApi, type HubServiceType } from '../../api/hubServiceTypesApi';
-import { isOperationalClinicalGroup, normalizeServiceGroupSlug, serviceGroupLabel } from '../../utils/serviceTypeSlug';
+import { normalizeServiceGroupSlug } from '../../utils/serviceTypeSlug';
 import type { NewAppointmentInitial } from '../agenda/NewAppointmentModal';
 import {
   ReceptionQuickRegisterPanel,
@@ -19,6 +19,7 @@ import {
 } from '../../components/CareLocationFields';
 import { todayYmd } from './clinicalDisplay';
 import '../agenda/new-appointment-modal.css';
+import './ClinicWalkInPanel.css';
 
 type Props = {
   open: boolean;
@@ -131,19 +132,14 @@ const ClinicWalkInPanel: React.FC<Props> = ({
   useEffect(() => {
     if (!open || !clinicId) return;
     void hubServiceTypesApi.list(clinicId, false, false).then((r) => {
+      // Só grupo Clínica: internação e cirurgia têm fluxos próprios (Nova internação / Nova cirurgia).
       const rows = (r.service_types ?? []).filter((st) => {
         if (st.active === false) return false;
         if (st.deleted_at) return false;
-        const g = normalizeServiceGroupSlug(st.service_group);
-        return isOperationalClinicalGroup(g);
+        return normalizeServiceGroupSlug(st.service_group) === 'clinica';
       });
       setClinicalServiceRows(rows);
-      setClinicalServiceOptions(
-        rows.map((st) => ({
-          value: st.id,
-          label: `${st.name} (${serviceGroupLabel(normalizeServiceGroupSlug(st.service_group))})`,
-        })),
-      );
+      setClinicalServiceOptions(rows.map((st) => ({ value: st.id, label: st.name })));
     });
   }, [open, clinicId]);
 
@@ -314,7 +310,6 @@ const ClinicWalkInPanel: React.FC<Props> = ({
     onScheduleAgenda(initial);
   };
 
-
   const footer = (
     <>
       <HubCancelButton onClick={onClose} disabled={submitting} />
@@ -357,7 +352,7 @@ const ClinicWalkInPanel: React.FC<Props> = ({
       titleIcon={<Stethoscope size={22} strokeWidth={2} aria-hidden />}
       footer={footer}
     >
-      <div className="nam-form">
+      <div className="nam-form clinic-walkin">
         <div className="nam-section nam-section--quick">
           <div className="nam-quick-card">
             <div className="nam-row nam-row--cols2">
@@ -423,115 +418,105 @@ const ClinicWalkInPanel: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="nam-row">
-              <button
-                type="button"
-                className="nam-quick-register-btn"
-                onClick={guardianId ? openQuickRegisterPetsOnly : openQuickRegisterFull}
+            <button
+              type="button"
+              className="nam-quick-register-btn"
+              onClick={guardianId ? openQuickRegisterPetsOnly : openQuickRegisterFull}
+            >
+              <Plus size={16} strokeWidth={2} aria-hidden />
+              {guardianId ? 'Cadastrar outros pets' : 'Cadastrar tutor e pets'}
+            </button>
+
+            <hr className="clinic-walkin__divider" />
+
+            <div className="clinic-walkin__block">
+              <span className="clinic-walkin__block-label" id="clinic-walkin-entry-label">
+                Tipo de entrada
+              </span>
+              <div
+                className="clinic-walkin__seg"
+                role="radiogroup"
+                aria-labelledby="clinic-walkin-entry-label"
               >
-                <Plus size={16} strokeWidth={2} aria-hidden />
-                {guardianId ? 'Cadastrar outros pets' : 'Cadastrar tutor e pets'}
-              </button>
-            </div>
-
-            <div className="nam-intake-walkin-entry-compact">
-              <div className="nam-field" style={{ marginTop: 4 }}>
-                <span className="nam-label">Tipo de entrada</span>
-                <div className="nam-intake-choice-grid">
-                  <button
-                    type="button"
-                    className={`nam-intake-choice-card${entryKind === 'routine' ? ' nam-intake-choice-card--selected' : ''}`}
-                    onClick={() => {
-                      setEntryKind('routine');
-                      setRoutineAgendaMode('immediate');
-                    }}
-                  >
-                    <span className="nam-intake-choice-card__radio" aria-hidden />
-                    <Calendar size={18} strokeWidth={2} className="nam-intake-choice-card__glyph" aria-hidden />
-                    <span className="nam-intake-choice-card__text">
-                      <span className="nam-intake-choice-card__title">Consulta de rotina</span>
-                      <span className="nam-intake-choice-card__desc">Agendamento planejado e não urgente.</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`nam-intake-choice-card${entryKind === 'emergency' ? ' nam-intake-choice-card--selected' : ''}`}
-                    onClick={() => setEntryKind('emergency')}
-                  >
-                    <span className="nam-intake-choice-card__radio" aria-hidden />
-                    <Siren size={18} strokeWidth={2} className="nam-intake-choice-card__glyph" aria-hidden />
-                    <span className="nam-intake-choice-card__text">
-                      <span className="nam-intake-choice-card__title">Urgência / emergência</span>
-                      <span className="nam-intake-choice-card__desc">
-                        Atendimento imediato para casos de urgência ou emergência.
-                      </span>
-                    </span>
-                  </button>
-                </div>
-                {entryKind === 'emergency' ? (
-                  <div className="nam-intake-callout nam-intake-callout--emergency nam-intake-callout--walkin-tight">
-                    <Siren size={16} strokeWidth={2} className="nam-intake-callout__icon" aria-hidden />
-                    <p>
-                      A urgência entra na fila como <strong>Aguardando</strong> — tutor e pet são{' '}
-                      <strong>opcionais</strong> neste momento e podem ser identificados antes do atendimento. O
-                      profissional clica <strong>Atender</strong> na fila para iniciar.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="nam-intake-callout nam-intake-callout--info nam-intake-callout--walkin-tight">
-                    <Info size={16} strokeWidth={2} className="nam-intake-callout__icon" aria-hidden />
-                    <p>
-                      Na rotina você pode <strong>registrar na fila agora</strong> (encaixe) ou{' '}
-                      <strong>só agendar</strong> outro horário na agenda. O profissional inicia o atendimento pela
-                      fila. O tutor é obrigatório nas duas opções.
-                    </p>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={entryKind === 'routine'}
+                  className={`clinic-walkin__seg-btn${entryKind === 'routine' ? ' clinic-walkin__seg-btn--on' : ''}`}
+                  onClick={() => {
+                    setEntryKind('routine');
+                    setRoutineAgendaMode('immediate');
+                  }}
+                >
+                  <Calendar size={15} strokeWidth={2} aria-hidden />
+                  Rotina
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={entryKind === 'emergency'}
+                  className={`clinic-walkin__seg-btn${entryKind === 'emergency' ? ' clinic-walkin__seg-btn--on' : ''}`}
+                  onClick={() => setEntryKind('emergency')}
+                >
+                  <Siren size={15} strokeWidth={2} aria-hidden />
+                  Urgência
+                </button>
               </div>
-
-              {entryKind === 'routine' && onScheduleAgenda ? (
-                <div className="nam-field" style={{ marginTop: 6 }}>
-                  <span className="nam-label">Rotina — próximo passo</span>
-                  <div className="nam-intake-choice-grid">
-                    <button
-                      type="button"
-                      className={`nam-intake-choice-card${routineAgendaMode === 'immediate' ? ' nam-intake-choice-card--selected' : ''}`}
-                      onClick={() => setRoutineAgendaMode('immediate')}
-                    >
-                      <span className="nam-intake-choice-card__radio" aria-hidden />
-                      <Stethoscope size={18} strokeWidth={2} className="nam-intake-choice-card__glyph" aria-hidden />
-                      <span className="nam-intake-choice-card__text">
-                        <span className="nam-intake-choice-card__title">Atender agora</span>
-                        <span className="nam-intake-choice-card__desc">Encaixe na agenda principal no horário atual.</span>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`nam-intake-choice-card${routineAgendaMode === 'schedule' ? ' nam-intake-choice-card--selected' : ''}`}
-                      onClick={() => setRoutineAgendaMode('schedule')}
-                    >
-                      <span className="nam-intake-choice-card__radio" aria-hidden />
-                      <Calendar size={18} strokeWidth={2} className="nam-intake-choice-card__glyph" aria-hidden />
-                      <span className="nam-intake-choice-card__text">
-                        <span className="nam-intake-choice-card__title">Agendar outro horário</span>
-                        <span className="nam-intake-choice-card__desc">
-                          Abre a agenda principal para escolher data e hora.
-                        </span>
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              ) : null}
+              {entryKind === 'emergency' ? (
+                <p className="clinic-walkin__hint clinic-walkin__hint--emergency">
+                  Entra na fila como <strong>Aguardando</strong>. Tutor e pet são opcionais agora.
+                </p>
+              ) : (
+                <p className="clinic-walkin__hint clinic-walkin__hint--info">
+                  Tutor e pet são obrigatórios. Escolha atender agora ou agendar outro horário.
+                </p>
+              )}
             </div>
+
+            {entryKind === 'routine' && onScheduleAgenda ? (
+              <div className="clinic-walkin__block">
+                <span className="clinic-walkin__block-label" id="clinic-walkin-next-label">
+                  Próximo passo
+                </span>
+                <div
+                  className="clinic-walkin__seg"
+                  role="radiogroup"
+                  aria-labelledby="clinic-walkin-next-label"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={routineAgendaMode === 'immediate'}
+                    className={`clinic-walkin__seg-btn${routineAgendaMode === 'immediate' ? ' clinic-walkin__seg-btn--on' : ''}`}
+                    onClick={() => setRoutineAgendaMode('immediate')}
+                  >
+                    <Stethoscope size={15} strokeWidth={2} aria-hidden />
+                    Atender agora
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={routineAgendaMode === 'schedule'}
+                    className={`clinic-walkin__seg-btn${routineAgendaMode === 'schedule' ? ' clinic-walkin__seg-btn--on' : ''}`}
+                    onClick={() => setRoutineAgendaMode('schedule')}
+                  >
+                    <Calendar size={15} strokeWidth={2} aria-hidden />
+                    Agendar
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            <hr className="clinic-walkin__divider" />
 
             <div className="nam-field">
               <label className="nam-label" htmlFor="clinic-walkin-service">
-                Serviço (Clínica, Internação ou Cirurgia)
+                Serviço clínico
               </label>
               {clinicalServiceOptions.length === 0 ? (
                 <p className="nam-muted">
-                  Nenhum tipo de serviço ativo nessas áreas. Configure em Serviços (grupos Clínica, Internação ou
-                  Cirurgia).
+                  Nenhum serviço clínico ativo. Configure em Serviços (grupo Clínica). Internação e
+                  cirurgia usam os botões próprios.
                 </p>
               ) : (
                 <HubSearchableCombobox
@@ -574,7 +559,7 @@ const ClinicWalkInPanel: React.FC<Props> = ({
                 className="nam-textarea"
                 value={complaint}
                 onChange={(e) => setComplaint(e.target.value)}
-                rows={4}
+                rows={3}
                 maxLength={1000}
                 placeholder="Descreva o motivo do atendimento…"
               />
@@ -587,7 +572,6 @@ const ClinicWalkInPanel: React.FC<Props> = ({
               onChange={setCareLocation}
               idPrefix="walkin-care"
             />
-
           </div>
         </div>
       </div>

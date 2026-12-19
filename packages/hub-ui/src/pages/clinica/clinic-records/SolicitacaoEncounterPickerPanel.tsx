@@ -11,6 +11,8 @@ import {
 } from '../../../api/hubClinicalApi';
 import type { HubPet } from '../../../api/hubPetsApi';
 import { getSelectedUnitId } from '../../../utils/useSelectedUnitId';
+import { OpenClinicalPresenceDialogHost } from '../OpenClinicalPresenceDialogHost';
+import { useOpenClinicalPresenceFlow } from '../useOpenClinicalPresenceFlow';
 import { encounterStatusLabel, encounterTypeLabel, formatRecordDateTime } from './clinicRecordsUtils';
 import type { ClinicRecordsSolicitacaoKind } from './clinicRecordsUtils';
 import '../../agenda/new-appointment-modal.css';
@@ -74,6 +76,12 @@ export function SolicitacaoEncounterPickerPanel({
   const [newCaseTitle, setNewCaseTitle] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const presenceFlow = useOpenClinicalPresenceFlow({
+    clinicId,
+    petId: pet.id,
+    retryLabel: 'iniciar este',
+    returnTo: typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '/hub/clinica/prontuarios',
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -142,6 +150,10 @@ export function SolicitacaoEncounterPickerPanel({
       });
       onResolved(encounter.id);
     } catch (e: unknown) {
+      if (presenceFlow.handleError(e, () => createAndResolve(), { petId: pet.id })) {
+        setError(null);
+        return;
+      }
       setError((e as Error)?.message || 'Erro ao iniciar atendimento');
     } finally {
       setSubmitting(false);
@@ -190,6 +202,7 @@ export function SolicitacaoEncounterPickerPanel({
     );
 
   return (
+    <>
     <HubSidePanel
       open={open}
       onClose={onClose}
@@ -308,6 +321,8 @@ export function SolicitacaoEncounterPickerPanel({
         )}
       </div>
     </HubSidePanel>
+    <OpenClinicalPresenceDialogHost flow={presenceFlow} retryLabel="iniciar este" />
+    </>
   );
 }
 

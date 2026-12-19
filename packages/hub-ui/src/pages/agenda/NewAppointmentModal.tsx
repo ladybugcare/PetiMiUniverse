@@ -127,11 +127,9 @@ import {
 } from './agendaModel';
 import { ReceptionQuickRegisterPanel, type QuickRegisterSaveResult } from './ReceptionQuickRegisterPanel';
 import { resolveWalkInAppointmentKind } from './walkInUtils';
-import {
-  isPetOpenClinicalPresenceError,
-  PET_OPEN_CLINICAL_CONFIRM_MESSAGE,
-  PET_OPEN_CLINICAL_CONFIRM_TITLE,
-} from '../../utils/petOpenClinicalPresence';
+import { isPetOpenClinicalPresenceError } from '../../utils/petOpenClinicalPresence';
+import { OpenClinicalPresenceDialogHost } from '../clinica/OpenClinicalPresenceDialogHost';
+import { useOpenClinicalPresenceFlow } from '../clinica/useOpenClinicalPresenceFlow';
 import {
   isPetOpenGroomingPresenceError,
   PET_OPEN_GROOMING_CONFIRM_MESSAGE,
@@ -451,6 +449,11 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
 }) => {
   const clinicId = getStoredClinicId() ?? '';
   const { showAlert, showInfo } = useAlert();
+  const presenceFlow = useOpenClinicalPresenceFlow({
+    clinicId,
+    retryLabel: 'registrar este encaixe',
+    returnTo: '/hub/appointments',
+  });
   const isEditMode = mode === 'edit';
   const isClinicalRoutine = !isEditMode && layoutVariant === 'clinical_routine';
   const isWalkIn = !isEditMode && layoutVariant === 'walk_in';
@@ -2905,17 +2908,26 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
       onCreated(result);
     } catch (e: unknown) {
       const msg = (e as { message?: string })?.message ?? 'Erro ao criar agendamento';
+      if (isWalkIn && isPetOpenClinicalPresenceError(e)) {
+        setSaving(false);
+        if (
+          presenceFlow.handleError(e, () => handleSaveRef.current(), {
+            petId: petId || null,
+          })
+        ) {
+          return;
+        }
+      }
       if (
         isWalkIn &&
         !confirmedDuplicateOpenRef.current &&
-        (isPetOpenClinicalPresenceError(e) || isPetOpenGroomingPresenceError(e))
+        isPetOpenGroomingPresenceError(e)
       ) {
-        const grooming = isPetOpenGroomingPresenceError(e);
         setSaving(false);
         showAlert({
           type: 'warning',
-          title: grooming ? PET_OPEN_GROOMING_CONFIRM_TITLE : PET_OPEN_CLINICAL_CONFIRM_TITLE,
-          message: grooming ? PET_OPEN_GROOMING_CONFIRM_MESSAGE : PET_OPEN_CLINICAL_CONFIRM_MESSAGE,
+          title: PET_OPEN_GROOMING_CONFIRM_TITLE,
+          message: PET_OPEN_GROOMING_CONFIRM_MESSAGE,
           showCancel: true,
           confirmText: 'Registrar mesmo assim',
           cancelText: 'Cancelar',
@@ -5301,6 +5313,7 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
       }}
       onSaved={applyQuickRegisterResult}
     />
+    <OpenClinicalPresenceDialogHost flow={presenceFlow} retryLabel="registrar este encaixe" />
     {seriesScopeOverlay}
     </>
   );

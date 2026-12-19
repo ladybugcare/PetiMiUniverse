@@ -338,6 +338,29 @@ export async function reversePreventiveRecord(opts: {
   return finalRes;
 }
 
+/** True se alguma aplicação na clínica deste atendimento já está faturada. */
+export async function encounterHasBilledPreventive(clinicId: string, encounterId: string): Promise<boolean> {
+  for (const kind of ['vaccination', 'deworming'] as PreventiveKind[]) {
+    const cfg = KIND_CONFIG[kind];
+    const { data, error } = await supabaseAdmin
+      .from(cfg.table)
+      .select('id, source')
+      .eq('clinic_id', clinicId)
+      .eq('hub_encounter_id', encounterId)
+      .is('deleted_at', null);
+    if (error) {
+      if (isMissingPostgrestRelation(error)) continue;
+      throw new Error(error.message);
+    }
+    for (const r of data ?? []) {
+      const rec = r as Record<string, unknown>;
+      if (rec.source === 'external') continue;
+      if (await isPreventiveRecordBilled(kind, clinicId, rec.id as string)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Estorna todas as aplicações na clínica de um atendimento (cancelamento/rollback).
  * Pré-valida faturamento: se alguma estiver faturada, nada é estornado (409).

@@ -12,6 +12,7 @@ import {
   Paperclip,
   Phone,
   Plus,
+  ImagePlus,
   HeartCrack,
   Save,
   Stethoscope,
@@ -22,12 +23,18 @@ import { RegisterPetDeathModal } from '../pets/RegisterPetDeathModal';
 import { PetDeathReviewPanel } from '../pets/PetDeathReviewPanel';
 import type { PetDeathType } from '../pets/petDeath';
 import {
+  hubPetsApi,
   shouldOpenPetDeathReview,
   type HubPetDeathPending,
 } from '../../api/hubPetsApi';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { useAlert } from '../../components/AlertProvider';
 import { HubLoading } from '../../components/HubLoading';
+import {
+  HubImageLightbox,
+  isImageMimeType,
+  type HubLightboxImage,
+} from '../../components/HubImageLightbox';
 import { FinancialAdjustmentPendingBadge } from '../../components/FinancialAdjustmentPendingBadge';
 import { CareLocationBadge } from '../../components/CareLocationFields';
 import '../clientes/clientes.css';
@@ -51,6 +58,10 @@ import {
   type CaseAfterCompletePrompt,
 } from './caseAfterCompletePrompt';
 import { hubGuardiansApi } from '../../api/hubGuardiansApi';
+import {
+  consumePendingClinicalStartForPet,
+  pendingStartResumePath,
+} from './pendingClinicalStart';
 import { HubWorkspacePrescriptions } from './HubWorkspacePrescriptions';
 import { HubWorkspaceExamOrders } from './HubWorkspaceExamOrders';
 import { HubWorkspaceSpecialistReferrals } from './HubWorkspaceSpecialistReferrals';
@@ -184,6 +195,8 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
   );
   const [aplicadoRegistryKey, setAplicadoRegistryKey] = useState(0);
   const [solicitacoesRegistryKey, setSolicitacoesRegistryKey] = useState(0);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const petPhotoInputRef = useRef<HTMLInputElement>(null);
 
   const backTo = '/hub/clinica';
   const backLabel = 'Voltar ao consultório';
@@ -344,6 +357,12 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
         return;
       }
 
+      const pending = consumePendingClinicalStartForPet(clinicId, enc.pet_id ?? encounter.pet_id);
+      if (pending) {
+        navigate(pendingStartResumePath(pending));
+        return;
+      }
+
       if (mode === 'drawer') onCompleted?.();
       else navigate(backTo);
     } catch (e: unknown) {
@@ -354,9 +373,16 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
   };
 
   const leaveAfterComplete = useCallback(() => {
+    if (clinicId) {
+      const pending = consumePendingClinicalStartForPet(clinicId, encounter?.pet_id);
+      if (pending) {
+        navigate(pendingStartResumePath(pending));
+        return;
+      }
+    }
     if (mode === 'drawer') onCompleted?.();
     else navigate(backTo);
-  }, [mode, onCompleted, navigate, backTo]);
+  }, [clinicId, encounter?.pet_id, mode, onCompleted, navigate, backTo]);
 
   const handleCaseAfterComplete = async (choice: CaseAfterCompleteChoice) => {
     if (!clinicId || !casePrompt) {
@@ -517,6 +543,33 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     }
   }, []);
 
+  const canEditPetAvatar =
+    canWrite && Boolean(encounter?.pet_id) && encounter?.status !== 'completed';
+
+  const uploadPetAvatar = useCallback(
+    async (file: File | null) => {
+      if (!clinicId || !encounter?.pet_id || !file || !canEditPetAvatar) return;
+      if (file.size > 5 * 1024 * 1024) {
+        showError('Imagem grande demais (máx. 5 MB).');
+        return;
+      }
+      setAvatarUploading(true);
+      try {
+        const { url } = await hubPetsApi.uploadPhoto(clinicId, encounter.pet_id, file);
+        setEncounter((prev) =>
+          prev?.pet ? { ...prev, pet: { ...prev.pet, avatar_url: url } } : prev,
+        );
+        showSuccess('Foto de perfil do pet atualizada');
+      } catch (e: unknown) {
+        showError((e as Error)?.message || 'Erro ao enviar foto do pet');
+      } finally {
+        setAvatarUploading(false);
+        if (petPhotoInputRef.current) petPhotoInputRef.current.value = '';
+      }
+    },
+    [clinicId, encounter?.pet_id, canEditPetAvatar, showError, showSuccess],
+  );
+
   const statusUi = useMemo(() => {
     if (!encounter) return HUB_CWS_STATUS_ENCOUNTER.waiting;
     return HUB_CWS_STATUS_ENCOUNTER[encounter.status] ?? HUB_CWS_STATUS_ENCOUNTER.waiting;
@@ -593,8 +646,43 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
         <header className="hub-cws-header">
           <div className="hub-cws-header__primary">
             <div className="hub-cws-header__pet">
-              <div className="hub-cws-avatar" aria-hidden>
-                {(pet?.name || 'P').slice(0, 1).toUpperCase()}
+              <div className="hub-cws-avatar-wrap">
+                <button
+                  type="button"
+                  className={`hub-cws-avatar${pet?.avatar_url ? ' hub-cws-avatar--photo' : ''}${
+                    canEditPetAvatar && !avatarUploading ? ' hub-cws-avatar--editable' : ''
+                  }`}
+                  disabled={!canEditPetAvatar || avatarUploading}
+                  onClick={() => {
+                    if (!canEditPetAvatar || avatarUploading) return;
+                    petPhotoInputRef.current?.click();
+                  }}
+                  aria-label={
+                    pet?.avatar_url
+                      ? 'Alterar foto de perfil do pet'
+                      : 'Adicionar foto de perfil do pet (opcional)'
+                  }
+                  title="Foto de perfil do pet (opcional)"
+                >
+                  {pet?.avatar_url ? (
+                    <img src={pet.avatar_url} alt="" className="hub-cws-avatar__img" />
+                  ) : (
+                    (pet?.name || 'P').slice(0, 1).toUpperCase()
+                  )}
+                  {avatarUploading ? (
+                    <span className="hub-cws-avatar__uploading" aria-live="polite">
+                      …
+                    </span>
+                  ) : null}
+                </button>
+                <input
+                  ref={petPhotoInputRef}
+                  type="file"
+                  accept="image/jpeg,image/jpg,image/png,image/webp"
+                  className="hub-cws-avatar__input"
+                  disabled={!canEditPetAvatar || avatarUploading}
+                  onChange={(e) => void uploadPetAvatar(e.target.files?.[0] ?? null)}
+                />
               </div>
               <div className="hub-cws-header__pet-text">
                 <div className="hub-cws-header__title-row">
@@ -645,6 +733,17 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                       encounter.summary_notes,
                     ])}
                   </Link>
+                  {encounter.hub_case_id ? (
+                    <>
+                      {' · '}
+                      <Link
+                        to={`/hub/clinica/casos/${encounter.hub_case_id}?tab=anexos`}
+                        className="hub-clientes__link"
+                      >
+                        Fotos do caso
+                      </Link>
+                    </>
+                  ) : null}
                 </p>
               ) : null}
             </div>
@@ -876,14 +975,46 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
               </div>
             </HubCwsCollapsibleCard>
 
-            <HubCwsCollapsibleCard id="sec-evolucao" title="Evolução clínica" className="hub-cws-card--muted">
-              <p className="hub-clientes__muted" style={{ marginTop: 0 }}>
-                A linha do tempo deste caso fica no painel à direita. Use <strong>+ Registrar evolução</strong> para
-                abrir o formulário.
-              </p>
-              <button type="button" className="hub-cws-btn-primary-outline" onClick={() => setEvolutionDrawerOpen(true)}>
-                <Plus size={16} /> Registrar evolução
-              </button>
+            <HubCwsCollapsibleCard
+              id="sec-evolucao"
+              title="Evolução clínica"
+              extra={
+                !readOnly ? (
+                  <button
+                    type="button"
+                    className="hub-cws-timeline-add"
+                    onClick={() => setEvolutionDrawerOpen(true)}
+                  >
+                    <Plus size={16} /> Registrar
+                  </button>
+                ) : null
+              }
+            >
+              {timelineEvents.length === 0 ? (
+                <p className="hub-clientes__muted" style={{ margin: 0 }}>
+                  Sem eventos registrados ainda.
+                </p>
+              ) : (
+                <div className="hub-cws-timeline-list">
+                  {timelineEvents.map((ev) => (
+                    <article key={ev.id} className="hub-cws-tl-card">
+                      <div className="hub-cws-tl-card__dot" aria-hidden />
+                      <div className="hub-cws-tl-card__body">
+                        <div className="hub-cws-tl-card__meta">
+                          <span className="hub-cws-tl-card__time">{formatEventAt(ev)}</span>
+                        </div>
+                        <h3 className="hub-cws-tl-card__title">{formatEventTitle(ev)}</h3>
+                        {formatEventBody(ev) ? (
+                          <p className="hub-cws-tl-card__text">{formatEventBody(ev)}</p>
+                        ) : null}
+                        <span className="hub-cws-pill hub-cws-pill--muted">
+                          {ev.hub_encounter_id === encounter.id ? 'Este atendimento' : 'Prontuário'}
+                        </span>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
             </HubCwsCollapsibleCard>
 
             <HubCwsTabbedCard
@@ -1051,7 +1182,11 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
               </HubCwsTabPanel>
             </HubCwsTabbedCard>
 
-            <HubCwsCollapsibleCard id="sec-anexos" title="Anexos">
+            <HubCwsCollapsibleCard
+              id="sec-anexos"
+              title="Anexos"
+              description="Fotos do pet para acompanhar a evolução do caso."
+            >
               <HubWorkspaceAttachments encounter={encounter} clinicId={clinicId!} readOnly={readOnly} />
             </HubCwsCollapsibleCard>
 
@@ -1075,47 +1210,6 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
 
             <div id="sec-footer-actions" className="hub-cws-footer-anchor" aria-hidden />
           </div>
-
-          <aside className="hub-cws-timeline-col" aria-label="Evolução clínica">
-            <div className="hub-cws-timeline-head">
-              <h2 className="hub-cws-timeline-title">Evolução clínica</h2>
-              {!readOnly ? (
-                <button
-                  type="button"
-                  className="hub-cws-timeline-add"
-                  onClick={() => setEvolutionDrawerOpen(true)}
-                >
-                  <Plus size={16} /> Registrar
-                </button>
-              ) : null}
-            </div>
-            <div className="hub-cws-timeline-scroll">
-              {timelineEvents.length === 0 ? (
-                <p className="hub-clientes__muted">Sem eventos registrados ainda.</p>
-              ) : (
-                timelineEvents.map((ev) => (
-                  <article key={ev.id} className="hub-cws-tl-card">
-                    <div className="hub-cws-tl-card__dot" aria-hidden />
-                    <div className="hub-cws-tl-card__body">
-                      <div className="hub-cws-tl-card__meta">
-                        <span className="hub-cws-tl-card__time">{formatEventAt(ev)}</span>
-                      </div>
-                      <h3 className="hub-cws-tl-card__title">{formatEventTitle(ev)}</h3>
-                      {formatEventBody(ev) ? (
-                        <p className="hub-cws-tl-card__text">{formatEventBody(ev)}</p>
-                      ) : null}
-                      <span className={`hub-cws-pill hub-cws-pill--muted`}>
-                        {ev.hub_encounter_id === encounter.id ? 'Este atendimento' : 'Prontuário'}
-                      </span>
-                    </div>
-                  </article>
-                ))
-              )}
-            </div>
-            <button type="button" className="hub-cws-timeline-more" onClick={() => scrollToSection('sec-evolucao')}>
-              Ir para seção evolução
-            </button>
-          </aside>
         </div>
 
         <footer className="hub-cws-footer">
@@ -1428,6 +1522,76 @@ function HubEncounterGuardianPicker({
   );
 }
 
+function formatAttachmentVisitLabel(uploadedAt?: string | null): string {
+  if (!uploadedAt) return '';
+  try {
+    return new Date(uploadedAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  } catch {
+    return String(uploadedAt).slice(0, 16);
+  }
+}
+
+function HubWorkspaceAttachmentCards({
+  items,
+  onOpenImage,
+}: {
+  items: HubClinicalAttachment[];
+  onOpenImage: (attachment: HubClinicalAttachment, imageItems: HubClinicalAttachment[]) => void;
+}) {
+  const imageItems = items.filter((a) => isImageMimeType(a.mime_type));
+  const otherItems = items.filter((a) => !isImageMimeType(a.mime_type));
+
+  return (
+    <>
+      {imageItems.length > 0 ? (
+        <div className="hub-cws-attach-block">
+          <p className="hub-cws-attach-block__label">Fotos do caso</p>
+          <div className="hub-cws-attach-grid">
+            {imageItems.map((a) => {
+              const url = attachmentPublicUrl(a.storage_path);
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  className="hub-cws-attach-card hub-cws-attach-card--image"
+                  onClick={() => onOpenImage(a, imageItems)}
+                >
+                  <span className="hub-cws-attach-card__thumb">
+                    <img src={url} alt="" loading="lazy" />
+                  </span>
+                  <span className="hub-cws-attach-card__name">{a.title || a.file_name}</span>
+                  <span className="hub-cws-attach-card__meta">
+                    {formatAttachmentVisitLabel(a.uploaded_at) || 'Imagem'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+      {otherItems.length > 0 ? (
+        <div className="hub-cws-attach-block">
+          <p className="hub-cws-attach-block__label">Outros arquivos</p>
+          <div className="hub-cws-attach-grid">
+            {otherItems.map((a) => (
+              <a
+                key={a.id}
+                href={attachmentPublicUrl(a.storage_path)}
+                target="_blank"
+                rel="noreferrer"
+                className="hub-cws-attach-card"
+              >
+                <span className="hub-cws-attach-card__name">{a.title || a.file_name}</span>
+                <span className="hub-cws-attach-card__meta">{a.mime_type || 'Arquivo'}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function HubWorkspaceAttachments({
   encounter,
   clinicId,
@@ -1438,33 +1602,85 @@ function HubWorkspaceAttachments({
   readOnly: boolean;
 }) {
   const { showError } = useAlert();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<HubClinicalAttachment[]>([]);
+  const [priorItems, setPriorItems] = useState<HubClinicalAttachment[]>([]);
   const [title, setTitle] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [lightbox, setLightbox] = useState<{ images: HubLightboxImage[]; index: number } | null>(null);
 
-  const reload = () =>
-    hubClinicalApi.listAttachments(clinicId, { encounterId: encounter.id }).then((r) => setItems(r.attachments ?? []));
+  const reload = useCallback(async () => {
+    const currentRes = await hubClinicalApi.listAttachments(clinicId, { encounterId: encounter.id });
+    setItems(currentRes.attachments ?? []);
+
+    if (!encounter.pet_id || !encounter.hub_case_id) {
+      setPriorItems([]);
+      return;
+    }
+
+    const [petAttRes, encRes] = await Promise.all([
+      hubClinicalApi.listAttachments(clinicId, { petId: encounter.pet_id }),
+      hubEncountersApi.listByPet(clinicId, encounter.pet_id),
+    ]);
+    const caseEncIds = new Set(
+      (encRes.encounters ?? [])
+        .filter((e) => e.hub_case_id === encounter.hub_case_id && e.id !== encounter.id)
+        .map((e) => e.id),
+    );
+    const prior = (petAttRes.attachments ?? []).filter(
+      (a) => a.hub_encounter_id && caseEncIds.has(a.hub_encounter_id) && !a.clinical_term_document_id,
+    );
+    prior.sort((a, b) => new Date(b.uploaded_at || 0).getTime() - new Date(a.uploaded_at || 0).getTime());
+    setPriorItems(prior);
+  }, [clinicId, encounter.id, encounter.pet_id, encounter.hub_case_id]);
 
   useEffect(() => {
-    void reload();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clinicId, encounter.id]);
+    void reload().catch((e: unknown) => {
+      showError((e as Error)?.message || 'Erro ao carregar anexos');
+    });
+  }, [reload, showError]);
 
-  const onFile = async (file: File | null) => {
-    if (!file || readOnly) return;
+  const openImage = (attachment: HubClinicalAttachment, imageItems: HubClinicalAttachment[]) => {
+    const images: HubLightboxImage[] = imageItems.map((a) => ({
+      src: attachmentPublicUrl(a.storage_path),
+      title: a.title || a.file_name,
+    }));
+    const index = Math.max(
+      0,
+      imageItems.findIndex((a) => a.id === attachment.id),
+    );
+    setLightbox({ images, index });
+  };
+
+  const onFiles = async (fileList: FileList | File[] | null) => {
+    if (!fileList || readOnly || !encounter.pet_id || uploading) return;
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) return;
+    const allowed = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf']);
+    const files = incoming.filter((file) => allowed.has(file.type));
+    if (files.length === 0) {
+      showError('Envie fotos do pet (JPG, PNG ou WEBP) ou um PDF.');
+      return;
+    }
+    if (files.length < incoming.length) {
+      showError('Alguns arquivos foram ignorados. Use fotos JPG, PNG, WEBP ou PDF.');
+    }
     setUploading(true);
     try {
-      await hubClinicalApi.uploadAttachmentFile({
-        clinicId,
-        petId: encounter.pet_id ?? '',
-        encounterId: encounter.id,
-        file,
-        title: title.trim() || file.name,
-      });
+      for (const file of files) {
+        await hubClinicalApi.uploadAttachmentFile({
+          clinicId,
+          petId: encounter.pet_id,
+          encounterId: encounter.id,
+          file,
+          title: title.trim() || file.name,
+        });
+      }
       setTitle('');
       await reload();
     } catch (e: unknown) {
-      showError((e as Error)?.message || 'Erro ao enviar exame');
+      showError((e as Error)?.message || 'Erro ao enviar anexo');
     } finally {
       setUploading(false);
     }
@@ -1482,37 +1698,106 @@ function HubWorkspaceAttachments({
         caseId={encounter.hub_case_id}
         title="Termos do atendimento"
       />
-      {!readOnly && (
-        <div className="hub-clientes__form-stack" style={{ marginBottom: 16, marginTop: 16, maxWidth: 480 }}>
-          <input
-            className="hub-clientes__input"
-            placeholder="Título do exame"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <input
-            type="file"
-            accept="image/*,application/pdf"
-            onChange={(e) => void onFile(e.target.files?.[0] ?? null)}
-            disabled={uploading}
-          />
-          {uploading ? <p className="hub-clientes__muted">Enviando arquivo…</p> : null}
-        </div>
-      )}
-      <div className="hub-cws-attach-grid">
-        {items.map((a) => (
-          <a
-            key={a.id}
-            href={attachmentPublicUrl(a.storage_path)}
-            target="_blank"
-            rel="noreferrer"
-            className="hub-cws-attach-card"
-          >
-            <span className="hub-cws-attach-card__name">{a.title || a.file_name}</span>
-            <span className="hub-cws-attach-card__meta">{a.mime_type || 'Arquivo'}</span>
-          </a>
-        ))}
+
+      <div className="hub-cws-attach-section">
+        <h3 className="hub-cws-attach-section__title">Neste atendimento</h3>
+        {!readOnly && encounter.pet_id ? (
+          <div className="hub-cws-attach-upload">
+            <label className="hub-cws-attach-upload__caption" htmlFor="cws-attach-caption">
+              Legenda (opcional)
+            </label>
+            <input
+              id="cws-attach-caption"
+              className="hub-clientes__input"
+              placeholder="Ex.: lesão na orelha, ferida, pós-procedimento…"
+              value={title}
+              disabled={uploading}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <div
+              className={`hub-cws-attach-drop${dragging ? ' hub-cws-attach-drop--active' : ''}${uploading ? ' hub-cws-attach-drop--busy' : ''}`}
+              role="button"
+              tabIndex={uploading ? -1 : 0}
+              aria-disabled={uploading}
+              aria-label="Adicionar fotos do pet"
+              onClick={() => {
+                if (!uploading) fileInputRef.current?.click();
+              }}
+              onKeyDown={(e) => {
+                if (uploading) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              onDragEnter={(e) => {
+                e.preventDefault();
+                if (!uploading) setDragging(true);
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (!uploading) setDragging(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+                setDragging(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                void onFiles(e.dataTransfer.files);
+              }}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                multiple
+                className="hub-cws-attach-drop__input"
+                disabled={uploading}
+                onChange={(e) => {
+                  void onFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <span className="hub-cws-attach-drop__icon" aria-hidden>
+                <ImagePlus size={22} strokeWidth={1.8} />
+              </span>
+              <span className="hub-cws-attach-drop__title">
+                {uploading ? 'Enviando fotos…' : 'Adicionar fotos do pet'}
+              </span>
+              <span className="hub-cws-attach-drop__hint">
+                Arraste as imagens aqui ou clique para escolher. JPG, PNG ou WEBP.
+              </span>
+            </div>
+          </div>
+        ) : null}
+        {items.length === 0 ? (
+          <p className="hub-clientes__muted">Nenhuma foto neste atendimento ainda.</p>
+        ) : (
+          <HubWorkspaceAttachmentCards items={items} onOpenImage={openImage} />
+        )}
       </div>
+
+      {encounter.hub_case_id ? (
+        <div className="hub-cws-attach-section">
+          <h3 className="hub-cws-attach-section__title">Anteriores neste caso</h3>
+          {priorItems.length === 0 ? (
+            <p className="hub-clientes__muted">Nenhuma foto das visitas anteriores deste caso.</p>
+          ) : (
+            <HubWorkspaceAttachmentCards items={priorItems} onOpenImage={openImage} />
+          )}
+        </div>
+      ) : null}
+
+      <HubImageLightbox
+        open={Boolean(lightbox)}
+        images={lightbox?.images ?? []}
+        index={lightbox?.index ?? 0}
+        onClose={() => setLightbox(null)}
+        onIndexChange={(next) => setLightbox((prev) => (prev ? { ...prev, index: next } : prev))}
+      />
     </>
   );
 }

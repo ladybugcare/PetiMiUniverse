@@ -24,7 +24,7 @@ import { HubLoading, HubRefreshingBanner } from '../../components/HubLoading';
 import { HubDayNav } from '../../components/HubDayNav';
 import { useKeepContentLoad } from '../../hooks/useKeepContentLoad';
 import { formatYmd } from '../../utils/hubCalendar';
-import { isPreviousDaySaoPaulo, ymdSaoPaulo } from '../../utils/ymdSaoPaulo';
+import { isPreviousDaySaoPaulo, ymdSaoPaulo, ymdSaoPauloFromIso } from '../../utils/ymdSaoPaulo';
 import {
   hubFinancialApi,
   type HubFinanceDayBoardItem,
@@ -39,9 +39,9 @@ import { CaixaSessionMovementsCard } from './CaixaSessionMovementsCard';
 import { CaixaShiftBreakdown } from './CaixaShiftBreakdown';
 import {
   caixaCarryoverConferenceLabel,
-  canCaixaEditOpenComanda,
   canHandoffCarryoverComanda,
   isCaixaCarryoverPendingComanda,
+  isCaixaChargeablePendingComanda,
   isCaixaOwnedDayBoardItem,
   resolveCaixaCarryoverConferenceKind,
 } from './hubComandaEditUtils';
@@ -396,7 +396,7 @@ const HubCaixaPage: React.FC = () => {
   }, [dayBoardItems, dayBoardSearch, atendimentosStatusFilter]);
 
   const pendingOpenComandasInUnit = useMemo(
-    () => openComandas.filter((c) => canCaixaEditOpenComanda(c)),
+    () => openComandas.filter((c) => isCaixaChargeablePendingComanda(c)),
     [openComandas],
   );
 
@@ -404,15 +404,18 @@ const HubCaixaPage: React.FC = () => {
     if (atendimentosStatusFilter !== 'all' && atendimentosStatusFilter !== 'comanda_aberta') return [];
     const today = ymdToday();
     const searchTerm = normalizeText(dayBoardSearch.trim());
+    const boardIds = new Set(
+      dayBoardItems.map((item) => item.billing.comanda_id).filter(Boolean).map(String),
+    );
     return openComandas.filter((c) => {
-      if (!isCaixaCarryoverPendingComanda(c, today)) return false;
+      if (!isCaixaCarryoverPendingComanda(c, today, { dayBoardComandaIds: boardIds })) return false;
       if (!searchTerm) return true;
       const guardian = normalizeText((c.guardian as { full_name?: string } | null)?.full_name ?? '');
       const pet = normalizeText((c.pet as { name?: string } | null)?.name ?? '');
       const title = normalizeText(formatComandaListTitle(c));
       return guardian.includes(searchTerm) || pet.includes(searchTerm) || title.includes(searchTerm);
     });
-  }, [openComandas, atendimentosStatusFilter, dayBoardSearch]);
+  }, [openComandas, atendimentosStatusFilter, dayBoardSearch, dayBoardItems]);
 
   const readyCarryoverComandas = useMemo(
     () => extraComandas.filter((c) => canHandoffCarryoverComanda(c)),
@@ -1016,7 +1019,7 @@ const HubCaixaPage: React.FC = () => {
         });
         comandaId = (detail.comanda as Record<string, unknown>).id as string;
       }
-      const dueDate = item.starts_at?.slice(0, 10) ?? ymdToday();
+      const dueDate = ymdSaoPauloFromIso(item.starts_at) ?? ymdToday();
       await hubComandaApi.checkoutBulk({
         clinic_id: clinicId,
         unit_id: unitId,
@@ -1470,14 +1473,14 @@ const HubCaixaPage: React.FC = () => {
             )}
 
             {openComandasBusy && extraComandas.length === 0 ? (
-              <HubLoading variant="block" label="Carregando pendentes de dias anteriores…" />
+              <HubLoading variant="block" label="Carregando pendentes fora do painel…" />
             ) : null}
 
             {extraComandas.length > 0 && (
                 <div className="hub-dayboard__group" style={{ marginTop: 16 }}>
                   <div className="hub-dayboard__group-header" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                     <span className="hub-dayboard__group-name">
-                      Conferência — dias anteriores ({extraComandas.length})
+                      Conferência — pendentes fora do painel ({extraComandas.length})
                     </span>
                     {canCreateReceivable && readyCarryoverComandas.length > 0 ? (
                       <button

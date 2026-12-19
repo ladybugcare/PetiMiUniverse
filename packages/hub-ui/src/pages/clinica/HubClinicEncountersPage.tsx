@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { apiRequest, getStoredClinicId, useAuth, usePermissions, type AppRole } from '@petimi/web-core';
 import { useAlert } from '../../components/AlertProvider';
@@ -25,16 +25,14 @@ import StartEncounterModal from './StartEncounterModal';
 import type { NewAppointmentInitial } from '../agenda/NewAppointmentModal';
 import { getSelectedUnitId } from '../../utils/useSelectedUnitId';
 import type { CareLocationValue } from '../../components/CareLocationFields';
-import {
-  isPetOpenClinicalPresenceError,
-  PET_OPEN_CLINICAL_CONFIRM_MESSAGE,
-  PET_OPEN_CLINICAL_CONFIRM_TITLE,
-} from '../../utils/petOpenClinicalPresence';
+import { OpenClinicalPresenceDialogHost } from './OpenClinicalPresenceDialogHost';
+import { useOpenClinicalPresenceFlow } from './useOpenClinicalPresenceFlow';
 import '../agenda/new-appointment-modal.css';
 
 const HubClinicEncountersPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const navigate = useNavigate();
-  const { showError, showConfirm } = useAlert();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { showError } = useAlert();
   const { role: authRole } = useAuth();
   const { hasPermission, loading: permLoading } = usePermissions();
   const clinicId = getStoredClinicId();
@@ -54,6 +52,16 @@ const HubClinicEncountersPage: React.FC<{ embedded?: boolean }> = ({ embedded = 
   const [clinicalTypesConfigured, setClinicalTypesConfigured] = useState(true);
   const [startModalItem, setStartModalItem] = useState<DayBoardItem | null>(null);
   const [startingEncounter, setStartingEncounter] = useState(false);
+  const presenceFlow = useOpenClinicalPresenceFlow({
+    clinicId,
+    retryLabel: 'iniciar este',
+    returnTo: '/hub/clinica',
+    onContinueAppointment: (appointmentId) => {
+      const found = items.find((row) => row.appointment_id === appointmentId) ?? null;
+      if (found) setStartModalItem(found);
+      else navigate(`/hub/clinica?start_appointment_id=${encodeURIComponent(appointmentId)}`);
+    },
+  });
 
   const dayRange = useMemo(() => dayRangeIsoLocal(cursor), [cursor]);
 
@@ -93,6 +101,17 @@ const HubClinicEncountersPage: React.FC<{ embedded?: boolean }> = ({ embedded = 
     if (!clinicId || !accessAllowed) return;
     void load();
   }, [clinicId, accessAllowed, load]);
+
+  useEffect(() => {
+    const resumeId = searchParams.get('start_appointment_id');
+    if (!resumeId || items.length === 0) return;
+    const found = items.find((row) => row.appointment_id === resumeId) ?? null;
+    if (found && !found.encounter_id) setStartModalItem(found);
+    const next = new URLSearchParams(searchParams);
+    next.delete('start_appointment_id');
+    next.delete('resume_start');
+    setSearchParams(next, { replace: true });
+  }, [items, searchParams, setSearchParams]);
 
   useEffect(() => {
     if (!clinicId) return;
@@ -166,7 +185,6 @@ const HubClinicEncountersPage: React.FC<{ embedded?: boolean }> = ({ embedded = 
       durationMinutes: number;
       careLocation?: CareLocationValue;
     },
-    opts?: { allowDuplicateOpen?: boolean },
   ) => {
     if (!clinicId) return;
     setCreatingWalkIn(true);
@@ -185,19 +203,11 @@ const HubClinicEncountersPage: React.FC<{ embedded?: boolean }> = ({ embedded = 
           payload.careLocation?.care_location_kind === 'partner_clinic'
             ? payload.careLocation.hub_partner_clinic_id
             : null,
-        allow_duplicate_open: opts?.allowDuplicateOpen === true ? true : undefined,
       });
       setWalkInOpen(false);
       await load();
     } catch (e: unknown) {
-      if (!opts?.allowDuplicateOpen && isPetOpenClinicalPresenceError(e)) {
-        showConfirm(
-          PET_OPEN_CLINICAL_CONFIRM_MESSAGE,
-          () => {
-            void createWalkIn(payload, { allowDuplicateOpen: true });
-          },
-          PET_OPEN_CLINICAL_CONFIRM_TITLE,
-        );
+      if (presenceFlow.handleError(e, () => createWalkIn(payload), { petId: payload.petId })) {
         return;
       }
       showError((e as Error)?.message || 'Erro ao registrar entrada na fila');
@@ -229,6 +239,14 @@ const HubClinicEncountersPage: React.FC<{ embedded?: boolean }> = ({ embedded = 
       setStartModalItem(null);
       navigate(`/hub/clinica/atendimentos/${encounter.id}`);
     } catch (e: unknown) {
+      if (
+        presenceFlow.handleError(e, () => handleStartEncounter(item, opts), {
+          petId: item.pet_id,
+          appointmentId: item.appointment_id,
+        })
+      ) {
+        return;
+      }
       showError((e as Error)?.message || 'Erro ao iniciar atendimento');
     } finally {
       setStartingEncounter(false);
@@ -331,7 +349,15 @@ const HubClinicEncountersPage: React.FC<{ embedded?: boolean }> = ({ embedded = 
         onClose={() => setStartModalItem(null)}
         onStart={handleStartEncounter}
         starting={startingEncounter}
+        onPresenceConflict={(conflict) => {
+          const item = startModalItem;
+          presenceFlow.armRetry(() => {
+            if (item) setStartModalItem(item);
+          }, { petId: item?.pet_id, appointmentId: item?.appointment_id });
+          presenceFlow.openConflict(conflict);
+        }}
       />
+      <OpenClinicalPresenceDialogHost flow={presenceFlow} retryLabel="iniciar este" />
     </div>
   );
 };

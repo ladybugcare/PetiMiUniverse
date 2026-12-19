@@ -28,12 +28,13 @@ import { getSelectedUnitId } from '../../../utils/useSelectedUnitId';
 import { dayRangeIsoLocal } from '../../agenda/agendaFilters';
 import type { NewAppointmentInitial } from '../../agenda/NewAppointmentModal';
 import type { CareLocationValue } from '../../../components/CareLocationFields';
-import {
-  isPetOpenClinicalPresenceError,
-  PET_OPEN_CLINICAL_CONFIRM_MESSAGE,
-  PET_OPEN_CLINICAL_CONFIRM_TITLE,
-} from '../../../utils/petOpenClinicalPresence';
 import StartEncounterModal from '../StartEncounterModal';
+import { OpenClinicalPresenceDialogHost } from '../OpenClinicalPresenceDialogHost';
+import { useOpenClinicalPresenceFlow } from '../useOpenClinicalPresenceFlow';
+import {
+  consumePendingClinicalStartForPet,
+  pendingStartResumePath,
+} from '../pendingClinicalStart';
 import ClinicWalkInPanel from '../ClinicWalkInPanel';
 import HubClinicHospitalPage from '../HubClinicHospitalPage';
 import HubClinicSurgeriesPage from '../HubClinicSurgeriesPage';
@@ -165,6 +166,20 @@ const HubVetCockpitPage: React.FC = () => {
   }, [searchParams, setSearchParams]);
 
   useEffect(() => {
+    const resumeId = searchParams.get('start_appointment_id');
+    if (!resumeId || items.length === 0) return;
+    const found = items.find((row) => row.appointment_id === resumeId) ?? null;
+    if (found && !found.encounter_id) {
+      setSelected(found);
+      setStartModalItem(found);
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('start_appointment_id');
+    next.delete('resume_start');
+    setSearchParams(next, { replace: true });
+  }, [items, searchParams, setSearchParams]);
+
+  useEffect(() => {
     if (!clinicId || !accessAllowed) return;
     void loadQueue();
   }, [clinicId, accessAllowed, loadQueue]);
@@ -258,6 +273,22 @@ const HubVetCockpitPage: React.FC = () => {
   const openEncounter = (encounterId: string, section?: VetCockpitDrawerSection) => {
     navigate(cockpitEncounterPath(encounterId, section), { state: { from: 'cockpit' } });
   };
+
+  const presenceFlow = useOpenClinicalPresenceFlow({
+    clinicId,
+    retryLabel: 'iniciar este',
+    returnTo: '/hub/clinica',
+    onContinueAppointment: (appointmentId) => {
+      const found = items.find((row) => row.appointment_id === appointmentId) ?? null;
+      if (found) {
+        setSelected(found);
+        if (found.encounter_id) openEncounter(found.encounter_id);
+        else setStartModalItem(found);
+        return;
+      }
+      navigate(`/hub/clinica?start_appointment_id=${encodeURIComponent(appointmentId)}`);
+    },
+  });
 
   const clearOpsPresets = () => {
     setOpsPresetPetId(null);
@@ -356,6 +387,14 @@ const HubVetCockpitPage: React.FC = () => {
       openEncounter(encounter.id);
       showSuccess(asSurgery ? 'Atendimento iniciado' : 'Consulta iniciada');
     } catch (e: unknown) {
+      if (
+        presenceFlow.handleError(e, () => handleStartEncounter(item, opts), {
+          petId: item.pet_id,
+          appointmentId: item.appointment_id,
+        })
+      ) {
+        return;
+      }
       showError((e as Error)?.message || 'Erro ao iniciar atendimento');
     } finally {
       setStartingEncounter(false);
@@ -416,7 +455,12 @@ const HubVetCockpitPage: React.FC = () => {
         pendingExamsCount,
       });
       setPatientContext(null);
-      if (prompt) setCasePrompt(prompt);
+      if (prompt) {
+        setCasePrompt(prompt);
+        return;
+      }
+      const pending = consumePendingClinicalStartForPet(clinicId, selected?.pet_id ?? enc.pet_id);
+      if (pending) navigate(pendingStartResumePath(pending));
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Erro ao finalizar atendimento');
     } finally {
@@ -431,6 +475,8 @@ const HubVetCockpitPage: React.FC = () => {
     }
     if (choice === 'keep_open') {
       setCasePrompt(null);
+      const pending = consumePendingClinicalStartForPet(clinicId, selected?.pet_id);
+      if (pending) navigate(pendingStartResumePath(pending));
       return;
     }
     setCasePromptSaving(true);
@@ -439,6 +485,8 @@ const HubVetCockpitPage: React.FC = () => {
       const msg = caseAfterCompleteSuccessMessage(result);
       if (msg) showSuccess(msg);
       setCasePrompt(null);
+      const pending = consumePendingClinicalStartForPet(clinicId, selected?.pet_id);
+      if (pending) navigate(pendingStartResumePath(pending));
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Erro ao atualizar o caso');
     } finally {
@@ -485,7 +533,6 @@ const HubVetCockpitPage: React.FC = () => {
       durationMinutes: number;
       careLocation?: CareLocationValue;
     },
-    opts?: { allowDuplicateOpen?: boolean },
   ) => {
     if (!clinicId) return;
     setCreatingWalkIn(true);
@@ -504,20 +551,16 @@ const HubVetCockpitPage: React.FC = () => {
           payload.careLocation?.care_location_kind === 'partner_clinic'
             ? payload.careLocation.hub_partner_clinic_id
             : null,
-        allow_duplicate_open: opts?.allowDuplicateOpen === true ? true : undefined,
       });
       setWalkInOpen(false);
       showSuccess('Encaixe registrado na agenda e na fila');
       await loadQueue();
     } catch (e: unknown) {
-      if (!opts?.allowDuplicateOpen && isPetOpenClinicalPresenceError(e)) {
-        showConfirm(
-          PET_OPEN_CLINICAL_CONFIRM_MESSAGE,
-          () => {
-            void createWalkIn(payload, { allowDuplicateOpen: true });
-          },
-          PET_OPEN_CLINICAL_CONFIRM_TITLE,
-        );
+      if (
+        presenceFlow.handleError(e, () => createWalkIn(payload), {
+          petId: payload.petId,
+        })
+      ) {
         return;
       }
       showError((e as Error)?.message || 'Erro ao registrar entrada na fila');
@@ -725,7 +768,19 @@ const HubVetCockpitPage: React.FC = () => {
         onClose={() => setStartModalItem(null)}
         onStart={handleStartEncounter}
         starting={startingEncounter}
+        onPresenceConflict={(conflict) => {
+          const item = startModalItem;
+          presenceFlow.armRetry(
+            () => {
+              if (item) setStartModalItem(item);
+            },
+            { petId: item?.pet_id, appointmentId: item?.appointment_id },
+          );
+          presenceFlow.openConflict(conflict);
+        }}
       />
+
+      <OpenClinicalPresenceDialogHost flow={presenceFlow} retryLabel="iniciar este" />
 
       <ClinicWalkInPanel
         open={walkInOpen}

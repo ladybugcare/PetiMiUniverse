@@ -223,6 +223,39 @@ describe('buildBalcaoChargeQueue', () => {
     expect(queue[3].kind).toBe('sem_comanda');
   });
 
+  it('inclui comanda cobrável de hoje fora do day board e ignora fantasma zerada', () => {
+    const queue = buildBalcaoChargeQueue({
+      dayBoardItems: [],
+      openComandas: [
+        {
+          id: 'c-today-off',
+          status: 'aberta',
+          opened_at: '2026-11-28T15:00:00.000Z',
+          total_amount: 90,
+          paid_total: 0,
+          balance_due: 90,
+          origin_type: 'manual',
+          origin_id: null,
+          pet: { name: 'Nina' },
+          guardian: { full_name: 'Lia' },
+        },
+        {
+          id: 'c-ghost',
+          status: 'aberta',
+          opened_at: '2026-11-27T10:00:00.000Z',
+          total_amount: 0,
+          paid_total: 0,
+          balance_due: 0,
+          edit_scopes: { caixa: true, financeiro: true, locked_reason: null },
+          origin_type: 'manual',
+        },
+      ],
+      unbilledItems: [],
+      todayYmd: '2026-11-28',
+    });
+    expect(queue.map((i) => i.key)).toEqual(['comanda:c-today-off']);
+  });
+
   it('ignora day-board já enviado ao financeiro', () => {
     const queue = buildBalcaoChargeQueue({
       dayBoardItems: [

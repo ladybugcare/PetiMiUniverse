@@ -113,7 +113,7 @@ async function enrichCase(row: Record<string, unknown>) {
   const [petRes, vetRes, guardianRes] = await Promise.all([
     supabaseAdmin
       .from('hub_pets')
-      .select('id, name, species, breed, birth_date')
+      .select('id, name, species, breed, birth_date, avatar_url')
       .eq('id', petId)
       .maybeSingle(),
     vetId

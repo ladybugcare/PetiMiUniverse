@@ -92,6 +92,8 @@ export interface HubPet {
   coat_type: CoatTypeValue | null;
   /** Microchip físico; distinto de `petmi_pet_id`. Ausente em respostas legadas. */
   external_microchip?: string | null;
+  /** URL pública da foto de perfil (migration `033` + upload `POST /pets/:id/photo`). */
+  avatar_url?: string | null;
   created_at: string;
   updated_at: string;
   deleted_at?: string | null;
@@ -233,5 +235,16 @@ export const hubPetsApi = {
     return apiRequest(`${basePath}/${petId}/profile-changes?${q.toString()}`) as Promise<{
       changes: HubPetProfileChange[];
     }>;
+  },
+
+  /** Upload de foto de perfil; grava `avatar_url` no pet e devolve a URL pública. */
+  async uploadPhoto(clinicId: string, petId: string, file: File): Promise<{ url: string; path?: string }> {
+    const fd = new FormData();
+    fd.append('photo', file);
+    const q = new URLSearchParams({ clinic_id: clinicId });
+    return apiRequest(`${basePath}/${petId}/photo?${q.toString()}`, {
+      method: 'POST',
+      body: fd,
+    }) as Promise<{ url: string; path?: string }>;
   },
 };

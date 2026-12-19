@@ -1,0 +1,135 @@
+.hub-open-presence {
+  position: fixed;
+  inset: 0;
+  z-index: 12050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.hub-open-presence__card {
+  width: min(440px, 100%);
+  background: #fff;
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hub-open-presence__card h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+}
+
+.hub-open-presence__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hub-open-presence__steps ol {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hub-open-presence__steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #737373;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.hub-open-presence__step-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.hub-open-presence__step-btn:disabled {
+  cursor: default;
+}
+
+.hub-open-presence__step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: #f3f4f6;
+  color: #6b7280;
+}
+
+.hub-open-presence__steps li.is-current {
+  color: #c45c26;
+}
+
+.hub-open-presence__steps li.is-current .hub-open-presence__step-num {
+  background: #c45c26;
+  color: #fff;
+}
+
+.hub-open-presence__steps li.is-done {
+  color: #4a3b3a;
+}
+
+.hub-open-presence__steps li.is-done .hub-open-presence__step-num {
+  background: rgba(196, 92, 38, 0.16);
+  color: #c45c26;
+}
+
+.hub-open-presence__step-rule {
+  flex: 1 1 16px;
+  height: 0;
+  border-top: 2px dotted rgba(74, 59, 58, 0.2);
+  min-width: 16px;
+}
+
+.hub-open-presence__step-meta {
+  font-size: 12px !important;
+  color: #737373 !important;
+}
+
+.hub-open-presence__card p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: #525252;
+}
+
+.hub-open-presence__hint {
+  color: #9a3412 !important;
+  font-size: 13px !important;
+}
+
+.hub-open-presence__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.hub-open-presence__actions .hub-btn,
+.hub-open-presence__actions .hub-cancel-btn {
+  width: 100%;
+  justify-content: center;
+}

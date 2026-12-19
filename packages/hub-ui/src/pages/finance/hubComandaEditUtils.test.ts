@@ -3,8 +3,10 @@ import type { HubComandaDetailResponse } from '../../api/hubComandaApi';
 import type { HubFinanceDayBoardItem } from '../../api/hubFinancialApi';
 import {
   canSendToFinanceiroHandoff,
+  canCaixaEditOpenComanda,
   canHandoffCarryoverComanda,
   isCaixaCarryoverPendingComanda,
+  isCaixaChargeablePendingComanda,
   isCaixaOwnedDayBoardItem,
   resolveCaixaCarryoverConferenceKind,
   resolveComandaOperationalHref,
@@ -277,6 +279,53 @@ describe('isCaixaOwnedDayBoardItem', () => {
   });
 });
 
+describe('canCaixaEditOpenComanda / isCaixaChargeablePendingComanda', () => {
+  it('não trata fantasma zerada como pendência mesmo com edit_scopes.caixa', () => {
+    const ghost = {
+      status: 'aberta',
+      finance_handoff_at: null,
+      total_amount: 0,
+      paid_total: 0,
+      balance_due: 0,
+      edit_scopes: { caixa: true, financeiro: true, locked_reason: null },
+    };
+    expect(canCaixaEditOpenComanda(ghost)).toBe(false);
+    expect(isCaixaChargeablePendingComanda(ghost)).toBe(false);
+  });
+
+  it('mantém cobertura de pacote editável quando ainda há itens abertos', () => {
+    expect(
+      canCaixaEditOpenComanda({
+        status: 'aberta',
+        finance_handoff_at: null,
+        balance_due: 0,
+        open_item_ids: ['item-pkg'],
+        edit_scopes: { caixa: true, financeiro: true, locked_reason: null },
+      }),
+    ).toBe(true);
+    expect(
+      isCaixaChargeablePendingComanda({
+        status: 'aberta',
+        finance_handoff_at: null,
+        balance_due: 0,
+        open_item_ids: ['item-pkg'],
+        edit_scopes: { caixa: true, financeiro: true, locked_reason: null },
+      }),
+    ).toBe(false);
+  });
+
+  it('conta comanda com saldo como pendência cobrável', () => {
+    expect(
+      isCaixaChargeablePendingComanda({
+        status: 'aberta',
+        finance_handoff_at: null,
+        balance_due: 5500,
+        edit_scopes: { caixa: true, financeiro: true, locked_reason: null },
+      }),
+    ).toBe(true);
+  });
+});
+
 describe('isCaixaCarryoverPendingComanda', () => {
   it('mantém comanda aberta de dia anterior sem handoff', () => {
     expect(
@@ -337,6 +386,70 @@ describe('isCaixaCarryoverPendingComanda', () => {
           edit_scopes: { caixa: true, financeiro: true, locked_reason: null },
         },
         '2026-09-05',
+      ),
+    ).toBe(false);
+  });
+
+  it('opened_at 2026-12-19T00:06:59Z ainda é 18/12 em São Paulo', () => {
+    expect(
+      isCaixaCarryoverPendingComanda(
+        {
+          id: 'hosp-5500',
+          status: 'aberta',
+          opened_at: '2026-12-19T00:06:59.000Z',
+          finance_handoff_at: null,
+          total_amount: 5500,
+          paid_total: 0,
+          balance_due: 5500,
+        },
+        '2026-12-19',
+      ),
+    ).toBe(true);
+    expect(
+      isCaixaCarryoverPendingComanda(
+        {
+          id: 'hosp-5500',
+          status: 'aberta',
+          opened_at: '2026-12-19T00:06:59.000Z',
+          finance_handoff_at: null,
+          total_amount: 5500,
+          paid_total: 0,
+          balance_due: 5500,
+        },
+        '2026-12-18',
+      ),
+    ).toBe(false);
+  });
+
+  it('inclui comanda cobrável de hoje fora do day board', () => {
+    expect(
+      isCaixaCarryoverPendingComanda(
+        {
+          id: 'c-today',
+          status: 'aberta',
+          opened_at: '2026-09-05T09:00:00.000Z',
+          finance_handoff_at: null,
+          total_amount: 80,
+          paid_total: 0,
+          balance_due: 80,
+        },
+        '2026-09-05',
+        { dayBoardComandaIds: new Set(['other']) },
+      ),
+    ).toBe(true);
+    expect(
+      isCaixaCarryoverPendingComanda(
+        {
+          id: 'c-today',
+          status: 'aberta',
+          opened_at: '2026-09-05T09:00:00.000Z',
+          finance_handoff_at: null,
+          total_amount: 80,
+          paid_total: 0,
+          balance_due: 80,
+        },
+        '2026-09-05',
+        { dayBoardComandaIds: new Set(['c-today']) },
       ),
     ).toBe(false);
   });

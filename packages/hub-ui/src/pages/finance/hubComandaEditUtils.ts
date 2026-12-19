@@ -1,5 +1,6 @@
 import type { HubComandaDetailResponse, HubComandaEditScopes } from '../../api/hubComandaApi';
 import type { HubFinanceDayBoardItem } from '../../api/hubFinancialApi';
+import { ymdSaoPaulo } from '../../utils/ymdSaoPaulo';
 
 const BALANCE_EPSILON = 0.009;
 
@@ -179,20 +180,49 @@ export function canCaixaCheckoutDayBoardItem(item: HubFinanceDayBoardItem): bool
   return true;
 }
 
-export function canCaixaEditOpenComanda(comanda: Record<string, unknown>): boolean {
-  const scopes = comanda.edit_scopes as HubComandaEditScopes | undefined;
-  if (scopes) return scopes.caixa;
-  if (String(comanda.status ?? '') !== 'aberta') return false;
-  if (comanda.finance_handoff_at) return false;
-  // Preferir saldo real (ex.: venda reembolsada/estornada com bruto histórico ainda no total).
-  if (comanda.balance_due != null && Number(comanda.balance_due) <= BALANCE_EPSILON) {
-    const total = Number(comanda.total_amount ?? 0);
-    if (total > BALANCE_EPSILON) return false;
+function comandaOpenItemCount(comanda: Record<string, unknown>): number {
+  return Array.isArray(comanda.open_item_ids) ? comanda.open_item_ids.length : 0;
+}
+
+function comandaChargeableBalance(comanda: Record<string, unknown>): number | null {
+  if (comanda.balance_due != null && comanda.balance_due !== '') {
+    const balance = Number(comanda.balance_due);
+    return Number.isFinite(balance) ? balance : 0;
   }
   const total = Number(comanda.total_amount ?? 0);
   const paid = Number(comanda.paid_total ?? 0);
-  if (total > 0 && paid >= total - 0.02) return false;
+  if (!Number.isFinite(total) || !Number.isFinite(paid)) return null;
+  return total - paid;
+}
+
+export function canCaixaEditOpenComanda(comanda: Record<string, unknown>): boolean {
+  const scopes = comanda.edit_scopes as HubComandaEditScopes | undefined;
+  if (scopes) {
+    if (!scopes.caixa) return false;
+  } else {
+    if (String(comanda.status ?? '') !== 'aberta') return false;
+    if (comanda.finance_handoff_at) return false;
+  }
+  // Saldo zerado: só permanece editável para encerrar cobertura (itens ainda abertos).
+  const balance = comandaChargeableBalance(comanda);
+  if (balance != null && balance <= BALANCE_EPSILON) {
+    return comandaOpenItemCount(comanda) > 0;
+  }
+  if (!scopes) {
+    const total = Number(comanda.total_amount ?? 0);
+    const paid = Number(comanda.paid_total ?? 0);
+    if (total > 0 && paid >= total - 0.02) return false;
+  }
   return true;
+}
+
+/** Pendência cobrável do caixa: editável e com saldo a receber. */
+export function isCaixaChargeablePendingComanda(comanda: Record<string, unknown>): boolean {
+  if (String(comanda.status ?? 'aberta') !== 'aberta') return false;
+  if (comanda.finance_handoff_at) return false;
+  if (!canCaixaEditOpenComanda(comanda)) return false;
+  const balance = comandaChargeableBalance(comanda);
+  return balance != null && balance > BALANCE_EPSILON;
 }
 
 /** Item do day board que ainda é ação do caixa — após handoff vai para o Financeiro. */
@@ -200,16 +230,28 @@ export function isCaixaOwnedDayBoardItem(item: HubFinanceDayBoardItem): boolean 
   return !item.billing.finance_handoff_at;
 }
 
-/** Comanda de dia anterior que ainda é pendência do caixa (não enviada ao financeiro). */
+function openedYmdSaoPaulo(openedAt: unknown): string | null {
+  if (openedAt == null || openedAt === '') return null;
+  const raw = String(openedAt);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return ymdSaoPaulo(parsed);
+}
+
+/** Comanda cobrável do caixa fora do painel do dia (carryover ou origem de outro recorte). */
 export function isCaixaCarryoverPendingComanda(
   comanda: Record<string, unknown>,
   todayYmd: string,
+  opts?: { dayBoardComandaIds?: ReadonlySet<string> },
 ): boolean {
-  if (!canCaixaEditOpenComanda(comanda)) return false;
-  // Sem saldo a cobrar (estorno/reembolso total), não listar como pendência.
-  if (comanda.balance_due != null && Number(comanda.balance_due) <= BALANCE_EPSILON) return false;
-  const openedAt = comanda.opened_at ? String(comanda.opened_at).slice(0, 10) : null;
-  return Boolean(openedAt && openedAt < todayYmd);
+  if (!isCaixaChargeablePendingComanda(comanda)) return false;
+  const comandaId = comanda.id != null ? String(comanda.id) : '';
+  if (opts?.dayBoardComandaIds) {
+    return Boolean(comandaId) && !opts.dayBoardComandaIds.has(comandaId);
+  }
+  const openedYmd = openedYmdSaoPaulo(comanda.opened_at);
+  return Boolean(openedYmd && openedYmd < todayYmd);
 }
 
 /** Classificação da conferência de carryover (duas filas + executor). */
@@ -263,8 +305,11 @@ export function resolveComandaOperationalHref(
     case 'appointment': {
       // Agenda escuta appointment_id (+ date) e abre o painel do agendamento.
       const q = new URLSearchParams({ appointment_id: originId });
-      const opened = comanda.opened_at ? String(comanda.opened_at).slice(0, 10) : '';
-      const starts = comanda.starts_at ? String(comanda.starts_at).slice(0, 10) : '';
+      const opened = openedYmdSaoPaulo(comanda.opened_at) ?? '';
+      const startsRaw = comanda.starts_at ? String(comanda.starts_at) : '';
+      const starts = /^\d{4}-\d{2}-\d{2}$/.test(startsRaw)
+        ? startsRaw
+        : openedYmdSaoPaulo(comanda.starts_at) ?? '';
       const dateYmd = /^\d{4}-\d{2}-\d{2}$/.test(starts)
         ? starts
         : /^\d{4}-\d{2}-\d{2}$/.test(opened)
@@ -303,9 +348,8 @@ export function resolveComandaOperationalActionLabel(comanda: Record<string, unk
 
 /** Carryover elegível a handoff em lote (pronta + saldo). */
 export function canHandoffCarryoverComanda(comanda: Record<string, unknown>): boolean {
-  if (!canCaixaEditOpenComanda(comanda)) return false;
+  if (!isCaixaChargeablePendingComanda(comanda)) return false;
   if (resolveCaixaCarryoverConferenceKind(comanda) !== 'ready') return false;
-  if (comanda.balance_due != null && Number(comanda.balance_due) <= BALANCE_EPSILON) return false;
   return true;
 }
 

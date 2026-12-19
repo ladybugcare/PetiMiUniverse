@@ -24,6 +24,9 @@ import {
   type DewormingFormDraft,
 } from '../../components/clinical/HubDewormingForm';
 import { todayYmd } from './clinicalDisplay';
+import { OpenClinicalPresenceDialogHost } from './OpenClinicalPresenceDialogHost';
+import { useOpenClinicalPresenceFlow } from './useOpenClinicalPresenceFlow';
+import { isPetOpenClinicalPresenceError } from '../../utils/petOpenClinicalPresence';
 
 export type PreventiveApplyKind = 'vaccine' | 'deworming';
 
@@ -94,6 +97,12 @@ export function HubPreventiveApplyPanel({
 }: Props) {
   const { showError, showSuccess } = useAlert();
   const { myStaffMember, staffList, loading: myStaffLoading } = useMyStaffMember();
+  const presenceFlow = useOpenClinicalPresenceFlow({
+    clinicId,
+    petId,
+    retryLabel: 'registrar o preventivo',
+    returnTo: typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '/hub/clinica',
+  });
 
   const [kind, setKind] = useState<PreventiveApplyKind>(initialKind);
   const [staffId, setStaffId] = useState('');
@@ -239,13 +248,10 @@ export function HubPreventiveApplyPanel({
       );
       onCompleted?.(result);
     } catch (e: unknown) {
-      const err = e as Error & { code?: string; status?: number };
-      let msg = formatApiErrorMessage(e, 'Erro ao registrar preventivo');
-      if (err?.code === 'PET_OPEN_CLINICAL_PRESENCE' || /atendimento ou encaixe clínico em aberto/i.test(msg)) {
-        msg =
-          'Este pet já tem atendimento clínico em aberto. Finalize ou cancele em Clínica → Atendimentos antes do preventivo.';
+      if (isPetOpenClinicalPresenceError(e) && presenceFlow.handleError(e, () => submit(), { petId })) {
+        return;
       }
-      showError(msg);
+      showError(formatApiErrorMessage(e, 'Erro ao registrar preventivo'));
     } finally {
       setSubmitting(false);
     }
@@ -254,6 +260,7 @@ export function HubPreventiveApplyPanel({
   const termProps = termFlowQuickListProps('preventivo');
 
   return (
+    <>
     <HubSidePanel
       open={open}
       onClose={resetAndClose}
@@ -467,5 +474,7 @@ export function HubPreventiveApplyPanel({
         </div>
       )}
     </HubSidePanel>
+    <OpenClinicalPresenceDialogHost flow={presenceFlow} retryLabel="registrar o preventivo" />
+  </>
   );
 }

@@ -44,8 +44,10 @@ import {
 } from '../../api/hubClinicalApi';
 import StartEncounterModal from '../clinica/StartEncounterModal';
 import { HubPreventiveApplyPanel } from '../clinica/HubPreventiveApplyPanel';
+import { OpenClinicalPresenceDialogHost } from '../clinica/OpenClinicalPresenceDialogHost';
+import { useOpenClinicalPresenceFlow } from '../clinica/useOpenClinicalPresenceFlow';
 import { HubTabs } from '../../components/HubTabs';
-import { profileInitials } from '../../components/HubProfileAvatar';
+import { HubPetAvatar } from '../../components/HubPetAvatar';
 import { HubLoading } from '../../components/HubLoading';
 import { ProfileFinanceSummaryCard } from '../../components/ProfileFinanceSummaryCard';
 import { useAlert } from '../../components/AlertProvider';
@@ -412,6 +414,12 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
 
   const [startingEncounter, setStartingEncounter] = useState(false);
   const [startEncounterOpen, setStartEncounterOpen] = useState(false);
+  const presenceFlow = useOpenClinicalPresenceFlow({
+    clinicId,
+    petId: pet.id,
+    retryLabel: 'iniciar este',
+    returnTo: typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : `/hub/pets/${pet.id}`,
+  });
 
   const startEncounterBoardItem = useMemo((): DayBoardItem | null => {
     if (!startEncounterOpen) return null;
@@ -639,12 +647,30 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
       setStartEncounterOpen(false);
       navigate(`/hub/clinica/atendimentos/${encounter.id}`, { state: { from: 'pet' } });
     } catch (e: unknown) {
+      if (
+        presenceFlow.handleError(e, () => handleStartEncounter(_item, opts), {
+          petId: pet.id,
+        })
+      ) {
+        return;
+      }
       showError((e as Error)?.message || 'Erro ao iniciar atendimento');
       throw e;
     } finally {
       setStartingEncounter(false);
     }
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('resume_start') !== '1') return;
+    if (!clinicId || !canClinicWrite) return;
+    setStartEncounterOpen(true);
+    params.delete('resume_start');
+    const q = params.toString();
+    navigate(`${window.location.pathname}${q ? `?${q}` : ''}`, { replace: true });
+  }, [canClinicWrite, clinicId, navigate, pet.id]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -875,9 +901,11 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
   const panelIdentity = (
     <section className="hub-pets-detail__identity" aria-label={`Identidade de ${pet.name}`}>
       <div className="hub-pets-detail__identity-top">
-        <div className="hub-pets-detail__identity-avatar" aria-hidden>
-          {profileInitials(pet.name)}
-        </div>
+        <HubPetAvatar
+          name={pet.name}
+          avatarUrl={pet.avatar_url}
+          className="hub-pets-detail__identity-avatar"
+        />
         <div className="hub-pets-detail__identity-body">
           <div className="hub-pets-detail__identity-title-row">
             <h2 className="hub-pets-detail__identity-name">{pet.name}</h2>
@@ -2203,9 +2231,11 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
           <aside className="hub-meu-perfil__sidebar">
             <div className="hub-meu-perfil__card hub-pets-profile__summary">
               <div className="hub-pets-profile__summary-top">
-                <div className="hub-pets-profile__avatar" aria-hidden>
-                  {profileInitials(pet.name)}
-                </div>
+                <HubPetAvatar
+                  name={pet.name}
+                  avatarUrl={pet.avatar_url}
+                  className="hub-pets-profile__avatar"
+                />
                 <div className="hub-pets-profile__summary-body">
                   <div className="hub-pets-profile__title-row">
                     <h2 className="hub-pets-profile__name">{pet.name}</h2>
@@ -2307,8 +2337,13 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
           onClose={() => setStartEncounterOpen(false)}
           onStart={handleStartEncounter}
           starting={startingEncounter}
+          onPresenceConflict={(conflict) => {
+            presenceFlow.armRetry(() => setStartEncounterOpen(true), { petId: pet.id });
+            presenceFlow.openConflict(conflict);
+          }}
         />
       ) : null}
+      <OpenClinicalPresenceDialogHost flow={presenceFlow} retryLabel="iniciar este" />
 
       {clinicId ? (
         <HubPreventiveApplyPanel

@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { Bird, Cat, Dog, Pencil, Plus } from 'lucide-react';
 import type { HubGuardianPet } from '../../api/hubGuardiansApi';
-import { profileInitials } from '../../components/HubProfileAvatar';
+import { HubPetAvatar } from '../../components/HubPetAvatar';
 import { petAgeDetailedLabel } from '../pets/petAge';
 import {
   COAT_TYPE_LABELS,
@@ -113,7 +113,11 @@ export const GuardianPetsTab: React.FC<Props> = ({ pets, guardianId, canWritePet
             <li key={`${p.id}-${p.role}`} className={`hub-clientes__pet-card hub-clientes__pet-card--${kind}`}>
               <Link to={`/hub/pets/${p.id}`} className="hub-clientes__pet-card-main" aria-label={`Abrir ficha de ${p.name}`}>
                 <span className={`hub-clientes__avatar hub-clientes__pet-card-avatar hub-clientes__pet-card-avatar--${kind}`} aria-hidden>
-                  <span className="hub-clientes__pet-card-avatar-initials">{profileInitials(p.name)}</span>
+                  <HubPetAvatar
+                    name={p.name}
+                    avatarUrl={p.avatar_url}
+                    className="hub-clientes__pet-card-avatar-initials hub-pet-avatar--fill"
+                  />
                   <span className="hub-clientes__pet-card-avatar-badge">
                     <SpeciesIcon kind={kind} />
                   </span>

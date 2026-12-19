@@ -1,6 +1,7 @@
 import React from 'react';
 import { Star } from 'lucide-react';
 import type { HubPet } from '../../api/hubPetsApi';
+import { HubPetAvatar } from '../../components/HubPetAvatar';
 import { PetTableActions } from './PetTableActions';
 import { petAgeLabel } from './petAge';
 import { petSituationLabel } from './petDeath';
@@ -13,13 +14,6 @@ interface PetsTableProps {
   onArchive: (p: HubPet) => void;
   onRegisterDeath?: (p: HubPet) => void;
   canWrite: boolean;
-}
-
-function initials(name: string): string {
-  const p = name.trim().split(/\s+/).filter(Boolean);
-  if (p.length === 0) return '?';
-  if (p.length === 1) return p[0].slice(0, 2).toUpperCase();
-  return (p[0][0] + p[p.length - 1][0]).toUpperCase();
 }
 
 export const PetsTable: React.FC<PetsTableProps> = ({
@@ -64,7 +58,11 @@ export const PetsTable: React.FC<PetsTableProps> = ({
                   >
                     <td>
                       <div className="hub-clientes__tutor-cell">
-                        <span className="hub-clientes__avatar hub-pets-table-avatar">{initials(p.name)}</span>
+                        <HubPetAvatar
+                          name={p.name}
+                          avatarUrl={p.avatar_url}
+                          className="hub-clientes__avatar hub-pets-table-avatar"
+                        />
                         <div>
                           <div className="hub-pets-name-with-star">
                             <button
@@ -147,7 +145,11 @@ export const PetsTable: React.FC<PetsTableProps> = ({
                 onClick={() => onSelect(p)}
               >
                 <div className="hub-clientes__mobile-card-top">
-                  <span className="hub-clientes__avatar hub-pets-table-avatar">{initials(p.name)}</span>
+                  <HubPetAvatar
+                    name={p.name}
+                    avatarUrl={p.avatar_url}
+                    className="hub-clientes__avatar hub-pets-table-avatar"
+                  />
                   <div className="hub-clientes__mobile-card-main">
                     <span className="hub-clientes__mobile-card-name hub-pets-name-with-star">
                       {p.name}

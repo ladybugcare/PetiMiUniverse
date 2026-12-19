@@ -33,6 +33,7 @@ import {
   leavePendingHandoffOpenComandasForUnit,
   refreshComandaFinancialStatus,
   tryAutoCloseComanda,
+  tryReleaseOrphanFinanceHandoff,
   tryVoidComandaAfterSaleFinanciallyEnded,
 } from './hubComandasController';
 import {
@@ -2961,17 +2962,29 @@ async function applyComandaSideEffectsAfterReceivableCancel(opts: {
       if (reopened) {
         await refreshComandaFinancialStatus(comandaId, opts.clinicId, reopened as Record<string, unknown>);
       }
+      await tryReleaseOrphanFinanceHandoff(comandaId, opts.clinicId).catch((e) => {
+        console.error('applyComandaSideEffectsAfterReceivableCancel orphan', comandaId, e);
+      });
       return { comanda_status: 'aberta' };
     }
     await refreshComandaFinancialStatus(comandaId, opts.clinicId, comandaRow as Record<string, unknown>);
+    await tryReleaseOrphanFinanceHandoff(comandaId, opts.clinicId).catch((e) => {
+      console.error('applyComandaSideEffectsAfterReceivableCancel orphan', comandaId, e);
+    });
     return { comanda_status: currentStatus || null };
   }
 
-  return tryVoidComandaAfterSaleFinanciallyEnded({
+  const voided = await tryVoidComandaAfterSaleFinanciallyEnded({
     clinicId: opts.clinicId,
     comandaId,
     reason: opts.reason,
   });
+  if (voided.comanda_status !== 'cancelada') {
+    await tryReleaseOrphanFinanceHandoff(comandaId, opts.clinicId).catch((e) => {
+      console.error('applyComandaSideEffectsAfterReceivableCancel orphan', comandaId, e);
+    });
+  }
+  return voided;
 }
 
 export const postHubFinanceReceivableCancel = async (req: Request, res: Response) => {
@@ -3717,6 +3730,7 @@ export const getHubFinanceCashSessionStatus = async (req: Request, res: Response
     const openComandasAgg = await countOpenComandasPendingCaixa(clinic_id, unit_id).catch(() => ({
       count: 0,
       total: 0,
+      ids: [] as string[],
     }));
     const openComandasCount = openComandasAgg.count;
     const openComandasTotal = openComandasAgg.total;

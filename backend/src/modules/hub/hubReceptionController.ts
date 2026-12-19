@@ -587,7 +587,7 @@ export const getHubReceptionHandoffDetail = async (req: Request, res: Response) 
       petId
         ? supabaseAdmin
             .from('hub_pets')
-            .select('id, name, species, breed, size_tier, birth_date, coat_type, notes')
+            .select('id, name, species, breed, size_tier, birth_date, coat_type, notes, avatar_url')
             .eq('id', petId)
             .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
@@ -760,8 +760,10 @@ export const getHubReceptionHandoffDetail = async (req: Request, res: Response) 
         size_tier: (petRow?.size_tier as string | null | undefined) ?? null,
         birth_date: (petRow?.birth_date as string | null | undefined) ?? null,
         coat_type: (petRow?.coat_type as string | null | undefined) ?? null,
-        /** Coluna opcional (migration 033); não selecionamos para não quebrar bancos sem ela. */
-        avatar_url: null,
+        avatar_url:
+          typeof petRow?.avatar_url === 'string' && petRow.avatar_url.trim()
+            ? petRow.avatar_url.trim()
+            : null,
         notes: (petRow?.notes as string | null | undefined) ?? null,
       },
       guardian: guardianRow

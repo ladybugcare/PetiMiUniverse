@@ -37,11 +37,11 @@ const CASH_SESSION_ID_2 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa0002';
 const CASH_SESSION_OLD = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa0003';
 const CRON_SECRET = 'test-cron-secret-value-32chars-xx';
 
-function daysAgoIso(days: number, hourUtc = 15): string {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() - days);
-  d.setUTCHours(hourUtc, 0, 0, 0);
-  return d.toISOString();
+/** ISO ao meio-dia de São Paulo, N dias civis antes de hoje em SP. */
+function daysAgoIso(days: number): string {
+  const today = ymdSaoPaulo();
+  const [y, m, d] = today.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d - days, 15, 0, 0)).toISOString();
 }
 
 function todaySpMorningIso(): string {

@@ -1,8 +1,8 @@
 import { supabaseAdmin } from '../../config/supabase';
 
-/** Colunas estáveis para painéis operacionais (sem avatar_url — migration opcional). */
+/** Colunas estáveis para painéis operacionais. */
 export const HUB_DAY_BOARD_PET_SELECT =
-  'id, name, species, breed, size_tier, birth_date, coat_type, notes, behavior_tags';
+  'id, name, species, breed, size_tier, birth_date, coat_type, notes, behavior_tags, avatar_url';
 
 export type HubDayBoardPetRow = {
   id: string;
@@ -14,6 +14,7 @@ export type HubDayBoardPetRow = {
   coat_type?: string | null;
   notes?: string | null;
   behavior_tags?: string[] | null;
+  avatar_url?: string | null;
   /** Presente para enrich de itens existentes (falecido/arquivado ainda aparece na fila). */
   deleted_at?: string | null;
   deceased_at?: string | null;

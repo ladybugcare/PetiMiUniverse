@@ -415,6 +415,8 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 
 216. **`216_alter_hub_service_types_list_in_encounter_services.sql`** — Coluna `list_in_encounter_services` em `hub_service_types`: Serviços realizados independente de `is_encounter_application` (taxa de Medicação). Backfill: taxas só-Medicação ficam com `list_in_encounter_services = false`. Executar depois de 106.
 
+217. **`217_create_hub_pet_photos_bucket.sql`** — Bucket Storage `hub-pet-photos` (upload de foto de perfil via `POST /api/hub/pets/:id/photo`). Executar depois de `033_alter_hub_pets_avatar_url.sql`.
+
 ### Fiscal — rascunhos aguardando aprovação (`pending_approval_fiscal/`)
 
 > **NÃO APLICAR** até GO formal de `ADR-F02` / `ADR-F03`. Numeração reservada **195–198** para não colidir com G-03 (194/199).

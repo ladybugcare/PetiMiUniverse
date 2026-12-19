@@ -1,11 +1,24 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Stethoscope, Folder, FolderPlus, AlertTriangle, Dog, User, Clock } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Stethoscope,
+  Folder,
+  FolderPlus,
+  AlertTriangle,
+  User,
+  Clock,
+  Loader2,
+} from 'lucide-react';
 import { HubSidePanel } from '../../components/HubSidePanel';
 import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
 import type { HubComboboxOption } from '../../components/HubSearchableCombobox';
 import { HubCancelButton } from '../../components/HubCancelButton';
-import { hubClinicalCasesApi, type HubClinicalCase, type DayBoardItem } from '../../api/hubClinicalApi';
+import { hubClinicalCasesApi, hubEncountersApi, type HubClinicalCase, type DayBoardItem } from '../../api/hubClinicalApi';
+import {
+  parseOpenClinicalPresenceConflict,
+  type OpenClinicalPresenceConflict,
+} from '../../utils/petOpenClinicalPresence';
 import '../agenda/new-appointment-modal.css';
+import './StartEncounterModal.css';
 
 type StartOpts = {
   hub_case_id?: string | null;
@@ -20,6 +33,7 @@ type Props = {
   onClose: () => void;
   onStart: (item: DayBoardItem, opts: StartOpts) => Promise<void>;
   starting: boolean;
+  onPresenceConflict?: (conflict: OpenClinicalPresenceConflict) => void;
 };
 
 function formatTime(iso?: string): string {
@@ -29,12 +43,24 @@ function formatTime(iso?: string): string {
   return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 }
 
-const StartEncounterModal: React.FC<Props> = ({ open, clinicId, item, onClose, onStart, starting }) => {
+const StartEncounterModal: React.FC<Props> = ({
+  open,
+  clinicId,
+  item,
+  onClose,
+  onStart,
+  starting,
+  onPresenceConflict,
+}) => {
   const [activeCases, setActiveCases] = useState<HubClinicalCase[]>([]);
   const [loadingCases, setLoadingCases] = useState(false);
   const [caseMode, setCaseMode] = useState<'existing' | 'new'>('new');
   const [selectedCaseId, setSelectedCaseId] = useState('');
   const [newCaseTitle, setNewCaseTitle] = useState('');
+  const onCloseRef = useRef(onClose);
+  const onPresenceConflictRef = useRef(onPresenceConflict);
+  onCloseRef.current = onClose;
+  onPresenceConflictRef.current = onPresenceConflict;
 
   const petId = item?.pet_id ?? null;
   const isEmergency =
@@ -57,9 +83,21 @@ const StartEncounterModal: React.FC<Props> = ({ open, clinicId, item, onClose, o
       return;
     }
     setLoadingCases(true);
-    void hubClinicalCasesApi
-      .list(clinicId, { petId: petId ?? undefined })
+    let cancelled = false;
+    void hubEncountersApi
+      .openPresence(clinicId, petId, { excludeAppointmentId: item.appointment_id ?? undefined })
       .then((r) => {
+        if (cancelled) return;
+        const conflict = parseOpenClinicalPresenceConflict(r.presence);
+        if (conflict && onPresenceConflictRef.current) {
+          onPresenceConflictRef.current(conflict);
+          onCloseRef.current();
+          return;
+        }
+        return hubClinicalCasesApi.list(clinicId, { petId: petId ?? undefined });
+      })
+      .then((r) => {
+        if (cancelled || !r) return;
         const rows = (r.cases ?? []).filter((c) => c.status === 'active' || c.status === 'monitoring');
         setActiveCases(rows);
         // Com casos ativos, força escolha explícita (existente vs novo) — evita colar
@@ -74,18 +112,48 @@ const StartEncounterModal: React.FC<Props> = ({ open, clinicId, item, onClose, o
           '';
         setNewCaseTitle(suggested);
       })
-      .catch(() => setActiveCases([]))
-      .finally(() => setLoadingCases(false));
+      .catch(() => {
+        if (cancelled) return;
+        void hubClinicalCasesApi
+          .list(clinicId, { petId: petId ?? undefined })
+          .then((r) => {
+            if (cancelled) return;
+            const rows = (r.cases ?? []).filter((c) => c.status === 'active' || c.status === 'monitoring');
+            setActiveCases(rows);
+            setCaseMode(rows.length > 0 ? 'existing' : 'new');
+            setSelectedCaseId('');
+            const suggested =
+              (item.title && item.title.trim()) ||
+              item.notes ||
+              item.chief_complaint ||
+              item.service_type?.name ||
+              '';
+            setNewCaseTitle(suggested);
+          })
+          .catch(() => {
+            if (!cancelled) setActiveCases([]);
+          });
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCases(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [open, item, petId, clinicId]);
 
   const caseOptions: HubComboboxOption[] = useMemo(
-    () => activeCases.map((c) => ({ value: c.id, label: c.title })),
+    () =>
+      activeCases.map((c) => ({
+        value: c.id,
+        label: c.status === 'monitoring' ? `${c.title} · monitoramento` : c.title,
+      })),
     [activeCases],
   );
 
-  const canStart =
-    !starting &&
-    !(caseMode === 'existing' && !selectedCaseId && activeCases.length > 0);
+  const needsCasePick = caseMode === 'existing' && activeCases.length > 0 && !selectedCaseId;
+
+  const canStart = !starting && !loadingCases && !needsCasePick;
 
   const petName = item?.pet?.name ?? (isEmergency ? 'A identificar' : 'Sem pet');
   const tutorName = item?.guardian?.full_name ?? (isEmergency ? 'A identificar' : '—');
@@ -93,6 +161,7 @@ const StartEncounterModal: React.FC<Props> = ({ open, clinicId, item, onClose, o
   const svcName = item?.service_type?.name ?? item?.title ?? 'Consulta';
   const time = formatTime(item?.starts_at ?? item?.started_at ?? undefined);
   const complaint = item?.notes ?? item?.chief_complaint ?? null;
+  const petMeta = [item?.pet?.species, item?.pet?.breed].filter(Boolean).join(' · ');
 
   const handleConfirm = () => {
     if (!item || !canStart) return;
@@ -146,137 +215,140 @@ const StartEncounterModal: React.FC<Props> = ({ open, clinicId, item, onClose, o
       titleIcon={<Stethoscope size={22} strokeWidth={2} aria-hidden />}
       footer={footer}
     >
-      <div className="nam-form">
-        <div className="nam-section nam-section--quick">
-          <div className="nam-quick-card">
-            {isEmergency && !petId ? (
-              <div className="nam-intake-callout nam-intake-callout--emergency" style={{ marginBottom: 16 }}>
-                <AlertTriangle size={16} strokeWidth={2} className="nam-intake-callout__icon" aria-hidden />
-                <p>
-                  Urgência <strong>sem identificação</strong>. O atendimento será aberto sem pet/tutor. Para{' '}
-                  <strong>finalizar</strong> ou abrir <strong>comanda</strong>, a identificação será obrigatória.
-                </p>
-              </div>
-            ) : null}
-
-            <div className="nam-row nam-row--cols2" style={{ marginBottom: 12 }}>
-              <div>
-                <p className="nam-label" style={{ marginBottom: 4 }}>
-                  <Dog size={14} strokeWidth={2} aria-hidden style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  Pet
-                </p>
-                <p style={{ fontWeight: 600, margin: 0 }}>{petName}</p>
-              </div>
-              <div>
-                <p className="nam-label" style={{ marginBottom: 4 }}>
-                  <User size={14} strokeWidth={2} aria-hidden style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  Tutor
-                </p>
-                <p style={{ margin: 0 }}>{tutorName}</p>
-              </div>
-            </div>
-
-            <div className="nam-row nam-row--cols2" style={{ marginBottom: 12 }}>
-              <div>
-                <p className="nam-label" style={{ marginBottom: 4 }}>Serviço</p>
-                <p style={{ margin: 0 }}>{svcName}</p>
-              </div>
-              <div>
-                <p className="nam-label" style={{ marginBottom: 4 }}>
-                  <Clock size={14} strokeWidth={2} aria-hidden style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  Horário
-                </p>
-                <p style={{ margin: 0 }}>{time}</p>
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 12 }}>
-              <p className="nam-label" style={{ marginBottom: 4 }}>Profissional</p>
-              <p style={{ margin: 0 }}>{profName}</p>
-            </div>
-
-            {complaint ? (
-              <div style={{ marginBottom: 16 }}>
-                <p className="nam-label" style={{ marginBottom: 4 }}>Queixa principal</p>
-                <p className="nam-muted" style={{ margin: 0, fontStyle: 'italic' }}>{complaint}</p>
-              </div>
-            ) : null}
-
-            {petId ? (
-              <div className="nam-intake-case-box">
-                <p className="nam-label nam-intake-case-box__heading">Caso clínico</p>
-                {loadingCases ? (
-                  <p className="nam-muted">Verificando casos ativos…</p>
-                ) : (
-                  <>
-                    <div className="nam-intake-choice-grid">
-                      <button
-                        type="button"
-                        className={`nam-intake-choice-card${caseMode === 'existing' ? ' nam-intake-choice-card--selected' : ''}`}
-                        onClick={() => setCaseMode('existing')}
-                        disabled={activeCases.length === 0}
-                      >
-                        <span className="nam-intake-choice-card__radio" aria-hidden />
-                        <Folder size={22} strokeWidth={2} className="nam-intake-choice-card__glyph" aria-hidden />
-                        <span className="nam-intake-choice-card__text">
-                          <span className="nam-intake-choice-card__title">Caso existente</span>
-                          <span className="nam-intake-choice-card__desc">Vincular a um caso ativo.</span>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`nam-intake-choice-card${caseMode === 'new' ? ' nam-intake-choice-card--selected' : ''}`}
-                        onClick={() => setCaseMode('new')}
-                      >
-                        <span className="nam-intake-choice-card__radio" aria-hidden />
-                        <FolderPlus size={22} strokeWidth={2} className="nam-intake-choice-card__glyph" aria-hidden />
-                        <span className="nam-intake-choice-card__text">
-                          <span className="nam-intake-choice-card__title">Novo caso</span>
-                          <span className="nam-intake-choice-card__desc">Iniciar novo episódio.</span>
-                        </span>
-                      </button>
-                    </div>
-
-                    {caseMode === 'existing' && activeCases.length > 0 ? (
-                      <div className="nam-field" style={{ marginTop: 12 }}>
-                        <label className="nam-label" htmlFor="start-enc-case">
-                          Selecione o caso
-                        </label>
-                        <HubSearchableCombobox
-                          id="start-enc-case"
-                          className="hub-combobox--clientes"
-                          options={caseOptions}
-                          value={selectedCaseId}
-                          onChange={setSelectedCaseId}
-                          placeholder="Selecionar caso…"
-                          allowCreate={false}
-                        />
-                      </div>
-                    ) : null}
-                    {caseMode === 'new' ? (
-                      <div className="nam-field" style={{ marginTop: 12 }}>
-                        <label className="nam-label" htmlFor="start-enc-new-case-title">
-                          Título do caso
-                        </label>
-                        <input
-                          id="start-enc-new-case-title"
-                          className="nam-input"
-                          value={newCaseTitle}
-                          onChange={(e) => setNewCaseTitle(e.target.value)}
-                          placeholder="Ex.: dermatite, pós-operatório, tosse…"
-                        />
-                        <p className="nam-muted" style={{ marginTop: 8, marginBottom: 0 }}>
-                          Esse nome aparece na lista de casos do pet. Se ficar em branco, usamos o título do
-                          agendamento ou a queixa.
-                        </p>
-                      </div>
-                    ) : null}
-                  </>
-                )}
-              </div>
-            ) : null}
+      <div className="start-enc">
+        {isEmergency && !petId ? (
+          <div className="start-enc__callout">
+            <AlertTriangle size={16} strokeWidth={2} aria-hidden />
+            <p>
+              Urgência <strong>sem identificação</strong>. O atendimento abre sem pet/tutor. Para
+              finalizar ou abrir comanda, a identificação será obrigatória.
+            </p>
           </div>
-        </div>
+        ) : null}
+
+        <section className="start-enc__patient" aria-label="Resumo do atendimento">
+          <div className="start-enc__identity">
+            <h2 className="start-enc__pet">{petName}</h2>
+            <p className="start-enc__tutor">
+              <User size={13} strokeWidth={2} aria-hidden />
+              <span>
+                {tutorName}
+                {petMeta ? ` · ${petMeta}` : ''}
+              </span>
+            </p>
+          </div>
+
+          <div className="start-enc__meta">
+            <span className="start-enc__chip">
+              <Stethoscope size={13} strokeWidth={2} aria-hidden />
+              <span>{svcName}</span>
+            </span>
+            <span className="start-enc__chip">
+              <Clock size={13} strokeWidth={2} aria-hidden />
+              <span>{time}</span>
+            </span>
+            <span className="start-enc__chip" title={profName}>
+              <User size={13} strokeWidth={2} aria-hidden />
+              <span>{profName}</span>
+            </span>
+          </div>
+
+          {complaint ? (
+            <div className="start-enc__complaint">
+              <span className="start-enc__complaint-label">Queixa principal</span>
+              <p className="start-enc__complaint-text">{complaint}</p>
+            </div>
+          ) : null}
+        </section>
+
+        {petId ? (
+          <section className="start-enc__case" aria-label="Caso clínico">
+            <div className="start-enc__case-head">
+              <p className="start-enc__case-title">Caso clínico</p>
+              {!loadingCases && activeCases.length > 0 ? (
+                <span className="start-enc__case-count">
+                  {activeCases.length === 1 ? '1 caso ativo' : `${activeCases.length} casos ativos`}
+                </span>
+              ) : null}
+            </div>
+
+            {loadingCases ? (
+              <p className="start-enc__loading" aria-busy="true">
+                <Loader2 size={16} strokeWidth={2} className="nam-field-shell__spin" aria-hidden />
+                Verificando casos ativos…
+              </p>
+            ) : (
+              <>
+                {activeCases.length > 0 ? (
+                  <div className="start-enc__seg" role="radiogroup" aria-label="Vínculo do caso clínico">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={caseMode === 'existing'}
+                      className={`start-enc__seg-btn${caseMode === 'existing' ? ' start-enc__seg-btn--on' : ''}`}
+                      onClick={() => setCaseMode('existing')}
+                    >
+                      <Folder size={15} strokeWidth={2} aria-hidden />
+                      Caso existente
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={caseMode === 'new'}
+                      className={`start-enc__seg-btn${caseMode === 'new' ? ' start-enc__seg-btn--on' : ''}`}
+                      onClick={() => setCaseMode('new')}
+                    >
+                      <FolderPlus size={15} strokeWidth={2} aria-hidden />
+                      Novo caso
+                    </button>
+                  </div>
+                ) : (
+                  <p className="start-enc__hint">Nenhum caso ativo neste pet. Um novo caso será criado.</p>
+                )}
+
+                {caseMode === 'existing' && activeCases.length > 0 ? (
+                  <div className="nam-field">
+                    <label className="nam-label" htmlFor="start-enc-case">
+                      Selecione o caso
+                    </label>
+                    <HubSearchableCombobox
+                      id="start-enc-case"
+                      className="hub-combobox--clientes"
+                      options={caseOptions}
+                      value={selectedCaseId}
+                      onChange={setSelectedCaseId}
+                      placeholder="Selecionar caso…"
+                      allowCreate={false}
+                    />
+                    {needsCasePick ? (
+                      <p className="start-enc__hint start-enc__hint--warn start-enc__hint--after-field">
+                        Escolha o caso para iniciar o atendimento.
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {caseMode === 'new' || activeCases.length === 0 ? (
+                  <div className="nam-field">
+                    <label className="nam-label" htmlFor="start-enc-new-case-title">
+                      Título do caso
+                    </label>
+                    <input
+                      id="start-enc-new-case-title"
+                      className="nam-input"
+                      value={newCaseTitle}
+                      onChange={(e) => setNewCaseTitle(e.target.value)}
+                      placeholder="Ex.: dermatite, pós-operatório, tosse…"
+                    />
+                    <p className="start-enc__hint start-enc__hint--after-field">
+                      Aparece na lista de casos do pet. Em branco, usamos a queixa ou o serviço.
+                    </p>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </section>
+        ) : null}
       </div>
     </HubSidePanel>
   );

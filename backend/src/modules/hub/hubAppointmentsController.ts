@@ -1867,7 +1867,7 @@ export const createHubAppointment = async (req: Request, res: Response) => {
         petId: b.pet_id,
       });
       if (open) {
-        return res.status(409).json(openClinicalPresenceConflictPayload(open));
+        return res.status(409).json(await openClinicalPresenceConflictPayload(b.clinic_id, open));
       }
     }
 
@@ -2403,7 +2403,7 @@ export const createHubAppointment = async (req: Request, res: Response) => {
               clinicId: b.clinic_id,
               petId: b.pet_id,
             });
-            if (open) return res.status(409).json(openClinicalPresenceConflictPayload(open));
+            if (open) return res.status(409).json(await openClinicalPresenceConflictPayload(b.clinic_id, open));
           }
           if (resolvedAppointmentKind === 'walk_in') {
             const open = await findOpenGroomingPresenceForPet({
