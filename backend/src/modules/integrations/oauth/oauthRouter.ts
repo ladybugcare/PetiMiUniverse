@@ -10,7 +10,7 @@ import {
   isPetmiMcpEnabled,
   issueAuthCode,
   listConnectionsForUser,
-  parseScopes,
+  resolveGrantedMcpScopes,
   refreshAccessToken,
   revokeConnection,
 } from './connectionService';
@@ -100,6 +100,7 @@ oauthRouter.get('/authorize', (req, res) => {
     const v = req.query[key];
     if (typeof v === 'string') q.set(key, v);
   }
+  q.set('scope', resolveGrantedMcpScopes(q.get('scope')).join(' '));
   if (q.get('response_type') !== 'code') {
     return res.status(400).send('response_type deve ser code');
   }
@@ -201,7 +202,7 @@ oauthRouter.post('/consent/approve', authenticateUser, async (req, res) => {
       .maybeSingle();
     if (!unitRow) return res.status(400).json({ error: 'Unidade inválida para a clínica' });
 
-    const scopes = parseScopes(typeof scope === 'string' ? scope : undefined);
+    const scopes = resolveGrantedMcpScopes(typeof scope === 'string' ? scope : undefined);
     const connection = await createConnection({
       userId,
       clinicId: clinic_id,

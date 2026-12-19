@@ -305,3 +305,14 @@ export function parseScopes(raw: string | undefined | null): string[] {
     .map((s) => s.trim())
     .filter((s) => allowed.has(s));
 }
+
+/**
+ * O ChatGPT ainda pede só o desafio antigo `petmi.grooming.read`.
+ * Nesse caso, e quando o cliente omite escopo, concede o conjunto operacional.
+ */
+export function resolveGrantedMcpScopes(raw: string | undefined | null): string[] {
+  const requested = parseScopes(raw);
+  const onlyLegacyRead = requested.length === 1 && requested[0] === 'petmi.grooming.read';
+  if (!raw?.trim() || onlyLegacyRead) return defaultMcpScopes();
+  return requested;
+}
