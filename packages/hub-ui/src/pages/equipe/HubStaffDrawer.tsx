@@ -918,7 +918,8 @@ const HubStaffDrawer: React.FC<HubStaffDrawerProps> = ({
                       <div className="hub-vet-stamp-fields">
                         <p className="hub-vet-stamp-fields__intro">
                           Assinatura e carimbo entram automaticamente em receitas, exames e encaminhamentos.
-                          Assine na tela ou envie PNG transparente / foto nítida em fundo claro.
+                          Assine na tela ou envie uma imagem. Crie o carimbo com nome e CRMV, ou envie a foto
+                          do carimbo físico.
                         </p>
                         <div className="hub-vet-stamp-fields__grid">
                           <HubVetStampImageField
@@ -942,6 +943,13 @@ const HubStaffDrawer: React.FC<HubStaffDrawerProps> = ({
                           <HubVetStampImageField
                             label="Carimbo"
                             variant="stamp"
+                            stampIdentityContext="equipe"
+                            stampIdentity={{
+                              fullName: form.full_name,
+                              displayName: form.display_name,
+                              crmv: form.crmv,
+                              crmvUf: form.crmv_uf,
+                            }}
                             imageUrl={form.stamp_image_url}
                             disabled={!canWrite}
                             uploading={stampUploading === 'stamp'}
