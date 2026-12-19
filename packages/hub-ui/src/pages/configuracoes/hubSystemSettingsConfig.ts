@@ -10,6 +10,7 @@ export type HubSettingsItemId =
   | 'recursos'
   | 'checklists'
   | 'templates-mensagem'
+  | 'cadastro-clientes'
   | 'impressao'
   | 'termos-clinicos'
   | 'clinicas-parceiras'
@@ -81,6 +82,14 @@ export const HUB_SETTINGS_ITEMS: readonly HubSettingsItemDefinition[] = [
     permissionsAny: ['hub.appointments.read'],
   },
   {
+    id: 'cadastro-clientes',
+    category: 'operacional',
+    title: 'Cadastro de clientes',
+    description: 'Exigir ou tornar opcional o CPF no cadastro de tutor.',
+    slug: 'cadastro-clientes',
+    permissionsAny: ['hub.guardians.read'],
+  },
+  {
     id: 'impressao',
     category: 'operacional',
     title: 'Impressão',
@@ -142,6 +151,7 @@ export const HUB_SETTINGS_ITEMS: readonly HubSettingsItemDefinition[] = [
 export const HUB_SETTINGS_AREA_PERMISSIONS: readonly string[] = [
   'hub.service_types.read',
   'hub.appointments.read',
+  'hub.guardians.read',
   'hub.clinic.read',
   'hub.financial.read',
   'hub.recebe.read',

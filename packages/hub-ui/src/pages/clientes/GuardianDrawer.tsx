@@ -37,6 +37,10 @@ export type GuardianDrawerProps = {
   clinicId?: string | null;
   unitId?: string | null;
   canCreateReceivable?: boolean;
+  guardianCpfRequired?: boolean;
+  forceTaxIdRequired?: boolean;
+  phoneMatchGuardians?: HubGuardian[];
+  onAssociateGuardian?: (guardianId: string) => void;
 };
 
 const GUARDIAN_FORM_ID = 'hub-guardian-drawer-form';
@@ -64,6 +68,10 @@ export const GuardianDrawer: React.FC<GuardianDrawerProps> = ({
   clinicId = null,
   unitId = null,
   canCreateReceivable = false,
+  guardianCpfRequired = true,
+  forceTaxIdRequired = false,
+  phoneMatchGuardians = [],
+  onAssociateGuardian,
 }) => {
   const isCompany = useMemo(() => {
     if (mode === 'detail' && guardian) return guardian.client_kind === 'company';
@@ -255,6 +263,28 @@ export const GuardianDrawer: React.FC<GuardianDrawerProps> = ({
                 )}
               </div>
             ) : null}
+            {fromQuoteId && mode === 'create' && !linkGuardianId && phoneMatchGuardians.length > 0 ? (
+              <div className="hub-clientes-drawer__banner" role="status">
+                Há tutor cadastrado com o mesmo telefone deste orçamento. Se for a mesma pessoa, associe em vez
+                de criar outro cadastro:
+                <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+                  {phoneMatchGuardians.map((g) => (
+                    <li key={g.id}>
+                      {g.full_name}{' '}
+                      {onAssociateGuardian ? (
+                        <button
+                          type="button"
+                          className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+                          onClick={() => onAssociateGuardian(g.id)}
+                        >
+                          Associar
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <GuardianCreateForm
               value={form}
               onChange={onFormChange}
@@ -264,6 +294,8 @@ export const GuardianDrawer: React.FC<GuardianDrawerProps> = ({
               title=""
               hideFooter
               formId={GUARDIAN_FORM_ID}
+              guardianCpfRequired={guardianCpfRequired}
+              forceTaxIdRequired={forceTaxIdRequired}
             />
           </>
         )}

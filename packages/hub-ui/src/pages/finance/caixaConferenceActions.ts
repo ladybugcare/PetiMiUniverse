@@ -115,7 +115,7 @@ export function resolveCaixaConferenceActionPlan(input: {
     return {
       operationalAction: 'none',
       operationalLabel: null,
-      operationalHint: 'Falta marcar quem executou o serviço (comissões).',
+      operationalHint: 'Pode cobrar agora. Marque quem executou antes de enviar ao financeiro.',
       showMarkExecution: permissions.canMarkExecution && supportsMarkExecutionOrigin(ot),
       ...handoffFields,
       moduleHref: null,

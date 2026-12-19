@@ -668,7 +668,8 @@ const HubFiscalIssueDrawer: React.FC<Props> = ({ open, onClose, onIssued }) => {
                 {guardianId && !tomadorKind ? (
                   <p className="hub-fiscal__config-hint" role="status">
                     <AlertTriangle size={14} aria-hidden />
-                    O cadastro deste cliente não tem CPF/CNPJ válido. Corrija a ficha do cliente para emitir.
+                    O cadastro deste cliente não tem CPF/CNPJ válido. Complete o documento na ficha do cliente
+                    ou use «Informar CPF/CNPJ» para emitir. Atendimento e cobrança não dependem disso.
                   </p>
                 ) : null}
               </>

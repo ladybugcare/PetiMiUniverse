@@ -96,7 +96,6 @@ const HubReceptionPage: React.FC = () => {
   const [filterChip, setFilterChip] = useState<BalcaoFilterChip>('tudo');
   const [viewMode, setViewMode] = useState<BalcaoViewMode>(readViewMode);
   const [checkout, setCheckout] = useState<CheckoutTarget | null>(null);
-  const [chargeBusyKey, setChargeBusyKey] = useState<string | null>(null);
   const [chargesLoading, setChargesLoading] = useState(false);
   const [pendingReleasePetId, setPendingReleasePetId] = useState<string | null>(null);
   const cobrarColumnRef = useRef<HTMLElement | null>(null);
@@ -303,32 +302,7 @@ const HubReceptionPage: React.FC = () => {
       showError('Sem permissão para abrir cobrança.');
       return;
     }
-    setChargeBusyKey(row.key);
-    try {
-      const detail = await hubComandaApi.openComanda({
-        clinic_id: clinicId,
-        origin_type: originType,
-        origin_id: row.open_origin_id,
-        unit_id: unitId,
-      });
-      const comandaId = (detail.comanda as Record<string, unknown>)?.id as string | undefined;
-      if (comandaId) {
-        setCheckout({ comandaId, petId: row.pet_id });
-      } else {
-        setCheckout({ originType, originId: row.open_origin_id, petId: row.pet_id });
-      }
-      await loadChargeQueue();
-    } catch (e: unknown) {
-      const msg = (e as Error)?.message ?? '';
-      if (msg.includes('Já existe comanda aberta')) {
-        setCheckout({ originType, originId: row.open_origin_id, petId: row.pet_id });
-        await loadChargeQueue();
-      } else {
-        showError(msg || 'Erro ao abrir cobrança');
-      }
-    } finally {
-      setChargeBusyKey(null);
-    }
+    setCheckout({ originType, originId: row.open_origin_id, petId: row.pet_id });
   };
 
   const maybeOfferReleaseAfterCheckout = useCallback(
@@ -444,7 +418,7 @@ const HubReceptionPage: React.FC = () => {
             <BalcaoChargeRow
               key={row.key}
               row={row}
-              busy={chargeBusyKey === row.key}
+              busy={false}
               canCreateReceivable={canCreateReceivable}
               compactTutor={group.items.length > 1}
               onOpen={(r) => void openCharge(r, true)}
@@ -804,6 +778,7 @@ const HubReceptionPage: React.FC = () => {
           onClose={() => {
             setCheckout(null);
             setPendingReleasePetId(null);
+            void loadChargeQueue();
           }}
           onDataChanged={() => {
             void loadChargeQueue();

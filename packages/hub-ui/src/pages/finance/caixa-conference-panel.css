@@ -1,0 +1,368 @@
+/* Conferência da comanda — painel lateral do caixa */
+
+.hub-caixa-conf {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hub-caixa-conf__queue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.hub-caixa-conf__queue-nav {
+  display: flex;
+  gap: 6px;
+}
+
+.hub-caixa-conf__summary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--hc-border, #e5dcd6);
+  border-radius: 14px;
+  background: #fffaf7;
+}
+
+.hub-caixa-conf__who {
+  min-width: 0;
+}
+
+.hub-caixa-conf__name {
+  margin: 8px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--hc-text, #4a3b3a);
+}
+
+.hub-caixa-conf__meta {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.hub-caixa-conf__contacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.hub-caixa-conf__contacts a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hub-caixa-conf__amount {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.hub-caixa-conf__amount-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--hc-text, #4a3b3a);
+}
+
+.hub-caixa-conf__amount-label {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.hub-caixa-conf__card {
+  padding: 14px 16px;
+  border: 1px solid var(--hc-border, #e5dcd6);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.hub-caixa-conf__card--current {
+  border-color: #fdba74;
+  background: #fffaf5;
+}
+
+.hub-caixa-conf__card--danger {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+
+.hub-caixa-conf__label {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.hub-caixa-conf__section-toggle,
+.hub-caixa-conf__step-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.hub-caixa-conf__section-toggle .hub-caixa-conf__label {
+  margin-bottom: 2px;
+}
+
+.hub-caixa-conf__section-summary {
+  display: block;
+  font-size: 13px;
+  color: var(--hc-text, #4a3b3a);
+}
+
+.hub-caixa-conf__section-toggle > svg,
+.hub-caixa-conf__step-toggle > svg {
+  flex-shrink: 0;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.hub-caixa-conf__origin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+.hub-caixa-conf__origin-name {
+  font-weight: 650;
+}
+
+.hub-caixa-conf__when,
+.hub-caixa-conf__staff {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.hub-caixa-conf__items {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.hub-caixa-conf__item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid #f0e8e2;
+  font-size: 13px;
+}
+
+.hub-caixa-conf__item-price {
+  font-weight: 650;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hub-caixa-conf__step-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.hub-caixa-conf__step-index {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  border: 2px solid #d6d3d1;
+  color: #9ca3af;
+  background: #fff;
+}
+
+.hub-caixa-conf__step-index--done {
+  border-color: #059669;
+  background: #059669;
+  color: #fff;
+}
+
+.hub-caixa-conf__step-index--current {
+  border-color: #c2410c;
+  color: #c2410c;
+}
+
+.hub-caixa-conf__step-title {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--hc-text, #4a3b3a);
+}
+
+.hub-caixa-conf__step-summary {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+}
+
+.hub-caixa-conf__step-summary--done {
+  color: #047857;
+}
+
+.hub-caixa-conf__step-summary--current {
+  color: #c2410c;
+}
+
+.hub-caixa-conf__step-summary--blocked {
+  color: #9ca3af;
+}
+
+.hub-caixa-conf__step-body {
+  margin: 10px 0 0 34px;
+}
+
+.hub-caixa-conf__hint {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.hub-caixa-conf__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hub-caixa-conf__module-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.hub-caixa-conf__exec-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hub-caixa-conf__exec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--hc-border, #e5dcd6);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.hub-caixa-conf__exec-name {
+  font-weight: 650;
+  font-size: 13px;
+}
+
+.hub-caixa-conf__exec-who {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #047857;
+}
+
+.hub-caixa-conf__exec-missing {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #c2410c;
+}
+
+.hub-caixa-conf__danger-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  color: #b91c1c;
+}
+
+.hub-caixa-conf__danger-copy {
+  margin: 6px 0 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #7f1d1d;
+}
+
+.hub-caixa-conf__danger-copy--inline {
+  margin: 0;
+  font-weight: 650;
+}
+
+.hub-caixa-conf__danger-btn {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+
+.hub-caixa-conf__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+
+.hub-caixa-conf__footer-spacer {
+  flex: 1;
+}
+
+.hub-caixa-conf .hub-dayboard__badge--cancelled {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+@media (max-width: 640px) {
+  .hub-caixa-conf__summary {
+    flex-direction: column;
+  }
+
+  .hub-caixa-conf__amount {
+    text-align: left;
+  }
+
+  .hub-caixa-conf__step-body {
+    margin-left: 0;
+  }
+}

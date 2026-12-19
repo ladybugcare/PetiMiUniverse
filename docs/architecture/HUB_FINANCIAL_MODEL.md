@@ -73,7 +73,10 @@ Sessão por unidade (no máximo **uma** `open` por `unit_id`, índice parcial ú
 
 ### Datas e relatórios
 
-- Pagamentos persistem `payment_date` (efetivo) e `created_at` (registro); recebíveis aceitam `competence_date` opcional (sem fallback silencioso para `created_at`).
+- Pagamentos persistem `payment_date` (efetivo) e `created_at` (registro). A data comercial da venda fica em `hub_comandas.sale_date` e, no faturamento, em `hub_receivables.competence_date`. `created_at` e `opened_at` continuam sendo o instante do lançamento.
+- Competência efetiva do cobrado = `competence_date` quando preenchida; senão o dia civil de `created_at` em `America/Sao_Paulo`. `competence_date` nulo continua significando “sem competência informada”.
+- Recebido continua em `payment_date`. Venda com data passada e recebimento na hora usa a data da venda no pagamento, salvo dinheiro que ainda está na gaveta de hoje (`payment_date` = agora, sessão aberta). Dinheiro já conferido entra como `historical_correction`, sem sessão.
+- Estoque baixa no lançamento. NFC-e/NFS-e continua no dia da emissão. Caixa fechado não é reaberto.
 - Relatórios de fluxo de caixa e recebido bruto aceitam `date_basis=payment_date|created_at`.
 - **Dia civil dos relatórios** = `America/Sao_Paulo` (início 00:00 / fim 23:59:59.999 −03:00). Pagamento às 22h BRT entra no dia civil brasileiro, não no próximo dia UTC.
 - Totais de reembolso usam só `adjustment_type = refund`; anulações entram em acertos (`payment_reversal`).
@@ -82,7 +85,7 @@ Sessão por unidade (no máximo **uma** `open` por `unit_id`, índice parcial ú
 
 | Termo | Domínio | Fonte | Competência | Não inclui |
 |--------|---------|--------|-------------|------------|
-| **Cobrado** | Comercial | `hub_receivables` / linhas (`net_amount_at_sale`, `line_total`) | `receivable.created_at` (dia SP) | Pagamentos posteriores; devolução posterior no ticket histórico |
+| **Cobrado** | Comercial | `hub_receivables` / linhas (`net_amount_at_sale`, `line_total`) | competência efetiva: `competence_date`, ou `created_at` se nula (dia SP) | Pagamentos posteriores; devolução posterior no ticket histórico |
 | **Recebido bruto** | Caixa registrado | `hub_payments.amount` com `status = posted` | `payment_date` ou `created_at` (dia SP) | Receita líquida comercial; margem |
 | **Taxa estimada** | Informativo | `hub_payments.card_fee_amount` | Mesmo período do recebido | Não vira `hub_expenses` automático; **não** reduz o KPI principal |
 | **Recebido líquido (taxa)** | Informativo | `net_amount` / bruto − taxa | Mesmo período do recebido | Não substitui o recebido bruto na UI |
@@ -90,7 +93,7 @@ Sessão por unidade (no máximo **uma** `open` por `unit_id`, índice parcial ú
 | **Margem** | Comercial líquido − CMV | Product sales (`unit_cost_amount`) | Cobrança + devoluções comerciais | Recebido bruto |
 | **Comissão** | Fórmula própria | Snapshots de comissão | Ver relatório de comissões | Recebido bruto / ticket |
 
-**Proibido** chamar pagamento `posted` de “faturamento”. Top clientes ranqueia por **recebido bruto**. Top serviços soma `line_total` na data da cobrança e **não** abate devolução comercial. Saldo físico da gaveta (dinheiro + suprimento − sangria) é outro domínio — cartão não entra na gaveta.
+**Proibido** chamar pagamento `posted` de “faturamento”. Top clientes ranqueia por **recebido bruto**. Top serviços soma `line_total` na competência efetiva da cobrança e **não** abate devolução comercial. Saldo físico da gaveta (dinheiro + suprimento − sangria) é outro domínio — cartão não entra na gaveta.
 
 ### Estorno vs reembolso
 

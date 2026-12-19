@@ -5,7 +5,8 @@ export type HubComandaEventType =
   | 'item_removed'
   | 'item_updated'
   | 'items_synced'
-  | 'reopened_late_additional';
+  | 'reopened_late_additional'
+  | 'sale_date_set';
 
 export type HubComandaEventRow = {
   id: string;

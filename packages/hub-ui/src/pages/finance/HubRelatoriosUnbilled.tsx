@@ -175,6 +175,7 @@ export const HubRelatoriosUnbilled: React.FC<Props> = ({ clinicId, unitId, perio
           origin_type: origin.origin_type,
           origin_id: origin.origin_id,
           unit_id: unitId,
+          scope: 'checkout',
         });
         const comandaId = (detail.comanda as Record<string, unknown>)?.id as string | undefined;
         showSuccess('Comanda aberta.');

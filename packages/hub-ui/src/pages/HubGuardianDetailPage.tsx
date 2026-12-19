@@ -21,6 +21,8 @@ import {
   type GuardianFormValues,
 } from './clientes/GuardianCreateForm';
 import { formValuesToUpdatePayload } from './clientes/guardianFormPayload';
+import { useGuardianCpfRequired } from '../hooks/useGuardianCpfRequired';
+import { validateGuardianTaxIdInput } from '../utils/guardianTaxIdUi';
 import '../components/hub-profile.css';
 
 const HubGuardianDetailPage: React.FC = () => {
@@ -34,6 +36,7 @@ const HubGuardianDetailPage: React.FC = () => {
   const clinicId = getStoredClinicId();
   const unitId = getSelectedUnitId();
   const canWrite = hasPermission('hub.guardians.write');
+  const guardianCpfRequired = useGuardianCpfRequired(clinicId);
 
   const { loading, refreshing, begin, succeed, finish } = useKeepContentLoad(guardianId);
   const [guardian, setGuardian] = useState<HubGuardian | null>(null);
@@ -75,6 +78,15 @@ const HubGuardianDetailPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clinicId || !guardianId || !form || !canWrite) return;
+    const taxError = validateGuardianTaxIdInput({
+      clientKind: form.client_kind,
+      taxId: form.tax_id,
+      guardianCpfRequired,
+    });
+    if (taxError) {
+      showError(taxError);
+      return;
+    }
     setSubmitting(true);
     try {
       await hubGuardiansApi.update(guardianId, formValuesToUpdatePayload(form, clinicId));
@@ -158,6 +170,7 @@ const HubGuardianDetailPage: React.FC = () => {
             submitting={submitting}
             canWrite={canWrite}
             title=""
+            guardianCpfRequired={guardianCpfRequired}
           />
           <div style={{ marginTop: 12 }}>
             <HubCancelButton onClick={() => setEditing(false)} />

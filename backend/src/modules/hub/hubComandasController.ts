@@ -71,10 +71,14 @@ import {
   newPurchaseGroupId,
   redeemPackageBalancesOnCheckout,
   reversePackageRedemptionsForComanda,
-  eligibleBalancesForComandaItem,
   autoApplyEligiblePackagesToItems,
   pricingVariantsEqual,
+  listActivePackageBalances,
 } from './hubPackagesService';
+import {
+  findOpenComandaIdForOriginAliases,
+  originAlreadyHasCharge,
+} from './hubComandaOpenGuards';
 import {
   createEncounterStockOut,
   validateLotStockForOut,
@@ -127,6 +131,14 @@ import {
   type CheckoutBillGroup,
   type CheckoutBillLine,
 } from './hubCheckoutBill';
+import {
+  applyCompetenceDateToReceivables,
+  cashDispositionForPayments,
+  persistComandaSaleDate,
+  resolveSaleDateForActor,
+  saleDateErrorPayload,
+} from './hubSaleDateApply';
+import { resolveSalePaymentPosting } from './hubSaleDatePolicy';
 
 const uuidStr = z.string().uuid();
 
@@ -242,15 +254,14 @@ async function assertComandaPersistedTenantFks(opts: {
   encounterId: string | null | undefined;
   caseId: string | null | undefined;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!(await assertUnitInClinic(opts.clinicId, opts.unitId))) {
-    return { ok: false, error: 'Unidade inválida' };
-  }
-  if (!(await assertEncounterInClinic(opts.clinicId, opts.encounterId))) {
-    return { ok: false, error: 'Atendimento inválido' };
-  }
-  if (!(await assertCaseInClinic(opts.clinicId, opts.caseId))) {
-    return { ok: false, error: 'Caso clínico inválido' };
-  }
+  const [unitOk, encounterOk, caseOk] = await Promise.all([
+    assertUnitInClinic(opts.clinicId, opts.unitId),
+    assertEncounterInClinic(opts.clinicId, opts.encounterId),
+    assertCaseInClinic(opts.clinicId, opts.caseId),
+  ]);
+  if (!unitOk) return { ok: false, error: 'Unidade inválida' };
+  if (!encounterOk) return { ok: false, error: 'Atendimento inválido' };
+  if (!caseOk) return { ok: false, error: 'Caso clínico inválido' };
 
   const clientSuppliedIds = opts.originType === 'manual' || opts.originType === 'package';
   if (!clientSuppliedIds) {
@@ -404,70 +415,94 @@ async function fetchBilledComandaOriginKeys(clinicId: string): Promise<Set<strin
 }
 
 /**
- * Origens de itens já faturados em outras comandas (`origin_type:origin_id`).
- * Checkout grava recebível como `source_type=manual`; a fatura real fica na comanda/linha.
- * Usado para não re-lançar `appointment_service` (ex.: consulta paga na agenda) ao montar
- * o snapshot do encounter.
+ * Entre as origens candidatas, quais já foram faturadas em outra comanda.
+ * Evita varrer comandas/recebíveis da clínica inteira no open/sync/preview.
  */
-async function fetchInvoicedComandaItemOriginKeys(clinicId: string): Promise<Set<string>> {
+async function fetchInvoicedComandaItemOriginKeys(
+  clinicId: string,
+  candidateKeys: Iterable<string>,
+): Promise<Set<string>> {
+  const wanted = new Set<string>();
+  const originIds = new Set<string>();
+  for (const key of candidateKeys) {
+    const idx = key.indexOf(':');
+    if (idx <= 0) continue;
+    const originId = key.slice(idx + 1);
+    if (!originId) continue;
+    wanted.add(key);
+    originIds.add(originId);
+  }
   const keys = new Set<string>();
+  if (!wanted.size || !originIds.size) return keys;
 
-  const addItemOrigins = (rows: Array<{ origin_type?: string | null; origin_id?: string | null }> | null) => {
-    for (const it of rows ?? []) {
-      const ot = it.origin_type as string | null;
-      const oid = it.origin_id as string | null;
-      if (ot && oid) keys.add(`${ot}:${oid}`);
-    }
-  };
-
-  // Comanda fechada = quitada: todos os itens com origem operacional já foram cobrados.
-  const { data: closedComandas, error: closedErr } = await supabaseAdmin
-    .from('hub_comandas')
-    .select('id')
+  const { data: items, error: itemsErr } = await supabaseAdmin
+    .from('hub_comanda_items')
+    .select('id, comanda_id, origin_type, origin_id')
     .eq('clinic_id', clinicId)
-    .eq('status', 'fechada')
-    .is('deleted_at', null);
-  if (closedErr) throw new Error(closedErr.message);
-  const closedIds = (closedComandas ?? []).map((c) => c.id as string);
-  if (closedIds.length > 0) {
-    const { data: closedItems, error: closedItemsErr } = await supabaseAdmin
-      .from('hub_comanda_items')
-      .select('origin_type, origin_id')
-      .eq('clinic_id', clinicId)
-      .in('comanda_id', closedIds);
-    if (closedItemsErr) throw new Error(closedItemsErr.message);
-    addItemOrigins(closedItems as Array<{ origin_type?: string | null; origin_id?: string | null }>);
+    .in('origin_id', [...originIds]);
+  if (itemsErr) throw new Error(itemsErr.message);
+
+  const matching = (items ?? []).filter((it) =>
+    wanted.has(`${it.origin_type as string}:${it.origin_id as string}`),
+  );
+  if (!matching.length) return keys;
+
+  const comandaIds = [...new Set(matching.map((it) => it.comanda_id as string).filter(Boolean))];
+  const itemIds = matching.map((it) => it.id as string).filter(Boolean);
+
+  const [{ data: comandas, error: cErr }, { data: lines, error: lineErr }] = await Promise.all([
+    comandaIds.length
+      ? supabaseAdmin
+          .from('hub_comandas')
+          .select('id, status')
+          .eq('clinic_id', clinicId)
+          .in('id', comandaIds)
+          .is('deleted_at', null)
+      : Promise.resolve({ data: [] as Array<{ id: string; status: string }>, error: null }),
+    itemIds.length
+      ? supabaseAdmin
+          .from('hub_receivable_lines')
+          .select('comanda_item_id, receivable_id')
+          .in('comanda_item_id', itemIds)
+          .not('comanda_item_id', 'is', null)
+      : Promise.resolve({ data: [] as Array<{ comanda_item_id: string; receivable_id: string }>, error: null }),
+  ]);
+  if (cErr) throw new Error(cErr.message);
+  if (lineErr) throw new Error(lineErr.message);
+
+  const closedComandaIds = new Set(
+    (comandas ?? [])
+      .filter((c) => String(c.status) === 'fechada')
+      .map((c) => c.id as string),
+  );
+  for (const it of matching) {
+    if (closedComandaIds.has(it.comanda_id as string)) {
+      keys.add(`${it.origin_type as string}:${it.origin_id as string}`);
+    }
   }
 
-  // Comanda ainda aberta com cobrança parcial: só itens ligados a recebível ativo.
+  const recIds = [...new Set((lines ?? []).map((l) => l.receivable_id as string).filter(Boolean))];
+  if (!recIds.length) return keys;
+
   const { data: receivables, error: rErr } = await supabaseAdmin
     .from('hub_receivables')
     .select('id')
     .eq('clinic_id', clinicId)
+    .in('id', recIds)
     .is('deleted_at', null)
     .neq('status', 'cancelled');
   if (rErr) throw new Error(rErr.message);
-  const recIds = (receivables ?? []).map((r) => r.id as string);
-  if (recIds.length === 0) return keys;
-
-  const { data: lines, error: lineErr } = await supabaseAdmin
-    .from('hub_receivable_lines')
-    .select('comanda_item_id')
-    .in('receivable_id', recIds)
-    .not('comanda_item_id', 'is', null);
-  if (lineErr) throw new Error(lineErr.message);
-  const itemIds = [
-    ...new Set((lines ?? []).map((l) => l.comanda_item_id as string).filter(Boolean)),
-  ];
-  if (itemIds.length === 0) return keys;
-
-  const { data: invoicedItems, error: itemsErr } = await supabaseAdmin
-    .from('hub_comanda_items')
-    .select('origin_type, origin_id')
-    .eq('clinic_id', clinicId)
-    .in('id', itemIds);
-  if (itemsErr) throw new Error(itemsErr.message);
-  addItemOrigins(invoicedItems as Array<{ origin_type?: string | null; origin_id?: string | null }>);
+  const activeRecIds = new Set((receivables ?? []).map((r) => r.id as string));
+  const invoicedItemIds = new Set(
+    (lines ?? [])
+      .filter((l) => activeRecIds.has(l.receivable_id as string))
+      .map((l) => l.comanda_item_id as string),
+  );
+  for (const it of matching) {
+    if (invoicedItemIds.has(it.id as string)) {
+      keys.add(`${it.origin_type as string}:${it.origin_id as string}`);
+    }
+  }
   return keys;
 }
 
@@ -489,6 +524,29 @@ async function findOpenComandaIdByOrigin(
   return (data?.id as string) ?? null;
 }
 
+async function findOpenComandaIdByOriginIds(
+  clinicId: string,
+  originType: string,
+  originIds: string[],
+): Promise<string | null> {
+  if (!originIds.length) return null;
+  const { data, error } = await supabaseAdmin
+    .from('hub_comandas')
+    .select('id, origin_id')
+    .eq('clinic_id', clinicId)
+    .eq('origin_type', originType)
+    .eq('status', 'aberta')
+    .is('deleted_at', null)
+    .in('origin_id', originIds);
+  if (error) throw new Error(error.message);
+  const byOrigin = new Map((data ?? []).map((row) => [row.origin_id as string, row.id as string]));
+  for (const originId of originIds) {
+    const id = byOrigin.get(originId);
+    if (id) return id;
+  }
+  return null;
+}
+
 async function findOpenEncounterComandaIdForAppointment(
   clinicId: string,
   appointmentId: string
@@ -501,11 +559,11 @@ async function findOpenEncounterComandaIdForAppointment(
     .is('deleted_at', null)
     .neq('status', 'cancelled')
     .order('created_at', { ascending: false });
-  for (const enc of encs ?? []) {
-    const byEnc = await findOpenComandaIdByOrigin(clinicId, 'encounter', enc.id as string);
-    if (byEnc) return byEnc;
-  }
-  return null;
+  return findOpenComandaIdByOriginIds(
+    clinicId,
+    'encounter',
+    (encs ?? []).map((enc) => enc.id as string).filter(Boolean),
+  );
 }
 
 async function findOpenGroomingComandaIdForAppointment(
@@ -519,11 +577,11 @@ async function findOpenGroomingComandaIdForAppointment(
     .eq('hub_appointment_id', appointmentId)
     .is('deleted_at', null)
     .order('created_at', { ascending: false });
-  for (const sess of sessions ?? []) {
-    const bySess = await findOpenComandaIdByOrigin(clinicId, 'grooming_session', sess.id as string);
-    if (bySess) return bySess;
-  }
-  return null;
+  return findOpenComandaIdByOriginIds(
+    clinicId,
+    'grooming_session',
+    (sessions ?? []).map((sess) => sess.id as string).filter(Boolean),
+  );
 }
 
 /** Reutiliza comanda aberta do agendamento ao abrir checkout pela sessão B&T ou pelo encounter. */
@@ -565,16 +623,19 @@ async function resolveExistingOpenComandaIdForOpen(
     if (byEnc) return byEnc;
   }
   if (originType === 'appointment') {
-    const byAppt = await findOpenComandaIdByOrigin(clinicId, 'appointment', originId);
+    const [byAppt, byGroom, boardingId, byEnc] = await Promise.all([
+      findOpenComandaIdByOrigin(clinicId, 'appointment', originId),
+      findOpenGroomingComandaIdForAppointment(clinicId, originId),
+      findAnyBoardingReservationForAppointment(clinicId, originId),
+      findOpenEncounterComandaIdForAppointment(clinicId, originId),
+    ]);
     if (byAppt) return byAppt;
-    const byGroom = await findOpenGroomingComandaIdForAppointment(clinicId, originId);
     if (byGroom) return byGroom;
-    const boardingId = await findAnyBoardingReservationForAppointment(clinicId, originId);
     if (boardingId) {
       const byBoard = await findOpenComandaIdByOrigin(clinicId, 'boarding_reservation', boardingId);
       if (byBoard) return byBoard;
     }
-    return findOpenEncounterComandaIdForAppointment(clinicId, originId);
+    return byEnc;
   }
   if (originType === 'boarding_reservation') {
     const byBoard = await findOpenComandaIdByOrigin(clinicId, 'boarding_reservation', originId);
@@ -633,6 +694,42 @@ async function findLatestCompletedEncounterIdForAppointment(
   appointmentId: string
 ): Promise<string | null> {
   return findLatestEncounterIdForAppointment(clinicId, appointmentId, { completedOnly: true });
+}
+
+async function findPreferredEncounterForAppointment(
+  clinicId: string,
+  appointmentId: string,
+): Promise<{ id: string; completed: boolean; hub_case_id: string | null } | null> {
+  const { data, error } = await supabaseAdmin
+    .from('hub_encounters')
+    .select('id, status, completed_at, created_at, hub_case_id')
+    .eq('clinic_id', clinicId)
+    .eq('hub_appointment_id', appointmentId)
+    .is('deleted_at', null)
+    .neq('status', 'cancelled');
+  if (error) throw new Error(error.message);
+  const rows = data ?? [];
+  const completed = rows
+    .filter((row) => String(row.status) === 'completed')
+    .sort((a, b) => String(b.completed_at ?? '').localeCompare(String(a.completed_at ?? '')));
+  if (completed[0]?.id) {
+    return {
+      id: completed[0].id as string,
+      completed: true,
+      hub_case_id: (completed[0].hub_case_id as string | null) ?? null,
+    };
+  }
+  const open = rows
+    .filter((row) => String(row.status) !== 'completed')
+    .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
+  if (open[0]?.id) {
+    return {
+      id: open[0].id as string,
+      completed: false,
+      hub_case_id: (open[0].hub_case_id as string | null) ?? null,
+    };
+  }
+  return null;
 }
 
 async function findLatestEncounterIdForAppointment(
@@ -729,17 +826,19 @@ async function isOperationalCompleteForComanda(comanda: Record<string, unknown>)
   if (originType === 'quote' || originType === 'manual' || originType === 'package') return true;
   if (originType === 'appointment') {
     // Encounter clínico aberto → serviço em andamento (mesmo se a agenda já estiver "paid" por cobrança antecipada).
-    const openEncId = await findLatestEncounterIdForAppointment(clinicId, originId, { anyOpen: true });
-    const { data: appt } = await supabaseAdmin
-      .from('hub_appointments')
-      .select('status')
-      .eq('id', originId)
-      .eq('clinic_id', clinicId)
-      .maybeSingle();
+    const [openEncId, apptRes] = await Promise.all([
+      findLatestEncounterIdForAppointment(clinicId, originId, { anyOpen: true }),
+      supabaseAdmin
+        .from('hub_appointments')
+        .select('status')
+        .eq('id', originId)
+        .eq('clinic_id', clinicId)
+        .maybeSingle(),
+    ]);
     return classifyComandaOperationalComplete({
       originType,
       originId,
-      appointmentStatus: (appt?.status as string | null) ?? null,
+      appointmentStatus: (apptRes.data?.status as string | null) ?? null,
       hasOpenEncounter: Boolean(openEncId),
     });
   }
@@ -953,9 +1052,17 @@ async function loadConsumedHeaderDiscountForComanda(
   });
 }
 
+type ComandaBalancePreload = {
+  total_amount?: unknown;
+  discount_amount?: unknown;
+  items?: Array<{ id?: unknown; line_total?: unknown }>;
+  lineRows?: Array<{ comanda_item_id?: unknown; receivable_id?: unknown }> | null;
+};
+
 async function computeComandaBalancePayload(
   comandaId: string,
-  clinicId: string
+  clinicId: string,
+  preloaded?: ComandaBalancePreload,
 ): Promise<{
   paid_total: number;
   balance_due: number;
@@ -966,40 +1073,57 @@ async function computeComandaBalancePayload(
   posted_total: number;
   line_refunds_total: number;
 }> {
-  const { data: comandaRow, error: cErr } = await supabaseAdmin
-    .from('hub_comandas')
-    .select('total_amount, discount_amount')
-    .eq('id', comandaId)
-    .eq('clinic_id', clinicId)
-    .maybeSingle();
-  if (cErr) throw new Error(cErr.message);
+  const [comandaRes, itemsRes, linesRes] = await Promise.all([
+    preloaded && ('total_amount' in preloaded || 'discount_amount' in preloaded)
+      ? Promise.resolve({
+          data: {
+            total_amount: preloaded.total_amount,
+            discount_amount: preloaded.discount_amount,
+          },
+          error: null,
+        })
+      : supabaseAdmin
+          .from('hub_comandas')
+          .select('total_amount, discount_amount')
+          .eq('id', comandaId)
+          .eq('clinic_id', clinicId)
+          .maybeSingle(),
+    preloaded?.items
+      ? Promise.resolve({ data: preloaded.items, error: null })
+      : supabaseAdmin
+          .from('hub_comanda_items')
+          .select('id, line_total')
+          .eq('comanda_id', comandaId)
+          .order('sort_order', { ascending: true }),
+    preloaded && 'lineRows' in preloaded
+      ? Promise.resolve({ data: preloaded.lineRows ?? [], error: null })
+      : supabaseAdmin
+          .from('hub_receivable_lines')
+          .select('comanda_item_id, receivable_id')
+          .eq('comanda_id', comandaId)
+          .not('comanda_item_id', 'is', null),
+  ]);
+  if (comandaRes.error) throw new Error(comandaRes.error.message);
+  if (itemsRes.error) throw new Error(itemsRes.error.message);
+  const comandaRow = comandaRes.data;
+  const items = itemsRes.data;
+  const lineRows = linesRes.data;
   const totalAmount = Number(comandaRow?.total_amount ?? 0);
   const headerDiscount = Number(comandaRow?.discount_amount ?? 0);
 
-  const { data: items, error: iErr } = await supabaseAdmin
-    .from('hub_comanda_items')
-    .select('id, line_total')
-    .eq('comanda_id', comandaId)
-    .order('sort_order', { ascending: true });
-  if (iErr) throw new Error(iErr.message);
-
-  const { data: lineRows } = await supabaseAdmin
-    .from('hub_receivable_lines')
-    .select('comanda_item_id, receivable_id')
-    .eq('comanda_id', comandaId)
-    .not('comanda_item_id', 'is', null);
-
-  const recIds = [...new Set((lineRows ?? []).map((r) => r.receivable_id as string))];
+  const recIds = [...new Set((lineRows ?? []).map((r) => r.receivable_id as string).filter(Boolean))];
   /** Recebível “conta” para faturamento de itens (não reabre linha na comanda). */
   let billsItemByRecId = new Map<string, boolean>();
   /** Recebível listável na ficha financeira (exclui cancelamento puro sem devolução). */
   let listableRecById = new Map<string, boolean>();
-  if (recIds.length) {
+
+  const loadCoverageRows = async () => {
+    if (!recIds.length) return [] as Array<Record<string, unknown>>;
     const { data: recs, error: covErr } = await supabaseAdmin
       .from('hub_receivables')
       .select('id, status, returned_amount, cancel_rebill')
       .in('id', recIds);
-  const coverageRows =
+    const coverageRows =
       covErr && String(covErr.message || '').includes('cancel_rebill')
         ? (
             await supabaseAdmin
@@ -1008,33 +1132,10 @@ async function computeComandaBalancePayload(
               .in('id', recIds)
           ).data
         : recs;
-    for (const r of coverageRows ?? []) {
-      const id = r.id as string;
-      // reissue (legado/cancel_rebill≠false) reabre itens; void_sale mantém cobertos.
-      billsItemByRecId.set(id, receivableBillsComandaItem(r));
-      listableRecById.set(id, receivableListableOnComanda(r));
-    }
-  }
+    return (coverageRows ?? []) as Array<Record<string, unknown>>;
+  };
 
-  const invoicedItemIds = new Set<string>();
-  for (const row of lineRows ?? []) {
-    const cid = row.comanda_item_id as string;
-    const rid = row.receivable_id as string;
-    if (cid && billsItemByRecId.get(rid)) invoicedItemIds.add(cid);
-  }
-
-  const allItems = items ?? [];
-  const openItemIds = allItems.map((it) => it.id as string).filter((id) => !invoicedItemIds.has(id));
-  const openSet = new Set(openItemIds);
-  const openLinesTotal = round2(
-    allItems.filter((it) => openSet.has(it.id)).reduce((s, it) => s + Number(it.line_total ?? 0), 0)
-  );
-  const allLinesTotal = round2(allItems.reduce((s, it) => s + Number(it.line_total ?? 0), 0));
-
-  const postedGross = await sumPaymentsForComandaReceivables(comandaId, clinicId);
-
-  let recs: Array<Record<string, unknown>> | null = null;
-  {
+  const loadComandaReceivables = async (): Promise<Array<Record<string, unknown>>> => {
     const primary = await supabaseAdmin
       .from('hub_receivables')
       .select(
@@ -1055,13 +1156,34 @@ async function computeComandaBalancePayload(
         .eq('comanda_id', comandaId)
         .eq('clinic_id', clinicId);
       if (legacy.error) throw new Error(legacy.error.message);
-      recs = (legacy.data ?? []) as Array<Record<string, unknown>>;
-    } else if (primary.error) {
-      throw new Error(primary.error.message);
-    } else {
-      recs = (primary.data ?? []) as Array<Record<string, unknown>>;
+      return (legacy.data ?? []) as Array<Record<string, unknown>>;
     }
+    if (primary.error) throw new Error(primary.error.message);
+    return (primary.data ?? []) as Array<Record<string, unknown>>;
+  };
+
+  const [coverageRows, recs] = await Promise.all([loadCoverageRows(), loadComandaReceivables()]);
+  for (const r of coverageRows) {
+    const id = r.id as string;
+    // reissue (legado/cancel_rebill≠false) reabre itens; void_sale mantém cobertos.
+    billsItemByRecId.set(id, receivableBillsComandaItem(r));
+    listableRecById.set(id, receivableListableOnComanda(r));
   }
+
+  const invoicedItemIds = new Set<string>();
+  for (const row of lineRows ?? []) {
+    const cid = row.comanda_item_id as string;
+    const rid = row.receivable_id as string;
+    if (cid && billsItemByRecId.get(rid)) invoicedItemIds.add(cid);
+  }
+
+  const allItems = (items ?? []) as Array<{ id: string; line_total?: unknown }>;
+  const openItemIds = allItems.map((it) => it.id).filter((id) => !invoicedItemIds.has(id));
+  const openSet = new Set(openItemIds);
+  const openLinesTotal = round2(
+    allItems.filter((it) => openSet.has(it.id)).reduce((s, it) => s + Number(it.line_total ?? 0), 0)
+  );
+  const allLinesTotal = round2(allItems.reduce((s, it) => s + Number(it.line_total ?? 0), 0));
 
   let receivableResidual = 0;
   let netTotal = 0;
@@ -1069,6 +1191,37 @@ async function computeComandaBalancePayload(
   let lineRefundsTotal = 0;
   let paidNetTotal = 0;
   const manualNonReturnAdjByRec = new Map<string, number>();
+
+  const recIdsForBalance = (recs ?? []).map((r) => String(r.id ?? '')).filter(Boolean);
+  const paysByRec = new Map<string, Array<{ amount?: unknown }>>();
+  const adjsByRec = new Map<string, Array<Record<string, unknown>>>();
+  if (recIdsForBalance.length) {
+    const [{ data: pays }, { data: allAdjs }] = await Promise.all([
+      supabaseAdmin
+        .from('hub_payments')
+        .select('receivable_id, amount')
+        .in('receivable_id', recIdsForBalance)
+        .eq('status', 'posted'),
+      supabaseAdmin
+        .from('hub_financial_adjustments')
+        .select('receivable_id, amount, payment_id, adjustment_type')
+        .in('receivable_id', recIdsForBalance),
+    ]);
+    for (const row of pays ?? []) {
+      const rid = String(row.receivable_id ?? '');
+      if (!rid) continue;
+      const list = paysByRec.get(rid) ?? [];
+      list.push(row);
+      paysByRec.set(rid, list);
+    }
+    for (const row of (allAdjs ?? []) as Array<Record<string, unknown>>) {
+      const rid = String(row.receivable_id ?? '');
+      if (!rid) continue;
+      const list = adjsByRec.get(rid) ?? [];
+      list.push(row);
+      adjsByRec.set(rid, list);
+    }
+  }
 
   for (const r of recs ?? []) {
     const rid = r.id as string;
@@ -1080,25 +1233,16 @@ async function computeComandaBalancePayload(
     netTotal = round2(netTotal + fa);
     returnedTotal = round2(returnedTotal + returnedAmt);
 
-    const [{ data: pays }, { data: allAdjs }] = await Promise.all([
-      supabaseAdmin
-        .from('hub_payments')
-        .select('amount')
-        .eq('receivable_id', rid)
-        .eq('status', 'posted'),
-      supabaseAdmin
-        .from('hub_financial_adjustments')
-        .select('amount, payment_id, adjustment_type')
-        .eq('receivable_id', rid),
-    ]);
-    const postedRec = round2((pays ?? []).reduce((a, row) => a + Number(row.amount ?? 0), 0));
+    const pays = paysByRec.get(rid) ?? [];
+    const allAdjs = adjsByRec.get(rid) ?? [];
+    const postedRec = round2(pays.reduce((a, row) => a + Number(row.amount ?? 0), 0));
     const lineRefundsRec = round2(
-      (allAdjs ?? [])
+      allAdjs
         .filter((row) => String(row.adjustment_type ?? '') === 'refund' && row.payment_id == null)
         .reduce((a, row) => a + Number(row.amount ?? 0), 0),
     );
     const manualNonReturnRec = round2(
-      (allAdjs ?? [])
+      allAdjs
         .filter((row) =>
           ['discount', 'credit', 'manual_adjustment'].includes(String(row.adjustment_type ?? '')),
         )
@@ -1146,6 +1290,10 @@ async function computeComandaBalancePayload(
     receivableResidual,
     consumedHeaderDiscount,
   });
+  let postedGross = 0;
+  for (const pays of paysByRec.values()) {
+    postedGross = round2(postedGross + pays.reduce((s, row) => s + Number(row.amount ?? 0), 0));
+  }
   return {
     /** Pago líquido efetivo (posted − refunds de linha). */
     paid_total: paidNetTotal,
@@ -1659,16 +1807,21 @@ function comandaItemInsertRow(
 async function sumAppointmentServicesSaleForComanda(
   appointmentId: string,
   defaultPetId: string | null
-): Promise<{ items: Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[]; subtotal: number }> {
+): Promise<{
+  items: Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[];
+  subtotal: number;
+  variantById: Map<string, HubQuotePricingVariantInput | null>;
+}> {
   const { data: svcRows, error } = await supabaseAdmin
     .from('hub_appointment_services')
     .select(
-      'id, hub_service_type_id, order_index, sale_amount_applied, hub_service_types(name, sale_amount)'
+      'id, hub_service_type_id, order_index, sale_amount_applied, pricing_variant, hub_service_types(name, sale_amount)'
     )
     .eq('appointment_id', appointmentId)
     .order('order_index', { ascending: true });
   if (error) throw new Error(error.message);
   const items: Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[] = [];
+  const variantById = new Map<string, HubQuotePricingVariantInput | null>();
   let subtotal = 0;
   let idx = 0;
   for (const row of svcRows ?? []) {
@@ -1680,6 +1833,13 @@ async function sumAppointmentServicesSaleForComanda(
     const sale = resolveAppliedSaleAmount(row.sale_amount_applied, stRow?.sale_amount);
     const desc = (stRow?.name as string) || 'Serviço';
     subtotal += sale;
+    const rawVariant = row.pricing_variant;
+    variantById.set(
+      row.id as string,
+      rawVariant && typeof rawVariant === 'object' && !Array.isArray(rawVariant)
+        ? (rawVariant as HubQuotePricingVariantInput)
+        : null,
+    );
     items.push({
       pet_id: defaultPetId,
       item_kind: 'service',
@@ -1697,7 +1857,7 @@ async function sumAppointmentServicesSaleForComanda(
       sort_order: idx++,
     });
   }
-  return { items, subtotal: round2(subtotal) };
+  return { items, subtotal: round2(subtotal), variantById };
 }
 
 async function sumGroomingExtrasForComanda(
@@ -1786,15 +1946,21 @@ async function appendAttachedPickupLegsToComandaSnapshot(
   clinicId: string,
   parentAppointmentId: string,
   snapshot: ComandaSnapshotCore,
+  prefetchedLegs?: Array<{ id: string; status?: string | null }> | null,
+  variantById?: Map<string, HubQuotePricingVariantInput | null>,
 ): Promise<ComandaSnapshotCore> {
-  const { data: legs, error } = await supabaseAdmin
-    .from('hub_appointments')
-    .select('id, status')
-    .eq('clinic_id', clinicId)
-    .eq('parent_appointment_id', parentAppointmentId)
-    .eq('appointment_kind', 'pickup_route')
-    .is('deleted_at', null);
-  if (error) throw new Error(error.message);
+  let legs = prefetchedLegs ?? null;
+  if (!legs) {
+    const { data, error } = await supabaseAdmin
+      .from('hub_appointments')
+      .select('id, status')
+      .eq('clinic_id', clinicId)
+      .eq('parent_appointment_id', parentAppointmentId)
+      .eq('appointment_kind', 'pickup_route')
+      .is('deleted_at', null);
+    if (error) throw new Error(error.message);
+    legs = (data ?? []) as Array<{ id: string; status?: string | null }>;
+  }
 
   const candidateIds: string[] = [];
   for (const leg of legs ?? []) {
@@ -1809,13 +1975,20 @@ async function appendAttachedPickupLegsToComandaSnapshot(
   let subtotal = snapshot.subtotal;
   let sortBase = items.length;
 
-  for (const legId of candidateIds) {
-    if (withOwnComanda.has(legId)) continue;
-    const legBuilt = await sumAppointmentServicesSaleForComanda(legId, snapshot.pet_id);
+  const legsToBill = candidateIds.filter((legId) => !withOwnComanda.has(legId));
+  const legBuilts = await Promise.all(
+    legsToBill.map((legId) => sumAppointmentServicesSaleForComanda(legId, snapshot.pet_id)),
+  );
+  for (const legBuilt of legBuilts) {
     for (const it of legBuilt.items) {
       items.push({ ...it, sort_order: sortBase++ });
     }
     subtotal = round2(subtotal + legBuilt.subtotal);
+    if (variantById) {
+      for (const [id, variant] of legBuilt.variantById) {
+        variantById.set(id, variant);
+      }
+    }
   }
 
   return { ...snapshot, items, subtotal };
@@ -1832,11 +2005,21 @@ async function buildComandaItemsFromAppointment(
   guardian_id: string;
   pet_id: string | null;
 }> {
-  const { data: appt, error } = await supabaseAdmin
-    .from('hub_appointments')
-    .select('id, clinic_id, unit_id, guardian_id, pet_id, status, title')
-    .eq('id', appointmentId)
-    .maybeSingle();
+  const [{ data: appt, error }, builtRaw, legsRes] = await Promise.all([
+    supabaseAdmin
+      .from('hub_appointments')
+      .select('id, clinic_id, unit_id, guardian_id, pet_id, status, title')
+      .eq('id', appointmentId)
+      .maybeSingle(),
+    sumAppointmentServicesSaleForComanda(appointmentId, null),
+    supabaseAdmin
+      .from('hub_appointments')
+      .select('id, status')
+      .eq('clinic_id', clinicId)
+      .eq('parent_appointment_id', appointmentId)
+      .eq('appointment_kind', 'pickup_route')
+      .is('deleted_at', null),
+  ]);
   if (error) throw new Error(error.message);
   if (!appt || appt.clinic_id !== clinicId) throw new Error('NOT_FOUND');
   const st = String(appt.status);
@@ -1849,8 +2032,11 @@ async function buildComandaItemsFromAppointment(
   const guardianId = appt.guardian_id as string | null;
   if (!guardianId) throw new Error('NO_GUARDIAN');
   const petId = (appt.pet_id as string | null) ?? null;
-
-  const built = await sumAppointmentServicesSaleForComanda(appointmentId, petId);
+  if (legsRes.error) throw new Error(legsRes.error.message);
+  const built = {
+    ...builtRaw,
+    items: builtRaw.items.map((it) => ({ ...it, pet_id: petId })),
+  };
   let snapshot: ComandaSnapshotCore = {
     items: built.items,
     subtotal: built.subtotal,
@@ -1858,7 +2044,14 @@ async function buildComandaItemsFromAppointment(
     guardian_id: guardianId,
     pet_id: petId,
   };
-  snapshot = await appendAttachedPickupLegsToComandaSnapshot(clinicId, appointmentId, snapshot);
+  const variantByServiceId = new Map(built.variantById);
+  snapshot = await appendAttachedPickupLegsToComandaSnapshot(
+    clinicId,
+    appointmentId,
+    snapshot,
+    (legsRes.data ?? []) as Array<{ id: string; status?: string | null }>,
+    variantByServiceId,
+  );
 
   if (snapshot.items.length === 0) {
     snapshot.items.push({
@@ -1879,37 +2072,47 @@ async function buildComandaItemsFromAppointment(
     });
   }
 
+  const appointmentServiceIds = [
+    ...new Set(
+      snapshot.items
+        .filter((it) => it.origin_type === 'appointment_service' && it.origin_id)
+        .map((it) => String(it.origin_id)),
+    ),
+  ];
+  const coveredServiceIds = new Set<string>();
+  const [packageBalances, coveredRes] = await Promise.all([
+    listActivePackageBalances({ clinicId, guardianId }),
+    appointmentServiceIds.length
+      ? supabaseAdmin
+          .from('hub_series_invoice_items')
+          .select('appointment_service_id, invoice:hub_series_invoices(status)')
+          .in('appointment_service_id', appointmentServiceIds)
+      : Promise.resolve({ data: [] as Array<Record<string, unknown>>, error: null }),
+  ]);
+  if (!coveredRes.error) {
+    for (const row of coveredRes.data ?? []) {
+      const inv = row.invoice as { status?: string } | { status?: string }[] | null;
+      const status = Array.isArray(inv) ? inv[0]?.status : inv?.status;
+      if (status && status !== 'cancelled') {
+        coveredServiceIds.add(String(row.appointment_service_id ?? ''));
+      }
+    }
+  }
+
   const applied = await autoApplyEligiblePackagesToItems({
     clinicId,
     guardianId,
     items: snapshot.items,
+    balances: packageBalances,
     resolvePricingVariant: async (item) => {
       if (item.origin_type === 'appointment_service' && item.origin_id) {
-        const { data: svc } = await supabaseAdmin
-          .from('hub_appointment_services')
-          .select('pricing_variant')
-          .eq('id', item.origin_id)
-          .maybeSingle();
-        const raw = svc?.pricing_variant;
-        if (raw && typeof raw === 'object') return raw as HubQuotePricingVariantInput;
+        return variantByServiceId.get(String(item.origin_id)) ?? null;
       }
       return null;
     },
     skipIfAlreadyCovered: async (item) => {
-      // Fatura de série (fase 2): se a migration existir e o appointment_service estiver coberto.
       if (item.origin_type !== 'appointment_service' || !item.origin_id) return false;
-      const { data, error } = await supabaseAdmin
-        .from('hub_series_invoice_items')
-        .select('id, invoice:hub_series_invoices(status)')
-        .eq('appointment_service_id', item.origin_id)
-        .limit(5);
-      if (error) return false;
-      for (const row of data ?? []) {
-        const inv = row.invoice as { status?: string } | { status?: string }[] | null;
-        const status = Array.isArray(inv) ? inv[0]?.status : inv?.status;
-        if (status && status !== 'cancelled') return true;
-      }
-      return false;
+      return coveredServiceIds.has(String(item.origin_id));
     },
   });
 
@@ -1951,17 +2154,30 @@ async function buildComandaItemsFromGroomingSession(
   const guardianId = session.guardian_id as string | null;
   if (!guardianId) throw new Error('NO_GUARDIAN');
 
-  let petId: string | null = null;
   const apptId = session.hub_appointment_id as string | null;
-  if (apptId) {
-    const { data: appt } = await supabaseAdmin.from('hub_appointments').select('pet_id').eq('id', apptId).maybeSingle();
-    petId = (appt?.pet_id as string) ?? null;
-  }
-
-  const svc = apptId
-    ? await sumAppointmentServicesSaleForComanda(apptId, petId)
-    : { items: [] as Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[], subtotal: 0 };
-  const extras = await sumGroomingExtrasForComanda(sessionId, clinicId, petId);
+  const [apptRes, extrasEarly, packageBalances, svcRaw] = await Promise.all([
+    apptId
+      ? supabaseAdmin.from('hub_appointments').select('pet_id').eq('id', apptId).maybeSingle()
+      : Promise.resolve({ data: null as { pet_id?: string | null } | null }),
+    sumGroomingExtrasForComanda(sessionId, clinicId, null),
+    listActivePackageBalances({ clinicId, guardianId }),
+    apptId
+      ? sumAppointmentServicesSaleForComanda(apptId, null)
+      : Promise.resolve({
+          items: [] as Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[],
+          subtotal: 0,
+          variantById: new Map<string, HubQuotePricingVariantInput | null>(),
+        }),
+  ]);
+  const petId = (apptRes.data?.pet_id as string | null | undefined) ?? null;
+  const extras = {
+    items: petId ? extrasEarly.items.map((it) => ({ ...it, pet_id: petId })) : extrasEarly.items,
+    subtotal: extrasEarly.subtotal,
+  };
+  const svc = {
+    ...svcRaw,
+    items: svcRaw.items.map((it) => ({ ...it, pet_id: petId })),
+  };
   const allItems = [...svc.items, ...extras.items];
   if (allItems.length === 0) {
     allItems.push({
@@ -1982,19 +2198,16 @@ async function buildComandaItemsFromGroomingSession(
     });
   }
 
+  const variantByServiceId = svc.variantById;
+
   const applied = await autoApplyEligiblePackagesToItems({
     clinicId,
     guardianId,
     items: allItems,
+    balances: packageBalances,
     resolvePricingVariant: async (item) => {
       if (item.origin_type === 'appointment_service' && item.origin_id) {
-        const { data: svcRow } = await supabaseAdmin
-          .from('hub_appointment_services')
-          .select('pricing_variant')
-          .eq('id', item.origin_id)
-          .maybeSingle();
-        const raw = svcRow?.pricing_variant;
-        if (raw && typeof raw === 'object') return raw as HubQuotePricingVariantInput;
+        return variantByServiceId.get(String(item.origin_id)) ?? null;
       }
       return null;
     },
@@ -2522,7 +2735,7 @@ async function mergeEncounterServicesIntoComandaItems(opts: {
 async function buildComandaItemsFromEncounter(
   clinicId: string,
   encounterId: string,
-  opts?: { allowIncomplete?: boolean }
+  opts?: { allowIncomplete?: boolean; appointmentId?: string | null }
 ): Promise<{
   items: Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[];
   subtotal: number;
@@ -2530,11 +2743,40 @@ async function buildComandaItemsFromEncounter(
   guardian_id: string;
   pet_id: string | null;
 }> {
-  const { data: enc, error } = await supabaseAdmin
-    .from('hub_encounters')
-    .select('id, clinic_id, unit_id, guardian_id, pet_id, status, billing_waived_at, hub_appointment_id, hub_case_id')
-    .eq('id', encounterId)
-    .maybeSingle();
+  const hintedApptId = opts?.appointmentId ?? null;
+  const [encRes, hintedApPrefetch, vaxPrefetch, dewormPrefetch, rxPrefetch, medAdminPrefetch] = await Promise.all([
+    supabaseAdmin
+      .from('hub_encounters')
+      .select('id, clinic_id, unit_id, guardian_id, pet_id, status, billing_waived_at, hub_appointment_id, hub_case_id')
+      .eq('id', encounterId)
+      .maybeSingle(),
+    hintedApptId
+      ? sumAppointmentServicesSaleForComanda(hintedApptId, null)
+      : Promise.resolve(null),
+    supabaseAdmin
+      .from('hub_vaccination_records')
+      .select('id, vaccine_name, hub_inventory_item_id, hub_inventory_lot_id, price')
+      .eq('hub_encounter_id', encounterId)
+      .eq('source', 'in_clinic')
+      .is('deleted_at', null),
+    supabaseAdmin
+      .from('hub_deworming_records')
+      .select('id, product_name, hub_inventory_item_id, hub_inventory_lot_id, price')
+      .eq('hub_encounter_id', encounterId)
+      .not('hub_inventory_item_id', 'is', null)
+      .is('deleted_at', null),
+    supabaseAdmin
+      .from('hub_prescriptions')
+      .select('id, hub_prescription_items(id, product_name, quantity, unit, hub_inventory_item_id, administration, price)')
+      .eq('hub_encounter_id', encounterId)
+      .is('deleted_at', null),
+    supabaseAdmin
+      .from('hub_encounter_medication_administrations')
+      .select('id, service_name, service_price, hub_service_type_id')
+      .eq('hub_encounter_id', encounterId)
+      .is('deleted_at', null),
+  ]);
+  const { data: enc, error } = encRes;
   if (error) throw new Error(error.message);
   if (!enc || enc.clinic_id !== clinicId) throw new Error('NOT_FOUND');
   if (enc.billing_waived_at) throw new Error('WAIVED');
@@ -2568,25 +2810,29 @@ async function buildComandaItemsFromEncounter(
 
   if (!guardianId) throw new Error('NO_GUARDIAN');
   if (!petId && isCompleted) throw new Error('NO_PET');
-  const apptId = enc.hub_appointment_id as string | null;
+  const apptId = (enc.hub_appointment_id as string | null) ?? hintedApptId;
 
   const allItems: Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[] = [];
   let subtotal = 0;
 
+  const apPrefetch =
+    hintedApPrefetch && apptId === hintedApptId
+      ? {
+          ...hintedApPrefetch,
+          items: hintedApPrefetch.items.map((it) => ({ ...it, pet_id: petId })),
+        }
+      : apptId && petId
+        ? await sumAppointmentServicesSaleForComanda(apptId, petId)
+        : { items: [] as Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[], subtotal: 0 };
+
   // 1. Appointment service items (existing behaviour)
   if (apptId && petId) {
-    const ap = await sumAppointmentServicesSaleForComanda(apptId, petId);
-    allItems.push(...ap.items);
-    subtotal += ap.subtotal;
+    allItems.push(...apPrefetch.items);
+    subtotal += apPrefetch.subtotal;
   }
 
   // 2. Vaccinations applied in-clinic during this encounter
-  const { data: vaxRows } = await supabaseAdmin
-    .from('hub_vaccination_records')
-    .select('id, vaccine_name, hub_inventory_item_id, hub_inventory_lot_id, price')
-    .eq('hub_encounter_id', encounterId)
-    .eq('source', 'in_clinic')
-    .is('deleted_at', null);
+  const { data: vaxRows } = vaxPrefetch;
   const vaxItemIds = [
     ...new Set(
       (vaxRows ?? [])
@@ -2595,14 +2841,26 @@ async function buildComandaItemsFromEncounter(
     ),
   ];
   const vaxPriceByItemId = new Map<string, number>();
-  if (vaxItemIds.length > 0) {
+  const dewormPriceByItemId = new Map<string, number>();
+  const { data: dewormRowsEarly, error: dewormErrEarly } = dewormPrefetch;
+  const dewormListEarly = dewormErrEarly && isMissingPostgrestRelation(dewormErrEarly) ? [] : dewormRowsEarly ?? [];
+  const dewormItemIdsEarly = [
+    ...new Set(
+      dewormListEarly
+        .map((v) => (v as Record<string, unknown>).hub_inventory_item_id as string | null)
+        .filter(Boolean) as string[],
+    ),
+  ];
+  if (vaxItemIds.length > 0 || dewormItemIdsEarly.length > 0) {
+    const invIds = [...new Set([...vaxItemIds, ...dewormItemIdsEarly])];
     const { data: invItems } = await supabaseAdmin
       .from('hub_inventory_items')
       .select('id, sale_amount')
-      .in('id', vaxItemIds);
+      .in('id', invIds);
     for (const row of invItems ?? []) {
       const r = row as { id: string; sale_amount: number };
       vaxPriceByItemId.set(r.id, Number(r.sale_amount));
+      dewormPriceByItemId.set(r.id, Number(r.sale_amount));
     }
   }
   for (const vax of vaxRows ?? []) {
@@ -2632,32 +2890,7 @@ async function buildComandaItemsFromEncounter(
   }
 
   // 2b. Vermifugação clínica neste encounter (cobrança pelo sale_amount do medicamento)
-  const { data: dewormRows, error: dewormErr } = await supabaseAdmin
-    .from('hub_deworming_records')
-    .select('id, product_name, hub_inventory_item_id, hub_inventory_lot_id, price')
-    .eq('hub_encounter_id', encounterId)
-    // Vermífugo externo (carteirinha) não tem item de estoque: não entra na comanda.
-    .not('hub_inventory_item_id', 'is', null)
-    .is('deleted_at', null);
-  const dewormList = dewormErr && isMissingPostgrestRelation(dewormErr) ? [] : dewormRows ?? [];
-  const dewormItemIds = [
-    ...new Set(
-      dewormList
-        .map((v) => (v as Record<string, unknown>).hub_inventory_item_id as string | null)
-        .filter(Boolean) as string[],
-    ),
-  ];
-  const dewormPriceByItemId = new Map<string, number>();
-  if (dewormItemIds.length > 0) {
-    const { data: invItems } = await supabaseAdmin
-      .from('hub_inventory_items')
-      .select('id, sale_amount')
-      .in('id', dewormItemIds);
-    for (const row of invItems ?? []) {
-      const r = row as { id: string; sale_amount: number };
-      dewormPriceByItemId.set(r.id, Number(r.sale_amount));
-    }
-  }
+  const dewormList = dewormListEarly;
   for (const raw of dewormList) {
     const row = raw as Record<string, unknown>;
     const itemId = row.hub_inventory_item_id as string | null;
@@ -2686,11 +2919,7 @@ async function buildComandaItemsFromEncounter(
 
   // 3. Prescription items administered in clinic (NOT home_use)
   // These are items where the patient received medication at the clinic.
-  const { data: rxRows } = await supabaseAdmin
-    .from('hub_prescriptions')
-    .select('id, hub_prescription_items(id, product_name, quantity, unit, hub_inventory_item_id, administration, price)')
-    .eq('hub_encounter_id', encounterId)
-    .is('deleted_at', null);
+  const { data: rxRows } = rxPrefetch;
   for (const rx of rxRows ?? []) {
     const rxRow = rx as Record<string, unknown>;
     const rxItems = (rxRow.hub_prescription_items as Record<string, unknown>[] | null) ?? [];
@@ -2721,13 +2950,7 @@ async function buildComandaItemsFromEncounter(
   }
 
   // 3b. Medicação aplicada na consulta — só o serviço cobrável (estoque é custo da clínica)
-  const { data: medAdminRows, error: medAdminErr } = await supabaseAdmin
-    .from('hub_encounter_medication_administrations')
-    .select(
-      'id, service_name, service_price, hub_service_type_id',
-    )
-    .eq('hub_encounter_id', encounterId)
-    .is('deleted_at', null);
+  const { data: medAdminRows, error: medAdminErr } = medAdminPrefetch;
   const medAdminList = medAdminErr && isMissingPostgrestRelation(medAdminErr) ? [] : medAdminRows ?? [];
   for (const raw of medAdminList) {
     const row = raw as Record<string, unknown>;
@@ -2809,7 +3032,12 @@ async function buildComandaItemsFromEncounter(
 
   // Não re-lançar origens já faturadas noutra comanda (ex.: consulta paga na agenda).
   const hadItemsBeforeInvoicedDedupe = allItems.length > 0;
-  const invoicedOrigins = await fetchInvoicedComandaItemOriginKeys(clinicId);
+  const invoicedOrigins = await fetchInvoicedComandaItemOriginKeys(
+    clinicId,
+    allItems
+      .map((it) => (it.origin_type && it.origin_id ? `${it.origin_type}:${it.origin_id}` : null))
+      .filter((key): key is string => Boolean(key)),
+  );
   if (invoicedOrigins.size > 0) {
     const kept: typeof allItems = [];
     let keptSubtotal = 0;
@@ -2984,7 +3212,8 @@ function mapItemToReceivableLineKind(originType: string | null): 'appointment_se
 /** Itens desejados na comanda conforme origem atual (para sync / antecipado). */
 async function buildDesiredComandaSnapshot(
   clinicId: string,
-  comanda: Record<string, unknown>
+  comanda: Record<string, unknown>,
+  opts?: { preferredEncounter?: { id: string; completed: boolean; hub_case_id?: string | null } | null },
 ): Promise<{
   items: Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[];
   subtotal: number;
@@ -2996,44 +3225,84 @@ async function buildDesiredComandaSnapshot(
   const oid = comanda.origin_id as string;
   if (ot === 'appointment') {
     // Preferir encounter (concluído ou em andamento) para sync ao vivo de medicação/vacina/etc.
-    const completedEncId = await findLatestCompletedEncounterIdForAppointment(clinicId, oid);
-    const openEncId = completedEncId
-      ? null
-      : await findLatestEncounterIdForAppointment(clinicId, oid, { anyOpen: true });
-    const encId = completedEncId ?? openEncId;
+    const preferredEnc =
+      opts && 'preferredEncounter' in opts
+        ? opts.preferredEncounter ?? null
+        : await findPreferredEncounterForAppointment(clinicId, oid);
+    const encId = preferredEnc?.id ?? null;
     if (encId) {
-      let encBuilt = await buildComandaItemsFromEncounter(clinicId, encId, {
-        allowIncomplete: !completedEncId,
-      });
-      encBuilt = await appendGroomingExtrasToAppointmentSnapshot(clinicId, oid, encBuilt);
+      const [encBuiltRaw, extrasBase, pickupLegsRes] = await Promise.all([
+        buildComandaItemsFromEncounter(clinicId, encId, {
+          allowIncomplete: !preferredEnc?.completed,
+          appointmentId: oid,
+        }),
+        appendGroomingExtrasToAppointmentSnapshot(clinicId, oid, {
+          items: [],
+          subtotal: 0,
+          unit_id: null,
+          guardian_id: '',
+          pet_id: null,
+        }),
+        supabaseAdmin
+          .from('hub_appointments')
+          .select('id, status')
+          .eq('clinic_id', clinicId)
+          .eq('parent_appointment_id', oid)
+          .eq('appointment_kind', 'pickup_route')
+          .is('deleted_at', null),
+      ]);
+      if (pickupLegsRes.error) throw new Error(pickupLegsRes.error.message);
+      let encBuilt = encBuiltRaw;
+      if (extrasBase.items.length) {
+        encBuilt = {
+          ...encBuilt,
+          items: [...encBuilt.items, ...extrasBase.items.map((it, i) => ({
+            ...it,
+            pet_id: it.pet_id ?? encBuilt.pet_id,
+            sort_order: encBuilt.items.length + i,
+          }))],
+          subtotal: round2(encBuilt.subtotal + extrasBase.subtotal),
+        };
+      }
       // Encounter não carrega L&T; pernas anexadas entram na comanda do appointment pai/bloco.
-      return appendAttachedPickupLegsToComandaSnapshot(clinicId, oid, encBuilt);
+      return appendAttachedPickupLegsToComandaSnapshot(
+        clinicId,
+        oid,
+        encBuilt,
+        (pickupLegsRes.data ?? []) as Array<{ id: string; status?: string | null }>,
+      );
     }
 
     let snapshot = await buildComandaItemsFromAppointment(clinicId, oid, { allowIncompleteStatus: true });
-    snapshot = await appendGroomingExtrasToAppointmentSnapshot(clinicId, oid, snapshot);
+    const [snapshotWithGrooming, surgSvcList, hospForAppt, boardingId] = await Promise.all([
+      appendGroomingExtrasToAppointmentSnapshot(clinicId, oid, snapshot),
+      loadConfirmedSurgeryServiceRows({
+        clinicId,
+        encounterId: null,
+        appointmentId: oid,
+      }),
+      loadHospitalizationComandaItems({
+        clinicId,
+        appointmentId: oid,
+        defaultPetId: snapshot.pet_id,
+      }),
+      findBillableBoardingReservationForAppointment(clinicId, oid),
+    ]);
+    snapshot = snapshotWithGrooming;
 
     // Cirurgia ligada ao appointment: preferir hub_surgery_services confirmados.
     {
-      const openEncForSurg = await findLatestEncounterIdForAppointment(clinicId, oid, { anyOpen: true });
-      const surgMerged = await mergeSurgeryServicesIntoComandaItems({
-        clinicId,
+      const surgMerged = resolveSurgeryMergeIntoComandaItems({
         items: snapshot.items,
         subtotal: snapshot.subtotal,
         petId: snapshot.pet_id,
-        encounterId: openEncForSurg,
-        appointmentId: oid,
+        surgSvcList,
       });
       snapshot = { ...snapshot, items: surgMerged.items, subtotal: surgMerged.subtotal };
     }
 
     // Internação ligada ao appointment (sem encounter): anexa diárias/charges.
     // Com encounter aberto/concluído o snapshot já veio de buildComandaItemsFromEncounter acima.
-    const hospForAppt = await loadHospitalizationComandaItems({
-      clinicId,
-      appointmentId: oid,
-      defaultPetId: snapshot.pet_id,
-    });
     {
       const svcIds = snapshot.items
         .filter((it) => it.origin_type === 'appointment_service' && it.hub_service_type_id)
@@ -3042,7 +3311,6 @@ async function buildDesiredComandaSnapshot(
       snapshot = mergeHospitalizationItemsIntoSnapshot(snapshot, hospForAppt.items, groupById);
     }
 
-    const boardingId = await findBillableBoardingReservationForAppointment(clinicId, oid);
     if (boardingId) {
       const boardingBuilt = await buildComandaItemsFromBoardingReservation(clinicId, boardingId, {
         allowIncomplete: true,
@@ -3148,8 +3416,8 @@ const openComandaBodySchema = z
       .optional(),
     hub_case_id: uuidStr.optional().nullable(),
     hub_encounter_id: uuidStr.optional().nullable(),
-    /** Recorte da gaveta de checkout — omite timeline, eventos e saldos de pacote. */
-    scope: z.enum(['checkout']).optional(),
+    /** Recorte da gaveta de checkout — omite timeline, eventos e saldos de pacote. Default: checkout. */
+    scope: z.enum(['checkout', 'full']).optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -3202,7 +3470,8 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
     }
     const b = parsed.data;
     const { clinic_id, hub_case_id, hub_encounter_id } = b;
-    const detailScope = parseComandaDetailScope(b.scope);
+    // Abrir comanda devolve o recorte de checkout: a ficha completa é GET /comandas/:id.
+    const detailScope = b.scope === 'full' ? 'full' : 'checkout';
     const loadOpenDetail = (id: string) =>
       getHubComandaDetailPayload(id, clinic_id, { scope: detailScope });
     let origin_type = b.origin_type;
@@ -3219,35 +3488,61 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
     /** Agendamento original para trava de fatura em série (antes de remap boarding/grooming). */
     let seriesGuardAppointmentId: string | null =
       origin_type === 'appointment' ? effectiveOriginId : null;
+    let checkedOpenAtStart = false;
+
+    let preferredEncounterForSnapshot:
+      | { id: string; completed: boolean; hub_case_id: string | null }
+      | null
+      | undefined;
+    let guardsDoneAtStart = false;
 
     if (origin_type === 'appointment') {
-      const existingApptOrLinked = await resolveExistingOpenComandaIdForOpen(
-        clinic_id,
-        'appointment',
-        effectiveOriginId,
-      );
+      checkedOpenAtStart = true;
+      const appointmentOriginId = effectiveOriginId;
+      const { findLinkedGroomingSessionIdForAppointment } = await import('./groomingOriginKeys');
+      const [
+        existingApptOrLinked,
+        billableBoarding,
+        linkedSession,
+        seriesGuardAtStart,
+        alreadyBilledAtStart,
+        preferredEncAtStart,
+      ] = await Promise.all([
+        resolveExistingOpenComandaIdForOpen(clinic_id, 'appointment', appointmentOriginId),
+        findBillableBoardingReservationForAppointment(clinic_id, appointmentOriginId),
+        findLinkedGroomingSessionIdForAppointment(clinic_id, appointmentOriginId),
+        isAppointmentPendingPeriodicSeriesInvoice(appointmentOriginId),
+        originAlreadyHasCharge(clinic_id, 'appointment', appointmentOriginId),
+        findPreferredEncounterForAppointment(clinic_id, appointmentOriginId),
+      ]);
       if (existingApptOrLinked) {
         const detail = await loadOpenDetail(existingApptOrLinked);
         return res.status(200).json(detail);
       }
-      const billableBoarding = await findBillableBoardingReservationForAppointment(
-        clinic_id,
-        effectiveOriginId,
-      );
+      if (seriesGuardAtStart.seriesInvoiceComandaId) {
+        const detail = await loadOpenDetail(seriesGuardAtStart.seriesInvoiceComandaId);
+        return res.status(200).json(detail);
+      }
+      if (seriesGuardAtStart.pending) {
+        return res.status(409).json({
+          code: 'SERIES_PERIODIC_PENDING',
+          error:
+            'Esta ocorrência faz parte de uma série com fatura mensal. A cobrança será lançada na fatura da série, não no caixa do dia.',
+        });
+      }
+      if (alreadyBilledAtStart) {
+        return res.status(409).json({ error: 'Já existe cobrança para esta origem' });
+      }
       if (billableBoarding) {
         origin_type = 'boarding_reservation';
         effectiveOriginId = billableBoarding;
+      } else if (linkedSession) {
+        origin_type = 'grooming_session';
+        effectiveOriginId = linkedSession;
       } else {
-        const { findLinkedGroomingSessionIdForAppointment } = await import('./groomingOriginKeys');
-        const linkedSession = await findLinkedGroomingSessionIdForAppointment(
-          clinic_id,
-          effectiveOriginId,
-        );
-        if (linkedSession) {
-          origin_type = 'grooming_session';
-          effectiveOriginId = linkedSession;
-        }
+        preferredEncounterForSnapshot = preferredEncAtStart;
       }
+      guardsDoneAtStart = true;
     } else if (origin_type === 'grooming_session') {
       const { data: sess } = await supabaseAdmin
         .from('hub_grooming_sessions')
@@ -3260,8 +3555,15 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
         null;
     }
 
-    if (seriesGuardAppointmentId) {
-      const seriesGuard = await isAppointmentPendingPeriodicSeriesInvoice(seriesGuardAppointmentId);
+    if (!guardsDoneAtStart) {
+      const seriesGuardPromise = seriesGuardAppointmentId
+        ? isAppointmentPendingPeriodicSeriesInvoice(seriesGuardAppointmentId)
+        : Promise.resolve({ pending: false, seriesInvoiceComandaId: null as string | null });
+      const billedPromise =
+        origin_type !== 'manual'
+          ? originAlreadyHasCharge(clinic_id, origin_type, effectiveOriginId)
+          : Promise.resolve(false);
+      const [seriesGuard, alreadyBilled] = await Promise.all([seriesGuardPromise, billedPromise]);
       if (seriesGuard.seriesInvoiceComandaId) {
         const detail = await loadOpenDetail(seriesGuard.seriesInvoiceComandaId);
         return res.status(200).json(detail);
@@ -3273,30 +3575,18 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
             'Esta ocorrência faz parte de uma série com fatura mensal. A cobrança será lançada na fatura da série, não no caixa do dia.',
         });
       }
-    }
-
-    if (origin_type !== 'manual') {
-      const keys = await fetchActiveReceivableKeys(clinic_id);
-      const { expandBoardingAppointmentOriginKeys } = await import('./boardingOriginKeys');
-      const { expandGroomingAppointmentOriginKeys } = await import('./groomingOriginKeys');
-      const withBoarding = await expandBoardingAppointmentOriginKeys(clinic_id, new Set(keys));
-      const expanded = await expandGroomingAppointmentOriginKeys(clinic_id, withBoarding);
-      // Recebível pode nascer como source_type=manual; a origem efetiva está na comanda.
-      const billedViaComanda = await fetchBilledComandaOriginKeys(clinic_id);
-      if (
-        expanded.has(`${origin_type}:${effectiveOriginId}`) ||
-        billedViaComanda.has(`${origin_type}:${effectiveOriginId}`)
-      ) {
+      if (alreadyBilled) {
         return res.status(409).json({ error: 'Já existe cobrança para esta origem' });
       }
     }
 
     if (
-      origin_type === 'appointment' ||
-      origin_type === 'grooming_session' ||
-      origin_type === 'encounter' ||
-      origin_type === 'boarding_reservation' ||
-      origin_type === 'quote'
+      !checkedOpenAtStart &&
+      (origin_type === 'appointment' ||
+        origin_type === 'grooming_session' ||
+        origin_type === 'encounter' ||
+        origin_type === 'boarding_reservation' ||
+        origin_type === 'quote')
     ) {
       const existingId = await resolveExistingOpenComandaIdForOpen(clinic_id, origin_type, effectiveOriginId);
       if (existingId) {
@@ -3305,27 +3595,41 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
       }
     }
 
-    const comandaKeys = await fetchOpenComandaOriginKeys(clinic_id);
-    if (comandaKeys.has(`${origin_type}:${effectiveOriginId}`)) {
-      const { data: existing } = await supabaseAdmin
-        .from('hub_comandas')
-        .select('id')
-        .eq('clinic_id', clinic_id)
-        .eq('origin_type', origin_type)
-        .eq('origin_id', effectiveOriginId)
-        .eq('status', 'aberta')
-        .is('deleted_at', null)
-        .maybeSingle();
-      if (existing?.id) {
+    if (!checkedOpenAtStart) {
+      const existingOpenId = await findOpenComandaIdForOriginAliases(
+        clinic_id,
+        origin_type,
+        effectiveOriginId,
+      );
+      if (existingOpenId) {
         // Idempotente: reabrir a mesma comanda ativa (evita 409/500 no 2º «Gerar venda»).
-        const detail = await loadOpenDetail(existing.id as string);
+        const detail = await loadOpenDetail(existingOpenId);
         return res.status(200).json(detail);
       }
-      return res.status(409).json({
-        error: 'Já existe comanda aberta para esta origem',
-        comanda_id: null,
-      });
     }
+
+    const notesAppointmentId =
+      seriesGuardAppointmentId ?? (origin_type === 'appointment' ? effectiveOriginId : null);
+    const notesPromise = notesAppointmentId
+      ? fetchAppointmentFinancialNotesForComanda(clinic_id, notesAppointmentId)
+      : Promise.resolve(null);
+    const completedEncounterPromise =
+      !hub_encounter_id && origin_type === 'appointment'
+        ? preferredEncounterForSnapshot !== undefined
+          ? Promise.resolve(
+              preferredEncounterForSnapshot?.completed ? preferredEncounterForSnapshot.id : null,
+            )
+          : findLatestCompletedEncounterIdForAppointment(clinic_id, effectiveOriginId)
+        : Promise.resolve(null as string | null);
+    // Evita unhandled rejection se o snapshot falhar antes do await.
+    void notesPromise.then(
+      () => undefined,
+      () => undefined,
+    );
+    void completedEncounterPromise.then(
+      () => undefined,
+      () => undefined,
+    );
 
     let built: {
       items: Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[];
@@ -3373,10 +3677,16 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
         pet_id: contextPetId,
       };
     } else if (origin_type === 'appointment') {
-      built = await buildDesiredComandaSnapshot(clinic_id, {
-        origin_type: 'appointment',
-        origin_id: effectiveOriginId,
-      });
+      built = await buildDesiredComandaSnapshot(
+        clinic_id,
+        {
+          origin_type: 'appointment',
+          origin_id: effectiveOriginId,
+        },
+        preferredEncounterForSnapshot !== undefined
+          ? { preferredEncounter: preferredEncounterForSnapshot }
+          : undefined,
+      );
     } else if (origin_type === 'grooming_session') {
       const { data: sess, error: sessErr } = await supabaseAdmin
         .from('hub_grooming_sessions')
@@ -3467,9 +3777,16 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
     let resolvedEncounterId =
       hub_encounter_id ?? (origin_type === 'encounter' ? effectiveOriginId : null);
     if (!resolvedEncounterId && origin_type === 'appointment') {
-      resolvedEncounterId = await findLatestCompletedEncounterIdForAppointment(clinic_id, effectiveOriginId);
+      resolvedEncounterId = await completedEncounterPromise;
     }
     let resolvedCaseId = hub_case_id ?? null;
+    if (
+      !resolvedCaseId &&
+      resolvedEncounterId &&
+      preferredEncounterForSnapshot?.id === resolvedEncounterId
+    ) {
+      resolvedCaseId = preferredEncounterForSnapshot.hub_case_id;
+    }
     if (!resolvedCaseId && resolvedEncounterId) {
       const { data: encCase } = await supabaseAdmin
         .from('hub_encounters')
@@ -3484,15 +3801,18 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
       (built.items.map((it) => it.pet_id).find((pid): pid is string => Boolean(pid)) ?? null);
 
     // Isolamento multi-tenant: valida FKs efetivas (o que será persistido) antes de qualquer escrita.
-    const tenantCheck = await assertComandaPersistedTenantFks({
-      clinicId: clinic_id,
-      originType: origin_type,
-      unitId: built.unit_id,
-      guardianId: built.guardian_id,
-      petIds: [resolvedPetId, ...built.items.map((it) => it.pet_id)],
-      encounterId: resolvedEncounterId,
-      caseId: resolvedCaseId,
-    });
+    const [tenantCheck, inheritedAppointmentNotes] = await Promise.all([
+      assertComandaPersistedTenantFks({
+        clinicId: clinic_id,
+        originType: origin_type,
+        unitId: built.unit_id,
+        guardianId: built.guardian_id,
+        petIds: [resolvedPetId, ...built.items.map((it) => it.pet_id)],
+        encounterId: resolvedEncounterId,
+        caseId: resolvedCaseId,
+      }),
+      notesPromise,
+    ]);
     if (!tenantCheck.ok) {
       return res.status(400).json({ error: tenantCheck.error });
     }
@@ -3506,10 +3826,8 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
       origin_type === 'quote' && 'client_notes' in built
         ? trimComandaNote((built as { client_notes?: string | null }).client_notes)
         : null;
-    if (!inheritedNotes && seriesGuardAppointmentId) {
-      inheritedNotes = await fetchAppointmentFinancialNotesForComanda(clinic_id, seriesGuardAppointmentId);
-    } else if (!inheritedNotes && origin_type === 'appointment') {
-      inheritedNotes = await fetchAppointmentFinancialNotesForComanda(clinic_id, effectiveOriginId);
+    if (!inheritedNotes && inheritedAppointmentNotes) {
+      inheritedNotes = inheritedAppointmentNotes;
     }
 
     const { data: comanda, error: cErr } = await supabaseAdmin
@@ -3735,6 +4053,124 @@ async function getHubComandaHandoffSnapshot(
   };
 }
 
+async function loadPackageBalancesByOpenServiceItems(opts: {
+  clinicId: string;
+  guardianId: string;
+  items: Array<Record<string, unknown>>;
+  openItemIds: string[];
+}): Promise<Record<string, unknown[]>> {
+  const openSet = new Set(opts.openItemIds);
+  const candidates = opts.items.filter(
+    (it) =>
+      openSet.has(String(it.id)) &&
+      String(it.item_kind) === 'service' &&
+      Boolean(it.hub_service_type_id),
+  );
+  if (!candidates.length) return {};
+
+  const appointmentServiceIds = [
+    ...new Set(
+      candidates
+        .filter((it) => String(it.origin_type) === 'appointment_service' && it.origin_id)
+        .map((it) => String(it.origin_id)),
+    ),
+  ];
+
+  const coveredOriginIds = new Set<string>();
+  const variantByServiceId = new Map<string, HubQuotePricingVariantInput | null>();
+  if (appointmentServiceIds.length) {
+    const [coveredRes, variantRes] = await Promise.all([
+      supabaseAdmin
+        .from('hub_series_invoice_items')
+        .select('appointment_service_id, invoice:hub_series_invoices(status)')
+        .in('appointment_service_id', appointmentServiceIds),
+      supabaseAdmin
+        .from('hub_appointment_services')
+        .select('id, pricing_variant')
+        .in('id', appointmentServiceIds),
+    ]);
+    for (const row of coveredRes.data ?? []) {
+      const inv = row.invoice as { status?: string } | { status?: string }[] | null;
+      const status = Array.isArray(inv) ? inv[0]?.status : inv?.status;
+      if (status && status !== 'cancelled') {
+        coveredOriginIds.add(String(row.appointment_service_id ?? ''));
+      }
+    }
+    for (const row of variantRes.data ?? []) {
+      const raw = row.pricing_variant;
+      variantByServiceId.set(
+        String(row.id),
+        raw && typeof raw === 'object' && !Array.isArray(raw)
+          ? (raw as HubQuotePricingVariantInput)
+          : null,
+      );
+    }
+  }
+
+  const balances = await listActivePackageBalances({
+    clinicId: opts.clinicId,
+    guardianId: opts.guardianId,
+  });
+  const out: Record<string, unknown[]> = {};
+  for (const it of candidates) {
+    if (
+      String(it.origin_type) === 'appointment_service' &&
+      it.origin_id &&
+      coveredOriginIds.has(String(it.origin_id))
+    ) {
+      continue;
+    }
+    const petId = (it.pet_id as string | null) ?? null;
+    const serviceTypeId = String(it.hub_service_type_id);
+    const lineVariant =
+      String(it.origin_type) === 'appointment_service' && it.origin_id
+        ? (variantByServiceId.get(String(it.origin_id)) ?? null)
+        : null;
+    const eligible = balances.filter((b) => {
+      if (String(b.hub_service_type_id ?? '') !== serviceTypeId) return false;
+      const balPet = b.pet_id as string | null;
+      if (balPet && petId && balPet !== petId) return false;
+      if (balPet && !petId) return false;
+      const balVariant = (b.pricing_variant as HubQuotePricingVariantInput | null) ?? null;
+      if (balVariant && !pricingVariantsEqual(balVariant, lineVariant)) return false;
+      return true;
+    });
+    if (eligible.length) out[String(it.id)] = eligible;
+  }
+  return out;
+}
+
+async function loadReturnedComandaItemIds(
+  clinicId: string,
+  comandaId: string,
+  recIds: string[],
+): Promise<Set<string>> {
+  const returnedComandaItemIds = new Set<string>();
+  if (!recIds.length) return returnedComandaItemIds;
+  const { data: returnEvents, error: retErr } = await supabaseAdmin
+    .from('hub_product_return_events')
+    .select('receivable_line_id')
+    .eq('clinic_id', clinicId)
+    .in('receivable_id', recIds);
+  if (retErr && !/does not exist|schema cache|42P01/i.test(String(retErr.message))) {
+    throw new Error(retErr.message);
+  }
+  const returnedLineIds = [
+    ...new Set((returnEvents ?? []).map((r) => String(r.receivable_line_id ?? '')).filter(Boolean)),
+  ];
+  if (!returnedLineIds.length) return returnedComandaItemIds;
+  const { data: returnedLines } = await supabaseAdmin
+    .from('hub_receivable_lines')
+    .select('id, comanda_item_id')
+    .eq('comanda_id', comandaId)
+    .in('id', returnedLineIds);
+  for (const row of returnedLines ?? []) {
+    const cid = row.comanda_item_id == null ? null : String(row.comanda_item_id);
+    if (cid) returnedComandaItemIds.add(cid);
+  }
+  return returnedComandaItemIds;
+}
+
 export async function getHubComandaDetailPayload(
   comandaId: string,
   clinicId: string,
@@ -3815,9 +4251,15 @@ export async function getHubComandaDetailPayload(
     guRes,
     petRes,
     itemPetsRes,
+    originStartsAt,
   ] = await Promise.all([
     loadReceivableCoverage(),
-    computeComandaBalancePayload(comandaId, clinicId),
+    computeComandaBalancePayload(comandaId, clinicId, {
+      total_amount: comandaRow.total_amount,
+      discount_amount: comandaRow.discount_amount,
+      items: (items ?? []) as Array<{ id?: unknown; line_total?: unknown }>,
+      lineRows: lineRows ?? [],
+    }),
     checkoutScope
       ? Promise.resolve(EMPTY_CARD_FEE_TOTALS)
       : computeComandaCardFeeTotals(comandaId, clinicId).catch((e) => {
@@ -3852,6 +4294,7 @@ export async function getHubComandaDetailPayload(
           .select('id, name, species, breed, size_tier, sex, avatar_url')
           .in('id', petIds)
       : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+    loadComandaOriginStartsAt(clinicId, comandaRow),
   ]);
 
   for (const r of integrityReceivables) {
@@ -3927,84 +4370,47 @@ export async function getHubComandaDetailPayload(
     pet_name: it.pet_id ? (petNameMap.get(it.pet_id as string) ?? null) : null,
   }));
 
-  const packageBalancesByItemId: Record<string, unknown[]> = {};
-  if (
-    !checkoutScope &&
-    guardianId &&
-    String(comandaRow.origin_type) !== 'package' &&
-    String(comandaRow.origin_type) !== 'series_invoice'
-  ) {
-    for (const it of enrichedItems) {
-      if (!(openItemIds as string[]).includes(it.id as string)) continue;
-      if (String(it.item_kind) !== 'service' || !it.hub_service_type_id) continue;
-      if (String(it.origin_type) === 'appointment_service' && it.origin_id) {
-        const { data: covered } = await supabaseAdmin
-          .from('hub_series_invoice_items')
-          .select('id, invoice:hub_series_invoices(status)')
-          .eq('appointment_service_id', it.origin_id as string)
-          .limit(5);
-        const active = (covered ?? []).some((row) => {
-          const inv = row.invoice as { status?: string } | { status?: string }[] | null;
-          const status = Array.isArray(inv) ? inv[0]?.status : inv?.status;
-          return Boolean(status && status !== 'cancelled');
-        });
-        if (active) continue;
-      }
-      const lineVariant = await resolveComandaItemPricingVariant(it as Record<string, unknown>);
-      const eligible = await eligibleBalancesForComandaItem({
-        clinicId,
-        guardianId,
-        petId: (it.pet_id as string | null) ?? null,
-        hubServiceTypeId: it.hub_service_type_id as string,
-        pricingVariant: lineVariant,
-      });
-      if (eligible.length) packageBalancesByItemId[it.id as string] = eligible;
-    }
-  }
-
-  const [events, timelinePayments] = checkoutScope
-    ? [[], []]
-    : await Promise.all([
-        listComandaEvents(comandaId, clinicId),
-        listTimelinePaymentsForComanda(comandaId, clinicId).catch((e) => {
-          console.warn('[hub_comandas] timeline payments skipped', e);
-          return [] as Awaited<ReturnType<typeof listTimelinePaymentsForComanda>>;
-        }),
-      ]);
-
-  // Itens da comanda já devolvidos fisicamente (preserva histórico; só marca UI).
-  const returnedComandaItemIds = new Set<string>();
-  if (!checkoutScope && recIds.length) {
-    const { data: returnEvents, error: retErr } = await supabaseAdmin
-      .from('hub_product_return_events')
-      .select('receivable_line_id')
-      .eq('clinic_id', clinicId)
-      .in('receivable_id', recIds);
-    if (retErr && !/does not exist|schema cache|42P01/i.test(String(retErr.message))) {
-      throw new Error(retErr.message);
-    }
-    const returnedLineIds = [
-      ...new Set((returnEvents ?? []).map((r) => String(r.receivable_line_id ?? '')).filter(Boolean)),
-    ];
-    if (returnedLineIds.length) {
-      const { data: returnedLines } = await supabaseAdmin
-        .from('hub_receivable_lines')
-        .select('id, comanda_item_id')
-        .eq('comanda_id', comandaId)
-        .in('id', returnedLineIds);
-      for (const row of returnedLines ?? []) {
-        const cid = row.comanda_item_id == null ? null : String(row.comanda_item_id);
-        if (cid) returnedComandaItemIds.add(cid);
-      }
-    }
-  }
-
   const encounterIdForPending =
     (comandaRow.hub_encounter_id as string | null) ||
     (String(comandaRow.origin_type) === 'encounter' ? (comandaRow.origin_id as string | null) : null);
-  const pending_price_approvals = checkoutScope
-    ? []
-    : await listPendingClinicalPriceApprovals(clinicId, encounterIdForPending);
+
+  const shouldLoadPackageBalances =
+    !checkoutScope &&
+    Boolean(guardianId) &&
+    String(comandaRow.origin_type) !== 'package' &&
+    String(comandaRow.origin_type) !== 'series_invoice';
+
+  const [
+    packageBalancesByItemId,
+    events,
+    timelinePayments,
+    returnedComandaItemIds,
+    pending_price_approvals,
+    saleDateEvents,
+  ] = await Promise.all([
+    shouldLoadPackageBalances
+      ? loadPackageBalancesByOpenServiceItems({
+          clinicId,
+          guardianId: guardianId as string,
+          items: enrichedItems as Array<Record<string, unknown>>,
+          openItemIds,
+        })
+      : Promise.resolve({} as Record<string, unknown[]>),
+    checkoutScope ? Promise.resolve([]) : listComandaEvents(comandaId, clinicId),
+    checkoutScope
+      ? Promise.resolve([])
+      : listTimelinePaymentsForComanda(comandaId, clinicId).catch((e) => {
+          console.warn('[hub_comandas] timeline payments skipped', e);
+          return [] as Awaited<ReturnType<typeof listTimelinePaymentsForComanda>>;
+        }),
+    checkoutScope
+      ? Promise.resolve(new Set<string>())
+      : loadReturnedComandaItemIds(clinicId, comandaId, recIds),
+    checkoutScope
+      ? Promise.resolve([])
+      : listPendingClinicalPriceApprovals(clinicId, encounterIdForPending),
+    checkoutScope ? Promise.resolve([]) : loadComandaSaleDateEvents(clinicId, comandaId),
+  ]);
 
   const historical_integrity_flags: HistoricalIntegrityFlag[] = checkoutScope
     ? []
@@ -4067,7 +4473,38 @@ export async function getHubComandaDetailPayload(
     pending_price_approvals,
     /** Sinalização D1/D7 — sem auto-correção de histórico. */
     historical_integrity_flags,
+    origin_starts_at: originStartsAt,
+    sale_date_events: saleDateEvents,
   };
+}
+
+async function loadComandaOriginStartsAt(
+  clinicId: string,
+  comanda: Record<string, unknown>,
+): Promise<string | null> {
+  if (String(comanda.origin_type ?? '') !== 'appointment' || !comanda.origin_id) return null;
+  const { data } = await supabaseAdmin
+    .from('hub_appointments')
+    .select('starts_at')
+    .eq('clinic_id', clinicId)
+    .eq('id', comanda.origin_id as string)
+    .maybeSingle();
+  return (data?.starts_at as string | null) ?? null;
+}
+
+async function loadComandaSaleDateEvents(clinicId: string, comandaId: string) {
+  const { data, error } = await supabaseAdmin
+    .from('hub_comanda_sale_date_events')
+    .select('id, previous_sale_date, sale_date, reason, actor_user_id, created_at')
+    .eq('clinic_id', clinicId)
+    .eq('comanda_id', comandaId)
+    .order('created_at', { ascending: true })
+    .limit(50);
+  if (error) {
+    if (/does not exist|schema cache|hub_comanda_sale_date_events/i.test(error.message)) return [];
+    throw new Error(error.message);
+  }
+  return data ?? [];
 }
 
 /** Preços clínicos ainda pendentes de aprovação financeira (não entram na comanda até confirmar). */
@@ -4733,6 +5170,9 @@ const checkoutBodySchema = z
       )
       .optional(),
     waive_reason: z.string().trim().min(3).max(2000).optional(),
+    sale_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+    sale_date_reason: z.string().trim().max(2000).optional().nullable(),
+    cash_disposition: z.enum(['drawer_today', 'already_closed']).optional().nullable(),
   })
   .strict();
 
@@ -4757,12 +5197,45 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
       payments,
       waive_reason,
       payment_timing,
+      sale_date,
+      sale_date_reason,
+      cash_disposition,
     } = parsed.data;
 
     let detail = await getHubComandaHandoffSnapshot(comandaId, clinic_id);
     let comanda = detail.comanda;
     if (String(comanda.status) !== 'aberta') {
       return res.status(409).json({ error: 'Comanda não está aberta' });
+    }
+
+    let resolvedSale: Awaited<ReturnType<typeof resolveSaleDateForActor>> | null = null;
+    let checkoutCashDisposition: 'drawer_today' | 'already_closed' | null = null;
+    if (action !== 'cancel') {
+      try {
+        resolvedSale = await resolveSaleDateForActor({
+          userId: req.user?.id ?? null,
+          clinicId: clinic_id,
+          saleDate: sale_date,
+          reason: sale_date_reason,
+        });
+        checkoutCashDisposition = cashDispositionForPayments({
+          payments: payments ?? [],
+          saleIsPast: resolvedSale.isPast,
+          disposition: cash_disposition,
+        });
+        if (resolvedSale.isPast) {
+          await persistComandaSaleDate({
+            clinicId: clinic_id,
+            comandaId,
+            resolved: resolvedSale,
+            userId: req.user?.id ?? null,
+          });
+        }
+      } catch (e) {
+        const mapped = saleDateErrorPayload(e);
+        if (mapped) return res.status(mapped.status).json(mapped.body);
+        throw e;
+      }
     }
 
     // G-04 (settle v1): se há recebíveis ativos com saldo (residual puro ou misto),
@@ -5096,6 +5569,13 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
       }
       receivableIds.push(...billed.receivableIds);
       stockMovementIds.push(...billed.movementIds);
+      if (resolvedSale?.saleDate) {
+        await applyCompetenceDateToReceivables({
+          clinicId: clinic_id,
+          receivableIds: billed.receivableIds,
+          saleDate: resolvedSale.saleDate,
+        });
+      }
     }
 
     if (receivableIds.length === 0) {
@@ -5247,17 +5727,27 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
         const { insertPostedPaymentWithIdempotency, validatePaymentCashSession } = await import(
           './hubFinanceLedger.js'
         );
-        const cashCheck = await validatePaymentCashSession({
-          clinicId: clinic_id,
+        const posting = resolveSalePaymentPosting({
           paymentMethod: pay.payment_method,
+          saleDate: resolvedSale?.saleDate ?? null,
+          reason: resolvedSale?.reason ?? null,
+          cashDisposition: checkoutCashDisposition,
           cashSessionId: pay.cash_session_id ?? null,
-          receivableUnitId: recUnit,
         });
-        if (!cashCheck.ok) {
-          await rollbackReceivables();
-          return res.status(cashCheck.status).json({ error: cashCheck.error });
+        let validatedCashSessionId = posting.cashSessionId;
+        if (!posting.skipCashSession) {
+          const cashCheck = await validatePaymentCashSession({
+            clinicId: clinic_id,
+            paymentMethod: pay.payment_method,
+            cashSessionId: pay.cash_session_id ?? null,
+            receivableUnitId: recUnit,
+          });
+          if (!cashCheck.ok) {
+            await rollbackReceivables();
+            return res.status(cashCheck.status).json({ error: cashCheck.error });
+          }
+          validatedCashSessionId = cashCheck.cash_session_id;
         }
-        const validatedCashSessionId = cashCheck.cash_session_id;
 
         if (pay.payment_method === 'cash' && pay.tendered_amount != null) {
           const tendered = round2(Number(pay.tendered_amount));
@@ -5296,10 +5786,14 @@ export const postHubComandaCheckout = async (req: Request, res: Response) => {
           amount: round2(pay.amount),
           paymentMethod: pay.payment_method,
           installments: pay.installments ?? 1,
-          paymentDate: new Date().toISOString(),
+          paymentDate: posting.paymentDate,
+          effectivePaymentDate: posting.effectivePaymentDate,
           notes: paymentNotes,
           createdByUserId: userId,
           paymentTiming: payment_timing,
+          postingKind: posting.postingKind,
+          correctionReason: posting.correctionReason,
+          correctedByUserId: posting.postingKind === 'historical_correction' ? userId : null,
           idempotencyKey,
           tenderedAmount,
           changeAmount,
@@ -9361,6 +9855,46 @@ export const patchHubComanda = async (req: Request, res: Response) => {
     return res.json(detail);
   } catch (e: unknown) {
     console.error('patchHubComanda', e);
+    return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
+  }
+};
+
+const saleDateCorrectionSchema = z
+  .object({
+    clinic_id: uuidStr,
+    sale_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    reason: z.string().trim().min(3).max(2000),
+  })
+  .strict();
+
+/** PATCH /hub/comandas/:id/sale-date — correção da competência, só financeiro/gestor/admin. */
+export const patchHubComandaSaleDate = async (req: Request, res: Response) => {
+  try {
+    const idParsed = uuidStr.safeParse(req.params.id);
+    const parsed = saleDateCorrectionSchema.safeParse(req.body);
+    if (!idParsed.success || !parsed.success) {
+      return res.status(400).json({ error: 'Dados inválidos' });
+    }
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ error: 'Usuário não autenticado' });
+    const { correctComandaSaleDate } = await import('./hubSaleDateApply.js');
+    try {
+      await correctComandaSaleDate({
+        clinicId: parsed.data.clinic_id,
+        comandaId: idParsed.data,
+        saleDate: parsed.data.sale_date,
+        reason: parsed.data.reason,
+        userId,
+      });
+    } catch (e) {
+      const mapped = saleDateErrorPayload(e);
+      if (mapped) return res.status(mapped.status).json(mapped.body);
+      throw e;
+    }
+    const detail = await getHubComandaDetailPayload(idParsed.data, parsed.data.clinic_id);
+    return res.json(detail);
+  } catch (e: unknown) {
+    console.error('patchHubComandaSaleDate', e);
     return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
   }
 };

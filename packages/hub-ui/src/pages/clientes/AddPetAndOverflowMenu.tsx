@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { MoreVertical, PlusCircle } from 'lucide-react';
+import { MoreVertical, Plus } from 'lucide-react';
 
 type Props = {
   guardianId: string;
@@ -79,24 +79,23 @@ export const AddPetAndOverflowMenu: React.FC<Props> = ({ guardianId, onEdit, onA
     >
       <Link
         to={petsUrl}
-        className={`hub-clientes__icon-btn ${compact ? '' : 'hub-clientes__icon-btn--accent'}`}
+        className={compact ? 'hub-clientes__row-action' : 'hub-clientes__icon-btn hub-clientes__icon-btn--accent'}
         title="Cadastrar pet com este tutor"
         aria-label="Adicionar pet"
       >
-        <PlusCircle size={compact ? 16 : 18} />
+        {compact ? <Plus size={15} strokeWidth={2} /> : <Plus size={18} />}
       </Link>
       {onArchive || onEdit ? (
         <div className="hub-clientes__dropdown-wrap" ref={anchorRef}>
           <button
             type="button"
-            className={compact ? 'hub-clientes__btn hub-clientes__btn--ghost' : 'hub-clientes__icon-btn'}
-            style={compact ? { padding: 6, minWidth: 0 } : undefined}
+            className={compact ? 'hub-clientes__row-action' : 'hub-clientes__icon-btn'}
             aria-expanded={open}
             aria-haspopup="menu"
             aria-label="Mais opções"
             onClick={() => setOpen((o) => !o)}
           >
-            <MoreVertical size={compact ? 18 : 18} />
+            <MoreVertical size={compact ? 15 : 18} strokeWidth={2} />
           </button>
           {open &&
             typeof document !== 'undefined' &&

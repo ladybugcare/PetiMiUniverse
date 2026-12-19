@@ -498,16 +498,19 @@ export async function assertServiceLinesHaveExecutor(
   ];
   if (serviceIds.length === 0) return { ok: true };
 
-  const rules = await loadActiveCommissionRules(clinicId);
+  const [rules, svcRes] = await Promise.all([
+    loadActiveCommissionRules(clinicId),
+    supabaseAdmin
+      .from('hub_appointment_services')
+      .select('id, executed_by_staff_id, appointment_id, hub_service_type_id')
+      .in('id', serviceIds),
+  ]);
   const hasServiceOrGroupRules = rules.some(
     (r) => Boolean(r.hub_service_type_id) || Boolean(r.service_group),
   );
   if (!hasServiceOrGroupRules) return { ok: true };
 
-  const { data: svcRows, error: svcErr } = await supabaseAdmin
-    .from('hub_appointment_services')
-    .select('id, executed_by_staff_id, appointment_id, hub_service_type_id')
-    .in('id', serviceIds);
+  const { data: svcRows, error: svcErr } = svcRes;
   if (svcErr) throw new Error(svcErr.message);
 
   const byId = new Map(
@@ -521,13 +524,6 @@ export async function assertServiceLinesHaveExecutor(
     ]),
   );
 
-  const groupByTypeId = rulesHaveServiceGroup(rules)
-    ? await loadServiceGroupByTypeId(
-        clinicId,
-        [...byId.values()].map((r) => r.hub_service_type_id),
-      )
-    : null;
-
   const appointmentIds = [
     ...new Set(
       [...byId.values()]
@@ -535,17 +531,25 @@ export async function assertServiceLinesHaveExecutor(
         .filter((id): id is string => Boolean(id)),
     ),
   ];
+  const [groupByTypeId, apptRes] = await Promise.all([
+    rulesHaveServiceGroup(rules)
+      ? loadServiceGroupByTypeId(
+          clinicId,
+          [...byId.values()].map((r) => r.hub_service_type_id),
+        )
+      : Promise.resolve(null),
+    appointmentIds.length > 0
+      ? supabaseAdmin
+          .from('hub_appointments')
+          .select('id, appointment_kind')
+          .eq('clinic_id', clinicId)
+          .in('id', appointmentIds)
+      : Promise.resolve({ data: [] as Array<{ id?: string; appointment_kind?: string | null }>, error: null }),
+  ]);
   const kindByAppt = new Map<string, string>();
-  if (appointmentIds.length > 0) {
-    const { data: appts, error: apptErr } = await supabaseAdmin
-      .from('hub_appointments')
-      .select('id, appointment_kind')
-      .eq('clinic_id', clinicId)
-      .in('id', appointmentIds);
-    if (apptErr) throw new Error(apptErr.message);
-    for (const a of appts ?? []) {
-      kindByAppt.set(a.id as string, String(a.appointment_kind ?? ''));
-    }
+  if (apptRes.error) throw new Error(apptRes.error.message);
+  for (const a of apptRes.data ?? []) {
+    kindByAppt.set(a.id as string, String(a.appointment_kind ?? ''));
   }
 
   const descByOrigin = new Map<string, string | null>();

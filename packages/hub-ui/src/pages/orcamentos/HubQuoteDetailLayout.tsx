@@ -67,6 +67,7 @@ export interface HubQuoteDetailLayoutProps {
   canReopenForEdit: boolean;
   canConvert: boolean;
   dupGuardians: HubGuardian[];
+  dupMatchKind?: 'tax' | 'phone';
   onSend: () => void;
   onAwaitingReturn: () => void;
   onReopenDraft: () => void;
@@ -101,6 +102,7 @@ const HubQuoteDetailLayout: React.FC<HubQuoteDetailLayoutProps> = ({
   canReopenForEdit,
   canConvert,
   dupGuardians,
+  dupMatchKind = 'tax',
   onSend,
   onAwaitingReturn,
   onReopenDraft,
@@ -779,7 +781,9 @@ const HubQuoteDetailLayout: React.FC<HubQuoteDetailLayoutProps> = ({
                   </div>
                   {dupGuardians.length > 0 ? (
                     <div className="hub-quote-detail__dup-box">
-                      <p className="hub-quote-detail__dup-title">Tutores com o mesmo CPF</p>
+                      <p className="hub-quote-detail__dup-title">
+                        {dupMatchKind === 'phone' ? 'Tutores com o mesmo telefone' : 'Tutores com o mesmo CPF'}
+                      </p>
                       <ul className="hub-quote-detail__dup-list">
                         {dupGuardians.map((g) => (
                           <li key={g.id}>

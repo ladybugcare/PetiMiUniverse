@@ -4,9 +4,10 @@ import { supabaseAdmin } from '../../config/supabase';
 import {
   firstZodFieldMessage,
   isValidBrPhone,
-  isValidBrTaxId,
   normalizeBrTaxId,
 } from '../../utils/brTaxId';
+import { getOrCreateHubClinicSettings } from './hubClinicSettingsController';
+import { resolveGuardianTaxId, type GuardianClientKind } from './hubGuardianTaxIdPolicy';
 
 const uuidStr = z.string().uuid();
 
@@ -22,14 +23,15 @@ function normalizeGuardianTaxId(raw: string | null | undefined): string {
   return normalizeBrTaxId(raw);
 }
 
-const taxIdCreateSchema = z
-  .string({ message: 'CPF/CNPJ é obrigatório' })
-  .trim()
-  .min(1, 'CPF/CNPJ é obrigatório')
-  .max(32, 'CPF/CNPJ muito longo')
-  .refine((v) => isValidBrTaxId(v), {
-    message: 'CPF/CNPJ inválido',
-  });
+const taxIdInputSchema = z
+  .union([z.string(), z.null(), z.undefined()])
+  .transform((v) => {
+    if (v === undefined) return undefined;
+    if (v === null) return null;
+    const trimmed = String(v).trim();
+    return trimmed === '' ? null : trimmed;
+  })
+  .refine((v) => v === undefined || v === null || v.length <= 32, { message: 'CPF/CNPJ muito longo' });
 
 const phoneCreateSchema = z
   .string({ message: 'Telefone é obrigatório' })
@@ -87,7 +89,7 @@ const createHubGuardianBodySchema = z.object({
     .transform((v) => (v === undefined || v === null || v === '' ? undefined : String(v)))
     .refine((v) => v === undefined || /^\d{4}-\d{2}-\d{2}$/.test(v), { message: 'Data inválida (use AAAA-MM-DD)' }),
   sex: sexSchema,
-  tax_id: taxIdCreateSchema,
+  tax_id: taxIdInputSchema.optional(),
   id_doc_type: optionalTrimmed(80).optional(),
   id_doc_number: optionalTrimmed(80).optional(),
   lead_source: optionalTrimmed(120).optional(),
@@ -127,13 +129,7 @@ const updateHubGuardianBodySchema = z.object({
       message: 'Data inválida (use AAAA-MM-DD)',
     }),
   sex: z.enum(['M', 'F', 'U']).nullable().optional(),
-  tax_id: z
-    .union([z.undefined(), z.string(), z.null()])
-    .transform((v) => (v === undefined ? undefined : v == null ? '' : String(v).trim()))
-    .optional()
-    .refine((v) => v === undefined || v.length >= 1, { message: 'CPF/CNPJ é obrigatório' })
-    .refine((v) => v === undefined || v.length <= 32, { message: 'CPF/CNPJ muito longo' })
-    .refine((v) => v === undefined || isValidBrTaxId(v), { message: 'CPF/CNPJ inválido' }),
+  tax_id: taxIdInputSchema.optional(),
   id_doc_type: optionalTrimmed(80).optional(),
   id_doc_number: optionalTrimmed(80).optional(),
   lead_source: optionalTrimmed(120).optional(),
@@ -495,13 +491,25 @@ export const createHubGuardian = async (req: Request, res: Response) => {
       return res.status(400).json({ error: firstZodFieldMessage(flat), details: flat });
     }
     const d = body.data;
+    const clientKind: GuardianClientKind = d.client_kind ?? 'individual';
+    const settings = await getOrCreateHubClinicSettings(d.clinic_id);
+    const taxDecision = resolveGuardianTaxId({
+      clientKind,
+      taxIdRaw: d.tax_id ?? null,
+      guardianCpfRequired: settings.guardian_cpf_required,
+    });
+    if (!taxDecision.ok) {
+      return res.status(400).json({ error: taxDecision.message });
+    }
 
-    const dup = await findDuplicateGuardianByTaxId(d.clinic_id, d.tax_id);
-    if (dup) {
-      return res.status(409).json({
-        error: `Já existe tutor com este CPF/CNPJ (${dup.full_name}).`,
-        duplicate_guardian: dup,
-      });
+    if (taxDecision.taxId) {
+      const dup = await findDuplicateGuardianByTaxId(d.clinic_id, taxDecision.taxId);
+      if (dup) {
+        return res.status(409).json({
+          error: `Já existe tutor com este CPF/CNPJ (${dup.full_name}).`,
+          duplicate_guardian: dup,
+        });
+      }
     }
 
     const row: Record<string, unknown> = {
@@ -511,11 +519,11 @@ export const createHubGuardian = async (req: Request, res: Response) => {
       email: d.email ?? null,
       notes: d.notes ?? null,
       deleted_at: null,
-      client_kind: d.client_kind ?? 'individual',
+      client_kind: clientKind,
       legal_name: d.legal_name ?? null,
       birth_date: d.birth_date ?? null,
       sex: d.sex ?? null,
-      tax_id: normalizeGuardianTaxId(d.tax_id) || d.tax_id,
+      tax_id: taxDecision.taxId,
       id_doc_type: d.id_doc_type ?? null,
       id_doc_number: d.id_doc_number ?? null,
       lead_source: d.lead_source ?? null,
@@ -565,7 +573,7 @@ export const updateHubGuardian = async (req: Request, res: Response) => {
 
     const { data: existing, error: fetchErr } = await supabaseAdmin
       .from('hub_guardians')
-      .select('id, clinic_id, deleted_at')
+      .select('id, clinic_id, deleted_at, client_kind, tax_id')
       .eq('id', id)
       .maybeSingle();
 
@@ -576,13 +584,31 @@ export const updateHubGuardian = async (req: Request, res: Response) => {
       return res.status(403).json({ error: 'Tutor não pertence a esta clínica' });
     }
 
-    if (d.tax_id !== undefined) {
-      const dup = await findDuplicateGuardianByTaxId(clinic_id, d.tax_id, id);
-      if (dup) {
-        return res.status(409).json({
-          error: `Já existe tutor com este CPF/CNPJ (${dup.full_name}).`,
-          duplicate_guardian: dup,
-        });
+    const taxOrKindChanging = d.tax_id !== undefined || d.client_kind !== undefined;
+    let resolvedTaxId: string | null | undefined;
+    if (taxOrKindChanging) {
+      const settings = await getOrCreateHubClinicSettings(clinic_id);
+      const effectiveKind: GuardianClientKind =
+        d.client_kind ?? ((existing.client_kind as GuardianClientKind) || 'individual');
+      const effectiveTaxRaw =
+        d.tax_id !== undefined ? d.tax_id : ((existing.tax_id as string | null) ?? null);
+      const taxDecision = resolveGuardianTaxId({
+        clientKind: effectiveKind,
+        taxIdRaw: effectiveTaxRaw,
+        guardianCpfRequired: settings.guardian_cpf_required,
+      });
+      if (!taxDecision.ok) {
+        return res.status(400).json({ error: taxDecision.message });
+      }
+      resolvedTaxId = taxDecision.taxId;
+      if (resolvedTaxId) {
+        const dup = await findDuplicateGuardianByTaxId(clinic_id, resolvedTaxId, id);
+        if (dup) {
+          return res.status(409).json({
+            error: `Já existe tutor com este CPF/CNPJ (${dup.full_name}).`,
+            duplicate_guardian: dup,
+          });
+        }
       }
     }
 
@@ -604,7 +630,7 @@ export const updateHubGuardian = async (req: Request, res: Response) => {
     if (d.legal_name !== undefined) patch.legal_name = d.legal_name;
     if (d.birth_date !== undefined) patch.birth_date = d.birth_date;
     if (d.sex !== undefined) patch.sex = d.sex;
-    if (d.tax_id !== undefined) patch.tax_id = normalizeGuardianTaxId(d.tax_id) || d.tax_id;
+    if (resolvedTaxId !== undefined) patch.tax_id = resolvedTaxId;
     if (d.id_doc_type !== undefined) patch.id_doc_type = d.id_doc_type;
     if (d.id_doc_number !== undefined) patch.id_doc_number = d.id_doc_number;
     if (d.lead_source !== undefined) patch.lead_source = d.lead_source;

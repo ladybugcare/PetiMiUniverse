@@ -16,6 +16,7 @@ import { hubGuardiansApi, type HubGuardian, type HubGuardianStats } from '../api
 import './clientes/clientes.css';
 import './clientes/clientes-drawer.css';
 import './clientes/clientes-page.css';
+import './hub-compact-listings.css';
 import { ClientesMetricsRow } from './clientes/ClientesMetricsRow';
 import { ClientesToolbar } from './clientes/ClientesToolbar';
 import { ClientesTable } from './clientes/ClientesTable';
@@ -30,8 +31,9 @@ import { formValuesToCreatePayload, formValuesToUpdatePayload } from './clientes
 import { hubQuotesApi, type HubQuote } from '../api/hubQuotesApi';
 import { quoteProspectToGuardianFormValues, prospectFromQuote } from './orcamentos/quoteToGuardianForm';
 import { clearManualQuoteConversion } from './orcamentos/quoteManualConversionStorage';
-import { isValidBrTaxId } from '../utils/formatBrTaxId';
 import { isValidBrPhone } from '../utils/formatBrPhone';
+import { useGuardianCpfRequired } from '../hooks/useGuardianCpfRequired';
+import { phonesMatch, taxIdsMatch, validateGuardianTaxIdInput } from '../utils/guardianTaxIdUi';
 
 type MainTab = 'tutores' | 'empresas';
 type PanelMode = 'create' | 'detail' | 'edit' | 'quote_review';
@@ -56,6 +58,8 @@ const HubGuardiansPage: React.FC = () => {
   const clinicId = getStoredClinicId();
   const unitId = getSelectedUnitId();
   const canWrite = hasPermission('hub.guardians.write');
+  const guardianCpfRequired = useGuardianCpfRequired(clinicId);
+  const [quotePhoneMatches, setQuotePhoneMatches] = useState<HubGuardian[]>([]);
   const canWritePets = hasPermission('hub.pets.write');
   const canCreateReceivable = hasPermission('hub.receivables.create');
 
@@ -150,6 +154,7 @@ const HubGuardiansPage: React.FC = () => {
     if (!fromQuoteId || !clinicId) {
       setQuoteForConversion(null);
       setQuoteConversionLoading(false);
+      setQuotePhoneMatches([]);
       return;
     }
     let cancelled = false;
@@ -170,6 +175,37 @@ const HubGuardiansPage: React.FC = () => {
         setEditingId(null);
         setForm(quoteProspectToGuardianFormValues(quote, prospect));
         setDrawerOpen(true);
+        if (!linkGuardianId) {
+          try {
+            const taxQ = (prospect.tax_id ?? '').trim();
+            const phoneQ = (prospect.phone ?? '').trim();
+            const taxMatches = taxQ
+              ? (
+                  await hubGuardiansApi.list(clinicId, true, {
+                    kind: 'individual',
+                    status: 'active',
+                    q: taxQ,
+                  })
+                ).guardians.filter((g) => taxIdsMatch(g.tax_id, taxQ))
+              : [];
+            if (taxMatches.length === 0 && phoneQ) {
+              const phoneHits = (
+                await hubGuardiansApi.list(clinicId, true, {
+                  kind: 'individual',
+                  status: 'active',
+                  q: phoneQ,
+                })
+              ).guardians.filter((g) => phonesMatch(g.phone, phoneQ));
+              if (!cancelled) setQuotePhoneMatches(phoneHits);
+            } else if (!cancelled) {
+              setQuotePhoneMatches([]);
+            }
+          } catch {
+            if (!cancelled) setQuotePhoneMatches([]);
+          }
+        } else if (!cancelled) {
+          setQuotePhoneMatches([]);
+        }
       } catch (e: unknown) {
         if (!cancelled) {
           showError((e as Error)?.message || 'Erro ao carregar orçamento');
@@ -308,12 +344,13 @@ const HubGuardiansPage: React.FC = () => {
       showError('Telefone inválido (use DDD + número)');
       return;
     }
-    if (!form.tax_id.trim()) {
-      showError('CPF/CNPJ é obrigatório');
-      return;
-    }
-    if (!isValidBrTaxId(form.tax_id)) {
-      showError('CPF/CNPJ inválido');
+    const taxError = validateGuardianTaxIdInput({
+      clientKind: form.client_kind,
+      taxId: form.tax_id,
+      guardianCpfRequired: fromQuoteId && !editingId ? true : guardianCpfRequired,
+    });
+    if (taxError) {
+      showError(taxError);
       return;
     }
     setSubmitting(true);
@@ -477,6 +514,15 @@ const HubGuardiansPage: React.FC = () => {
         clinicId={clinicId}
         unitId={unitId}
         canCreateReceivable={canCreateReceivable}
+        guardianCpfRequired={guardianCpfRequired}
+        forceTaxIdRequired={Boolean(fromQuoteId && !linkGuardianId)}
+        phoneMatchGuardians={quotePhoneMatches}
+        onAssociateGuardian={(guardianId) => {
+          if (!fromQuoteId) return;
+          navigate(
+            `/hub/clientes?fromQuote=${encodeURIComponent(fromQuoteId)}&linkGuardianId=${encodeURIComponent(guardianId)}`,
+          );
+        }}
       />
     </div>
   );

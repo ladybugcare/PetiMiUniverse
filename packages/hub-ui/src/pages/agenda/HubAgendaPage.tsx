@@ -71,7 +71,13 @@ import {
   appointmentMatchesServiceGroup,
   appointmentMatchesServiceType,
 } from './agendaModel';
-import { mapHubAppointmentToAgenda, buildDuplicateAppointmentInitial, buildSeriesRenewalInitial } from './mapHubAgenda';
+import {
+  mapHubAppointmentToAgenda,
+  buildDuplicateAppointmentInitial,
+  buildSeriesRenewalInitial,
+  pickSeriesRenewalSample,
+  seriesRenewalSampleFetchRange,
+} from './mapHubAgenda';
 import { excludeLockedAgendaExtraBlocks, findExtraBlockChildren } from './extraBlockAgendaUtils';
 import { AgendaAppointmentCard } from './AgendaAppointmentCard';
 import { AgendaToolbar } from './AgendaToolbar';
@@ -1227,12 +1233,54 @@ const HubAgendaPage: React.FC = () => {
     setSeriesBannerDismissedIds(loadSeriesEndingDismiss(clinicId, toYmd(new Date()))?.seriesIds ?? []);
   }, [clinicId]);
 
+  const renewingSeriesRef = useRef(false);
+
   const renewSeries = useCallback(
-    (series: HubSeriesEndingSoon) => {
-      const sampleAppt = allAppointments.find((a) => a.id === series.sample_appointment_id) ?? null;
-      openCreateModal(buildSeriesRenewalInitial(series, sampleAppt));
+    async (series: HubSeriesEndingSoon) => {
+      if (renewingSeriesRef.current) return;
+      renewingSeriesRef.current = true;
+      try {
+        let pool = allAppointments;
+        let sampleAppt =
+          allAppointments.find((a) => a.id === series.sample_appointment_id) ?? null;
+
+        // A amostra é o último slot futuro — muitas vezes fora da vista/filtros atuais.
+        if (!sampleAppt && clinicId) {
+          const range = seriesRenewalSampleFetchRange(series.last_starts_at);
+          if (range) {
+            try {
+              const { appointments } = await hubAgendaApi.list({
+                clinic_id: clinicId,
+                from: range.from,
+                to: range.to,
+              });
+              const fetched = (appointments ?? []).map(mapHubAppointmentToAgenda);
+              const fetchedSample = pickSeriesRenewalSample(series, fetched);
+              if (fetchedSample) {
+                sampleAppt = fetchedSample;
+                pool = fetched;
+              }
+            } catch {
+              /* cai no fallback da grade carregada */
+            }
+          }
+        }
+
+        if (!sampleAppt) {
+          sampleAppt =
+            selected?.series_id === series.series_id
+              ? selected
+              : pickSeriesRenewalSample(series, allAppointments);
+          pool = allAppointments;
+        }
+
+        const extraChildren = sampleAppt ? findExtraBlockChildren(sampleAppt, pool) : [];
+        openCreateModal(buildSeriesRenewalInitial(series, sampleAppt, extraChildren));
+      } finally {
+        renewingSeriesRef.current = false;
+      }
     },
-    [allAppointments, openCreateModal],
+    [allAppointments, clinicId, openCreateModal, selected],
   );
 
   /** Deep link: /hub/appointments?renew_series=<uuid> (sino / notificações). */
@@ -1799,6 +1847,7 @@ const HubAgendaPage: React.FC = () => {
           origin_type: 'appointment',
           origin_id: appointmentId,
           unit_id: unitResolved,
+          scope: 'checkout',
         });
         const comandaId = (detail.comanda as Record<string, unknown> | undefined)?.id as string | undefined;
         showSuccess('Comanda aberta.');

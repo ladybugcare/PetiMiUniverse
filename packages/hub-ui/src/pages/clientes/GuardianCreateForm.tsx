@@ -7,6 +7,10 @@ import { HubBrTaxIdInput } from '../../components/HubBrTaxIdInput';
 import { formatBrPhoneFromApi } from '../../utils/formatBrPhone';
 import { formatBrTaxIdFromApi } from '../../utils/formatBrTaxId';
 import { requiredFieldPtProps } from '../../utils/requiredFieldPt';
+import {
+  guardianTaxIdRequiredMessage,
+  isGuardianTaxIdRequired,
+} from '../../utils/guardianTaxIdUi';
 import { brDateToIso, isoDateToBr } from './formatters';
 
 export type GuardianFormValues = {
@@ -63,6 +67,10 @@ interface GuardianCreateFormProps {
   /** Oculta botões do rodapé (drawer usa footer externo). */
   hideFooter?: boolean;
   formId?: string;
+  /** Default true. PJ ignora e continua exigindo CNPJ. */
+  guardianCpfRequired?: boolean;
+  /** Conversão de orçamento: prospect já tem documento, então o tutor novo também deve ter. */
+  forceTaxIdRequired?: boolean;
 }
 
 const ORIGENS = [
@@ -98,6 +106,8 @@ export const GuardianCreateForm: React.FC<GuardianCreateFormProps> = ({
   title,
   hideFooter = false,
   formId,
+  guardianCpfRequired = true,
+  forceTaxIdRequired = false,
 }) => {
   const docTypeOptions = useMemo(
     (): HubComboboxOption[] => DOC_TIPOS.map((o) => ({ value: o, label: o || '—' })),
@@ -143,6 +153,10 @@ export const GuardianCreateForm: React.FC<GuardianCreateFormProps> = ({
   }
 
   const isCompany = value.client_kind === 'company';
+  const taxRequired = forceTaxIdRequired || isGuardianTaxIdRequired(value.client_kind, guardianCpfRequired);
+  const taxLabel = taxRequired
+    ? `${isCompany ? 'CNPJ' : 'CPF'} *`
+    : 'CPF';
 
   return (
     <form id={formId} onSubmit={onSubmit}>
@@ -201,14 +215,15 @@ export const GuardianCreateForm: React.FC<GuardianCreateFormProps> = ({
       )}
 
       <div className="hub-clientes__field">
-        <label className="hub-clientes__label">CPF / CNPJ *</label>
+        <label className="hub-clientes__label">{taxLabel}</label>
         <HubBrTaxIdInput
           className="hub-clientes__input"
           value={value.tax_id}
           onChange={(tax_id) => patch({ tax_id })}
           placeholder="000.000.000-00"
-          aria-required
-          {...requiredFieldPtProps('Informe o CPF/CNPJ.')}
+          mode={isCompany ? 'cnpj' : 'cpf'}
+          aria-required={taxRequired}
+          {...(taxRequired ? requiredFieldPtProps(guardianTaxIdRequiredMessage(value.client_kind)) : {})}
         />
       </div>
 

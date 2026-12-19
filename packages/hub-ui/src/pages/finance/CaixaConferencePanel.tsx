@@ -3,18 +3,17 @@ import {
   Ban,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Circle,
+  ChevronUp,
   Coins,
   Loader2,
-  Dog,
   ExternalLink,
   MessageCircle,
   Pencil,
   Phone,
   SendHorizonal,
-  User,
   UserCheck,
 } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
@@ -48,6 +47,8 @@ import { MarkExecutionForm, type MarkExecutionSavedResult } from './MarkExecutio
 import { sizeTierLabelPt } from '../orcamentos/hubQuoteViewUtils';
 import { waMeBaseUrl } from './hubComandaShareUtils';
 import { formatBrPhoneDisplay } from '../../utils/formatBrPhone';
+import './caixa-conference-panel.css';
+import './hub-finance-page.css';
 
 function formatBrl(n: number): string {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
@@ -93,69 +94,43 @@ type OriginContext = {
 
 type StepState = 'done' | 'current' | 'blocked';
 
-const cardStyle: React.CSSProperties = {
-  padding: 14,
-  borderRadius: 12,
-  border: '1px solid var(--hub-border, #e8e4de)',
-  background: 'var(--hub-surface, #fff)',
-};
-
-const dangerBtnStyle: React.CSSProperties = {
-  background: '#dc2626',
-  borderColor: '#dc2626',
-  color: '#fff',
-};
-
-const cancelledBadgeStyle: React.CSSProperties = {
-  background: '#fee2e2',
-  color: '#b91c1c',
-  borderColor: '#fca5a5',
-};
-
-const labelStyle: React.CSSProperties = {
-  fontSize: 11,
-  fontWeight: 600,
-  letterSpacing: 0.4,
-  textTransform: 'uppercase',
-  color: 'var(--hub-text-muted, #8a7f76)',
-  margin: '0 0 6px',
-};
-
-const StepHeader: React.FC<{ index: number; title: string; state: StepState; summary?: string | null }> = ({
-  index,
-  title,
-  state,
-  summary,
-}) => {
-  const color = state === 'done' ? '#047857' : state === 'current' ? '#c2410c' : '#9ca3af';
+const StepHeader: React.FC<{
+  index: number;
+  title: string;
+  state: StepState;
+  summary?: string | null;
+  open: boolean;
+  onToggle: () => void;
+}> = ({ index, title, state, summary, open, onToggle }) => {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-      <span
-        aria-hidden
-        style={{
-          width: 24,
-          height: 24,
-          borderRadius: 999,
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: 12,
-          fontWeight: 700,
-          color: state === 'done' ? '#fff' : color,
-          background: state === 'done' ? '#059669' : 'transparent',
-          border: state === 'done' ? 'none' : `2px solid ${color}`,
-          flexShrink: 0,
-        }}
-      >
-        {state === 'done' ? <CheckCircle2 size={14} strokeWidth={2.5} /> : index}
+    <button
+      type="button"
+      className="hub-caixa-conf__step-toggle"
+      aria-expanded={open}
+      onClick={onToggle}
+    >
+      <span className="hub-caixa-conf__step-head">
+        <span
+          aria-hidden
+          className={`hub-caixa-conf__step-index${
+            state === 'done'
+              ? ' hub-caixa-conf__step-index--done'
+              : state === 'current'
+                ? ' hub-caixa-conf__step-index--current'
+                : ''
+          }`}
+        >
+          {state === 'done' ? <CheckCircle2 size={14} strokeWidth={2.5} /> : index}
+        </span>
+        <span>
+          <span className="hub-caixa-conf__step-title">{title}</span>
+          {summary ? (
+            <span className={`hub-caixa-conf__step-summary hub-caixa-conf__step-summary--${state}`}>{summary}</span>
+          ) : null}
+        </span>
       </span>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontWeight: 700, fontSize: 14 }}>{title}</div>
-        {summary ? (
-          <div style={{ fontSize: 12, color, marginTop: 1 }}>{summary}</div>
-        ) : null}
-      </div>
-    </div>
+      {open ? <ChevronUp size={16} strokeWidth={2} aria-hidden /> : <ChevronDown size={16} strokeWidth={2} aria-hidden />}
+    </button>
   );
 };
 
@@ -209,6 +184,11 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailTick, setDetailTick] = useState(0);
   const [execLines, setExecLines] = useState<HubServiceExecutionLine[] | null>(null);
+  const [atendimentoOpen, setAtendimentoOpen] = useState(false);
+  const [operationOpen, setOperationOpen] = useState(true);
+  const [executorSectionOpen, setExecutorSectionOpen] = useState(false);
+  const [closingOpen, setClosingOpen] = useState(false);
+  const [originStatusOverride, setOriginStatusOverride] = useState<string | null>(null);
   const { staffList } = useMyStaffMember();
 
   const permissions: CaixaConferencePermissions = useMemo(
@@ -223,14 +203,23 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
     [hasPermission],
   );
 
-  const kind = comanda ? resolveCaixaCarryoverConferenceKind(comanda) : 'ready';
   const originType = String(comanda?.origin_type ?? '');
   const originId = String(comanda?.origin_id ?? '');
   const comandaId = String(comanda?.id ?? '');
-  const originStatus = (comanda?.origin_status as string | null | undefined) ?? null;
+  const originStatus =
+    originStatusOverride ?? ((comanda?.origin_status as string | null | undefined) ?? null);
   const originContext = (comanda?.origin_context as OriginContext | null | undefined) ?? null;
-  const moduleHref = comanda
-    ? resolveComandaOperationalHref(comanda, { markExecution: kind === 'needs_executor' })
+  const conferenceComanda = comanda
+    ? {
+        ...comanda,
+        operational_complete: detail?.operational_complete ?? comanda.operational_complete,
+        handoff_block_code: detail?.handoff_block_code ?? comanda.handoff_block_code ?? null,
+        origin_status: originStatus,
+      }
+    : null;
+  const kind = conferenceComanda ? resolveCaixaCarryoverConferenceKind(conferenceComanda) : 'ready';
+  const moduleHref = conferenceComanda
+    ? resolveComandaOperationalHref(conferenceComanda, { markExecution: kind === 'needs_executor' })
     : null;
 
   const plan = useMemo(
@@ -259,6 +248,8 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
     setExecutorSaved(null);
     setDetail(null);
     setVoidConfirm(false);
+    setAtendimentoOpen(false);
+    setOriginStatusOverride(null);
   }, [comandaId]);
 
   useEffect(() => {
@@ -266,7 +257,7 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
     let cancelled = false;
     setDetailLoading(true);
     void hubComandaApi
-      .getComandaDetail(comandaId, clinicId)
+      .getComandaDetail(comandaId, clinicId, { scope: 'checkout' })
       .then((d) => {
         if (!cancelled) setDetail(d);
       })
@@ -306,6 +297,16 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
       setExecutorOpen(true);
     }
   }, [open, kind, plan.showMarkExecution, comandaId]);
+
+  useEffect(() => {
+    setOperationOpen(kind === 'operational_incomplete');
+    setExecutorSectionOpen(kind === 'needs_executor');
+    setClosingOpen(kind === 'ready');
+  }, [comandaId, kind]);
+
+  useEffect(() => {
+    if (executorOpen) setExecutorSectionOpen(true);
+  }, [executorOpen]);
 
   const detailComanda = (detail?.comanda ?? null) as Record<string, unknown> | null;
   const guardian =
@@ -353,7 +354,22 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
       ? 'hub-dayboard__badge hub-dayboard__badge--open'
       : kind === 'needs_executor'
         ? 'hub-dayboard__badge hub-dayboard__badge--warn'
-        : 'hub-dayboard__badge hub-dayboard__badge--pending';
+        : kind === 'origin_cancelled'
+          ? 'hub-dayboard__badge hub-dayboard__badge--cancelled'
+          : 'hub-dayboard__badge hub-dayboard__badge--pending';
+
+  const panelTitle =
+    kind === 'origin_cancelled'
+      ? 'Conferência do cancelamento'
+      : kind === 'needs_executor'
+        ? 'Conferência do executor'
+        : kind === 'operational_incomplete'
+          ? 'Conferência da operação'
+          : 'Conferência da comanda';
+
+  const tutorPetLabel = [guardian?.full_name, pets.map((p) => p.name).filter(Boolean).join(', ')]
+    .filter(Boolean)
+    .join(' · ') || '—';
 
   const needsCheckIn =
     plan.operationalAction === 'conclude_appointment' &&
@@ -387,16 +403,35 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
       ? 'current'
       : 'blocked';
 
-  const syncThenRefresh = async () => {
-    if (clinicId && comandaId) {
+  const refreshConferenceAfterMutation = async (opts?: {
+    syncOrigin?: boolean;
+    originStatus?: string | null;
+  }) => {
+    if (opts?.originStatus) setOriginStatusOverride(opts.originStatus);
+    if (opts?.syncOrigin && clinicId && comandaId) {
       try {
         await hubComandaApi.syncComandaFromOrigin(comandaId, clinicId, 'caixa');
       } catch {
-        // sync é best-effort; refresh ainda atualiza enrich light
+        // sync é best-effort; o detalhe da conferência ainda atualiza o passo
       }
     }
-    await onRefresh();
-    setDetailTick((t) => t + 1);
+    if (clinicId && comandaId) {
+      try {
+        const [nextDetail, execRes] = await Promise.all([
+          hubComandaApi.getComandaDetail(comandaId, clinicId, { scope: 'checkout' }),
+          originId
+            ? hubFinancialApi
+                .getServiceExecutionLines(clinicId, originType, originId)
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        setDetail(nextDetail);
+        if (execRes) setExecLines(execRes.lines ?? []);
+      } catch {
+        setDetailTick((t) => t + 1);
+      }
+    }
+    void onRefresh();
   };
 
   const runVoidComanda = async () => {
@@ -435,14 +470,14 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
             ? 'Check-in feito e agendamento concluído.'
             : 'Agendamento concluído.',
         );
-        await syncThenRefresh();
+        await refreshConferenceAfterMutation({ originStatus: 'done' });
         setExecutorOpen(true);
         return;
       }
       if (plan.operationalAction === 'complete_encounter') {
         await hubEncountersApi.complete(originId, clinicId);
         showSuccess('Atendimento clínico finalizado.');
-        await syncThenRefresh();
+        await refreshConferenceAfterMutation({ syncOrigin: true });
         setExecutorOpen(true);
         return;
       }
@@ -457,11 +492,11 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
           showError(
             'Não foi possível avançar até Pronto. Abra Banho & Tosa para concluir o estágio.',
           );
-          await onRefresh();
+          void onRefresh();
           return;
         }
         showSuccess('Sessão de Banho & Tosa avançada até Pronto.');
-        await syncThenRefresh();
+        await refreshConferenceAfterMutation({ syncOrigin: true });
         setExecutorOpen(true);
         return;
       }
@@ -473,7 +508,7 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
   };
 
   const footer = comanda ? (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', width: '100%' }}>
+    <div className="hub-caixa-conf__footer">
       <button
         type="button"
         className="hub-clientes__btn hub-clientes__btn--ghost"
@@ -483,7 +518,7 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
         <Pencil size={15} strokeWidth={2} aria-hidden />
         Editar comanda
       </button>
-      <span style={{ flex: 1 }} />
+      <span className="hub-caixa-conf__footer-spacer" />
       {plan.showHandoff ? (
         <button
           type="button"
@@ -508,7 +543,7 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
         <button
           type="button"
           className={
-            kind === 'ready'
+            kind === 'ready' || kind === 'needs_executor'
               ? 'hub-clientes__btn hub-clientes__btn--primary'
               : 'hub-clientes__btn hub-clientes__btn--ghost'
           }
@@ -522,36 +557,36 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
     </div>
   ) : null;
 
+  const petMeta = pets
+    .map((p) =>
+      [p.species ? SPECIES_PT[p.species] ?? p.species : null, p.breed, p.size_tier ? sizeTierLabelPt(p.size_tier) : null]
+        .filter(Boolean)
+        .join(' · '),
+    )
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <HubSidePanel
       open={open && !!comanda}
       onClose={onClose}
-      title="Conferência da comanda"
+      title={panelTitle}
       subtitle={[originLabel, servicesTitle].filter(Boolean).join(' · ') || undefined}
-      size="default"
+      size="wide"
       contentKey={comandaId || 'conference'}
       footer={footer}
     >
       {comanda ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="hub-caixa-conf">
           {queueTotal > 1 ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                fontSize: 13,
-              }}
-            >
+            <div className="hub-caixa-conf__queue">
               <span className="hub-clientes__muted">
                 Pendência{' '}
-                <strong style={{ color: 'var(--hub-text, #2b2520)' }}>
+                <strong>
                   {queuePosition ?? '–'}/{queueTotal}
-                </strong>{' '}
-                da conferência
+                </strong>
               </span>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div className="hub-caixa-conf__queue-nav">
                 <button
                   type="button"
                   className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
@@ -576,185 +611,118 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
               </div>
             </div>
           ) : null}
-          {/* Resumo */}
-          <div
-            style={{
-              ...cardStyle,
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              background: 'var(--hub-surface-muted, #faf8f5)',
-            }}
-          >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span
-                className={badgeClass}
-                style={{
-                  alignSelf: 'flex-start',
-                  ...(kind === 'origin_cancelled' ? cancelledBadgeStyle : null),
-                }}
-              >
-                {caixaCarryoverConferenceLabel(kind)}
-              </span>
-              {openedLabel ? (
-                <span className="hub-clientes__muted" style={{ fontSize: 12 }}>
-                  Comanda aberta em {openedLabel}
-                </span>
-              ) : null}
-            </div>
-            <div style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.1 }}>{formatBrl(amount)}</div>
-              <div className="hub-clientes__muted" style={{ fontSize: 12 }}>
-                a receber
-              </div>
-            </div>
-          </div>
 
-          {/* Tutor + Pet */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
-            <div style={cardStyle}>
-              <p style={labelStyle}>Tutor</p>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                <User size={15} strokeWidth={2} aria-hidden />
-                {guardian?.full_name || '—'}
-              </div>
+          <div className="hub-caixa-conf__summary">
+            <div className="hub-caixa-conf__who">
+              <span className={badgeClass}>{caixaCarryoverConferenceLabel(kind)}</span>
+              <p className="hub-caixa-conf__name">{tutorPetLabel}</p>
+              <p className="hub-caixa-conf__meta">
+                {[servicesTitle, petMeta, openedLabel ? `aberta em ${openedLabel}` : null]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
               {phoneDisplay ? (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 8, fontSize: 13 }}>
+                <div className="hub-caixa-conf__contacts">
                   <a
                     className="hub-clientes__link"
                     href={`tel:${String(guardian?.phone ?? '').replace(/\D/g, '')}`}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                   >
                     <Phone size={13} aria-hidden />
                     {phoneDisplay}
                   </a>
                   {wa ? (
-                    <a
-                      className="hub-clientes__link"
-                      href={wa}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                    >
+                    <a className="hub-clientes__link" href={wa} target="_blank" rel="noreferrer">
                       <MessageCircle size={13} aria-hidden />
                       WhatsApp
                     </a>
                   ) : null}
                 </div>
               ) : detailLoading ? null : (
-                <div className="hub-clientes__muted" style={{ fontSize: 12, marginTop: 6 }}>
-                  Sem telefone cadastrado
-                </div>
+                <p className="hub-caixa-conf__meta">Sem telefone cadastrado</p>
               )}
             </div>
-            <div style={cardStyle}>
-              <p style={labelStyle}>{pets.length > 1 ? `Pets (${pets.length})` : 'Pet'}</p>
-              {pets.length === 0 ? (
-                <span className="hub-clientes__muted">—</span>
-              ) : (
-                pets.map((p) => {
-                  const meta = [
-                    p.species ? SPECIES_PT[p.species] ?? p.species : null,
-                    p.breed,
-                    p.size_tier ? sizeTierLabelPt(p.size_tier) : null,
-                  ].filter(Boolean);
-                  return (
-                    <div key={p.id} style={{ marginBottom: 4 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                        <Dog size={15} strokeWidth={2} aria-hidden />
-                        {p.name}
-                      </div>
-                      {meta.length ? (
-                        <div className="hub-clientes__muted" style={{ fontSize: 12, marginTop: 2 }}>
-                          {meta.join(' · ')}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })
-              )}
+            <div className="hub-caixa-conf__amount">
+              <div className="hub-caixa-conf__amount-value">{formatBrl(amount)}</div>
+              <div className="hub-caixa-conf__amount-label">a receber</div>
             </div>
           </div>
 
-          {/* Atendimento */}
-          <div style={cardStyle}>
-            <p style={labelStyle}>Atendimento</p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', fontSize: 13, marginBottom: 10 }}>
-              <span style={{ fontWeight: 600 }}>{originLabel}</span>
-              {whenLabel ? (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <CalendarClock size={13} aria-hidden />
-                  {whenLabel}
+          <section className="hub-caixa-conf__card">
+            <button
+              type="button"
+              className="hub-caixa-conf__section-toggle"
+              aria-expanded={atendimentoOpen}
+              onClick={() => setAtendimentoOpen((v) => !v)}
+            >
+              <span>
+                <span className="hub-caixa-conf__label">Atendimento</span>
+                <span className="hub-caixa-conf__section-summary">
+                  {[originLabel, originStatusLabel, items.length ? `${items.length} ${items.length === 1 ? 'item' : 'itens'}` : null]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </span>
-              ) : null}
-              {originContext?.staff_name ? (
-                <span className="hub-clientes__muted">Agendado com {originContext.staff_name}</span>
-              ) : null}
-              {originStatusLabel ? (
-                <span className="hub-clientes__pill">{originStatusLabel}</span>
-              ) : null}
-            </div>
-            {detailLoading && !detail ? (
-              <HubLoading variant="inline" label="Carregando serviços…" />
-            ) : items.length > 0 ? (
-              <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {items.map((it) => (
-                  <li
-                    key={it.id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      gap: 12,
-                      fontSize: 13,
-                      paddingBottom: 6,
-                      borderBottom: '1px dashed var(--hub-border, #eee7df)',
-                    }}
-                  >
-                    <span>
-                      {it.quantity > 1 ? `${it.quantity}× ` : ''}
-                      {it.description}
-                      {it.pet_name && pets.length > 1 ? (
-                        <span className="hub-clientes__muted"> · {it.pet_name}</span>
-                      ) : null}
-                    </span>
-                    <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{formatBrl(Number(it.line_total ?? 0))}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <span className="hub-clientes__muted" style={{ fontSize: 13 }}>
-                {servicesTitle || 'Sem itens'}
               </span>
-            )}
-          </div>
+              {atendimentoOpen ? (
+                <ChevronUp size={16} strokeWidth={2} aria-hidden />
+              ) : (
+                <ChevronDown size={16} strokeWidth={2} aria-hidden />
+              )}
+            </button>
+            {atendimentoOpen ? (
+              <>
+                <div className="hub-caixa-conf__origin">
+                  <span className="hub-caixa-conf__origin-name">{originLabel}</span>
+                  {whenLabel ? (
+                    <span className="hub-caixa-conf__when">
+                      <CalendarClock size={13} aria-hidden />
+                      {whenLabel}
+                    </span>
+                  ) : null}
+                  {originContext?.staff_name ? (
+                    <span className="hub-caixa-conf__staff">Agendado com {originContext.staff_name}</span>
+                  ) : null}
+                  {originStatusLabel ? <span className="hub-clientes__pill">{originStatusLabel}</span> : null}
+                </div>
+                {detailLoading && !detail ? (
+                  <HubLoading variant="inline" label="Carregando serviços…" />
+                ) : items.length > 0 ? (
+                  <ul className="hub-caixa-conf__items">
+                    {items.map((it) => (
+                      <li key={it.id} className="hub-caixa-conf__item">
+                        <span>
+                          {it.quantity > 1 ? `${it.quantity}× ` : ''}
+                          {it.description}
+                          {it.pet_name && pets.length > 1 ? (
+                            <span className="hub-clientes__muted"> · {it.pet_name}</span>
+                          ) : null}
+                        </span>
+                        <span className="hub-caixa-conf__item-price">{formatBrl(Number(it.line_total ?? 0))}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="hub-caixa-conf__meta">{servicesTitle || 'Sem itens'}</p>
+                )}
+              </>
+            ) : null}
+          </section>
 
           {kind === 'origin_cancelled' ? (
-            <section
-              style={{
-                ...cardStyle,
-                borderColor: '#fca5a5',
-                background: '#fef2f2',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, color: '#b91c1c' }}>
+            <section className="hub-caixa-conf__card hub-caixa-conf__card--danger">
+              <div className="hub-caixa-conf__danger-title">
                 <Ban size={16} strokeWidth={2.2} aria-hidden />
                 Atendimento {originStatus === 'no_show' ? 'com falta' : 'cancelado'}
               </div>
-              <p style={{ margin: '6px 0 12px', fontSize: 13, lineHeight: 1.45, color: '#7f1d1d' }}>
-                {plan.operationalHint}
-              </p>
+              <p className="hub-caixa-conf__danger-copy">{plan.operationalHint}</p>
               {plan.operationalAction === 'void_comanda' ? (
                 voidConfirm ? (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#7f1d1d' }}>
+                  <div className="hub-caixa-conf__actions">
+                    <span className="hub-caixa-conf__danger-copy hub-caixa-conf__danger-copy--inline">
                       Anular {formatBrl(amount)}? Não gera cobrança.
                     </span>
                     <button
                       type="button"
-                      className="hub-clientes__btn hub-clientes__btn--primary"
-                      style={dangerBtnStyle}
+                      className="hub-clientes__btn hub-clientes__btn--primary hub-caixa-conf__danger-btn"
                       disabled={busy || actionBusy}
                       onClick={() => void runVoidComanda()}
                     >
@@ -772,8 +740,7 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
                 ) : (
                   <button
                     type="button"
-                    className="hub-clientes__btn hub-clientes__btn--primary"
-                    style={dangerBtnStyle}
+                    className="hub-clientes__btn hub-clientes__btn--primary hub-caixa-conf__danger-btn"
                     disabled={busy || actionBusy}
                     onClick={() => setVoidConfirm(true)}
                   >
@@ -792,258 +759,234 @@ export const CaixaConferencePanel: React.FC<CaixaConferencePanelProps> = ({
                   {plan.operationalLabel}
                 </button>
               ) : (
-                <p className="hub-clientes__muted" style={{ margin: 0, fontSize: 12 }}>
-                  Sem permissão para anular — peça a quem opera o caixa.
-                </p>
+                <p className="hub-caixa-conf__meta">Sem permissão para anular — peça a quem opera o caixa.</p>
               )}
             </section>
           ) : (
-          <>
-          {/* Passo 1: Operação */}
-          <section
-            style={{
-              ...cardStyle,
-              borderColor: operationState === 'current' ? '#fdba74' : cardStyle.border as string,
-            }}
-          >
-            <StepHeader
-              index={1}
-              title="Operação"
-              state={operationState}
-              summary={
-                operationState === 'done'
-                  ? 'Concluída'
-                  : originStatusLabel
-                    ? `Atual: ${originStatusLabel}`
-                    : 'Pendente'
-              }
-            />
-            {operationState === 'current' ? (
-              <>
-                <p className="hub-clientes__muted" style={{ margin: '0 0 12px 34px', fontSize: 13, lineHeight: 1.45 }}>
-                  {needsCheckIn
-                    ? 'O agendamento ainda está como confirmado. O caixa faz o check-in e conclui em seguida.'
-                    : plan.operationalHint}
-                </p>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginLeft: 34 }}>
-                  {plan.operationalAction !== 'none' &&
-                  plan.operationalAction !== 'open_module' &&
-                  plan.operationalLabel ? (
-                    <button
-                      type="button"
-                      className="hub-clientes__btn hub-clientes__btn--primary"
-                      disabled={busy || actionBusy || !originId}
-                      onClick={() => void runOperational()}
-                    >
-                      <CheckCircle2 size={15} strokeWidth={2} aria-hidden />
-                      {actionBusy ? 'Aplicando…' : needsCheckIn ? 'Fazer check-in e concluir' : plan.operationalLabel}
-                    </button>
-                  ) : null}
-                  {plan.moduleHref ? (
-                    <a
-                      className={
-                        plan.operationalAction === 'open_module'
-                          ? 'hub-clientes__btn hub-clientes__btn--ghost'
-                          : 'hub-clientes__link'
-                      }
-                      href={plan.moduleHref}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, textDecoration: 'none' }}
-                    >
-                      <ExternalLink size={14} strokeWidth={2} aria-hidden />
-                      {plan.operationalAction === 'open_module'
-                        ? plan.operationalLabel ?? 'Abrir módulo operacional'
-                        : 'Abrir no módulo'}
-                    </a>
-                  ) : null}
-                </div>
-              </>
-            ) : null}
-          </section>
-
-          {/* Passo 2: Executor */}
-          <section
-            style={{
-              ...cardStyle,
-              borderColor: executorState === 'current' ? '#fdba74' : cardStyle.border as string,
-              opacity: executorState === 'blocked' && !executorOpen ? 0.85 : 1,
-            }}
-          >
-            <StepHeader
-              index={2}
-              title="Executor"
-              state={executorState}
-              summary={
-                executorSummaryText && pendingExecLines.length === 0
-                  ? executorSummaryText
-                  : executorSaved
-                    ? `${executorSaved.staffLabel} · salvo`
-                  : executorState === 'done'
-                    ? executorSummaryText ?? 'Registrado'
-                    : executorState === 'current'
-                      ? 'Falta marcar quem executou'
-                      : 'Marque após concluir a operação (ou já, se souber)'
-              }
-            />
-            {plan.showMarkExecution && originId ? (
-              <div style={{ marginLeft: 34 }}>
-                {!executorOpen && execLines && execLines.length > 0 ? (
-                  <ul
-                    style={{
-                      listStyle: 'none',
-                      margin: 0,
-                      padding: 0,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 8,
-                      fontSize: 13,
-                    }}
-                  >
-                    {execLines.map((l) => {
-                      const who = l.executed_by_staff_id
-                        ? staffNameById.get(l.executed_by_staff_id) ?? 'Profissional'
-                        : null;
-                      return (
-                        <li
-                          key={l.id}
-                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
-                        >
-                          <span style={{ minWidth: 0 }}>
-                            <span style={{ fontWeight: 600 }}>{l.name}</span>
-                            {who ? (
-                              <span
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 4,
-                                  marginTop: 2,
-                                  fontSize: 12,
-                                  color: '#047857',
-                                }}
-                              >
-                                <CheckCircle2 size={12} aria-hidden />
-                                {who}
-                              </span>
-                            ) : (
-                              <span
-                                style={{
-                                  display: 'block',
-                                  marginTop: 2,
-                                  fontSize: 12,
-                                  color: l.commission_requires_executor ? '#c2410c' : undefined,
-                                }}
-                                className={l.commission_requires_executor ? undefined : 'hub-clientes__muted'}
-                              >
-                                {l.commission_requires_executor ? 'Sem executor' : 'Executor opcional'}
-                              </span>
-                            )}
-                          </span>
+            <>
+              <section
+                className={`hub-caixa-conf__card${operationState === 'current' ? ' hub-caixa-conf__card--current' : ''}`}
+              >
+                <StepHeader
+                  index={1}
+                  title="Operação"
+                  state={operationState}
+                  summary={
+                    operationState === 'done'
+                      ? 'Concluída'
+                      : originStatusLabel
+                        ? `Atual: ${originStatusLabel}`
+                        : 'Pendente'
+                  }
+                  open={operationOpen}
+                  onToggle={() => setOperationOpen((v) => !v)}
+                />
+                {operationOpen ? (
+                  operationState === 'current' ? (
+                    <div className="hub-caixa-conf__step-body">
+                      <p className="hub-caixa-conf__hint">
+                        {needsCheckIn
+                          ? 'O agendamento ainda está como confirmado. O caixa faz o check-in e conclui em seguida.'
+                          : plan.operationalHint}
+                      </p>
+                      <div className="hub-caixa-conf__actions">
+                        {plan.operationalAction !== 'none' &&
+                        plan.operationalAction !== 'open_module' &&
+                        plan.operationalLabel ? (
                           <button
                             type="button"
-                            className={
-                              who
-                                ? 'hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm'
-                                : 'hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm'
-                            }
-                            disabled={busy || actionBusy}
-                            onClick={() => {
-                              setFocusLineId(l.id);
-                              setExecutorOpen(true);
-                            }}
+                            className="hub-clientes__btn hub-clientes__btn--primary"
+                            disabled={busy || actionBusy || !originId}
+                            onClick={() => void runOperational()}
                           >
-                            <UserCheck size={14} strokeWidth={2} aria-hidden />
-                            {who ? 'Alterar executor' : 'Marcar executor'}
+                            <CheckCircle2 size={15} strokeWidth={2} aria-hidden />
+                            {actionBusy ? 'Aplicando…' : needsCheckIn ? 'Fazer check-in e concluir' : plan.operationalLabel}
                           </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : !executorOpen ? (
-                  <button
-                    type="button"
-                    className={
-                      executorState === 'current'
-                        ? 'hub-clientes__btn hub-clientes__btn--primary'
-                        : 'hub-clientes__btn hub-clientes__btn--ghost'
-                    }
-                    disabled={busy || actionBusy}
-                    onClick={() => {
-                      setFocusLineId(null);
-                      setExecutorOpen(true);
-                    }}
-                  >
-                    <UserCheck size={15} strokeWidth={2} aria-hidden />
-                    {executorDone || executedLines.length > 0 ? 'Alterar executor' : 'Marcar execução'}
-                  </button>
-                ) : executorOpen ? (
-                  <MarkExecutionForm
-                    open={executorOpen}
-                    item={executionItem}
-                    variant="compact"
-                    idPrefix={`conf-exec-${comandaId.slice(0, 8)}`}
-                    defaultStaffId={
-                      (focusLineId
-                        ? execLines?.find((l) => l.id === focusLineId)?.executed_by_staff_id
-                        : null) ??
-                      originContext?.staff_id ??
-                      null
-                    }
-                    focusLineId={focusLineId}
-                    keepOpenAfterSave={false}
-                    onCancel={() => setExecutorOpen(false)}
-                    onDone={async (result) => {
-                      if (result) {
-                        setExecutorSaved(result);
-                        const saved = new Set(result.lineIds);
-                        setExecLines((prev) =>
-                          prev
-                            ? prev.map((l) =>
-                                saved.has(l.id)
-                                  ? { ...l, executed_by_staff_id: result.staffId, executed_at: new Date().toISOString() }
-                                  : l,
-                              )
-                            : prev,
-                        );
-                      }
-                      setExecutorOpen(false);
-                      await syncThenRefresh();
-                    }}
-                    showError={showError}
-                    showSuccess={showSuccess}
-                  />
+                        ) : null}
+                        {plan.moduleHref ? (
+                          <a
+                            className={
+                              plan.operationalAction === 'open_module'
+                                ? 'hub-clientes__btn hub-clientes__btn--ghost'
+                                : 'hub-clientes__link hub-caixa-conf__module-link'
+                            }
+                            href={plan.moduleHref}
+                          >
+                            <ExternalLink size={14} strokeWidth={2} aria-hidden />
+                            {plan.operationalAction === 'open_module'
+                              ? plan.operationalLabel ?? 'Abrir módulo operacional'
+                              : 'Abrir no módulo'}
+                          </a>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="hub-caixa-conf__hint hub-caixa-conf__step-body">Operação concluída.</p>
+                  )
                 ) : null}
-              </div>
-            ) : (
-              <p className="hub-clientes__muted" style={{ margin: '0 0 0 34px', fontSize: 13 }}>
-                {permissions.canMarkExecution
-                  ? 'Esta origem não exige marcar executor no caixa.'
-                  : 'Sem permissão para marcar executor.'}
-              </p>
-            )}
-          </section>
+              </section>
 
-          {/* Passo 3: Fechamento */}
-          <section style={cardStyle}>
-            <StepHeader
-              index={3}
-              title="Cobrar ou enviar ao financeiro"
-              state={kind === 'ready' ? 'current' : 'blocked'}
-              summary={
-                kind === 'ready'
-                  ? 'Tudo certo — escolha no rodapé.'
-                  : plan.handoffDisabledReason ?? 'Resolva os passos acima.'
-              }
-            />
-            {kind !== 'ready' ? (
-              <p
-                className="hub-clientes__muted"
-                style={{ margin: '0 0 0 34px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
+              <section
+                className={`hub-caixa-conf__card${executorState === 'current' ? ' hub-caixa-conf__card--current' : ''}`}
               >
-                <Circle size={10} aria-hidden />
-                Cobrar já é possível; enviar ao financeiro libera quando a conferência estiver pronta.
-              </p>
-            ) : null}
-          </section>
-          </>
+                <StepHeader
+                  index={2}
+                  title="Executor"
+                  state={executorState}
+                  summary={
+                    executorSummaryText && pendingExecLines.length === 0
+                      ? executorSummaryText
+                      : executorSaved
+                        ? `${executorSaved.staffLabel} · salvo`
+                        : executorState === 'done'
+                          ? executorSummaryText ?? 'Registrado'
+                          : executorState === 'current'
+                            ? 'Falta marcar quem executou'
+                            : 'Marque depois de concluir a operação'
+                  }
+                  open={executorSectionOpen}
+                  onToggle={() => setExecutorSectionOpen((v) => !v)}
+                />
+                {executorSectionOpen && plan.showMarkExecution && originId ? (
+                  <div className="hub-caixa-conf__step-body">
+                    {!executorOpen && execLines && execLines.length > 0 ? (
+                      <ul className="hub-caixa-conf__exec-list">
+                        {execLines.map((l) => {
+                          const who = l.executed_by_staff_id
+                            ? staffNameById.get(l.executed_by_staff_id) ?? 'Profissional'
+                            : null;
+                          return (
+                            <li key={l.id} className="hub-caixa-conf__exec-row">
+                              <span>
+                                <span className="hub-caixa-conf__exec-name">{l.name}</span>
+                                {who ? (
+                                  <span className="hub-caixa-conf__exec-who">
+                                    <CheckCircle2 size={12} aria-hidden />
+                                    {who}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={
+                                      l.commission_requires_executor
+                                        ? 'hub-caixa-conf__exec-missing'
+                                        : 'hub-clientes__muted'
+                                    }
+                                  >
+                                    {l.commission_requires_executor ? 'Sem executor' : 'Executor opcional'}
+                                  </span>
+                                )}
+                              </span>
+                              <button
+                                type="button"
+                                className={
+                                  who
+                                    ? 'hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm'
+                                    : 'hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm'
+                                }
+                                disabled={busy || actionBusy}
+                                onClick={() => {
+                                  setFocusLineId(l.id);
+                                  setExecutorOpen(true);
+                                }}
+                              >
+                                <UserCheck size={14} strokeWidth={2} aria-hidden />
+                                {who ? 'Alterar' : 'Marcar'}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : !executorOpen ? (
+                      <button
+                        type="button"
+                        className={
+                          executorState === 'current'
+                            ? 'hub-clientes__btn hub-clientes__btn--primary'
+                            : 'hub-clientes__btn hub-clientes__btn--ghost'
+                        }
+                        disabled={busy || actionBusy}
+                        onClick={() => {
+                          setFocusLineId(null);
+                          setExecutorOpen(true);
+                        }}
+                      >
+                        <UserCheck size={15} strokeWidth={2} aria-hidden />
+                        {executorDone || executedLines.length > 0 ? 'Alterar executor' : 'Marcar execução'}
+                      </button>
+                    ) : (
+                      <MarkExecutionForm
+                        open={executorOpen}
+                        item={executionItem}
+                        variant="compact"
+                        idPrefix={`conf-exec-${comandaId.slice(0, 8)}`}
+                        defaultStaffId={
+                          (focusLineId
+                            ? execLines?.find((l) => l.id === focusLineId)?.executed_by_staff_id
+                            : null) ??
+                          originContext?.staff_id ??
+                          null
+                        }
+                        focusLineId={focusLineId}
+                        initialLines={execLines}
+                        keepOpenAfterSave={false}
+                        onCancel={() => setExecutorOpen(false)}
+                        onDone={async (result) => {
+                          if (result) {
+                            setExecutorSaved(result);
+                            const saved = new Set(result.lineIds);
+                            setExecLines((prev) =>
+                              prev
+                                ? prev.map((l) =>
+                                    saved.has(l.id)
+                                      ? {
+                                          ...l,
+                                          executed_by_staff_id: result.staffId,
+                                          executed_at: new Date().toISOString(),
+                                        }
+                                      : l,
+                                  )
+                                : prev,
+                            );
+                          }
+                          setExecutorOpen(false);
+                          await refreshConferenceAfterMutation();
+                        }}
+                        showError={showError}
+                        showSuccess={showSuccess}
+                      />
+                    )}
+                  </div>
+                ) : executorSectionOpen ? (
+                  <p className="hub-caixa-conf__hint hub-caixa-conf__step-body">
+                    {permissions.canMarkExecution
+                      ? 'Esta origem não exige marcar executor no caixa.'
+                      : 'Sem permissão para marcar executor.'}
+                  </p>
+                ) : null}
+              </section>
+
+              <section className="hub-caixa-conf__card">
+                <StepHeader
+                  index={3}
+                  title="Cobrar ou enviar ao financeiro"
+                  state={kind === 'ready' ? 'current' : 'blocked'}
+                  summary={
+                    kind === 'ready'
+                      ? 'Tudo certo — escolha no rodapé.'
+                      : plan.handoffDisabledReason ?? 'Resolva os passos acima.'
+                  }
+                  open={closingOpen}
+                  onToggle={() => setClosingOpen((v) => !v)}
+                />
+                {closingOpen ? (
+                  <p className="hub-caixa-conf__hint hub-caixa-conf__step-body">
+                    {kind === 'ready'
+                      ? 'Use o rodapé para cobrar agora ou enviar ao financeiro.'
+                      : 'Cobrar já é possível. Enviar ao financeiro libera quando a conferência estiver pronta.'}
+                  </p>
+                ) : null}
+              </section>
+            </>
           )}
         </div>
       ) : null}

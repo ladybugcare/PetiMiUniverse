@@ -10,6 +10,7 @@ import HubServiceGroupChecklistsPage from './HubServiceGroupChecklistsPage';
 import HubPaymentMethodsPage from './HubPaymentMethodsPage';
 import HubRecebeSettingsPage from './HubRecebeSettingsPage';
 import HubPrintSettingsPage from './HubPrintSettingsPage';
+import HubGuardianCadastroSettingsPage from './HubGuardianCadastroSettingsPage';
 import HubPickupSettingsPage from './HubPickupSettingsPage';
 import HubResourcesSettingsPage from './HubResourcesSettingsPage';
 import HubPartnerClinicsPage from './HubPartnerClinicsPage';
@@ -32,6 +33,7 @@ const HubSystemSettingsRoutes: React.FC = () => {
           <Route path="checklists" element={<HubServiceGroupChecklistsPage />} />
           <Route path="formas-pagamento" element={<HubPaymentMethodsPage />} />
           <Route path="petmi-recebe" element={<HubRecebeSettingsPage />} />
+          <Route path="cadastro-clientes" element={<HubGuardianCadastroSettingsPage />} />
           <Route path="impressao" element={<HubPrintSettingsPage />} />
           <Route path="clinicas-parceiras" element={<HubPartnerClinicsPage />} />
           <Route path="leva-e-traz" element={<HubPickupSettingsPage />} />

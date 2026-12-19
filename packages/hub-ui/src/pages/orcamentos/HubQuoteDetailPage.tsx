@@ -54,6 +54,7 @@ const HubQuoteDetailPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [dupGuardians, setDupGuardians] = useState<HubGuardian[]>([]);
+  const [dupMatchKind, setDupMatchKind] = useState<'tax' | 'phone'>('tax');
 
   const accessAllowed = hasPermission('hub.quotes.read');
 
@@ -99,20 +100,52 @@ const HubQuoteDetailPage: React.FC = () => {
   );
 
   const loadDupGuardians = async () => {
-    if (!clinicId || !prospect?.tax_id) return;
+    if (!clinicId || !prospect) return;
     try {
+      if (prospect.tax_id) {
+        const { guardians } = await hubGuardiansApi.list(clinicId, true, {
+          kind: 'individual',
+          status: 'active',
+          q: prospect.tax_id,
+        });
+        const n = normTax(prospect.tax_id);
+        const filtered = (guardians || []).filter((g) => g.tax_id && normTax(g.tax_id) === n);
+        if (filtered.length > 0) {
+          setDupMatchKind('tax');
+          setDupGuardians(filtered);
+          return;
+        }
+      }
+      const phoneQ = (prospect.phone ?? '').trim();
+      if (!phoneQ) {
+        setDupGuardians([]);
+        return;
+      }
       const { guardians } = await hubGuardiansApi.list(clinicId, true, {
         kind: 'individual',
         status: 'active',
-        q: prospect.tax_id,
+        q: phoneQ,
       });
-      const n = normTax(prospect.tax_id);
-      const filtered = (guardians || []).filter((g) => g.tax_id && normTax(g.tax_id) === n);
-      setDupGuardians(filtered);
+      const phoneDigits = phoneQ.replace(/\D/g, '');
+      const phoneMatches = (guardians || []).filter(
+        (g) => (g.phone ?? '').replace(/\D/g, '') === phoneDigits && phoneDigits.length >= 10,
+      );
+      setDupMatchKind('phone');
+      setDupGuardians(phoneMatches);
     } catch {
       setDupGuardians([]);
     }
   };
+
+  useEffect(() => {
+    if (!canConvert) {
+      setDupGuardians([]);
+      return;
+    }
+    void loadDupGuardians();
+    // prospect muda junto com o orçamento carregado
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canConvert, clinicId, prospect?.tax_id, prospect?.phone]);
 
   const handleConvert = async (linkId?: string) => {
     if (!clinicId || !id) return;
@@ -267,6 +300,7 @@ const HubQuoteDetailPage: React.FC = () => {
       canReopenForEdit={canReopenForEdit}
       canConvert={canConvert}
       dupGuardians={dupGuardians}
+      dupMatchKind={dupMatchKind}
       onSend={() => {
         showConfirm('Enviar este orçamento ao cliente?', async () => {
           if (!clinicId) return;
@@ -354,7 +388,9 @@ const HubQuoteDetailPage: React.FC = () => {
         canWrite
           ? () =>
               showConfirm(
-                'A conversão rápida cria o tutor e todos os pets do orçamento de uma vez, sem passar pelo assistente de cadastro. Deseja continuar?',
+                dupGuardians.length > 0
+                  ? 'Há tutor já cadastrado com o mesmo CPF ou telefone. A conversão rápida cria um cadastro novo. Prefira associar o tutor existente. Deseja continuar mesmo assim?'
+                  : 'A conversão rápida cria o tutor e todos os pets do orçamento de uma vez, sem passar pelo assistente de cadastro. Deseja continuar?',
                 () => {
                   void handleConvert();
                 },

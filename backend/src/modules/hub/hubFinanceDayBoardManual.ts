@@ -5,6 +5,7 @@ export type ManualDayBoardComanda = {
   origin_id: string;
   status: string;
   opened_at: string | null;
+  sale_date?: string | null;
   total_amount: number | null;
   finance_handoff_at: string | null;
   guardian_id: string | null;
@@ -43,6 +44,21 @@ export type ManualDayBoardBuilt = {
   estimated_amount: number;
   services: ManualDayBoardService[];
 };
+
+export function saleDateBoardLabel(
+  base: string,
+  saleDate: string | null | undefined,
+  openedAt: string | null | undefined,
+): string {
+  const ymd = String(saleDate ?? '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return base;
+  const openedYmd = openedAt
+    ? new Date(openedAt).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+    : null;
+  const br = ymd.split('-').reverse().join('/');
+  if (openedYmd && openedYmd !== ymd) return `${base} · Venda de ${br} · lançada depois`;
+  return `${base} · Venda de ${br}`;
+}
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -95,7 +111,7 @@ export function buildManualDayBoardItem(
   return {
     origin_type: 'manual',
     origin_id: comanda.origin_id,
-    origin_label: 'Venda rápida',
+    origin_label: saleDateBoardLabel('Venda rápida', comanda.sale_date, comanda.opened_at),
     service_group: null,
     starts_at: comanda.opened_at,
     guardian_id: comanda.guardian_id,

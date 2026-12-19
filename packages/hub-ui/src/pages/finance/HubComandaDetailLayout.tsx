@@ -52,6 +52,8 @@ export interface HubComandaDetailLayoutProps {
   status: string;
   openedAt?: string | null;
   closedAt?: string | null;
+  saleDate?: string | null;
+  saleDateReason?: string | null;
   guardian: HubComandaGuardianEmbed | null;
   pets: HubComandaPetEmbed[];
   allowedGuardians: HubComandaAllowedGuardian[];
@@ -101,6 +103,8 @@ export interface HubComandaDetailLayoutProps {
   itemsSection: React.ReactNode;
   notesSection: React.ReactNode;
   sidebarActions?: React.ReactNode;
+  /** Conteúdo da coluna lateral, entre as ações (ex.: descontos) e a timeline. */
+  sidebarBeforeTimeline?: React.ReactNode;
 }
 
 export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
@@ -108,6 +112,8 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
   status,
   openedAt,
   closedAt,
+  saleDate,
+  saleDateReason,
   guardian,
   pets,
   allowedGuardians,
@@ -150,6 +156,7 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
   itemsSection,
   notesSection,
   sidebarActions,
+  sidebarBeforeTimeline,
 }) => {
   const canEdit = canEditProp ?? (isAberta && canWrite);
   const refShort = comandaId.slice(0, 8).toUpperCase();
@@ -177,6 +184,11 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
 
   const metaParts: string[] = [];
   if (openedAt) metaParts.push(`Aberta em ${new Date(openedAt).toLocaleString('pt-BR')}`);
+  const saleYmd = String(saleDate ?? '').slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(saleYmd)) {
+    metaParts.push(`Venda em ${saleYmd.split('-').reverse().join('/')}`);
+    if (saleDateReason) metaParts.push(`Motivo: ${saleDateReason}`);
+  }
   if (closedAt && status === 'fechada') {
     metaParts.push(`Fechada em ${new Date(closedAt).toLocaleString('pt-BR')}`);
   }
@@ -584,6 +596,8 @@ export const HubComandaDetailLayout: React.FC<HubComandaDetailLayoutProps> = ({
             </section>
 
             {sidebarActions}
+
+            {sidebarBeforeTimeline}
 
             <section className="hub-quote-detail__card">
               <div className="hub-quote-detail__card-head">

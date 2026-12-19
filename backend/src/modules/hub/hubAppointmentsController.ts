@@ -24,6 +24,10 @@ import { replaceAppointmentServices } from './hubReplaceAppointmentServices';
 import { canTransitionToNoShow } from './hubNoShowUtils';
 import { manualAppointmentStatusError } from './hubAppointmentManualStatus';
 import {
+  applyAppointmentStatusPatch,
+  isAppointmentStatusOnlyPatch,
+} from './hubAppointmentStatusPatch';
+import {
   findOpenClinicalPresenceForPet,
   openClinicalPresenceConflictPayload,
 } from './hubClinicalOpenPresence';
@@ -974,7 +978,10 @@ async function enrichAppointments(rows: Record<string, unknown>[]): Promise<Enri
         new Map<string, string>(),
       ];
 
-  const clinicBalances = clinicId ? await listActivePackageBalances({ clinicId }) : [];
+  const clinicBalances =
+    clinicId && guIds.length
+      ? await listActivePackageBalances({ clinicId, guardianIds: guIds })
+      : [];
 
   return rows.map((r) => {
     const st = stMap.get(r.hub_service_type_id as string);
@@ -3155,6 +3162,18 @@ export const patchHubAppointment = async (req: Request, res: Response) => {
       if (statusErr) {
         return res.status(400).json({ error: statusErr });
       }
+    }
+
+    if (scope === 'this' && isAppointmentStatusOnlyPatch(b as Record<string, unknown>)) {
+      const result = await applyAppointmentStatusPatch({
+        clinicId: b.clinic_id,
+        appointmentId: id,
+        existing: existing as Record<string, unknown>,
+        nextStatus: String(b.status),
+        userId: req.user?.id,
+      });
+      if (!result.ok) return res.status(result.status).json({ error: result.error });
+      return res.json(result.body);
     }
 
     if (isStructuralAppointmentPatch(b) && !isAppointmentStructurallyEditable(existing as Record<string, unknown>)) {

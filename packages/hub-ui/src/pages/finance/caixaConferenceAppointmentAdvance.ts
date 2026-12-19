@@ -43,7 +43,14 @@ export function isAppointmentDoneBlockedError(error: unknown): boolean {
  * Conclui o agendamento para o caixa: se necessário, faz check-in antes do done.
  * Se `currentStatus` for omitido, tenta done e, no erro de transição, faz check-in → done.
  */
-export async function concludeAppointmentForCaixa(opts: {
+function isMissingConcludeEndpoint(error: unknown): boolean {
+  const msg = String((error as Error)?.message ?? error ?? '');
+  if (/Agendamento não encontrado/i.test(msg)) return false;
+  const status = (error as { status?: number } | null)?.status;
+  return status === 404 || /Cannot POST .*caixa-conclude/i.test(msg);
+}
+
+async function concludeAppointmentForCaixaLegacy(opts: {
   appointmentId: string;
   clinicId: string;
   currentStatus?: string | null;
@@ -72,4 +79,25 @@ export async function concludeAppointmentForCaixa(opts: {
   await hubAgendaApi.patch(appointmentId, { clinic_id: clinicId, status: 'done' });
   stepsApplied.push('done');
   return { finalStatus: 'done', stepsApplied };
+}
+
+/**
+ * Conclui o agendamento para o caixa: se necessário, faz check-in antes do done.
+ * Prefere o endpoint único; cai no PATCH em dois passos se a API ainda não tiver a rota.
+ */
+export async function concludeAppointmentForCaixa(opts: {
+  appointmentId: string;
+  clinicId: string;
+  currentStatus?: string | null;
+}): Promise<{ finalStatus: 'done'; stepsApplied: HubAppointmentStatus[] }> {
+  try {
+    const res = await hubAgendaApi.concludeForCaixa(opts.appointmentId, opts.clinicId);
+    const steps = (res.steps_applied ?? []).filter(
+      (s): s is HubAppointmentStatus => s === 'checked_in' || s === 'done',
+    );
+    return { finalStatus: 'done', stepsApplied: steps.length ? steps : ['done'] };
+  } catch (e) {
+    if (!isMissingConcludeEndpoint(e)) throw e;
+    return concludeAppointmentForCaixaLegacy(opts);
+  }
 }

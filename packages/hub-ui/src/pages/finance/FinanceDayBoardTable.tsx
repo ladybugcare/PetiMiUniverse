@@ -24,7 +24,7 @@ import {
   resolveDayBoardCheckoutLabel,
 } from './hubComandaEditUtils';
 import { isDayBoardBatchSelectable } from './batchChargeItems';
-import { dayBoardCompositionLabel, resolveDayBoardComposition } from './dayBoardComposition';
+import { resolveDayBoardComposition } from './dayBoardComposition';
 import { dayBoardItemSupportsMarkExecution } from './resolveGroomingExecutionFromDayBoard';
 import { ReceivableDueBadge } from './ReceivableDueBadge';
 import { ReceivableStockReturnBadge } from './ReceivableStockReturnBadge';
@@ -62,10 +62,14 @@ export function operationalStatusLabel(status: string, mode: 'caixa' | 'financei
 }
 
 export function petInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const cleaned = name
+    .replace(/\[[^\]]*]/g, ' ')
+    .replace(/[^\p{L}\s]/gu, ' ')
+    .trim();
+  const parts = (cleaned || name).trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '?';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
 }
 
 export function ComandaStatusBadge({ billing }: { billing: HubFinanceDayBoardItem['billing'] }) {
@@ -105,7 +109,9 @@ export function ComandaStatusBadge({ billing }: { billing: HubFinanceDayBoardIte
   if (billing.comanda_id && billing.comanda_status === 'aberta') {
     return (
       <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-        <span className="hub-clientes__pill hub-dayboard__pill--open">Comanda aberta</span>
+        <span className="hub-clientes__pill hub-dayboard__pill--open" title="Comanda aberta">
+          Em aberto
+        </span>
         {stockBadge}
       </span>
     );
@@ -130,6 +136,8 @@ export type FinanceDayBoardTableProps = {
   onSendToFinanceiro?: (item: HubFinanceDayBoardItem) => void;
   /** `origin_type:origin_id` do item sendo enviado ao financeiro (spinner no botão). */
   sendingKey?: string | null;
+  /** `origin_type:origin_id` do item cuja comanda está sendo aberta. */
+  openingKey?: string | null;
   onWaive?: (item: HubFinanceDayBoardItem) => void;
   /** Abre fluxo de marcar execução (Banho & Tosa) para destravar cobrança/handoff. */
   onMarkExecution?: (item: HubFinanceDayBoardItem) => void;
@@ -155,45 +163,36 @@ function itemKey(item: HubFinanceDayBoardItem): string {
   return `${item.origin_type}:${item.origin_id}`;
 }
 
-function DayBoardTypeCell({ item }: { item: HubFinanceDayBoardItem }) {
-  const composition = resolveDayBoardComposition(item);
-  const label = dayBoardCompositionLabel(composition);
-  if (!composition) {
-    return <span className="hub-clientes__muted">—</span>;
-  }
-  return (
-    <span
-      className={`hub-clientes__pill hub-dayboard__type-pill hub-dayboard__type-pill--${composition}`}
-      title={label}
-    >
-      {label}
-    </span>
-  );
-}
-
 function DayBoardDescriptiveCell({
   item,
   serviceNames,
   groupLabel,
+  composition,
 }: {
   item: HubFinanceDayBoardItem;
   serviceNames: string;
   groupLabel: string | null;
+  composition?: ReturnType<typeof resolveDayBoardComposition>;
 }) {
+  const compositionTitle =
+    composition === 'product'
+      ? 'Produto'
+      : composition === 'mixed'
+        ? 'Serviço e produto'
+        : composition === 'service'
+          ? 'Serviço'
+          : undefined;
   return (
-    <div className="hub-dayboard__services-wrap">
+    <div
+      className={`hub-dayboard__services-wrap${composition ? ` hub-dayboard__item hub-dayboard__item--${composition}` : ''}`}
+      title={compositionTitle}
+    >
       {item.coverage_kind === 'series_invoice' || item.series_invoice_comanda_id ? (
-        <span className="hub-clientes__pill hub-dayboard__pill--open" style={{ marginRight: 6 }}>
-          Fatura
-        </span>
+        <span className="hub-clientes__pill hub-dayboard__pill--open">Fatura</span>
       ) : item.coverage_kind === 'series_pending' ? (
-        <span className="hub-clientes__pill hub-dayboard__pill--open" style={{ marginRight: 6 }}>
-          Fatura mensal
-        </span>
+        <span className="hub-clientes__pill hub-dayboard__pill--open">Fatura mensal</span>
       ) : item.has_package_balance || item.coverage_kind === 'package' ? (
-        <span className="hub-clientes__pill hub-dayboard__pill--open" style={{ marginRight: 6 }}>
-          Pacote
-        </span>
+        <span className="hub-clientes__pill hub-dayboard__pill--open">Pacote</span>
       ) : null}
       {groupLabel ? (
         <span className="hub-clientes__pill hub-dayboard__group-pill">{groupLabel}</span>
@@ -203,27 +202,30 @@ function DayBoardDescriptiveCell({
       </span>
       {(item.has_package_balance || item.coverage_kind === 'package') &&
       Number(item.estimated_amount ?? 0) <= 0.009 ? (
-        <span className="hub-clientes__muted" style={{ display: 'block', fontSize: 12, marginTop: 2 }}>
-          Coberto por pacote
-        </span>
+        <span className="hub-clientes__muted hub-dayboard__coverage-note">Coberto por pacote</span>
       ) : null}
       {item.coverage_kind === 'series_invoice' ? (
-        <span className="hub-clientes__muted" style={{ display: 'block', fontSize: 12, marginTop: 2 }}>
-          Coberto por fatura
-        </span>
+        <span className="hub-clientes__muted hub-dayboard__coverage-note">Coberto por fatura</span>
       ) : null}
       {item.coverage_kind === 'series_pending' ? (
-        <span className="hub-clientes__muted" style={{ display: 'block', fontSize: 12, marginTop: 2 }}>
-          Aguarda emissão da fatura mensal
-        </span>
+        <span className="hub-clientes__muted hub-dayboard__coverage-note">Aguarda emissão da fatura mensal</span>
       ) : null}
     </div>
   );
 }
 
-function DayBoardPetCell({ item }: { item: HubFinanceDayBoardItem }) {
+function DayBoardPetCell({
+  item,
+  showAvatar = true,
+}: {
+  item: HubFinanceDayBoardItem;
+  showAvatar?: boolean;
+}) {
   if (!item.pet?.name) {
-    return <span className="hub-clientes__muted">—</span>;
+    return <span className="hub-clientes__muted">{item.origin_label || 'Sem pet'}</span>;
+  }
+  if (!showAvatar) {
+    return <span className="hub-clientes__tutor-name hub-dayboard__pet-name">{item.pet.name}</span>;
   }
   return (
     <div className="hub-clientes__tutor-cell">
@@ -244,6 +246,7 @@ export function FinanceDayBoardTable({
   onCheckout,
   onSendToFinanceiro,
   sendingKey = null,
+  openingKey = null,
   onWaive,
   onMarkExecution,
   onCancelReceivable,
@@ -268,7 +271,7 @@ export function FinanceDayBoardTable({
 
   return (
     <div className="hub-clientes__table-wrap">
-      <table className="hub-clientes__table hub-dayboard__table">
+      <table className={`hub-clientes__table hub-dayboard__table${isCaixa ? ' hub-dayboard__table--caixa' : ''}`}>
         <thead>
           <tr>
             {selectionEnabled ? (
@@ -284,13 +287,13 @@ export function FinanceDayBoardTable({
             ) : null}
             {isCaixa ? (
               <>
-                <th>Tipo</th>
-                <th>Descritivo</th>
                 <th>Horário</th>
-                <th title="Andamento do serviço (agenda, banho, hotel…)">Atendimento</th>
+                <th>Cliente</th>
+                <th>Itens</th>
+                <th className="hub-dayboard__th-atendimento" title="Andamento do serviço (agenda, banho, hotel…)">
+                  Atendimento
+                </th>
                 <th title="Situação do recebível / vencimento">Cobrança</th>
-                <th>Pet</th>
-                <th>Tutor</th>
               </>
             ) : (
               <>
@@ -358,18 +361,24 @@ export function FinanceDayBoardTable({
                 ) : null}
                 {isCaixa ? (
                   <>
+                    <td className="hub-dayboard__time-cell">{timeStr}</td>
                     <td>
-                      <DayBoardTypeCell item={item} />
+                      <div className="hub-dayboard__client">
+                        <DayBoardPetCell item={item} showAvatar={false} />
+                        <span className="hub-dayboard__client-tutor">
+                          {item.guardian?.full_name ?? (item.origin_type === 'manual' ? 'Venda de balcão' : 'Sem tutor')}
+                        </span>
+                      </div>
                     </td>
                     <td>
                       <DayBoardDescriptiveCell
                         item={item}
                         serviceNames={serviceNames}
                         groupLabel={groupLabel}
+                        composition={resolveDayBoardComposition(item)}
                       />
                     </td>
-                    <td className="hub-dayboard__time-cell">{timeStr}</td>
-                    <td>
+                    <td className="hub-dayboard__td-atendimento">
                       <span className={`hub-dayboard__op-badge hub-dayboard__op-badge--${item.operational_status}`}>
                         {opLabel}
                       </span>
@@ -377,10 +386,6 @@ export function FinanceDayBoardTable({
                     <td>
                       <ComandaStatusBadge billing={item.billing} />
                     </td>
-                    <td>
-                      <DayBoardPetCell item={item} />
-                    </td>
-                    <td>{item.guardian?.full_name ?? <span className="hub-clientes__muted">—</span>}</td>
                   </>
                 ) : (
                   <>
@@ -415,7 +420,7 @@ export function FinanceDayBoardTable({
                       item.coverage_kind !== 'series_pending' && (
                       <button
                         type="button"
-                        className="hub-dayboard__action-btn"
+                        className="hub-dayboard__action-btn hub-dayboard__action-btn--labeled hub-dayboard__action-btn--primary-fill"
                         title={
                           item.has_package_balance || item.coverage_kind === 'package'
                             ? 'Abrir comanda com pacote'
@@ -427,9 +432,15 @@ export function FinanceDayBoardTable({
                             : 'Abrir comanda'
                         }
                         disabled={busy}
+                        aria-busy={openingKey === itemKey(item)}
                         onClick={() => onOpenComanda(item)}
                       >
-                        <FilePlus2 size={15} strokeWidth={2} />
+                        {openingKey === itemKey(item) ? (
+                          <Loader2 size={15} strokeWidth={2} className="hub-finance-page__spin" />
+                        ) : (
+                          <FilePlus2 size={15} strokeWidth={2} />
+                        )}
+                        {isCaixa ? (openingKey === itemKey(item) ? 'Abrindo…' : 'Abrir') : null}
                       </button>
                     )}
                     {hasComanda && canCreateReceivable && canEdit && (
@@ -464,13 +475,14 @@ export function FinanceDayBoardTable({
                     {hasComanda && !hasReceivable && canCreateReceivable && canCheckout && checkoutLabel && (
                       <button
                         type="button"
-                        className="hub-dayboard__action-btn"
+                        className={`hub-dayboard__action-btn${isCaixa ? ' hub-dayboard__action-btn--labeled hub-dayboard__action-btn--primary-fill' : ''}`}
                         title={checkoutLabel}
                         aria-label={checkoutLabel}
                         disabled={busy}
                         onClick={() => onCheckout(item)}
                       >
                         <Coins size={15} strokeWidth={2} />
+                        {isCaixa ? checkoutLabel : null}
                       </button>
                     )}
                     {hasComanda && isViewOnly && (
@@ -488,13 +500,14 @@ export function FinanceDayBoardTable({
                     {hasReceivable && !isViewOnly && canCheckout && checkoutLabel && (
                       <button
                         type="button"
-                        className="hub-dayboard__action-btn"
+                        className={`hub-dayboard__action-btn${isCaixa ? ' hub-dayboard__action-btn--labeled hub-dayboard__action-btn--primary-fill' : ''}`}
                         title={checkoutLabel}
                         aria-label={checkoutLabel}
                         disabled={busy}
                         onClick={() => onCheckout(item)}
                       >
                         <Coins size={15} strokeWidth={2} />
+                        {isCaixa ? checkoutLabel : null}
                       </button>
                     )}
                     {onManageReceivable &&
@@ -568,7 +581,7 @@ export function FinanceDayBoardTable({
                         <CheckCircle2 size={15} strokeWidth={2} />
                       </button>
                     )}
-                    {!hasReceivable && canFinancialWrite && canEdit && onWaive && (
+                    {!isCaixa && !hasReceivable && canFinancialWrite && canEdit && onWaive && (
                       <button
                         type="button"
                         className="hub-dayboard__action-btn"
@@ -580,7 +593,7 @@ export function FinanceDayBoardTable({
                         <Ban size={15} strokeWidth={2} />
                       </button>
                     )}
-                    {canCancelReceivable && onCancelReceivable && (
+                    {!isCaixa && canCancelReceivable && onCancelReceivable && (
                       <button
                         type="button"
                         className="hub-dayboard__action-btn"

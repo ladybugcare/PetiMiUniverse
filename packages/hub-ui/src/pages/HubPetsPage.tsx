@@ -15,6 +15,7 @@ import { redirectAwayFromHub } from '../utils/redirectAwayFromHub';
 import './clientes/clientes.css';
 import './clientes/clientes-drawer.css';
 import './pets/pets-page.css';
+import './hub-compact-listings.css';
 import { PetsMetricsRow } from './pets/PetsMetricsRow';
 import { PetsToolbar } from './pets/PetsToolbar';
 import { PetsTable } from './pets/PetsTable';

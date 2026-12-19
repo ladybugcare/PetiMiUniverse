@@ -229,6 +229,7 @@ export const hubBoardingApi = {
       clinic_id: payload.clinic_id,
       origin_type: 'boarding_reservation',
       origin_id: reservationId,
+      scope: 'checkout',
     });
     const comandaId = String((detail.comanda as { id?: string })?.id ?? '');
     const item = (detail.items ?? []).find((it) => it.origin_type === 'boarding_reservation' && it.origin_id === reservationId);

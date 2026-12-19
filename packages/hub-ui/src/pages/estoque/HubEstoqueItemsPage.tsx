@@ -41,6 +41,7 @@ import '../clientes/clientes-drawer.css';
 import '../pets/pets-page.css';
 import '../servicos/servicos-page.css';
 import './estoque.css';
+import '../hub-compact-listings.css';
 
 function formatMoneyNumberBrl(n: number): string {
   return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);

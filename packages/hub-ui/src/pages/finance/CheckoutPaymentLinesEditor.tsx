@@ -148,23 +148,23 @@ export function CheckoutPaymentLinesEditor({
     <div className="hub-checkout-payment-lines">
       <div className="hub-checkout-payment-lines__totals" aria-live="polite">
         <div>
-          <span className="ui-label">Total</span>
+          <span className="hub-checkout-payment-lines__metric-label">Total</span>
           <strong>{formatBrl(due)}</strong>
         </div>
         <div>
-          <span className="ui-label">Distribuído</span>
+          <span className="hub-checkout-payment-lines__metric-label">Distribuído</span>
           <strong className={excess > 0.009 ? 'hub-checkout-payment-lines__remaining' : undefined}>
             {formatBrl(distributed)}
           </strong>
         </div>
         {excess > 0.009 ? (
           <div>
-            <span className="ui-label">Excesso</span>
+            <span className="hub-checkout-payment-lines__metric-label">Excesso</span>
             <strong className="hub-checkout-payment-lines__remaining">{formatBrl(excess)}</strong>
           </div>
         ) : (
           <div>
-            <span className="ui-label">Restante</span>
+            <span className="hub-checkout-payment-lines__metric-label">Restante</span>
             <strong className={remaining > 0.009 ? 'hub-checkout-payment-lines__remaining' : undefined}>
               {formatBrl(remaining)}
             </strong>
@@ -172,13 +172,13 @@ export function CheckoutPaymentLinesEditor({
         )}
         {change > 0.009 ? (
           <div>
-            <span className="ui-label">Troco</span>
+            <span className="hub-checkout-payment-lines__metric-label">Troco</span>
             <strong>{formatBrl(change)}</strong>
           </div>
         ) : null}
         {feeTotal > 0.009 ? (
           <div>
-            <span className="ui-label">Taxa maq.</span>
+            <span className="hub-checkout-payment-lines__metric-label">Taxa maq.</span>
             <strong>{formatBrl(feeTotal)}</strong>
           </div>
         ) : null}
@@ -193,11 +193,21 @@ export function CheckoutPaymentLinesEditor({
               ? previewCardFee(fees, line.method, amount, installments)
               : null;
 
+          const extraField = line.method === 'credit_card' || line.method === 'cash';
+          const canRemove = allowMultiple && lines.length > 1;
+          const rowClass = [
+            'hub-checkout-payment-lines__row',
+            extraField ? 'hub-checkout-payment-lines__row--extra' : '',
+            canRemove ? 'hub-checkout-payment-lines__row--removable' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+
           return (
-            <li key={line.id} className="hub-checkout-payment-lines__row">
+            <li key={line.id} className={rowClass}>
               <div className="hub-clientes__field">
-                <label className="ui-label" htmlFor={`checkout-pay-method-${line.id}`}>
-                  Forma {lines.length > 1 ? idx + 1 : ''}
+                <label className="hub-clientes__label" htmlFor={`checkout-pay-method-${line.id}`}>
+                  {lines.length > 1 ? `Forma ${idx + 1}` : 'Forma'}
                 </label>
                 <HubSearchableCombobox
                   id={`checkout-pay-method-${line.id}`}
@@ -222,7 +232,7 @@ export function CheckoutPaymentLinesEditor({
                 />
               </div>
               <label className="hub-clientes__field">
-                <span className="ui-label">Valor</span>
+                <span className="hub-clientes__label">Valor</span>
                 <input
                   className="hub-clientes__input"
                   inputMode="decimal"
@@ -234,7 +244,7 @@ export function CheckoutPaymentLinesEditor({
               </label>
               {line.method === 'credit_card' ? (
                 <div className="hub-clientes__field">
-                  <label className="ui-label" htmlFor={`checkout-pay-installments-${line.id}`}>
+                  <label className="hub-clientes__label" htmlFor={`checkout-pay-installments-${line.id}`}>
                     Parcelas
                   </label>
                   <HubSearchableCombobox
@@ -255,7 +265,7 @@ export function CheckoutPaymentLinesEditor({
                 </div>
               ) : line.method === 'cash' ? (
                 <label className="hub-clientes__field">
-                  <span className="ui-label">Recebido</span>
+                  <span className="hub-clientes__label">Recebido</span>
                   <input
                     className="hub-clientes__input"
                     inputMode="decimal"
@@ -265,22 +275,18 @@ export function CheckoutPaymentLinesEditor({
                     placeholder="opcional"
                   />
                 </label>
-              ) : (
-                <div className="hub-checkout-payment-lines__spacer" />
-              )}
-              {allowMultiple && lines.length > 1 ? (
+              ) : null}
+              {canRemove ? (
                 <button
                   type="button"
-                  className="hub-btn hub-btn--ghost hub-btn--icon"
+                  className="hub-checkout-payment-lines__remove"
                   aria-label="Remover forma de pagamento"
                   disabled={disabled}
                   onClick={() => removeLine(line.id)}
                 >
-                  <Trash2 size={16} />
+                  <Trash2 size={16} aria-hidden />
                 </button>
-              ) : (
-                <span className="hub-checkout-payment-lines__spacer" />
-              )}
+              ) : null}
               {line.method === 'cash' && !cashSessionOpen ? (
                 <p className="hub-checkout-payment-lines__hint hub-checkout-payment-lines__hint--warn">
                   Abra o caixa nesta unidade para receber em dinheiro.
@@ -306,8 +312,13 @@ export function CheckoutPaymentLinesEditor({
       </ul>
 
       {allowMultiple && remaining > 0.009 ? (
-        <button type="button" className="hub-btn hub-btn--ghost" disabled={disabled} onClick={addLine}>
-          <Plus size={16} /> Adicionar forma de pagamento
+        <button
+          type="button"
+          className="hub-clientes__btn hub-clientes__btn--ghost hub-checkout-payment-lines__add"
+          disabled={disabled}
+          onClick={addLine}
+        >
+          <Plus size={16} aria-hidden /> Adicionar forma de pagamento
         </button>
       ) : null}
     </div>

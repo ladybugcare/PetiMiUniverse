@@ -691,14 +691,17 @@ export async function createPackageBalancesOnCheckout(input: {
   guardianId: string;
   petId: string | null;
   purchasedReceivableId: string | null;
+  purchasedAt?: string | null;
 }) {
   const loaded = await loadPackageWithItems(input.clinicId, input.packageId);
   if (!loaded) throw new Error('NOT_FOUND');
   const { package: pkg, items } = loaded;
-  const now = new Date();
+  const purchasedAt = input.purchasedAt && !Number.isNaN(Date.parse(input.purchasedAt))
+    ? new Date(input.purchasedAt)
+    : new Date();
   let expiresAt: string | null = null;
   if (pkg.validity_days != null && pkg.validity_days > 0) {
-    const d = new Date(now);
+    const d = new Date(purchasedAt);
     d.setDate(d.getDate() + pkg.validity_days);
     expiresAt = d.toISOString().slice(0, 10);
   }
@@ -716,7 +719,7 @@ export async function createPackageBalancesOnCheckout(input: {
     sessions_remaining: it.quantity,
     purchased_receivable_id: input.purchasedReceivableId,
     comanda_id: input.comandaId,
-    purchased_at: now.toISOString(),
+    purchased_at: purchasedAt.toISOString(),
     expires_at: expiresAt,
     status: balanceStatus,
   }));
@@ -896,6 +899,15 @@ export async function fulfillPackagePurchasesOnComandaCheckout(input: {
   packagePurchaseLines: Array<{ packageId: string; petId: string | null }>;
   purchasedReceivableId: string | null;
 }) {
+  const { data: comandaSale } = await supabaseAdmin
+    .from('hub_comandas')
+    .select('sale_date')
+    .eq('id', input.comandaId)
+    .eq('clinic_id', input.clinicId)
+    .maybeSingle();
+  const saleYmd = comandaSale?.sale_date ? String(comandaSale.sale_date).slice(0, 10) : null;
+  const purchasedAt =
+    saleYmd && /^\d{4}-\d{2}-\d{2}$/.test(saleYmd) ? `${saleYmd}T12:00:00.000-03:00` : null;
   const seen = new Set<string>();
   for (const line of input.packagePurchaseLines) {
     const key = `${line.packageId}:${line.petId ?? 'null'}`;
@@ -922,6 +934,7 @@ export async function fulfillPackagePurchasesOnComandaCheckout(input: {
       guardianId: input.guardianId,
       petId: line.petId,
       purchasedReceivableId: input.purchasedReceivableId,
+      purchasedAt,
     });
   }
 }
@@ -1038,9 +1051,16 @@ export async function autoApplyEligiblePackagesToItems<T extends AutoApplyComand
   /** Resolve pricing_variant por item (ex.: appointment_service). */
   resolvePricingVariant?: (item: T) => Promise<HubQuotePricingVariantInput | null>;
   skipIfAlreadyCovered?: (item: T) => boolean | Promise<boolean>;
+  balances?: Awaited<ReturnType<typeof listActivePackageBalances>>;
 }): Promise<{ appliedCount: number; subtotal: number }> {
   const usedBalanceIds: string[] = [];
   let appliedCount = 0;
+  const balances =
+    input.balances ??
+    (await listActivePackageBalances({
+      clinicId: input.clinicId,
+      guardianId: input.guardianId,
+    }));
 
   for (const it of input.items) {
     if (it.package_balance_id) continue;
@@ -1053,14 +1073,17 @@ export async function autoApplyEligiblePackagesToItems<T extends AutoApplyComand
       ? await input.resolvePricingVariant(it)
       : null;
 
-    const balance = await findEligiblePackageBalance({
-      clinicId: input.clinicId,
-      guardianId: input.guardianId,
-      petId: it.pet_id,
-      hubServiceTypeId: serviceTypeId,
-      pricingVariant,
-      excludeBalanceIds: usedBalanceIds,
-    });
+    const exclude = new Set(usedBalanceIds);
+    const balance = balances.find((b) => {
+      if (exclude.has(b.id as string)) return false;
+      if (String(b.hub_service_type_id ?? '') !== serviceTypeId) return false;
+      const balPet = b.pet_id as string | null;
+      if (balPet && it.pet_id && balPet !== it.pet_id) return false;
+      if (balPet && !it.pet_id) return false;
+      const balVariant = (b.pricing_variant as HubQuotePricingVariantInput | null) ?? null;
+      if (balVariant && !pricingVariantsEqual(balVariant, pricingVariant)) return false;
+      return true;
+    }) ?? null;
     if (!balance) continue;
 
     const pkgEmbed = balance.hub_packages as { name?: string } | { name?: string }[] | null;

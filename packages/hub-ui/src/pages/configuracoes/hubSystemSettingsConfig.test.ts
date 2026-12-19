@@ -79,4 +79,10 @@ describe('catálogo de configurações — RBAC', () => {
     expect(getVisibleSettingsItems(pickup).map((i) => i.id)).toEqual(['leva-e-traz']);
     expect(getVisibleSettingsItems(boarding).map((i) => i.id)).toEqual(['hotel-creche']);
   });
+
+  it('cadastro de clientes aparece com hub.guardians.read', () => {
+    const guardians = perms('hub.guardians.read');
+    expect(canAccessSettingsArea(guardians)).toBe(true);
+    expect(getVisibleSettingsItems(guardians).map((i) => i.id)).toEqual(['cadastro-clientes']);
+  });
 });

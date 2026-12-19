@@ -417,6 +417,10 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 
 217. **`217_create_hub_pet_photos_bucket.sql`** — Bucket Storage `hub-pet-photos` (upload de foto de perfil via `POST /api/hub/pets/:id/photo`). Executar depois de `033_alter_hub_pets_avatar_url.sql`.
 
+218. **`218_hub_comanda_sale_date.sql`** — Data comercial da venda (`sale_date` + auditoria). Faturamento grava `competence_date`; settle aceita `payment_date` e correção histórica em dinheiro. Executar depois de 205 e 138.
+
+219. **`219_alter_hub_clinic_settings_guardian_cpf_required.sql`** — Preferência `guardian_cpf_required` em `hub_clinic_settings` (default `true`). Permite tornar o CPF opcional no cadastro de tutor PF; CNPJ de empresa continua obrigatório na API. Executar depois de 016.
+
 ### Fiscal — rascunhos aguardando aprovação (`pending_approval_fiscal/`)
 
 > **NÃO APLICAR** até GO formal de `ADR-F02` / `ADR-F03`. Numeração reservada **195–198** para não colidir com G-03 (194/199).

@@ -23,6 +23,7 @@ import { usesClinicalStockScope } from '../finance/hubRelatoriosConfig';
 import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
 import './estoque.css';
+import '../hub-compact-listings.css';
 
 const VIEW_FILTERS: { id: EstoqueAlertasView; label: string }[] = [
   { id: 'operacional', label: 'Operacionais' },

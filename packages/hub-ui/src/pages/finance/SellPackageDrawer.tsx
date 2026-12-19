@@ -402,6 +402,7 @@ export const SellPackageDrawer: React.FC<Props> = ({
           package_id: ln.packageId,
           pet_id: ln.petId,
         })),
+        scope: 'checkout',
       });
       const comandaId = String((detail.comanda as { id?: string }).id ?? '');
       if (!comandaId) throw new Error('Comanda não criada');

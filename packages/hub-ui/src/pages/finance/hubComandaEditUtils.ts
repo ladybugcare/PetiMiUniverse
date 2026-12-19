@@ -353,6 +353,93 @@ export function canHandoffCarryoverComanda(comanda: Record<string, unknown>): bo
   return true;
 }
 
+/** Conferência obrigatória: cancelamento ou operação incompleta. */
+export function caixaCarryoverNeedsConference(kind: CaixaCarryoverConferenceKind): boolean {
+  return kind === 'origin_cancelled' || kind === 'operational_incomplete';
+}
+
+export type CaixaCarryoverSummary = {
+  total: number;
+  ready: number;
+  operationalIncomplete: number;
+  originCancelled: number;
+  needsExecutor: number;
+};
+
+export function summarizeCaixaCarryover(
+  comandas: Array<Record<string, unknown>>,
+): CaixaCarryoverSummary {
+  const summary: CaixaCarryoverSummary = {
+    total: comandas.length,
+    ready: 0,
+    operationalIncomplete: 0,
+    originCancelled: 0,
+    needsExecutor: 0,
+  };
+  for (const comanda of comandas) {
+    const kind = resolveCaixaCarryoverConferenceKind(comanda);
+    if (kind === 'ready') summary.ready += 1;
+    else if (kind === 'operational_incomplete') summary.operationalIncomplete += 1;
+    else if (kind === 'origin_cancelled') summary.originCancelled += 1;
+    else if (kind === 'needs_executor') summary.needsExecutor += 1;
+  }
+  return summary;
+}
+
+function carryoverCountLabel(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+/** Resumo compacto do leftover — executor só entra quando a comissão exige. */
+export function formatCaixaCarryoverSummary(summary: CaixaCarryoverSummary): string {
+  const parts = [carryoverCountLabel(summary.total, 'fora do painel', 'fora do painel')];
+  if (summary.ready > 0) {
+    parts.push(carryoverCountLabel(summary.ready, 'para cobrar', 'para cobrar'));
+  }
+  if (summary.operationalIncomplete > 0) {
+    parts.push(
+      carryoverCountLabel(summary.operationalIncomplete, 'operação incompleta', 'operações incompletas'),
+    );
+  }
+  if (summary.originCancelled > 0) {
+    parts.push(carryoverCountLabel(summary.originCancelled, 'cancelado', 'cancelados'));
+  }
+  if (summary.needsExecutor > 0) {
+    parts.push(carryoverCountLabel(summary.needsExecutor, 'falta executor', 'sem executor'));
+  }
+  return parts.join(' · ');
+}
+
+export function formatCaixaCarryoverHint(summary: CaixaCarryoverSummary): string {
+  const parts: string[] = [];
+  if (summary.ready + summary.needsExecutor > 0) {
+    parts.push('Pode cobrar agora.');
+  }
+  if (summary.operationalIncomplete + summary.originCancelled > 0) {
+    parts.push('Operação incompleta e cancelamento pedem conferência.');
+  }
+  if (summary.needsExecutor > 0) {
+    parts.push('Enviar ao financeiro espera quem executou o serviço.');
+  } else if (summary.ready > 0) {
+    parts.push('As prontas podem ir ao financeiro.');
+  }
+  return parts.join(' ') || 'Confira estas comandas.';
+}
+
+export function caixaCarryoverSortRank(comanda: Record<string, unknown>): number {
+  const kind = resolveCaixaCarryoverConferenceKind(comanda);
+  if (kind === 'origin_cancelled') return 0;
+  if (kind === 'operational_incomplete') return 1;
+  if (kind === 'ready') return 2;
+  return 3;
+}
+
+export function sortCaixaCarryoverComandas(
+  comandas: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+  return [...comandas].sort((a, b) => caixaCarryoverSortRank(a) - caixaCarryoverSortRank(b));
+}
+
 export function isDayBoardViewOnly(item: HubFinanceDayBoardItem): boolean {
   return isDayBoardPaidAndComplete(item);
 }

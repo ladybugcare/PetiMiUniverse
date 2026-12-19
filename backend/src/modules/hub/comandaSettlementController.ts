@@ -38,10 +38,11 @@ export const getHubComandaSettlementPreview = async (req: Request, res: Response
     if (!idParsed.success || !clinicParsed.success) {
       return res.status(400).json({ error: 'id e clinic_id (UUID) obrigatórios' });
     }
+    const originCheckRaw = String(req.query.origin_check ?? '1');
     const preview = await getSettlementPreview({
       clinicId: clinicParsed.data,
       comandaId: idParsed.data,
-      includeOriginCheck: true,
+      includeOriginCheck: originCheckRaw !== '0',
     });
     return res.json(preview);
   } catch (e: unknown) {
@@ -70,6 +71,13 @@ const settleBodySchema = z
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .optional()
       .nullable(),
+    sale_date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional()
+      .nullable(),
+    sale_date_reason: z.string().trim().max(2000).optional().nullable(),
+    cash_disposition: z.enum(['drawer_today', 'already_closed']).optional().nullable(),
     payments: z
       .array(
         z
@@ -190,6 +198,9 @@ export const postHubComandaSettle = async (req: Request, res: Response) => {
         actorUserId: req.user?.id ?? null,
         unitId: (comanda.unit_id as string | null) ?? null,
         acknowledgeActivePaymentLink: body.acknowledge_active_payment_link,
+        saleDate: body.sale_date ?? null,
+        saleDateReason: body.sale_date_reason ?? null,
+        cashDisposition: body.cash_disposition ?? null,
       });
 
       // Devolve detail atualizado para a UI (cliente evita re-fetch).

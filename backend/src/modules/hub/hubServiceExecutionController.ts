@@ -292,3 +292,71 @@ export const patchHubFinanceAppointmentServiceLine = async (req: Request, res: R
     return res.status(500).json({ error: (e as Error)?.message || 'Erro ao atualizar linha' });
   }
 };
+
+const markLinesSchema = z
+  .object({
+    clinic_id: uuidStr,
+    line_ids: z.array(uuidStr).min(1).max(40),
+    executed_by_staff_id: uuidStr,
+  })
+  .strict();
+
+/** POST /finance/appointment-service-lines/mark — marca várias linhas de uma vez. */
+export const markHubFinanceAppointmentServiceLines = async (req: Request, res: Response) => {
+  try {
+    const parsed = markLinesSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'clinic_id, line_ids e executed_by_staff_id são obrigatórios' });
+    }
+    const { clinic_id, executed_by_staff_id } = parsed.data;
+    const lineIds = [...new Set(parsed.data.line_ids)];
+
+    const { data: lines, error: lErr } = await supabaseAdmin
+      .from('hub_appointment_services')
+      .select('id, appointment_id')
+      .in('id', lineIds);
+    if (lErr) return res.status(500).json({ error: lErr.message });
+    if ((lines ?? []).length !== lineIds.length) {
+      return res.status(404).json({ error: 'Linha não encontrada' });
+    }
+
+    const appointmentIds = [
+      ...new Set((lines ?? []).map((row) => String(row.appointment_id ?? '')).filter(Boolean)),
+    ];
+    const { data: appts, error: aErr } = await supabaseAdmin
+      .from('hub_appointments')
+      .select('id, clinic_id')
+      .in('id', appointmentIds);
+    if (aErr) return res.status(500).json({ error: aErr.message });
+    const clinicByAppt = new Map(
+      (appts ?? []).map((row) => [String(row.id), String(row.clinic_id ?? '')]),
+    );
+    for (const line of lines ?? []) {
+      if (clinicByAppt.get(String(line.appointment_id)) !== clinic_id) {
+        return res.status(403).json({ error: 'Agendamento inválido' });
+      }
+    }
+
+    const now = new Date().toISOString();
+    const { data: updated, error: uErr } = await supabaseAdmin
+      .from('hub_appointment_services')
+      .update({
+        executed_at: now,
+        executed_by_staff_id,
+      })
+      .in('id', lineIds)
+      .select('id, appointment_id, hub_service_type_id, executed_at, executed_by_staff_id');
+    if (uErr) return res.status(500).json({ error: uErr.message });
+
+    try {
+      await backfillServiceExecutorCommissionStaff(clinic_id, lineIds, executed_by_staff_id);
+    } catch (bfErr) {
+      console.error('[hubServiceExecution] backfillServiceExecutorCommissionStaff', bfErr);
+    }
+
+    return res.json({ lines: updated ?? [] });
+  } catch (e: unknown) {
+    console.error('markHubFinanceAppointmentServiceLines', e);
+    return res.status(500).json({ error: (e as Error)?.message || 'Erro ao marcar execução' });
+  }
+};

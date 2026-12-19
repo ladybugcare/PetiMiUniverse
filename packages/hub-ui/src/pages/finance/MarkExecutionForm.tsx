@@ -45,6 +45,8 @@ export type MarkExecutionFormProps = {
   defaultStaffId?: string | null;
   /** Pré-seleciona só esta linha (ex.: "Alterar" numa linha específica). */
   focusLineId?: string | null;
+  /** Linhas já carregadas pelo painel — evita um GET extra ao abrir o formulário. */
+  initialLines?: HubServiceExecutionLine[] | null;
 };
 
 /**
@@ -63,6 +65,7 @@ export const MarkExecutionForm: React.FC<MarkExecutionFormProps> = ({
   keepOpenAfterSave,
   defaultStaffId,
   focusLineId,
+  initialLines,
 }) => {
   const clinicId = getStoredClinicId();
   const { myStaffMember, staffList, loading: staffLoading } = useMyStaffMember();
@@ -107,6 +110,25 @@ export const MarkExecutionForm: React.FC<MarkExecutionFormProps> = ({
       setSavedResult(null);
       return;
     }
+    const applyLines = (next: HubServiceExecutionLine[]) => {
+      setLines(next);
+      const pending = next.filter((l) => !l.executed_by_staff_id);
+      // Tudo já executado: pré-seleciona tudo para facilitar a troca de executor.
+      if (focusLineId && next.some((l) => l.id === focusLineId)) {
+        setSelectedIds(new Set([focusLineId]));
+      } else {
+        setSelectedIds(new Set((pending.length > 0 ? pending : next).map((l) => l.id)));
+      }
+    };
+
+    if (initialLines) {
+      setLoadError(null);
+      setSavedResult(null);
+      applyLines(initialLines);
+      setLoading(false);
+      return;
+    }
+
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
@@ -119,15 +141,7 @@ export const MarkExecutionForm: React.FC<MarkExecutionFormProps> = ({
           item.origin_id,
         );
         if (cancelled) return;
-        const next = res.lines ?? [];
-        setLines(next);
-        const pending = next.filter((l) => !l.executed_by_staff_id);
-        // Tudo já executado: pré-seleciona tudo para facilitar a troca de executor.
-        if (focusLineId && next.some((l) => l.id === focusLineId)) {
-          setSelectedIds(new Set([focusLineId]));
-        } else {
-          setSelectedIds(new Set((pending.length > 0 ? pending : next).map((l) => l.id)));
-        }
+        applyLines(res.lines ?? []);
       } catch (e) {
         if (cancelled) return;
         setLines([]);
@@ -139,7 +153,7 @@ export const MarkExecutionForm: React.FC<MarkExecutionFormProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, item, clinicId, focusLineId]);
+  }, [open, item, clinicId, focusLineId, initialLines]);
 
   const suggestedStaffId = useMemo(() => {
     const ids = new Set(
@@ -190,12 +204,25 @@ export const MarkExecutionForm: React.FC<MarkExecutionFormProps> = ({
       staffOptions.find((o) => o.value === staffId)?.label || staffId;
     setSaving(true);
     try {
-      for (const lineId of selectedIds) {
-        await hubFinancialApi.patchAppointmentServiceLine(lineId, {
+      const lineIds = [...selectedIds];
+      try {
+        await hubFinancialApi.markAppointmentServiceLines({
           clinic_id: clinicId,
-          executed: true,
+          line_ids: lineIds,
           executed_by_staff_id: staffId,
         });
+      } catch (batchErr) {
+        const status = (batchErr as { status?: number } | null)?.status;
+        const msg = String((batchErr as Error)?.message ?? '');
+        const missingRoute = status === 404 && !/Linha não encontrada/i.test(msg);
+        if (!missingRoute) throw batchErr;
+        for (const lineId of lineIds) {
+          await hubFinancialApi.patchAppointmentServiceLine(lineId, {
+            clinic_id: clinicId,
+            executed: true,
+            executed_by_staff_id: staffId,
+          });
+        }
       }
       const result: MarkExecutionSavedResult = {
         staffId,

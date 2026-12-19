@@ -103,7 +103,7 @@ export const getHubAbsentClientsReport = async (req: Request, res: Response) => 
 
     let recQ = supabaseAdmin
       .from('hub_receivables')
-      .select('guardian_id, created_at, unit_id')
+      .select('guardian_id, created_at, competence_date, unit_id')
       .eq('clinic_id', clinic_id)
       .not('guardian_id', 'is', null)
       .is('deleted_at', null)
@@ -116,7 +116,10 @@ export const getHubAbsentClientsReport = async (req: Request, res: Response) => 
     for (const row of recs ?? []) {
       const gid = row.guardian_id as string;
       if (!gid) continue;
-      const at = row.created_at as string;
+      const competence = String((row as { competence_date?: string | null }).competence_date ?? '').slice(0, 10);
+      const at = /^\d{4}-\d{2}-\d{2}$/.test(competence)
+        ? `${competence}T12:00:00.000-03:00`
+        : (row.created_at as string);
       const prev = lastActivity.get(gid);
       if (!prev || at > prev.at) {
         lastActivity.set(gid, { at, source: 'receivable' });
@@ -555,7 +558,7 @@ export const getHubClientCohortsReport = async (req: Request, res: Response) => 
 
     let recQ = supabaseAdmin
       .from('hub_receivables')
-      .select('id, guardian_id, final_amount, created_at, unit_id, status')
+      .select('id, guardian_id, final_amount, created_at, competence_date, unit_id, status')
       .eq('clinic_id', clinic_id)
       .not('guardian_id', 'is', null)
       .is('deleted_at', null)
@@ -572,8 +575,12 @@ export const getHubClientCohortsReport = async (req: Request, res: Response) => 
 
     for (const row of recs ?? []) {
       const gid = row.guardian_id as string;
-      const at = row.created_at as string;
-      if (!firstSaleAt.has(gid)) firstSaleAt.set(gid, at);
+      const competence = String((row as { competence_date?: string | null }).competence_date ?? '').slice(0, 10);
+      const at = /^\d{4}-\d{2}-\d{2}$/.test(competence)
+        ? `${competence}T12:00:00.000-03:00`
+        : (row.created_at as string);
+      const prevFirst = firstSaleAt.get(gid);
+      if (!prevFirst || at < prevFirst) firstSaleAt.set(gid, at);
       if (at < fromIso) priorGuardians.add(gid);
       if (at >= fromIso && at <= toIso) {
         const cur = periodTotals.get(gid) ?? { amount: 0, count: 0 };

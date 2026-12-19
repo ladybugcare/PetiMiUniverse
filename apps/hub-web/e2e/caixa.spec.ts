@@ -54,7 +54,9 @@ test.describe('caixa — cobrança multi-serviço', () => {
 
     if (await abrirComanda.isVisible().catch(() => false)) {
       await abrirComanda.click();
-      await expect(page).toHaveURL(/\/hub\/caixa\/comanda\//, { timeout: 20_000 });
+      await expect(page.getByRole('heading', { name: /Cobrar — Comanda/i })).toBeVisible({
+        timeout: 20_000,
+      });
     } else if (await receber.isVisible().catch(() => false)) {
       await receber.click();
     } else {

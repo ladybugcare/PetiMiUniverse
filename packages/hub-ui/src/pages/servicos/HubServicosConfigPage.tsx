@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useAuth, getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { hubServiceGroupsApi, type HubServiceGroupRow } from '../../api/hubServiceGroupsApi';
@@ -7,29 +7,94 @@ import { useAlert } from '../../components/AlertProvider';
 import { HubLoading, HubRefreshingBanner } from '../../components/HubLoading';
 import { useKeepContentLoad } from '../../hooks/useKeepContentLoad';
 import { ServiceGroupIcon } from '../../components/ServiceGroupIcon';
-import { Check, CheckCircle, Layers, LayoutGrid, Pencil, Plus, Search, Trash2, Archive, ArchiveRestore } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
+  Baby,
+  Check,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import { HUB_SETTINGS_BASE } from '../configuracoes/hubSystemSettingsConfig';
-import { hexToSoftFill, resolveServiceAccentColor, serviceGroupLabel, slugifyServiceNameToCode } from '../../utils/serviceTypeSlug';
+import { hexToSoftFill, resolveServiceAccentColor, slugifyServiceNameToCode } from '../../utils/serviceTypeSlug';
 import { HUB_JOB_FUNCTION_OPTIONS } from '../../constants/hubJobFunctions';
 import '../clientes/clientes.css';
-import '../pets/pets-page.css';
-import ServiceGroupAddonsEditor from './ServiceGroupAddonsEditor';
+import '../configuracoes/hub-servicos-config.css';
+import ServiceGroupAddonsEditor, {
+  type ServiceGroupAddonsEditorHandle,
+} from './ServiceGroupAddonsEditor';
 import { HubCheckbox } from '../../components/HubCheckbox';
 import { HubCancelButton } from '../../components/HubCancelButton';
-import './servicos-page.css';
 
 const AGENDA_SWATCHES = ['#f0642f', '#7b1fa2', '#00897b', '#1565c0', '#f9a825', '#c62828', '#78909c'] as const;
 
-type InlineMode = 'none' | 'create' | 'edit';
+type StatusFilter = 'active' | 'archived' | 'all';
 
-const emptyDraft = () => ({
+type GroupDraft = {
+  name: string;
+  slug: string;
+  color: string;
+  description: string;
+  job_functions: string[];
+};
+
+const emptyDraft = (): GroupDraft => ({
   name: '',
   slug: '',
   color: '#f0642f',
-  display_order: '0',
   description: '',
-  job_functions: [] as string[],
+  job_functions: [],
 });
+
+function groupAccent(g: Pick<HubServiceGroupRow, 'color' | 'slug'>): string {
+  if (g.color && /^#[0-9A-Fa-f]{6}$/.test(g.color.trim())) return g.color.trim();
+  return resolveServiceAccentColor(null, g.slug || 'outros');
+}
+
+function draftFromGroup(g: HubServiceGroupRow): GroupDraft {
+  return {
+    name: g.name,
+    slug: g.slug,
+    color: g.color,
+    description: g.description?.trim() ?? '',
+    job_functions: [...(g.job_functions ?? [])],
+  };
+}
+
+function sameJobFunctions(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(a);
+  return b.every((title) => set.has(title));
+}
+
+function draftMatchesGroup(draft: GroupDraft, g: HubServiceGroupRow): boolean {
+  return (
+    draft.name.trim() === g.name &&
+    draft.color.trim().toLowerCase() === (g.color || '').trim().toLowerCase() &&
+    (draft.description.trim() || '') === (g.description?.trim() ?? '') &&
+    sameJobFunctions(draft.job_functions, g.job_functions ?? [])
+  );
+}
+
+function jobFunctionLabel(value: string): string {
+  return HUB_JOB_FUNCTION_OPTIONS.find((opt) => opt.value === value)?.label ?? value;
+}
+
+function sortGroups(rows: HubServiceGroupRow[]): HubServiceGroupRow[] {
+  return [...rows].sort((a, b) => {
+    const order = (a.display_order ?? 0) - (b.display_order ?? 0);
+    if (order !== 0) return order;
+    return a.name.localeCompare(b.name, 'pt-BR');
+  });
+}
+
+function serviceCountLabel(n: number): string {
+  if (n === 1) return '1 serviço';
+  return `${n.toLocaleString('pt-BR')} serviços`;
+}
 
 const HubServicosConfigPage: React.FC = () => {
   const { showError, showSuccess, showConfirm } = useAlert();
@@ -43,14 +108,18 @@ const HubServicosConfigPage: React.FC = () => {
   const { loading, refreshing, begin, succeed, finish } = useKeepContentLoad(clinicId);
   const [groups, setGroups] = useState<HubServiceGroupRow[]>([]);
   const [puppyMaxMonths, setPuppyMaxMonths] = useState(8);
+  const [savedPuppyMaxMonths, setSavedPuppyMaxMonths] = useState(8);
   const [puppyLoading, setPuppyLoading] = useState(false);
   const [puppySaving, setPuppySaving] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [inlineMode, setInlineMode] = useState<InlineMode>('none');
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [draft, setDraft] = useState(emptyDraft);
+  const [creating, setCreating] = useState(false);
+  const [draft, setDraft] = useState<GroupDraft>(emptyDraft);
   const [saving, setSaving] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [addonsDirty, setAddonsDirty] = useState(false);
+  const addonsRef = useRef<ServiceGroupAddonsEditorHandle>(null);
 
   const accessAllowed = hasPermission('hub.service_types.read');
 
@@ -78,67 +147,111 @@ const HubServicosConfigPage: React.FC = () => {
     setPuppyLoading(true);
     hubClinicSettingsApi
       .get(clinicId)
-      .then((r) => setPuppyMaxMonths(r.settings.pet_puppy_max_months))
+      .then((r) => {
+        setPuppyMaxMonths(r.settings.pet_puppy_max_months);
+        setSavedPuppyMaxMonths(r.settings.pet_puppy_max_months);
+      })
       .catch(() => {})
       .finally(() => setPuppyLoading(false));
   }, [clinicId, accessAllowed, canAgendaPrefsRead]);
 
-  const savePuppySetting = useCallback(async () => {
-    if (!clinicId || !canAgendaPrefsWrite) return;
-    const n = Math.min(24, Math.max(1, Math.round(Number(puppyMaxMonths)) || 8));
-    setPuppySaving(true);
-    try {
-      const res = await hubClinicSettingsApi.patch(clinicId, { pet_puppy_max_months: n });
-      setPuppyMaxMonths(res.settings.pet_puppy_max_months);
-      showSuccess('Preferência de filhotes atualizada.');
-    } catch (e: unknown) {
-      showError((e as Error)?.message || 'Erro ao salvar');
-    } finally {
-      setPuppySaving(false);
-    }
-  }, [clinicId, canAgendaPrefsWrite, puppyMaxMonths, showError, showSuccess]);
+  const orderedGroups = useMemo(() => sortGroups(groups), [groups]);
 
-  const metrics = useMemo(() => {
-    const total = groups.length;
-    const inUse = groups.filter((g) => (g.service_count ?? 0) > 0).length;
-    const refs = groups.reduce((sum, g) => sum + (g.service_count ?? 0), 0);
-    const archived = groups.filter((g) => Boolean(g.archived_at)).length;
-    return { total, inUse, refs, archived };
-  }, [groups]);
+  const archivedCount = useMemo(
+    () => groups.filter((g) => Boolean(g.archived_at)).length,
+    [groups],
+  );
 
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return groups;
-    return groups.filter(
-      (g) => g.name.toLowerCase().includes(q) || (g.slug || '').toLowerCase().includes(q)
-    );
-  }, [groups, searchQuery]);
+    return orderedGroups.filter((g) => {
+      const archived = Boolean(g.archived_at);
+      if (statusFilter === 'active' && archived) return false;
+      if (statusFilter === 'archived' && !archived) return false;
+      if (!q) return true;
+      return (
+        g.name.toLowerCase().includes(q) ||
+        (g.job_functions ?? []).some((fn) => jobFunctionLabel(fn).toLowerCase().includes(q))
+      );
+    });
+  }, [orderedGroups, searchQuery, statusFilter]);
+
+  const selectedGroup = useMemo(
+    () => groups.find((g) => g.id === selectedId) ?? null,
+    [groups, selectedId],
+  );
 
   const slugPreview = useMemo(() => {
     const manual = draft.slug.trim();
     if (manual) return slugifyServiceNameToCode(manual);
+    if (!draft.name.trim()) return '';
     return slugifyServiceNameToCode(draft.name);
   }, [draft.name, draft.slug]);
 
-  const openCreate = () => {
-    setSelectedId(null);
-    setInlineMode('create');
-    setEditingId(null);
-    setDraft(emptyDraft());
+  const groupDirty = creating
+    ? Boolean(draft.name.trim() || draft.description.trim() || draft.job_functions.length > 0)
+    : Boolean(selectedGroup && !draftMatchesGroup(draft, selectedGroup));
+  const isDirty = groupDirty || addonsDirty;
+  const puppyDirty = puppyMaxMonths !== savedPuppyMaxMonths;
+
+  useEffect(() => {
+    if (creating) return;
+    if (selectedId && filteredGroups.some((g) => g.id === selectedId)) return;
+    if (isDirty) return;
+    const next = filteredGroups[0] ?? null;
+    if (!next) {
+      setSelectedId(null);
+      setDraft(emptyDraft());
+      return;
+    }
+    setSelectedId(next.id);
+    setDraft(draftFromGroup(next));
+    setAddonsDirty(false);
+  }, [creating, selectedId, filteredGroups, isDirty]);
+
+  const applySelect = (g: HubServiceGroupRow) => {
+    setCreating(false);
+    setSelectedId(g.id);
+    setDraft(draftFromGroup(g));
+    setAddonsDirty(false);
   };
 
-  const openEdit = (g: HubServiceGroupRow) => {
-    setSelectedId(g.id);
-    setInlineMode('edit');
-    setEditingId(g.id);
-    setDraft({
-      name: g.name,
-      slug: g.slug,
-      color: g.color,
-      display_order: String(g.display_order ?? 0),
-      description: g.description?.trim() ?? '',
-      job_functions: [...(g.job_functions ?? [])],
-    });
+  const requestSelect = (g: HubServiceGroupRow) => {
+    if (!creating && selectedId === g.id) return;
+    if (isDirty) {
+      showConfirm('Há alterações não salvas. Descartar e trocar de grupo?', () => applySelect(g), 'Descartar');
+      return;
+    }
+    applySelect(g);
+  };
+
+  const openCreate = () => {
+    const start = () => {
+      setCreating(true);
+      setSelectedId(null);
+      setDraft(emptyDraft());
+      setAddonsDirty(false);
+    };
+    if (isDirty) {
+      showConfirm('Há alterações não salvas. Descartar e criar um novo grupo?', start, 'Descartar');
+      return;
+    }
+    start();
+  };
+
+  const cancelEdit = () => {
+    if (creating) {
+      setCreating(false);
+      const fallback = filteredGroups[0] ?? orderedGroups[0] ?? null;
+      if (fallback) applySelect(fallback);
+      else {
+        setSelectedId(null);
+        setDraft(emptyDraft());
+      }
+      return;
+    }
+    if (selectedGroup) setDraft(draftFromGroup(selectedGroup));
+    setAddonsDirty(false);
   };
 
   const toggleDraftJobFunction = (title: string) => {
@@ -151,41 +264,32 @@ const HubServicosConfigPage: React.FC = () => {
     });
   };
 
-  const cancelInline = () => {
-    setInlineMode('none');
-    setEditingId(null);
-    setSelectedId(null);
-    setDraft(emptyDraft());
+  const nextDisplayOrder = (): number => {
+    if (groups.length === 0) return 10;
+    return Math.max(...groups.map((g) => g.display_order ?? 0)) + 10;
   };
 
-  const parseDisplayOrder = (): number => {
-    const n = Number.parseInt(draft.display_order.trim(), 10);
-    if (!Number.isFinite(n) || n < 0) return 0;
-    return Math.min(n, 9999);
-  };
-
-  const handleSaveInline = async (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clinicId || !canWrite) return;
     const name = draft.name.trim();
     if (!name) {
-      showError('Indique o nome do grupo.');
+      showError('Informe o nome do grupo.');
       return;
     }
     if (!/^#[0-9A-Fa-f]{6}$/.test(draft.color.trim())) {
-      showError('Cor inválida: use #RRGGBB.');
+      showError('Escolha uma cor válida para a agenda.');
       return;
     }
-    const display_order = parseDisplayOrder();
     setSaving(true);
     try {
-      if (inlineMode === 'create') {
+      if (creating) {
         const created = await hubServiceGroupsApi.create({
           clinic_id: clinicId,
           name,
           slug: draft.slug.trim() ? slugifyServiceNameToCode(draft.slug) : undefined,
           color: draft.color.trim(),
-          display_order,
+          display_order: nextDisplayOrder(),
           description: draft.description.trim() || null,
         });
         if (draft.job_functions.length > 0) {
@@ -195,22 +299,35 @@ const HubServicosConfigPage: React.FC = () => {
           });
         }
         showSuccess('Grupo criado');
-      } else if (inlineMode === 'edit' && editingId) {
-        await hubServiceGroupsApi.patch(editingId, {
-          clinic_id: clinicId,
+        await load();
+        setCreating(false);
+        setSelectedId(created.service_group.id);
+        setDraft({
+          ...draft,
           name,
-          color: draft.color.trim(),
-          display_order,
-          description: draft.description.trim() || null,
+          slug: created.service_group.slug,
         });
-        await hubServiceGroupsApi.patchJobFunctions(editingId, {
-          clinic_id: clinicId,
-          job_titles: draft.job_functions,
-        });
+      } else if (selectedGroup) {
+        if (groupDirty) {
+          await hubServiceGroupsApi.patch(selectedGroup.id, {
+            clinic_id: clinicId,
+            name,
+            color: draft.color.trim(),
+            description: draft.description.trim() || null,
+          });
+          await hubServiceGroupsApi.patchJobFunctions(selectedGroup.id, {
+            clinic_id: clinicId,
+            job_titles: draft.job_functions,
+          });
+        }
+        if (addonsRef.current?.isDirty()) {
+          await addonsRef.current.save();
+        }
         showSuccess('Grupo atualizado');
+        await load();
+        setDraft((d) => ({ ...d, name, description: d.description.trim() }));
+        setAddonsDirty(false);
       }
-      await load();
-      cancelInline();
     } catch (err: unknown) {
       showError((err as Error)?.message || 'Erro ao salvar');
     } finally {
@@ -223,32 +340,33 @@ const HubServicosConfigPage: React.FC = () => {
     const n = g.service_count ?? 0;
     if (n > 0) {
       showError(
-        `Este grupo está em uso por ${n} serviço(s). Pode arquivá-lo para o ocultar em novos serviços, ou altere o grupo desses serviços antes de apagar.`
+        `Este grupo está em uso por ${serviceCountLabel(n)}. Arquive o grupo para ocultá-lo em novos serviços, ou mude o grupo desses serviços antes de excluir.`,
       );
       return;
     }
-    showConfirm(`Apagar o grupo «${g.name}»?`, () => {
+    showConfirm(`Excluir o grupo "${g.name}"? Esta ação não pode ser desfeita.`, () => {
       void (async () => {
         try {
           await hubServiceGroupsApi.remove(g.id, clinicId);
-          showSuccess('Grupo removido');
+          showSuccess('Grupo excluído');
+          if (selectedId === g.id) {
+            setSelectedId(null);
+            setCreating(false);
+          }
           await load();
-          if (editingId === g.id) cancelInline();
         } catch (e: unknown) {
-          showError((e as Error)?.message || 'Erro ao apagar');
+          showError((e as Error)?.message || 'Erro ao excluir');
         }
       })();
-    }, 'Apagar');
+    }, 'Excluir');
   };
 
   const handleSetArchived = (g: HubServiceGroupRow, archived: boolean) => {
     if (!clinicId || !canWrite) return;
-    const title = archived
-      ? `Arquivar o grupo «${g.name}»?`
-      : `Restaurar o grupo «${g.name}»?`;
+    const title = archived ? `Arquivar o grupo "${g.name}"?` : `Restaurar o grupo "${g.name}"?`;
     const detail = archived
-      ? 'Deixa de aparecer ao escolher o grupo em novos serviços. Serviços que já usam este grupo mantêm-se.'
-      : 'O grupo volta a aparecer nas listagens de novo serviço.';
+      ? 'Ele deixa de aparecer ao escolher o grupo em novos serviços. Os serviços que já usam este grupo continuam iguais.'
+      : 'O grupo volta a aparecer na criação de novos serviços.';
     showConfirm(`${title} ${detail}`, () => {
       void (async () => {
         try {
@@ -262,405 +380,451 @@ const HubServicosConfigPage: React.FC = () => {
     }, archived ? 'Arquivar' : 'Restaurar');
   };
 
+  const moveSelected = async (dir: -1 | 1) => {
+    if (!clinicId || !canWrite || !selectedGroup || creating || isDirty) return;
+    const i = orderedGroups.findIndex((g) => g.id === selectedGroup.id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= orderedGroups.length) return;
+    const a = orderedGroups[i];
+    const b = orderedGroups[j];
+    const orderA = a.display_order ?? 0;
+    const orderB = b.display_order ?? 0;
+    setMoving(true);
+    try {
+      if (orderA === orderB) {
+        await hubServiceGroupsApi.patch(a.id, { clinic_id: clinicId, display_order: (j + 1) * 10 });
+        await hubServiceGroupsApi.patch(b.id, { clinic_id: clinicId, display_order: (i + 1) * 10 });
+      } else {
+        await hubServiceGroupsApi.patch(a.id, { clinic_id: clinicId, display_order: orderB });
+        await hubServiceGroupsApi.patch(b.id, { clinic_id: clinicId, display_order: orderA });
+      }
+      await load();
+    } catch (e: unknown) {
+      showError((e as Error)?.message || 'Erro ao reordenar');
+    } finally {
+      setMoving(false);
+    }
+  };
+
+  const savePuppySetting = useCallback(async () => {
+    if (!clinicId || !canAgendaPrefsWrite) return;
+    const n = Math.min(24, Math.max(1, Math.round(Number(puppyMaxMonths)) || 8));
+    setPuppySaving(true);
+    try {
+      const res = await hubClinicSettingsApi.patch(clinicId, { pet_puppy_max_months: n });
+      setPuppyMaxMonths(res.settings.pet_puppy_max_months);
+      setSavedPuppyMaxMonths(res.settings.pet_puppy_max_months);
+      showSuccess('Preferência de filhotes atualizada.');
+    } catch (e: unknown) {
+      showError((e as Error)?.message || 'Erro ao salvar');
+    } finally {
+      setPuppySaving(false);
+    }
+  }, [clinicId, canAgendaPrefsWrite, puppyMaxMonths, showError, showSuccess]);
+
   if (!user) {
     return <Navigate to="/login" replace />;
   }
 
   if (!permLoading && !clinicId) {
-    return (
-      <div className="hub-clientes hub-servicos-page hub-servicos-config hub-pets-page" style={{ padding: 24 }}>
-        <p className="hub-clientes__muted">Selecione uma clínica.</p>
-      </div>
-    );
+    return <p className="hub-clientes__muted">Selecione uma clínica.</p>;
   }
 
   if (permLoading) {
-    return (
-      <div className="hub-clientes hub-servicos-page hub-servicos-config hub-pets-page" style={{ padding: 24 }}>
-        <HubLoading variant="block" />
-      </div>
-    );
+    return <p className="hub-clientes__muted">Carregando permissões…</p>;
   }
 
   if (!accessAllowed) {
     return <Navigate to={HUB_SETTINGS_BASE} replace />;
   }
 
+  const editorAccent = creating
+    ? draft.color
+    : selectedGroup
+      ? groupAccent({ color: draft.color || selectedGroup.color, slug: selectedGroup.slug })
+      : '#c86a4d';
+  const selectedIndex = selectedGroup
+    ? orderedGroups.findIndex((g) => g.id === selectedGroup.id)
+    : -1;
+  const showEditor = creating || Boolean(selectedGroup);
+
   return (
-    <div className="hub-clientes hub-servicos-page hub-servicos-config hub-pets-page">
-      <div className="hub-clientes__main">
-        <div className="hub-servicos-config__header">
+    <div className="hub-sg">
+      <header className="hub-sg__intro">
+        <h2 className="hub-sg__intro-title">Serviços e funções</h2>
+        <p className="hub-sg__intro-text">
+          Organize os grupos da clínica, a cor na agenda e as funções da equipe que atendem cada
+          grupo. O catálogo de serviços continua em{' '}
+          <Link to="/hub/servicos/servicos">Serviços</Link>.
+        </p>
+      </header>
+
+      <div className="hub-sg__toolbar">
+        <label className="hub-sg__search">
+          <span className="hub-sg__search-icon" aria-hidden>
+            <Search size={16} strokeWidth={2} />
+          </span>
+          <input
+            type="search"
+            placeholder="Buscar grupo ou função…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Buscar grupo ou função"
+          />
+        </label>
+        <div className="hub-sg__chips" role="group" aria-label="Filtrar grupos">
+          {(
+            [
+              ['active', 'Ativos'],
+              ['archived', `Arquivados${archivedCount ? ` (${archivedCount})` : ''}`],
+              ['all', 'Todos'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`hub-sg__chip${statusFilter === id ? ' hub-sg__chip--on' : ''}`}
+              aria-pressed={statusFilter === id}
+              onClick={() => setStatusFilter(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {canWrite ? (
+          <button type="button" className="hub-sg__new-btn" onClick={openCreate}>
+            <Plus size={16} strokeWidth={2.25} aria-hidden />
+            Novo grupo
+          </button>
+        ) : null}
+      </div>
+
+      <HubRefreshingBanner show={refreshing} label="Atualizando grupos…" />
+      {loading && groups.length === 0 ? (
+        <HubLoading variant="block" label="Carregando grupos…" />
+      ) : (
+        <div className="hub-sg__layout">
+          <div className="hub-sg__list" role="listbox" aria-label="Grupos de serviço">
+            {filteredGroups.length === 0 ? (
+              <p className="hub-sg__list-empty">
+                {groups.length === 0
+                  ? 'Ainda não há grupos. Aguarde a sincronização ou crie um grupo.'
+                  : searchQuery.trim()
+                    ? 'Nenhum grupo corresponde à busca.'
+                    : statusFilter === 'archived'
+                      ? 'Nenhum grupo arquivado.'
+                      : 'Nenhum grupo neste filtro.'}
+              </p>
+            ) : (
+              filteredGroups.map((g) => {
+                const accent = groupAccent(g);
+                const on = !creating && selectedId === g.id;
+                const archived = Boolean(g.archived_at);
+                const fns = (g.job_functions ?? []).map(jobFunctionLabel);
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    role="option"
+                    aria-selected={on}
+                    className={`hub-sg__item${on ? ' hub-sg__item--on' : ''}${
+                      archived ? ' hub-sg__item--archived' : ''
+                    }`}
+                    style={{ ['--hub-sg-accent' as string]: accent } as React.CSSProperties}
+                    onClick={() => requestSelect(g)}
+                  >
+                    <span
+                      className="hub-sg__item-icon"
+                      style={{ background: hexToSoftFill(accent, 0.22), color: accent }}
+                    >
+                      <ServiceGroupIcon group={g.slug || 'outros'} color={accent} size={18} />
+                    </span>
+                    <span className="hub-sg__item-body">
+                      <span className="hub-sg__item-name">{g.name}</span>
+                      <span className="hub-sg__item-meta">
+                        {archived ? 'Arquivado · ' : ''}
+                        {serviceCountLabel(g.service_count ?? 0)}
+                        {fns.length > 0 ? ` · ${fns.slice(0, 2).join(', ')}` : ' · Sem função'}
+                        {fns.length > 2 ? ` +${fns.length - 2}` : ''}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {showEditor ? (
+            <form
+              className={`hub-sg__editor${isDirty ? ' hub-sg__editor--dirty' : ''}`}
+              style={{ ['--hub-sg-accent' as string]: editorAccent } as React.CSSProperties}
+              onSubmit={(e) => void handleSave(e)}
+            >
+              <div className="hub-sg__editor-header">
+                <span
+                  className="hub-sg__editor-icon"
+                  style={{ background: hexToSoftFill(editorAccent, 0.22), color: editorAccent }}
+                >
+                  <ServiceGroupIcon
+                    group={creating ? slugPreview || 'outros' : selectedGroup?.slug || 'outros'}
+                    color={editorAccent}
+                    size={18}
+                  />
+                </span>
+                <div className="hub-sg__editor-heading">
+                  <div className="hub-sg__editor-title-row">
+                    <h3 className="hub-sg__editor-title">
+                      {creating ? 'Novo grupo' : selectedGroup?.name}
+                    </h3>
+                    {selectedGroup?.archived_at ? (
+                      <span className="hub-sg__badge hub-sg__badge--archived">Arquivado</span>
+                    ) : null}
+                    {isDirty ? <span className="hub-sg__badge hub-sg__badge--dirty">Não salvo</span> : null}
+                  </div>
+                  <p className="hub-sg__editor-sub">
+                    {creating
+                      ? 'Defina o nome, a cor e quem pode realizar os serviços deste grupo.'
+                      : `${serviceCountLabel(selectedGroup?.service_count ?? 0)} neste grupo`}
+                  </p>
+                </div>
+                {!creating && selectedGroup && canWrite ? (
+                  <div className="hub-sg__order">
+                    <button
+                      type="button"
+                      className="hub-sg__icon-btn"
+                      aria-label="Mover grupo para cima"
+                      disabled={moving || isDirty || selectedIndex <= 0}
+                      onClick={() => void moveSelected(-1)}
+                    >
+                      <ArrowUp size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className="hub-sg__icon-btn"
+                      aria-label="Mover grupo para baixo"
+                      disabled={moving || isDirty || selectedIndex < 0 || selectedIndex >= orderedGroups.length - 1}
+                      onClick={() => void moveSelected(1)}
+                    >
+                      <ArrowDown size={16} />
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="hub-sg__editor-body">
+                <section>
+                  <h4 className="hub-sg__section-title">Identificação</h4>
+                  <div className="hub-sg__fields">
+                    <div className="hub-sg__field">
+                      <label className="hub-sg__label" htmlFor="grp-name">
+                        Nome
+                      </label>
+                      <input
+                        id="grp-name"
+                        className="hub-sg__input"
+                        value={draft.name}
+                        onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
+                        placeholder="Ex.: Banho & Tosa"
+                        disabled={!canWrite}
+                      />
+                    </div>
+                    {creating ? (
+                      <div className="hub-sg__field">
+                        <label className="hub-sg__label" htmlFor="grp-slug">
+                          Código interno (opcional)
+                        </label>
+                        <input
+                          id="grp-slug"
+                          className="hub-sg__input"
+                          value={draft.slug}
+                          onChange={(e) => setDraft((d) => ({ ...d, slug: e.target.value }))}
+                          placeholder="Gerado a partir do nome"
+                          disabled={!canWrite}
+                        />
+                        <p className="hub-sg__hint">Pré-visualização: {slugPreview || '…'}</p>
+                      </div>
+                    ) : (
+                      <div className="hub-sg__field">
+                        <span className="hub-sg__label">Código interno</span>
+                        <p className="hub-sg__code">{selectedGroup?.slug}</p>
+                        <p className="hub-sg__hint">Não muda depois da criação.</p>
+                      </div>
+                    )}
+                    <div className="hub-sg__field hub-sg__field--full">
+                      <label className="hub-sg__label" htmlFor="grp-desc">
+                        Descrição (opcional)
+                      </label>
+                      <textarea
+                        id="grp-desc"
+                        className="hub-sg__textarea"
+                        rows={2}
+                        value={draft.description}
+                        onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
+                        placeholder="Ex.: serviços de estética e banho"
+                        disabled={!canWrite}
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                <section>
+                  <h4 className="hub-sg__section-title">Cor na agenda</h4>
+                  <p className="hub-sg__section-help">
+                    Essa cor aparece nos horários e nas listagens deste grupo.
+                  </p>
+                  <div className="hub-sg__swatches" role="list">
+                    {AGENDA_SWATCHES.map((hex) => {
+                      const selected = draft.color.trim().toLowerCase() === hex.toLowerCase();
+                      return (
+                        <button
+                          key={hex}
+                          type="button"
+                          className={`hub-sg__swatch${selected ? ' hub-sg__swatch--on' : ''}`}
+                          style={{ backgroundColor: hex }}
+                          title={hex}
+                          disabled={!canWrite}
+                          onClick={() => setDraft((d) => ({ ...d, color: hex }))}
+                          aria-label={`Cor ${hex}`}
+                          aria-pressed={selected}
+                        >
+                          {selected ? (
+                            <span className="hub-sg__swatch-check">
+                              <Check size={16} strokeWidth={3} />
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="hub-sg__color-row">
+                    <input
+                      type="color"
+                      value={/^#[0-9A-Fa-f]{6}$/.test(draft.color.trim()) ? draft.color.trim() : '#f0642f'}
+                      onChange={(e) => setDraft((d) => ({ ...d, color: e.target.value }))}
+                      aria-label="Escolher cor personalizada"
+                      disabled={!canWrite}
+                    />
+                    <span className="hub-sg__hint">Cor personalizada</span>
+                  </div>
+                </section>
+
+                <section>
+                  <h4 className="hub-sg__section-title">Funções da equipe</h4>
+                  <p className="hub-sg__section-help">
+                    A agenda usa essas funções para sugerir profissionais ao marcar um serviço deste
+                    grupo.
+                  </p>
+                  <div className="hub-sg__fn-grid">
+                    {HUB_JOB_FUNCTION_OPTIONS.map((opt) => {
+                      const on = draft.job_functions.includes(opt.value);
+                      return (
+                        <div key={opt.value} className={`hub-sg__fn${on ? ' hub-sg__fn--on' : ''}`}>
+                          <HubCheckbox
+                            checked={on}
+                            disabled={!canWrite}
+                            onChange={() => toggleDraftJobFunction(opt.value)}
+                          >
+                            <span className="hub-sg__fn-text">
+                              <span className="hub-sg__fn-label">{opt.label}</span>
+                              <span className="hub-sg__fn-desc">{opt.description}</span>
+                            </span>
+                          </HubCheckbox>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {!creating && selectedGroup && clinicId ? (
+                  <ServiceGroupAddonsEditor
+                    key={selectedGroup.id}
+                    ref={addonsRef}
+                    groupId={selectedGroup.id}
+                    clinicId={clinicId}
+                    canWrite={canWrite}
+                    hideSave
+                    onDirtyChange={setAddonsDirty}
+                  />
+                ) : null}
+
+                {canWrite ? (
+                  <div className="hub-sg__actions">
+                    <button
+                      type="submit"
+                      className="hub-clientes__btn hub-clientes__btn--primary"
+                      disabled={saving || (!creating && !isDirty) || (creating && !draft.name.trim())}
+                    >
+                      {saving ? 'Salvando…' : creating ? 'Criar grupo' : 'Salvar'}
+                    </button>
+                    {creating || isDirty ? <HubCancelButton onClick={cancelEdit} /> : null}
+                    {!creating && selectedGroup ? (
+                      <div className="hub-sg__danger">
+                        {selectedGroup.archived_at ? (
+                          <button
+                            type="button"
+                            className="hub-sg__text-btn"
+                            onClick={() => handleSetArchived(selectedGroup, false)}
+                          >
+                            <ArchiveRestore size={14} />
+                            Restaurar
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="hub-sg__text-btn"
+                            onClick={() => handleSetArchived(selectedGroup, true)}
+                          >
+                            <Archive size={14} />
+                            Arquivar
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="hub-sg__text-btn hub-sg__text-btn--danger"
+                          disabled={(selectedGroup.service_count ?? 0) > 0}
+                          title={
+                            (selectedGroup.service_count ?? 0) > 0
+                              ? 'Não é possível excluir um grupo com serviços. Arquive para ocultá-lo.'
+                              : 'Excluir grupo'
+                          }
+                          onClick={() => handleDelete(selectedGroup)}
+                        >
+                          <Trash2 size={14} />
+                          Excluir
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </form>
+          ) : (
+            <div className="hub-sg__state">Selecione um grupo para ver os detalhes.</div>
+          )}
+        </div>
+      )}
+
+      <section className={`hub-sg__pref${puppyDirty ? ' hub-sg__pref--dirty' : ''}`}>
+        <div className="hub-sg__pref-header">
+          <div className="hub-sg__pref-icon" aria-hidden>
+            <Baby size={18} strokeWidth={1.75} />
+          </div>
           <div>
-            <h1 className="hub-servicos-config__title">Serviços e Funções</h1>
-            <p className="hub-clientes__muted hub-servicos-config__lead">
-              Grupos de serviços, cores na agenda, funções da equipe por grupo e agenda de filhotes.{' '}
-              <Link to="/hub/servicos/servicos" className="hub-servicos-config__back-link">
-                Ir ao catálogo de serviços
-              </Link>
+            <div className="hub-sg__editor-title-row">
+              <h3 className="hub-sg__editor-title">Idade de filhote</h3>
+              {puppyDirty ? <span className="hub-sg__badge hub-sg__badge--dirty">Não salvo</span> : null}
+            </div>
+            <p className="hub-sg__editor-sub">
+              Pets com menos meses do que este limite, na data do agendamento, usam o preço de
+              filhote quando a tabela do serviço tiver essa faixa. O padrão é 8 meses.
             </p>
           </div>
         </div>
-
-        <div className="hub-servicos__metrics" aria-live="polite">
-          <div className="hub-servicos__metric-card">
-            <div className="hub-servicos__metric-card__text">
-              <div className="hub-servicos__metric-label">Total de grupos</div>
-              <div className="hub-servicos__metric-value">{loading ? '—' : metrics.total.toLocaleString('pt-BR')}</div>
-              <div className="hub-servicos__metric-sub">
-                Registados nesta clínica
-                {metrics.archived > 0 ? ` · ${metrics.archived} arquivado(s)` : ''}
-              </div>
-            </div>
-            <div className="hub-servicos__metric-icon" aria-hidden>
-              <Layers size={22} strokeWidth={1.75} />
-            </div>
-          </div>
-          <div className="hub-servicos__metric-card">
-            <div className="hub-servicos__metric-card__text">
-              <div className="hub-servicos__metric-label">Grupos em uso</div>
-              <div className="hub-servicos__metric-value">{loading ? '—' : metrics.inUse.toLocaleString('pt-BR')}</div>
-              <div className="hub-servicos__metric-sub">Com pelo menos um serviço</div>
-            </div>
-            <div className="hub-servicos__metric-icon hub-servicos__metric-icon--muted" aria-hidden>
-              <CheckCircle size={22} strokeWidth={1.75} />
-            </div>
-          </div>
-          <div className="hub-servicos__metric-card">
-            <div className="hub-servicos__metric-card__text">
-              <div className="hub-servicos__metric-label">Serviços mapeados</div>
-              <div className="hub-servicos__metric-value">{loading ? '—' : metrics.refs.toLocaleString('pt-BR')}</div>
-              <div className="hub-servicos__metric-sub">Soma de serviços por grupo</div>
-            </div>
-            <div className="hub-servicos__metric-icon" aria-hidden>
-              <LayoutGrid size={22} strokeWidth={1.75} />
-            </div>
-          </div>
-        </div>
-
-        <p className="hub-servicos__margin-info" style={{ marginBottom: 16 }}>
-          Os grupos Banho &amp; Tosa, Hotel, Creche, Clínica, Cirurgia, Leva e Traz, Internação e Outros são criados
-          automaticamente para a clínica (se ainda não existirem). Pode ajustar a cor na agenda e a ordem de listagem.
-          O slug de cada grupo alinha-se ao campo «Grupo» dos serviços. Não é possível apagar um grupo enquanto houver
-          serviços ativos com esse slug; nesse caso pode <strong>arquivar</strong> para o ocultar ao criar novos
-          serviços (os existentes mantêm o grupo).
-        </p>
-
-        <div className="hub-servicos__toolbar">
-          <div className="hub-servicos__toolbar-row">
-            <div className="hub-servicos__search-wrap">
-              <div className="hub-servicos__search-field">
-                <span className="hub-servicos__search-icon">
-                  <Search size={18} strokeWidth={2} />
-                </span>
-                <input
-                  type="search"
-                  className="hub-servicos__search-input"
-                  placeholder="Buscar grupo por nome ou slug…"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  aria-label="Buscar grupo por nome ou slug"
-                />
-              </div>
-            </div>
-            {canWrite && inlineMode === 'none' ? (
-              <button type="button" className="hub-servicos__btn-primary-icon" onClick={openCreate}>
-                <Plus size={20} strokeWidth={2.25} aria-hidden />
-                Novo grupo
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        {inlineMode !== 'none' && canWrite ? (
-          <form className="hub-servicos-config__inline-form" onSubmit={handleSaveInline} style={{ marginBottom: 20 }}>
-            <h3 className="hub-servicos-config__inline-title">
-              {inlineMode === 'create' ? 'Novo grupo' : 'Editar grupo'}
-            </h3>
-            <div className="hub-clientes__field">
-              <label className="hub-clientes__label" htmlFor="grp-name">
-                Nome *
-              </label>
-              <input
-                id="grp-name"
-                className="hub-clientes__input"
-                value={draft.name}
-                onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
-                placeholder="Ex.: Banho & Tosa"
-                disabled={inlineMode === 'edit'}
-              />
-              {inlineMode === 'edit' ? (
-                <p className="hub-servicos__code-box-muted">O slug não pode ser alterado após criação.</p>
-              ) : null}
-            </div>
-            {inlineMode === 'create' ? (
-              <div className="hub-clientes__field">
-                <label className="hub-clientes__label" htmlFor="grp-slug">
-                  Slug (opcional)
-                </label>
-                <input
-                  id="grp-slug"
-                  className="hub-clientes__input"
-                  value={draft.slug}
-                  onChange={(e) => setDraft((d) => ({ ...d, slug: e.target.value }))}
-                  placeholder="Deixe vazio para gerar a partir do nome"
-                />
-                <div className="hub-servicos__code-preview">Pré-visualização: {slugPreview || '…'}</div>
-              </div>
-            ) : null}
-            <div className="hub-clientes__field">
-              <span className="hub-clientes__label">Cor na agenda *</span>
-              <div className="hub-servicos__swatch-row" role="list">
-                {AGENDA_SWATCHES.map((hex) => {
-                  const selected = draft.color.trim().toLowerCase() === hex.toLowerCase();
-                  return (
-                    <button
-                      key={hex}
-                      type="button"
-                      className={`hub-servicos__swatch ${selected ? 'hub-servicos__swatch--selected' : ''}`}
-                      style={{ backgroundColor: hex }}
-                      title={hex}
-                      onClick={() => setDraft((d) => ({ ...d, color: hex }))}
-                      aria-label={`Cor ${hex}`}
-                      aria-pressed={selected}
-                    >
-                      {selected ? (
-                        <span className="hub-servicos__swatch-check">
-                          <Check size={16} strokeWidth={3} />
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="hub-servicos__color-row">
-                <input
-                  type="color"
-                  value={/^#[0-9A-Fa-f]{6}$/.test(draft.color.trim()) ? draft.color.trim() : '#f0642f'}
-                  onChange={(e) => setDraft((d) => ({ ...d, color: e.target.value }))}
-                  aria-label="Escolher cor personalizada"
-                />
-                <input
-                  className="hub-clientes__input"
-                  style={{ maxWidth: 120 }}
-                  value={draft.color}
-                  onChange={(e) => setDraft((d) => ({ ...d, color: e.target.value }))}
-                  placeholder="#RRGGBB"
-                />
-              </div>
-            </div>
-            <div className="hub-clientes__field hub-servicos-config__field-full">
-              <label className="hub-clientes__label" htmlFor="grp-desc">
-                Descrição (opcional)
-              </label>
-              <textarea
-                id="grp-desc"
-                className="hub-clientes__input"
-                rows={2}
-                value={draft.description}
-                onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
-                placeholder="Ex.: serviços de estética e banho"
-              />
-            </div>
-            <div className="hub-clientes__field hub-servicos-config__field-full">
-              <span className="hub-clientes__label">Funções que podem realizar serviços deste grupo</span>
-              <p className="hub-clientes__muted" style={{ fontSize: 12, margin: '4px 0 10px' }}>
-                Usado na agenda para sugerir profissionais ao escolher um tipo de serviço.
-              </p>
-              <div className="hub-servicos-config__job-fn-grid">
-                {HUB_JOB_FUNCTION_OPTIONS.map((opt) => (
-                  <HubCheckbox
-                    key={opt.value}
-                    checked={draft.job_functions.includes(opt.value)}
-                    onChange={() => toggleDraftJobFunction(opt.value)}
-                  >
-                    {opt.label}
-                  </HubCheckbox>
-                ))}
-              </div>
-            </div>
-            {inlineMode === 'edit' && editingId && clinicId ? (
-              <ServiceGroupAddonsEditor groupId={editingId} clinicId={clinicId} canWrite={canWrite} />
-            ) : null}
-            <div className="hub-clientes__field">
-              <label className="hub-clientes__label" htmlFor="grp-order">
-                Ordem na lista
-              </label>
-              <input
-                id="grp-order"
-                className="hub-clientes__input"
-                type="number"
-                min={0}
-                max={9999}
-                value={draft.display_order}
-                onChange={(e) => setDraft((d) => ({ ...d, display_order: e.target.value }))}
-              />
-            </div>
-            <div className="hub-servicos-config__inline-actions">
-              <button type="submit" className="hub-clientes__btn hub-clientes__btn--primary" disabled={saving}>
-                {saving ? 'Salvando…' : 'Salvar'}
-              </button>
-              <HubCancelButton onClick={cancelInline} />
-            </div>
-          </form>
-        ) : null}
-
-        <HubRefreshingBanner show={refreshing} label="Atualizando grupos…" />
-        {loading && groups.length === 0 ? (
-          <HubLoading variant="block" label="Carregando grupos…" />
-        ) : (
-          <div className="hub-servicos__table-wrap">
-            <table className="hub-clientes__table">
-              <thead>
-                <tr>
-                  <th>Grupo</th>
-                  <th>Slug</th>
-                  <th>Cor</th>
-                  <th>Ordem</th>
-                  <th>Serviços</th>
-                  <th className="hub-clientes__th-actions">Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredGroups.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="hub-clientes__muted" style={{ textAlign: 'center', padding: 24 }}>
-                      {groups.length === 0
-                        ? 'Ainda não há grupos. Aguarde a sincronização ou use «Novo grupo».'
-                        : 'Nenhum grupo corresponde à pesquisa.'}
-                    </td>
-                  </tr>
-                ) : (
-                  filteredGroups.map((g) => {
-                    const accent =
-                      g.color && /^#[0-9A-Fa-f]{6}$/.test(g.color.trim())
-                        ? g.color.trim()
-                        : resolveServiceAccentColor(null, g.slug || 'outros');
-                    const sel = selectedId === g.id;
-                    const isArchived = Boolean(g.archived_at);
-                    return (
-                      <tr
-                        key={g.id}
-                        className={sel ? 'hub-clientes__row--selected' : undefined}
-                        style={isArchived ? { opacity: 0.88 } : undefined}
-                        onClick={() => {
-                          setSelectedId(g.id);
-                          if (canWrite && inlineMode === 'none') openEdit(g);
-                        }}
-                      >
-                        <td>
-                          <div className="hub-servicos__svc-cell">
-                            <div
-                              className="hub-servicos__svc-icon-ring"
-                              style={{ backgroundColor: hexToSoftFill(accent, 0.22) }}
-                              aria-hidden
-                            >
-                              <ServiceGroupIcon group={g.slug || 'outros'} color={accent} size={22} />
-                            </div>
-                            <div className="hub-servicos__metric-card__text">
-                              <div className="hub-servicos__svc-title">
-                                {g.name}
-                                {isArchived ? (
-                                  <span
-                                    style={{
-                                      marginLeft: 8,
-                                      fontSize: 11,
-                                      fontWeight: 600,
-                                      textTransform: 'uppercase',
-                                      letterSpacing: '0.04em',
-                                      color: 'var(--hub-muted, #64748b)',
-                                    }}
-                                  >
-                                    Arquivado
-                                  </span>
-                                ) : null}
-                              </div>
-                              <div className="hub-servicos__svc-desc">{serviceGroupLabel(g.slug)}</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td>
-                          <span className="hub-servicos__code-mono">{g.slug}</span>
-                        </td>
-                        <td>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                            <span className="hub-servicos__group-dot" style={{ backgroundColor: accent }} aria-hidden />
-                            <span className="hub-servicos__code-mono">{accent}</span>
-                          </span>
-                        </td>
-                        <td>{g.display_order ?? 0}</td>
-                        <td>{(g.service_count ?? 0).toLocaleString('pt-BR')}</td>
-                        <td className="hub-clientes__td-actions" onClick={(e) => e.stopPropagation()}>
-                          {canWrite ? (
-                            <div className="hub-servicos__row-actions">
-                              <button
-                                type="button"
-                                className="hub-servicos__icon-btn"
-                                title="Editar"
-                                onClick={() => openEdit(g)}
-                                disabled={inlineMode !== 'none'}
-                              >
-                                <Pencil size={18} strokeWidth={2} />
-                              </button>
-                              {isArchived ? (
-                                <button
-                                  type="button"
-                                  className="hub-servicos__icon-btn"
-                                  title="Restaurar"
-                                  onClick={() => handleSetArchived(g, false)}
-                                  disabled={inlineMode !== 'none'}
-                                >
-                                  <ArchiveRestore size={18} strokeWidth={2} />
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="hub-servicos__icon-btn"
-                                  title="Arquivar"
-                                  onClick={() => handleSetArchived(g, true)}
-                                  disabled={inlineMode !== 'none'}
-                                >
-                                  <Archive size={18} strokeWidth={2} />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="hub-servicos__icon-btn hub-servicos__icon-btn--danger"
-                                title="Apagar"
-                                onClick={() => handleDelete(g)}
-                                disabled={inlineMode !== 'none'}
-                              >
-                                <Trash2 size={18} strokeWidth={2} />
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="hub-clientes__muted">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        <div
-          className="hub-servicos-config-puppy"
-          style={{ marginTop: 32, paddingTop: 24, borderTop: '1px solid rgba(0,0,0,0.08)' }}
-        >
-          <h2 className="hub-servicos-config__title" style={{ fontSize: 18, marginBottom: 8 }}>
-            Agenda e preços (filhotes)
-          </h2>
-          <p className="hub-clientes__muted" style={{ marginBottom: 16, maxWidth: 560 }}>
-            Pets com idade inferior a este limite (em meses completos, face à data do agendamento) usam o tier
-            «Filhote» na matriz de preços por porte, quando esse tier existir na matriz do serviço. Valor predefinido: 8
-            meses.
-          </p>
+        <div className="hub-sg__pref-body">
           {canAgendaPrefsRead ? (
             <>
-              <div className="hub-clientes__field" style={{ maxWidth: 240 }}>
-                <label className="hub-clientes__label" htmlFor="hub-puppy-max-months">
+              <div className="hub-sg__pref-field">
+                <label className="hub-sg__label" htmlFor="hub-puppy-max-months">
                   Meses máximos como filhote (1–24)
                 </label>
                 <input
@@ -669,7 +833,7 @@ const HubServicosConfigPage: React.FC = () => {
                   min={1}
                   max={24}
                   step={1}
-                  className="hub-clientes__input"
+                  className="hub-sg__input"
                   value={puppyMaxMonths}
                   onChange={(e) => setPuppyMaxMonths(Number(e.target.value))}
                   disabled={puppyLoading || !canAgendaPrefsWrite}
@@ -679,19 +843,18 @@ const HubServicosConfigPage: React.FC = () => {
                 <button
                   type="button"
                   className="hub-clientes__btn hub-clientes__btn--primary"
-                  style={{ marginTop: 12 }}
                   onClick={() => void savePuppySetting()}
-                  disabled={puppySaving || puppyLoading}
+                  disabled={puppySaving || puppyLoading || !puppyDirty}
                 >
-                  {puppySaving ? 'Salvando…' : 'Salvar preferência'}
+                  {puppySaving ? 'Salvando…' : 'Salvar'}
                 </button>
               ) : null}
             </>
           ) : (
-            <p className="hub-clientes__muted">Não tem permissão para ver ou alterar esta preferência.</p>
+            <p className="hub-clientes__muted">Você não tem permissão para ver ou alterar esta preferência.</p>
           )}
         </div>
-      </div>
+      </section>
     </div>
   );
 };

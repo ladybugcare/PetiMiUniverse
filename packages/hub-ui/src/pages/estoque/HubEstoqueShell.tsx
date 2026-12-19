@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import HubEstoqueSubnav from './HubEstoqueSubnav';
 import '../clientes/clientes.css';
 import './estoque.css';
+import '../hub-compact-listings.css';
 
 const HubEstoqueShell: React.FC = () => {
   return (

@@ -13,6 +13,7 @@ import { kindLabel, parseKindFilter, type EstoqueKindFilter } from './estoqueSha
 import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
 import './estoque.css';
+import '../hub-compact-listings.css';
 
 const KIND_FILTERS: { id: EstoqueKindFilter; label: string }[] = [
   { id: 'all', label: 'Todos' },

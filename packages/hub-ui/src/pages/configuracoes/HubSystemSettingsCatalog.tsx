@@ -16,6 +16,7 @@ import {
   Settings2,
   Stethoscope,
   Truck,
+  Users,
   WalletCards,
 } from 'lucide-react';
 import {
@@ -35,6 +36,7 @@ const ITEM_ICONS: Record<HubSettingsItemId, React.ElementType> = {
   recursos: Layers,
   checklists: ClipboardList,
   'templates-mensagem': MessageSquare,
+  'cadastro-clientes': Users,
   impressao: Printer,
   'termos-clinicos': Stethoscope,
   'clinicas-parceiras': Building2,

@@ -35,7 +35,6 @@ export const PetsTable: React.FC<PetsTableProps> = ({
               <th>Tutor</th>
               <th>Espécie / Raça</th>
               <th>Idade</th>
-              <th>Último atendimento</th>
               <th className="hub-clientes__th-status">Situação</th>
               <th className="hub-clientes__th-actions">Ações</th>
             </tr>
@@ -43,7 +42,7 @@ export const PetsTable: React.FC<PetsTableProps> = ({
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="hub-clientes__muted" style={{ textAlign: 'center', padding: 28 }}>
+                <td colSpan={6} className="hub-clientes__muted" style={{ textAlign: 'center', padding: 28 }}>
                   Nenhum pet encontrado com os filtros actuais.
                 </td>
               </tr>
@@ -93,12 +92,6 @@ export const PetsTable: React.FC<PetsTableProps> = ({
                     </td>
                     <td>
                       <span style={{ fontSize: 13 }}>{petAgeLabel(p.birth_date)}</span>
-                    </td>
-                    <td>
-                      <span className="hub-clientes__muted">—</span>
-                      <div className="hub-clientes__muted" style={{ fontSize: 11, marginTop: 2 }}>
-                        Sem dados de agenda
-                      </div>
                     </td>
                     <td className="hub-clientes__td-status">
                       <span

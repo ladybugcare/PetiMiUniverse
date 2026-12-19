@@ -51,6 +51,7 @@ import {
 import './clientes/clientes.css';
 import './pets/pets-page.css';
 import './servicos/servicos-page.css';
+import './hub-compact-listings.css';
 
 /** Número só, estilo pt-BR (ex.: 1.234,56) — para campos editáveis. */
 function formatMoneyNumberBrl(n: number): string {

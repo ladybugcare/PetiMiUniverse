@@ -6,7 +6,10 @@ import { HubLoading } from '../../components/HubLoading';
 import { enviarPendentesAoFinanceiro, contarComandasAbertasEditaveis } from './caixaHandoffUtils';
 import { CaixaShiftBreakdown } from './CaixaShiftBreakdown';
 import { sumDayBoardPendingAmount, sumOpenComandasPendingAmount } from './hubCaixaSessionHistory';
-import { canHandoffCarryoverComanda } from './hubComandaEditUtils';
+import {
+  canHandoffCarryoverComanda,
+  resolveCaixaCarryoverConferenceKind,
+} from './hubComandaEditUtils';
 import { hubComandaApi } from '../../api/hubComandaApi';
 import { ymdSaoPaulo } from '../../utils/ymdSaoPaulo';
 import { isApiTimeoutError } from './batchChargeReconcile';
@@ -98,6 +101,13 @@ export const EncerrarTurnoDrawer: React.FC<EncerrarTurnoDrawerProps> = ({
   });
   const readyIds = new Set(readyComandas.map((c) => String(c.id)));
   const conferenceComandas = editableOpen.filter((c) => !readyIds.has(String(c.id)));
+  const executorPendingCount = conferenceComandas.filter(
+    (c) => resolveCaixaCarryoverConferenceKind(c) === 'needs_executor',
+  ).length;
+  const conferenceBlockCount = conferenceComandas.filter((c) => {
+    const kind = resolveCaixaCarryoverConferenceKind(c);
+    return kind === 'operational_incomplete' || kind === 'origin_cancelled';
+  }).length;
   const readyCount = readyComandas.length;
   const conferenceCount = conferenceComandas.length;
   const pendingBillingCount =
@@ -182,10 +192,20 @@ export const EncerrarTurnoDrawer: React.FC<EncerrarTurnoDrawerProps> = ({
         clinic_id: clinicId,
         unit_id: unitId,
         pending_count: conferenceCount || openComandasCount,
-        note:
-          conferenceCount > 0
-            ? `${conferenceCount} comanda(s) em conferência (operação incompleta ou falta executor).`
-            : 'Pendências de caixa para conferência.',
+        note: (() => {
+          const parts: string[] = [];
+          if (conferenceBlockCount > 0) {
+            parts.push(
+              `${conferenceBlockCount} comanda(s) em conferência (operação incompleta ou cancelamento).`,
+            );
+          }
+          if (executorPendingCount > 0) {
+            parts.push(
+              `${executorPendingCount} comanda(s) sem executor — o envio ao financeiro espera quem executou o serviço.`,
+            );
+          }
+          return parts.join(' ') || 'Pendências de caixa para conferência.';
+        })(),
         cash_session_id: cashSession.id,
       });
       setEscalated(true);
@@ -567,7 +587,7 @@ export const EncerrarTurnoDrawer: React.FC<EncerrarTurnoDrawerProps> = ({
                     </p>
                   </div>
                 )}
-                {conferenceCount > 0 && (
+                {conferenceBlockCount > 0 && (
                   <div
                     style={{
                       padding: '12px 16px',
@@ -579,11 +599,31 @@ export const EncerrarTurnoDrawer: React.FC<EncerrarTurnoDrawerProps> = ({
                   >
                     <div style={{ fontSize: 13, fontWeight: 600, color: '#92400e', marginBottom: 4 }}>
                       <AlertCircle size={14} style={{ marginRight: 6, verticalAlign: 'middle' }} aria-hidden />
-                      {conferenceCount} em conferência
+                      {conferenceBlockCount} em conferência
                     </div>
                     <p style={{ margin: 0, fontSize: 13, color: '#78350f', lineHeight: 1.5 }}>
-                      Operação incompleta ou falta executor — ficam no Caixa. Não travam o fechamento
-                      da gaveta; escale ao gestor se precisar.
+                      Operação incompleta ou atendimento cancelado — ficam no Caixa. Não travam o
+                      fechamento da gaveta; escale ao gestor se precisar.
+                    </p>
+                  </div>
+                )}
+                {executorPendingCount > 0 && (
+                  <div
+                    style={{
+                      padding: '12px 16px',
+                      borderRadius: 10,
+                      background: '#fff7ed',
+                      border: '1px solid #fdba74',
+                      marginBottom: 12,
+                    }}
+                  >
+                    <div style={{ fontSize: 13, fontWeight: 600, color: '#9a3412', marginBottom: 4 }}>
+                      <AlertCircle size={14} style={{ marginRight: 6, verticalAlign: 'middle' }} aria-hidden />
+                      {executorPendingCount} sem executor
+                    </div>
+                    <p style={{ margin: 0, fontSize: 13, color: '#7c2d12', lineHeight: 1.5 }}>
+                      Dá para cobrar agora. O envio ao financeiro espera quem executou o serviço.
+                      A gaveta pode fechar; essas comandas seguem no Caixa.
                     </p>
                   </div>
                 )}

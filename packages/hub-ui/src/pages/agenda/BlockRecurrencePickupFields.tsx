@@ -7,12 +7,12 @@ import type { BlockPickupState, BlockRecurrenceState } from './appointmentSchedu
 
 const DOW_LABELS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
-const RECURRENCE_LABELS: Record<BlockRecurrenceState['kind'], string> = {
-  daily: 'Diária',
-  weekly: 'Semanal',
-  biweekly: 'Quinzenal',
-  monthly: 'Mensal',
-};
+const KIND_OPTIONS: Array<{ value: BlockRecurrenceState['kind']; label: string }> = [
+  { value: 'daily', label: 'Diária' },
+  { value: 'weekly', label: 'Semanal' },
+  { value: 'biweekly', label: 'Quinzenal' },
+  { value: 'monthly', label: 'Mensal' },
+];
 
 export type BlockRecurrencePickupFieldsProps = {
   blockKey: string;
@@ -38,6 +38,20 @@ export const BlockRecurrencePickupFields: React.FC<BlockRecurrencePickupFieldsPr
   onRecurrenceChange,
   onPickupChange,
 }) => {
+  const intervalKind = recurrence.kind === 'biweekly' ? 'weekly' : recurrence.kind;
+  const intervalUnit =
+    intervalKind === 'daily'
+      ? recurrence.interval_value === 1
+        ? 'dia'
+        : 'dias'
+      : intervalKind === 'monthly'
+        ? recurrence.interval_value === 1
+          ? 'mês'
+          : 'meses'
+        : recurrence.interval_value === 1
+          ? 'semana'
+          : 'semanas';
+
   return (
     <>
       {!hideRecurrence ? (
@@ -54,68 +68,128 @@ export const BlockRecurrencePickupFields: React.FC<BlockRecurrencePickupFieldsPr
           </HubCheckbox>
           {recurrence.enabled ? (
             <div className="nam-recurrence" style={{ marginTop: 8 }}>
-              <div className="nam-row nam-row--cols2">
-                <div className="nam-field">
-                  <label className="nam-label">Frequência</label>
-                  <HubSearchableCombobox
-                    id={`nam-eb-recur-freq-${blockKey}`}
-                    options={(Object.keys(RECURRENCE_LABELS) as Array<keyof typeof RECURRENCE_LABELS>).map(
-                      (k) => ({ value: k, label: RECURRENCE_LABELS[k] }),
-                    )}
-                    value={recurrence.kind}
-                    onChange={(v) => {
-                      const kind = v as BlockRecurrenceState['kind'];
-                      onRecurrenceChange({
-                        ...recurrence,
-                        kind,
-                        interval_value: kind === 'biweekly' ? 1 : recurrence.interval_value,
-                      });
-                    }}
-                    clearable={false}
-                    ariaLabel="Frequência da recorrência"
-                  />
-                </div>
-                <div className="nam-field">
-                  <label className="nam-label">Ocorrências</label>
-                  <input
-                    className="nam-input"
-                    type="number"
-                    min={2}
-                    max={52}
-                    value={recurrence.occurrences}
-                    onChange={(e) =>
-                      onRecurrenceChange({
-                        ...recurrence,
-                        end_mode: 'occurrences',
-                        occurrences: Number(e.target.value) || 2,
-                      })
-                    }
-                  />
-                </div>
-              </div>
-              {(recurrence.kind === 'weekly' || recurrence.kind === 'biweekly') && (
-                <div className="nam-dow-chips">
-                  {DOW_LABELS.map((label, i) => {
-                    const dow = i + 1;
-                    const active = recurrence.days_of_week.includes(dow);
+              <div className="nam-recurrence__group">
+                <span className="nam-label" id={`nam-eb-recur-freq-${blockKey}`}>
+                  Frequência
+                </span>
+                <div
+                  className="nam-recurrence__chips"
+                  role="radiogroup"
+                  aria-labelledby={`nam-eb-recur-freq-${blockKey}`}
+                >
+                  {KIND_OPTIONS.map((opt) => {
+                    const selected = recurrence.kind === opt.value;
                     return (
                       <button
-                        key={dow}
+                        key={opt.value}
                         type="button"
-                        className={`nam-dow-chip${active ? ' nam-dow-chip--active' : ''}`}
-                        onClick={() => {
-                          const days = active
-                            ? recurrence.days_of_week.filter((d) => d !== dow)
-                            : [...recurrence.days_of_week, dow].sort((a, b) => a - b);
-                          onRecurrenceChange({ ...recurrence, days_of_week: days });
-                        }}
+                        role="radio"
+                        aria-checked={selected}
+                        className={`nam-recurrence__chip${selected ? ' nam-recurrence__chip--active' : ''}`}
+                        onClick={() =>
+                          onRecurrenceChange({
+                            ...recurrence,
+                            kind: opt.value,
+                            interval_value: opt.value === 'biweekly' ? 2 : recurrence.interval_value,
+                          })
+                        }
                       >
-                        {label}
+                        {opt.label}
                       </button>
                     );
                   })}
                 </div>
-              )}
+              </div>
+
+              <div className="nam-recurrence__inline">
+                {recurrence.kind === 'biweekly' ? (
+                  <p className="nam-recurrence__sentence">
+                    A cada <strong>2</strong> semanas
+                  </p>
+                ) : (
+                  <>
+                    <label
+                      className="nam-recurrence__sentence"
+                      htmlFor={`nam-eb-recur-interval-${blockKey}`}
+                    >
+                      A cada
+                    </label>
+                    <input
+                      id={`nam-eb-recur-interval-${blockKey}`}
+                      className="nam-input nam-input--compact"
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={recurrence.interval_value}
+                      onChange={(e) =>
+                        onRecurrenceChange({
+                          ...recurrence,
+                          interval_value: Number(e.target.value) || 1,
+                        })
+                      }
+                    />
+                    <span className="nam-recurrence__unit">{intervalUnit}</span>
+                  </>
+                )}
+              </div>
+
+              {recurrence.kind === 'weekly' || recurrence.kind === 'biweekly' ? (
+                <div className="nam-recurrence__group">
+                  <span className="nam-label" id={`nam-eb-recur-dow-${blockKey}`}>
+                    Dias da semana
+                  </span>
+                  <div
+                    className="nam-dow-chips"
+                    role="group"
+                    aria-labelledby={`nam-eb-recur-dow-${blockKey}`}
+                  >
+                    {DOW_LABELS.map((label, i) => {
+                      const dow = i + 1;
+                      const active = recurrence.days_of_week.includes(dow);
+                      return (
+                        <button
+                          key={dow}
+                          type="button"
+                          aria-pressed={active}
+                          className={`nam-dow-chip${active ? ' nam-dow-chip--active' : ''}`}
+                          onClick={() => {
+                            const days = active
+                              ? recurrence.days_of_week.filter((d) => d !== dow)
+                              : [...recurrence.days_of_week, dow].sort((a, b) => a - b);
+                            onRecurrenceChange({ ...recurrence, days_of_week: days });
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="nam-recurrence__inline">
+                <label className="nam-recurrence__sentence" htmlFor={`nam-eb-recur-occ-${blockKey}`}>
+                  Após
+                </label>
+                <input
+                  id={`nam-eb-recur-occ-${blockKey}`}
+                  className="nam-input nam-input--compact"
+                  type="number"
+                  min={2}
+                  max={52}
+                  value={recurrence.occurrences}
+                  onChange={(e) =>
+                    onRecurrenceChange({
+                      ...recurrence,
+                      end_mode: 'occurrences',
+                      occurrences: Number(e.target.value) || 2,
+                    })
+                  }
+                />
+                <span className="nam-recurrence__unit">
+                  {recurrence.occurrences === 1 ? 'ocorrência' : 'ocorrências'}
+                </span>
+              </div>
             </div>
           ) : null}
         </div>

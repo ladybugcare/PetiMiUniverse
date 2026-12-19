@@ -472,6 +472,7 @@ const HubStandalonePrescriptionPage: React.FC = () => {
         pet_id: pet.id,
         hub_case_id: caseLinkedId ?? prescription?.hub_case_id ?? null,
         manual_lines: [],
+        scope: 'checkout',
       });
       const comandaId = (detail.comanda as Record<string, unknown>).id as string;
       navigate(`/hub/caixa/comanda/${comandaId}`);

@@ -1490,6 +1490,19 @@ export const hubFinancialApi = {
     }) as Promise<{ line: { id: string; executed_at: string | null; executed_by_staff_id: string | null } }>;
   },
 
+  async markAppointmentServiceLines(payload: {
+    clinic_id: string;
+    line_ids: string[];
+    executed_by_staff_id: string;
+  }): Promise<{ lines: Array<{ id: string; executed_at: string | null; executed_by_staff_id: string | null }> }> {
+    return apiRequest(`${base}/appointment-service-lines/mark`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }) as Promise<{
+      lines: Array<{ id: string; executed_at: string | null; executed_by_staff_id: string | null }>;
+    }>;
+  },
+
   async getCashSessionOpen(clinicId: string, unitId: string): Promise<{ cash_session: HubCashSession | null }> {
     const q = new URLSearchParams({ clinic_id: clinicId, unit_id: unitId });
     return apiRequest(`${base}/cash-sessions/open?${q.toString()}`) as Promise<{ cash_session: HubCashSession | null }>;

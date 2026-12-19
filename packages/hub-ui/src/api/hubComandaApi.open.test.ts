@@ -100,6 +100,20 @@ describe('hubComandaApi.openComanda', () => {
   });
 });
 
+describe('hubComandaApi.getSettlementPreview', () => {
+  beforeEach(() => {
+    apiRequestMock.mockReset();
+    apiRequestMock.mockResolvedValue({ comanda_id: 'c1', settle_available: true });
+  });
+
+  it('pode pedir o preview sem conferir a origem', async () => {
+    await hubComandaApi.getSettlementPreview('c1', OPEN_BODY.clinic_id, { originCheck: false });
+    expect(String(apiRequestMock.mock.calls[0]?.[0])).toContain('origin_check=0');
+    await hubComandaApi.getSettlementPreview('c1', OPEN_BODY.clinic_id);
+    expect(String(apiRequestMock.mock.calls[1]?.[0])).not.toContain('origin_check=');
+  });
+});
+
 describe('hubComandaApi.getComandaDetail', () => {
   beforeEach(() => {
     apiRequestMock.mockReset();

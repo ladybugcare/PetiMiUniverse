@@ -104,4 +104,40 @@ describe('Finance service execution lines', () => {
     const row = rows.find((r) => String(r.id) === SVC_LINE);
     expect(row?.executed_by_staff_id).toBe(STAFF);
   });
+
+  it('POST marca várias linhas de execução de uma vez', async () => {
+    const lineB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbb0002';
+    configureSupabaseMock({
+      tables: {
+        clinic_hub_subscriptions: [betaClinicSubscription(CLINIC)],
+        hub_appointments: [{ id: APPT, clinic_id: CLINIC, appointment_kind: 'standard' }],
+        hub_appointment_services: [
+          {
+            id: SVC_LINE,
+            appointment_id: APPT,
+            hub_service_type_id: SVC_TYPE,
+            executed_at: null,
+            executed_by_staff_id: null,
+          },
+          {
+            id: lineB,
+            appointment_id: APPT,
+            hub_service_type_id: SVC_TYPE,
+            executed_at: null,
+            executed_by_staff_id: null,
+          },
+        ],
+      },
+    });
+    authAs('CFINANCE');
+
+    const res = await request(app)
+      .post('/api/hub/finance/appointment-service-lines/mark')
+      .send({ clinic_id: CLINIC, line_ids: [SVC_LINE, lineB], executed_by_staff_id: STAFF });
+    expect(res.status).toBe(200);
+    expect(res.body.lines).toHaveLength(2);
+
+    const rows = getMockSupabaseClient()._state.tables.hub_appointment_services ?? [];
+    expect(rows.filter((r) => r.executed_by_staff_id === STAFF)).toHaveLength(2);
+  });
 });

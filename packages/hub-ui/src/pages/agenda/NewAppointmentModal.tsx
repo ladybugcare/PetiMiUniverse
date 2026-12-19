@@ -43,6 +43,14 @@ import PetVisitBlock, {
 import { BlockCardHeader } from './BlockCardHeader';
 import { ExtraBlockCard } from './ExtraBlockCard';
 import {
+  AppointmentRecurrenceFields,
+  RECURRENCE_LABELS,
+  isoWeekdayFromYmd,
+  recurrenceIntervalFor,
+  type AppointmentRecurrenceForm,
+  type AppointmentRecurrenceKind,
+} from './AppointmentRecurrenceFields';
+import {
   addMinutes,
   buildBlockHeaderSubtitle,
   buildBlockTitleFromServices,
@@ -291,15 +299,8 @@ type PickupSubBlock = {
 
 const PICKUP_ROUTE_LEG_DURATION_MIN = 60;
 
-/** «Quinzenal» é apenas a forma de escolher semanal a cada 2 semanas. */
-type RecurrenceKind = 'daily' | 'weekly' | 'biweekly' | 'monthly';
-
-const RECURRENCE_LABELS: Record<RecurrenceKind, string> = {
-  daily: 'Diária',
-  weekly: 'Semanal',
-  biweekly: 'Quinzenal',
-  monthly: 'Mensal',
-};
+type RecurrenceKind = AppointmentRecurrenceKind;
+type RecurrenceForm = AppointmentRecurrenceForm;
 
 /** Persistência/API só conhecem daily/weekly/monthly + intervalo. */
 function toRecurrenceApiKind(kind: RecurrenceKind): 'daily' | 'weekly' | 'monthly' {
@@ -314,27 +315,6 @@ function fromRecurrenceApiKind(
   if (kind === 'weekly' && intervalValue === 2) return 'biweekly';
   return kind ?? 'weekly';
 }
-
-function recurrenceIntervalFor(kind: RecurrenceKind, intervalValue: number | undefined): number {
-  if (kind === 'biweekly') return 2;
-  return Math.max(1, Math.floor(intervalValue ?? 1) || 1);
-}
-
-type RecurrenceForm = {
-  kind: RecurrenceKind;
-  interval_value: number;
-  days_of_week: number[];
-  end_kind: 'until' | 'occurrences';
-  until_date: string;
-  occurrences: number;
-  billing_mode: 'per_occurrence' | 'periodic_invoice';
-  invoice_issue_rule: 'fixed_day' | 'first_business_day';
-  invoice_issue_day: number;
-  invoice_due_rule: 'same_day' | 'plus_days' | 'fixed_day';
-  invoice_due_day: number;
-  invoice_due_plus_days: number;
-  invoice_discount_percent: number;
-};
 
 const DEFAULT_RECURRENCE: RecurrenceForm = {
   kind: 'weekly',
@@ -351,8 +331,6 @@ const DEFAULT_RECURRENCE: RecurrenceForm = {
   invoice_due_plus_days: 0,
   invoice_discount_percent: 0,
 };
-
-const DOW_LABELS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
 const GUARDIAN_SEARCH_PLACEHOLDER = 'Buscar por nome, CPF ou telefone…';
 
@@ -831,6 +809,9 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
           ...DEFAULT_RECURRENCE,
           kind: suggestedKind,
           interval_value: recurrenceIntervalFor(suggestedKind, initial.suggest_recurrence.interval_value),
+          days_of_week: [
+            isoWeekdayFromYmd(initial.date || initial.starts_at?.slice(0, 10) || dateYmd),
+          ],
           end_kind: 'occurrences',
           occurrences: Math.min(52, Math.max(2, Math.floor(initial.suggest_recurrence.occurrences))),
         });
@@ -4481,7 +4462,16 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
           <HubCheckbox
             className="nam-checkbox-label"
             checked={withRecurrence}
-            onChange={setWithRecurrence}
+            onChange={(checked) => {
+              setWithRecurrence(checked);
+              if (checked) {
+                setRecurrence((r) =>
+                  r.days_of_week.length > 0
+                    ? r
+                    : { ...r, days_of_week: [isoWeekdayFromYmd(dateYmd)] },
+                );
+              }
+            }}
             disabled={mainIsHotelGroup}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -4500,293 +4490,11 @@ export const NewAppointmentModal: React.FC<NewAppointmentModalProps> = ({
           ) : null}
 
           {withRecurrence && (
-            <div className="nam-recurrence">
-              <div className="nam-row nam-row--cols2">
-                <div className="nam-field">
-                  <label className="nam-label">Frequência</label>
-                  <HubSearchableCombobox
-                    id="nam-recur-freq"
-                    options={[
-                      { value: 'daily', label: RECURRENCE_LABELS.daily },
-                      { value: 'weekly', label: RECURRENCE_LABELS.weekly },
-                      { value: 'biweekly', label: RECURRENCE_LABELS.biweekly },
-                      { value: 'monthly', label: RECURRENCE_LABELS.monthly },
-                    ]}
-                    value={recurrence.kind}
-                    onChange={(v) => {
-                      const kind = v as RecurrenceKind;
-                      setRecurrence((r) => ({
-                        ...r,
-                        kind,
-                        interval_value: recurrenceIntervalFor(
-                          kind,
-                          r.kind === 'biweekly' ? 1 : r.interval_value,
-                        ),
-                      }));
-                    }}
-                    clearable={false}
-                    ariaLabel="Frequência da recorrência"
-                  />
-                </div>
-                {recurrence.kind === 'biweekly' ? (
-                  <div className="nam-field">
-                    <label className="nam-label">Intervalo</label>
-                    <p className="nam-aside__muted" style={{ marginTop: 8 }}>
-                      A cada 2 semanas
-                    </p>
-                  </div>
-                ) : (
-                  <div className="nam-field">
-                    <label className="nam-label">A cada</label>
-                    <input
-                      className="nam-input"
-                      type="number"
-                      min={1}
-                      max={12}
-                      value={recurrence.interval_value}
-                      onChange={(e) => setRecurrence((r) => ({ ...r, interval_value: Number(e.target.value) }))}
-                    />
-                  </div>
-                )}
-              </div>
-
-              {(recurrence.kind === 'weekly' || recurrence.kind === 'biweekly') && (
-                <div className="nam-dow-chips">
-                  {DOW_LABELS.map((label, i) => {
-                    const dow = i + 1;
-                    const active = recurrence.days_of_week.includes(dow);
-                    return (
-                      <button
-                        key={dow}
-                        type="button"
-                        className={`nam-dow-chip${active ? ' nam-dow-chip--active' : ''}`}
-                        onClick={() => {
-                          const days = active
-                            ? recurrence.days_of_week.filter((d) => d !== dow)
-                            : [...recurrence.days_of_week, dow].sort((a, b) => a - b);
-                          setRecurrence((r) => ({ ...r, days_of_week: days }));
-                        }}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="nam-row nam-row--cols2" style={{ marginTop: 8 }}>
-                <div className="nam-field">
-                  <label className="nam-label">Termina</label>
-                  <HubSearchableCombobox
-                    id="nam-recur-end"
-                    options={[
-                      { value: 'occurrences', label: 'Após N ocorrências' },
-                      { value: 'until', label: 'Em uma data' },
-                    ]}
-                    value={recurrence.end_kind}
-                    onChange={(v) =>
-                      setRecurrence((r) => ({
-                        ...r,
-                        end_kind: v as RecurrenceForm['end_kind'],
-                      }))
-                    }
-                    clearable={false}
-                    ariaLabel="Quando a recorrência termina"
-                  />
-                </div>
-                <div className="nam-field">
-                  {recurrence.end_kind === 'occurrences' ? (
-                    <>
-                      <label className="nam-label">Ocorrências</label>
-                      <input
-                        className="nam-input"
-                        type="number"
-                        min={1}
-                        max={52}
-                        value={recurrence.occurrences}
-                        onChange={(e) => setRecurrence((r) => ({ ...r, occurrences: Number(e.target.value) }))}
-                      />
-                    </>
-                  ) : (
-                    <HubDateField
-                      id="nam-recur-until"
-                      label="Até"
-                      valueIso={recurrence.until_date}
-                      onChangeIso={(v) => setRecurrence((r) => ({ ...r, until_date: v }))}
-                    />
-                  )}
-                </div>
-              </div>
-
-              <div className="nam-field" style={{ marginTop: 12 }}>
-                <label className="nam-label">Como quer cobrar esta série?</label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
-                  <label className="nam-checkbox-label" style={{ alignItems: 'flex-start' }}>
-                    <input
-                      type="radio"
-                      name="nam-series-billing"
-                      checked={recurrence.billing_mode === 'per_occurrence'}
-                      onChange={() => setRecurrence((r) => ({ ...r, billing_mode: 'per_occurrence' }))}
-                    />
-                    <span>
-                      <strong>Separado</strong> — cada dia no caixa (como hoje)
-                    </span>
-                  </label>
-                  <label className="nam-checkbox-label" style={{ alignItems: 'flex-start' }}>
-                    <input
-                      type="radio"
-                      name="nam-series-billing"
-                      checked={recurrence.billing_mode === 'periodic_invoice'}
-                      onChange={() => setRecurrence((r) => ({ ...r, billing_mode: 'periodic_invoice' }))}
-                    />
-                    <span>
-                      <strong>Fatura em série</strong> — cobrança agrupada no mês
-                    </span>
-                  </label>
-                </div>
-              </div>
-
-              {recurrence.billing_mode === 'periodic_invoice' ? (
-                <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid #e5e7eb' }}>
-                  <p className="nam-aside__muted" style={{ marginBottom: 8 }}>
-                    A agenda mantém todas as datas; a cobrança sai numa única fatura por mês.
-                  </p>
-                  <div className="nam-row nam-row--cols2">
-                    <div className="nam-field">
-                      <label className="nam-label">Emitir em</label>
-                      <HubSearchableCombobox
-                        id="nam-recur-invoice-issue"
-                        options={[
-                          { value: 'first_business_day', label: '1º dia útil do mês' },
-                          { value: 'fixed_day', label: 'Dia fixo do mês' },
-                        ]}
-                        value={recurrence.invoice_issue_rule}
-                        onChange={(v) =>
-                          setRecurrence((r) => ({
-                            ...r,
-                            invoice_issue_rule: v as RecurrenceForm['invoice_issue_rule'],
-                          }))
-                        }
-                        clearable={false}
-                        ariaLabel="Regra de emissão da fatura"
-                      />
-                    </div>
-                    {recurrence.invoice_issue_rule === 'fixed_day' ? (
-                      <div className="nam-field">
-                        <label className="nam-label">Dia da emissão</label>
-                        <input
-                          className="nam-input"
-                          type="number"
-                          min={1}
-                          max={28}
-                          value={recurrence.invoice_issue_day}
-                          onChange={(e) =>
-                            setRecurrence((r) => ({ ...r, invoice_issue_day: Number(e.target.value) || 1 }))
-                          }
-                        />
-                      </div>
-                    ) : (
-                      <div className="nam-field" />
-                    )}
-                  </div>
-                  <div className="nam-row nam-row--cols2">
-                    <div className="nam-field">
-                      <label className="nam-label">Vencimento</label>
-                      <HubSearchableCombobox
-                        id="nam-recur-invoice-due"
-                        options={[
-                          { value: 'same_day', label: 'Mesmo dia da emissão' },
-                          { value: 'plus_days', label: 'Emissão + N dias' },
-                          { value: 'fixed_day', label: 'Dia fixo do mês' },
-                        ]}
-                        value={recurrence.invoice_due_rule}
-                        onChange={(v) =>
-                          setRecurrence((r) => ({
-                            ...r,
-                            invoice_due_rule: v as RecurrenceForm['invoice_due_rule'],
-                          }))
-                        }
-                        clearable={false}
-                        ariaLabel="Regra de vencimento da fatura"
-                      />
-                    </div>
-                    {recurrence.invoice_due_rule === 'plus_days' ? (
-                      <div className="nam-field">
-                        <label className="nam-label">Dias após emissão</label>
-                        <input
-                          className="nam-input"
-                          type="number"
-                          min={0}
-                          max={90}
-                          value={recurrence.invoice_due_plus_days}
-                          onChange={(e) =>
-                            setRecurrence((r) => ({
-                              ...r,
-                              invoice_due_plus_days: Number(e.target.value) || 0,
-                            }))
-                          }
-                        />
-                      </div>
-                    ) : recurrence.invoice_due_rule === 'fixed_day' ? (
-                      <div className="nam-field">
-                        <label className="nam-label">Dia do vencimento</label>
-                        <input
-                          className="nam-input"
-                          type="number"
-                          min={1}
-                          max={28}
-                          value={recurrence.invoice_due_day}
-                          onChange={(e) =>
-                            setRecurrence((r) => ({ ...r, invoice_due_day: Number(e.target.value) || 1 }))
-                          }
-                        />
-                      </div>
-                    ) : (
-                      <div className="nam-field" />
-                    )}
-                  </div>
-                  <div className="nam-field" style={{ marginTop: 8 }}>
-                    <label className="nam-label">Desconto na fatura (%)</label>
-                    <input
-                      className="nam-input"
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={0.01}
-                      value={recurrence.invoice_discount_percent}
-                      onChange={(e) =>
-                        setRecurrence((r) => ({
-                          ...r,
-                          invoice_discount_percent: Math.min(
-                            100,
-                            Math.max(0, Number(e.target.value) || 0),
-                          ),
-                        }))
-                      }
-                    />
-                    <p className="nam-aside__muted" style={{ marginTop: 4 }}>
-                      Aplicado sobre o total do mês na emissão.
-                    </p>
-                  </div>
-                  <p className="nam-aside__muted" style={{ marginTop: 8 }}>
-                    Preview: fatura mensal · emite{' '}
-                    {recurrence.invoice_issue_rule === 'first_business_day'
-                      ? 'no 1º dia útil'
-                      : `no dia ${recurrence.invoice_issue_day}`}
-                    {' · vence '}
-                    {recurrence.invoice_due_rule === 'same_day'
-                      ? 'no mesmo dia'
-                      : recurrence.invoice_due_rule === 'plus_days'
-                        ? `${recurrence.invoice_due_plus_days} dia(s) depois`
-                        : `no dia ${recurrence.invoice_due_day}`}
-                    {recurrence.invoice_discount_percent > 0
-                      ? ` · desconto ${recurrence.invoice_discount_percent}%`
-                      : ''}
-                    .
-                  </p>
-                </div>
-              ) : null}
-            </div>
+            <AppointmentRecurrenceFields
+              idPrefix="nam-recur"
+              value={recurrence}
+              onChange={setRecurrence}
+            />
           )}
         </div>
 

@@ -204,10 +204,37 @@ export function nextSeriesOccurrenceStart(
   return next;
 }
 
+/**
+ * Escolhe a ocorrência da série para pré-preencher a renovação.
+ * Prefere o slot amostra (último futuro); senão, a ocorrência mais recente da mesma série.
+ */
+export function pickSeriesRenewalSample(
+  series: Pick<HubSeriesEndingSoon, 'sample_appointment_id' | 'series_id'>,
+  appointments: AgendaAppointment[],
+): AgendaAppointment | null {
+  const byId = appointments.find((a) => a.id === series.sample_appointment_id);
+  if (byId) return byId;
+  const ofSeries = appointments
+    .filter((a) => a.series_id === series.series_id && a.status !== 'cancelled')
+    .sort((a, b) => b.start.getTime() - a.start.getTime());
+  return ofSeries[0] ?? null;
+}
+
+/** Janela em torno do último slot, para buscar a amostra fora da vista atual da agenda. */
+export function seriesRenewalSampleFetchRange(lastStartsAt: string): { from: string; to: string } | null {
+  const last = new Date(lastStartsAt);
+  if (!Number.isFinite(last.getTime())) return null;
+  return {
+    from: new Date(last.getTime() - 24 * 60 * 60 * 1000).toISOString(),
+    to: new Date(last.getTime() + 36 * 60 * 60 * 1000).toISOString(),
+  };
+}
+
 /** Prefill do modal de criação para renovar uma série (nova série, não estende a antiga). */
 export function buildSeriesRenewalInitial(
   series: HubSeriesEndingSoon,
   sampleAppt: AgendaAppointment | null,
+  extraChildren: AgendaAppointment[] = [],
 ): NewAppointmentInitial {
   const last = sampleAppt?.start ?? new Date(series.last_starts_at);
   const durationMs = sampleAppt
@@ -225,7 +252,10 @@ export function buildSeriesRenewalInitial(
   const occurrences =
     series.occurrences != null && series.occurrences >= 2 ? Math.min(52, series.occurrences) : 4;
   const base = sampleAppt
-    ? mapAgendaToAppointmentInitial(sampleAppt)
+    ? {
+        ...mapAgendaToAppointmentInitial(sampleAppt),
+        extra_blocks: mapExtraBlocksToInitial(extraChildren).map(({ appointment_id: _id, ...block }) => block),
+      }
     : {
         guardian_id: series.guardian_id,
         pet_id: series.pet_id,
@@ -237,6 +267,7 @@ export function buildSeriesRenewalInitial(
     date: toYmd(nextStart),
     starts_at: nextStart.toISOString(),
     ends_at: nextEnd.toISOString(),
+    status: 'confirmed',
     suggest_recurrence: {
       occurrences,
       kind,

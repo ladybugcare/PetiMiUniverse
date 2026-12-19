@@ -19,6 +19,13 @@ import {
   type SettlementPaymentLineInput,
 } from './comandaSettlementTypes.js';
 import { validatePaymentCashSession } from './hubFinanceLedger.js';
+import {
+  applyCompetenceDateToReceivables,
+  cashDispositionForPayments,
+  persistComandaSaleDate,
+  resolveSaleDateForActor,
+} from './hubSaleDateApply.js';
+import { resolveSalePaymentPosting, SaleDatePolicyError } from './hubSaleDatePolicy.js';
 import { assertFinancialWritesEnabled } from './hubFinancialWritePause.js';
 import {
   redeemPackageBalancesOnCheckout,
@@ -139,12 +146,12 @@ export async function getSettlementPreview(opts: {
    */
   includeOriginCheck?: boolean;
 }) {
-  await drainPendingRecebeForComanda(opts.clinicId, opts.comandaId);
   const desiredOriginLinesPromise = opts.includeOriginCheck
     ? import('./hubComandasController.js').then(({ loadComandaDesiredOriginLines }) =>
         loadComandaDesiredOriginLines(opts.comandaId, opts.clinicId),
       )
     : undefined;
+  await drainPendingRecebeForComanda(opts.clinicId, opts.comandaId);
   return buildComandaSettlementPreview({
     clinicId: opts.clinicId,
     comandaId: opts.comandaId,
@@ -225,6 +232,22 @@ export async function settleComanda(input: SettleComandaInput): Promise<SettleCo
   }
   await assertFinancialWritesEnabled();
 
+  let resolvedSale;
+  try {
+    resolvedSale = await resolveSaleDateForActor({
+      userId: input.actorUserId,
+      clinicId: input.clinicId,
+      saleDate: input.saleDate,
+      reason: input.saleDateReason,
+    });
+  } catch (e) {
+    if (e instanceof SaleDatePolicyError) {
+      throw new SettlementError(e.message, e.status, e.code);
+    }
+    throw e;
+  }
+  let cashDisposition: 'drawer_today' | 'already_closed' | null = null;
+
   const payloadHash = computeCanonicalPayloadHash({
     comanda_id: input.comandaId,
     mode: input.mode,
@@ -232,6 +255,9 @@ export async function settleComanda(input: SettleComandaInput): Promise<SettleCo
     groups: input.groups,
     expected_balance_due: input.expectedBalanceDue,
     preview_token: input.previewToken,
+    sale_date: resolvedSale.saleDate,
+    sale_date_reason: resolvedSale.reason,
+    cash_disposition: input.cashDisposition ?? null,
   });
 
   // 1) Replay ANTES da validação de saldo
@@ -287,9 +313,32 @@ export async function settleComanda(input: SettleComandaInput): Promise<SettleCo
     // by_pet already blocked when residual > 0 via allow_by_pet; callers must not send by_pet groups wrongly
   }
 
-  // Valida sessão de caixa para dinheiro
+  // Pagamento posterior de título já faturado nasce com a data de hoje.
+  const billingOpenItems = (preview.open_item_ids?.length ?? 0) > 0;
+  const paymentSaleDate = billingOpenItems ? resolvedSale.saleDate : null;
+  try {
+    cashDisposition = cashDispositionForPayments({
+      payments: input.payments,
+      saleIsPast: Boolean(paymentSaleDate),
+      disposition: input.cashDisposition,
+    });
+  } catch (e) {
+    if (e instanceof SaleDatePolicyError) {
+      throw new SettlementError(e.message, e.status, e.code);
+    }
+    throw e;
+  }
+
+  // Valida sessão de caixa para dinheiro operacional. Correção histórica não usa gaveta.
   for (const pay of input.payments) {
-    if (String(pay.payment_method) === 'cash') {
+    const posting = resolveSalePaymentPosting({
+      paymentMethod: String(pay.payment_method),
+      saleDate: paymentSaleDate,
+      reason: resolvedSale.reason,
+      cashDisposition,
+      cashSessionId: pay.cash_session_id ?? null,
+    });
+    if (String(pay.payment_method) === 'cash' && !posting.skipCashSession) {
       const cashCheck = await validatePaymentCashSession({
         clinicId: input.clinicId,
         cashSessionId: pay.cash_session_id ?? null,
@@ -300,6 +349,15 @@ export async function settleComanda(input: SettleComandaInput): Promise<SettleCo
         throw new SettlementError(cashCheck.error || 'Sessão de caixa inválida', cashCheck.status ?? 400, 'CASH_SESSION');
       }
     }
+  }
+
+  if (resolvedSale.isPast && billingOpenItems) {
+    await persistComandaSaleDate({
+      clinicId: input.clinicId,
+      comandaId: input.comandaId,
+      resolved: resolvedSale,
+      userId: input.actorUserId ?? null,
+    });
   }
 
   const { data: comandaRow } = await supabaseAdmin
@@ -352,21 +410,35 @@ export async function settleComanda(input: SettleComandaInput): Promise<SettleCo
     p_created_by_user_id: input.actorUserId ?? null,
     p_groups: input.groups,
     p_stock_outs: input.stockOuts ?? [],
-    p_allocations: allocations.map((a) => ({
-      receivable_id: a.receivable_id || null,
-      new_group_index: a.new_group_index ?? null,
-      amount: a.amount,
-      payment_method: a.payment_method,
-      cash_session_id: a.cash_session_id ?? null,
-      installments: a.installments ?? 1,
-      idempotency_key: a.idempotency_key,
-      payment_transaction_id: a.payment_transaction_id,
-      tendered_amount: a.tendered_amount ?? null,
-      notes: a.notes ?? null,
-      card_fee_rate_percent: a.card_fee_rate_percent ?? null,
-      card_fee_amount: a.card_fee_amount ?? null,
-      net_amount: a.net_amount ?? null,
-    })),
+    p_allocations: allocations.map((a) => {
+      const posting = resolveSalePaymentPosting({
+        paymentMethod: a.payment_method,
+        saleDate: paymentSaleDate,
+        reason: resolvedSale.reason,
+        cashDisposition,
+        cashSessionId: a.cash_session_id ?? null,
+      });
+      return {
+        receivable_id: a.receivable_id || null,
+        new_group_index: a.new_group_index ?? null,
+        amount: a.amount,
+        payment_method: a.payment_method,
+        cash_session_id: posting.cashSessionId,
+        installments: a.installments ?? 1,
+        idempotency_key: a.idempotency_key,
+        payment_transaction_id: a.payment_transaction_id,
+        tendered_amount: a.tendered_amount ?? null,
+        notes: a.notes ?? null,
+        card_fee_rate_percent: a.card_fee_rate_percent ?? null,
+        card_fee_amount: a.card_fee_amount ?? null,
+        net_amount: a.net_amount ?? null,
+        payment_date: posting.paymentDate,
+        effective_payment_date: posting.effectivePaymentDate,
+        posting_kind: posting.postingKind,
+        correction_reason: posting.correctionReason,
+        corrected_by_user_id: posting.postingKind === 'historical_correction' ? input.actorUserId ?? null : null,
+      };
+    }),
     p_due_date: input.groups[0]?.due_date ?? null,
     p_finance_handoff: input.mode === 'bill_only',
     p_supersede_intent_ids: supersedeIds,
@@ -420,6 +492,14 @@ export async function settleComanda(input: SettleComandaInput): Promise<SettleCo
     ? rpcData.receivable_ids.map(String)
     : [];
   const paymentIds = Array.isArray(rpcData.payment_ids) ? rpcData.payment_ids.map(String) : [];
+
+  if (resolvedSale.saleDate && billingOpenItems) {
+    await applyCompetenceDateToReceivables({
+      clinicId: input.clinicId,
+      receivableIds,
+      saleDate: resolvedSale.saleDate,
+    });
+  }
 
   const { data: comandaFinal } = await supabaseAdmin
     .from('hub_comandas')

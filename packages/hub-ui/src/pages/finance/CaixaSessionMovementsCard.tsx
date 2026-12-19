@@ -181,6 +181,10 @@ export const CaixaSessionMovementsCard: React.FC<CaixaSessionMovementsCardProps>
         <HubLoading variant="block" label="Carregando formas de pagamento…" />
       ) : (
         <div className="hub-caixa-page__card-body">
+          {!showEntradas && !showOutflows ? (
+            <p className="hub-caixa-page__empty">Nenhum recebimento neste turno ainda.</p>
+          ) : null}
+
           {showEntradas ? (
             <MovementsSection title="Entradas" total={methodsTotal} variant="in">
               {methodLines.map((line) => {

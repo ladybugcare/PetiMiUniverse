@@ -609,6 +609,7 @@ export const PetDetailPanel: React.FC<PetDetailPanelProps> = ({
         unit_id: unitId ?? undefined,
         pet_id: pet.id,
         manual_lines: [],
+        scope: 'checkout',
       });
       const comandaId = (detail.comanda as Record<string, unknown>).id as string;
       navigate(`/hub/caixa/comanda/${comandaId}`);

@@ -68,7 +68,7 @@ export type HubGuardianCreatePayload = {
   legal_name?: string | null;
   birth_date?: string | null;
   sex?: 'M' | 'F' | 'U' | null;
-  tax_id: string;
+  tax_id?: string | null;
   id_doc_type?: string | null;
   id_doc_number?: string | null;
   lead_source?: string | null;

@@ -203,6 +203,7 @@ import {
   upsertHubAgendaCalendarBlock,
   deleteHubAgendaCalendarBlock,
 } from '../hubAppointmentsController';
+import { concludeHubAppointmentForCaixa } from '../hubAppointmentStatusPatch';
 import { getHubClinicSettings, patchHubClinicSettings } from '../hubClinicSettingsController';
 import {
   listHubSpecialPrices,
@@ -497,6 +498,7 @@ import {
 import {
   getHubFinanceServiceExecutionLines,
   patchHubFinanceAppointmentServiceLine,
+  markHubFinanceAppointmentServiceLines,
 } from '../hubServiceExecutionController';
 import {
   postHubChargeBundle,
@@ -513,6 +515,7 @@ import {
   postHubComandaAddItems,
   patchHubComandaItem,
   patchHubComanda,
+  patchHubComandaSaleDate,
   deleteHubComandaItem,
   postHubComandaSuggestItemPrice,
   postHubComandaCheckoutBulk,
@@ -794,13 +797,13 @@ router.patch(
 router.get(
   '/clinic-settings',
   authenticateUser,
-  requirePermission('hub.appointments.read'),
+  requirePermission(['hub.appointments.read', 'hub.guardians.read']),
   getHubClinicSettings
 );
 router.patch(
   '/clinic-settings',
   authenticateUser,
-  requirePermission('hub.appointments.write'), requireCoreOpsWrite,
+  requirePermission(['hub.appointments.write', 'hub.guardians.write']), requireCoreOpsWrite,
   patchHubClinicSettings
 );
 
@@ -1335,6 +1338,13 @@ router.get('/appointments', authenticateUser, requirePermission('hub.appointment
 router.post('/appointments', authenticateUser, requirePermission('hub.appointments.write'), requireCoreOpsWrite, createHubAppointment);
 router.post('/appointments/batch', authenticateUser, requirePermission('hub.appointments.write'), requireCoreOpsWrite, createHubAppointmentBatch);
 router.patch('/appointments/:id', authenticateUser, requirePermission('hub.appointments.write'), requireCoreOpsWrite, patchHubAppointment);
+router.post(
+  '/appointments/:id/caixa-conclude',
+  authenticateUser,
+  requirePermission('hub.appointments.write'),
+  requireCoreOpsWrite,
+  concludeHubAppointmentForCaixa,
+);
 
 /* --- Orçamentos / prospects --- */
 router.get('/prospects', authenticateUser, requirePermission('hub.prospects.read'), listHubProspects);
@@ -2240,6 +2250,14 @@ router.patch(
   requirePermission('hub.receivables.create'), requireCoreOpsWrite,
   patchHubComanda
 );
+router.patch(
+  '/comandas/:id/sale-date',
+  authenticateUser,
+  requirePermission('hub.financial.adjust'),
+  requireCoreOpsWrite,
+  requireFinancialWritesEnabled,
+  patchHubComandaSaleDate
+);
 
 /** Financeiro — Day board (Caixa: todos os atendimentos do dia) */
 router.get(
@@ -2369,6 +2387,12 @@ router.get(
   authenticateUser,
   requirePermission(['hub.financial.write', 'hub.receivables.create']), requireCoreOpsWrite,
   getHubFinanceServiceExecutionLines
+);
+router.post(
+  '/finance/appointment-service-lines/mark',
+  authenticateUser,
+  requirePermission(['hub.financial.write', 'hub.receivables.create']), requireCoreOpsWrite,
+  markHubFinanceAppointmentServiceLines
 );
 router.patch(
   '/finance/appointment-service-lines/:lineId',

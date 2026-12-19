@@ -23,6 +23,7 @@ import '../clientes/clientes.css';
 import '../clientes/clientes-drawer.css';
 import '../servicos/servicos-page.css';
 import './estoque.css';
+import '../hub-compact-listings.css';
 
 type Tab = 'suppliers' | 'manufacturers';
 

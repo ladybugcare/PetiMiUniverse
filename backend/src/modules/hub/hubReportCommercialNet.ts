@@ -2,7 +2,7 @@
  * Etapa B — agregações comerciais líquidas para relatórios.
  *
  * Fontes (não confundir comercial × financeiro):
- * - Venda: hub_receivables.created_at (= data da cobrança) + hub_receivable_lines
+ * - Venda: competence_date, ou hub_receivables.created_at se a competência não foi informada + hub_receivable_lines
  * - Devolução comercial: hub_product_return_events + rateio commercialReturnForLines
  *   (NÃO hub_financial_adjustment_lines — essa guarda rateio financeiro e some quando refund=0)
  * - COGS: somente unit_cost_amount; ausência = custo não registrado (margem incompleta)
@@ -15,6 +15,7 @@ import {
   round2Money,
 } from './hubReceivableFinancialBalance.js';
 import { reportDayEndIso, reportDayStartIso } from './hubReportPeriod.js';
+import { commercialPeriodOrFilter } from './hubSaleDatePolicy.js';
 
 export const REPORT_PAGE_SIZE = 1000;
 
@@ -97,6 +98,7 @@ export type ReceivableHeaderRow = {
   id: string;
   unit_id: string | null;
   created_at: string;
+  competence_date?: string | null;
   status: string;
   original_amount: number | string | null;
   net_amount_at_sale: number | string | null;
@@ -270,15 +272,14 @@ export async function loadCommercialPeriodBundle(opts: {
   const salesRes = await fetchAllSupabaseRows<ReceivableHeaderRow>({
     table: 'hub_receivables',
     select:
-      'id, unit_id, created_at, status, original_amount, net_amount_at_sale, final_amount, returned_amount',
+      'id, unit_id, created_at, competence_date, status, original_amount, net_amount_at_sale, final_amount, returned_amount',
     apply: (q) =>
       applyUnit(
         q
           .eq('clinic_id', opts.clinicId)
           .is('deleted_at', null)
           .neq('status', 'cancelled')
-          .gte('created_at', fromIso)
-          .lte('created_at', toIso),
+          .or(commercialPeriodOrFilter(opts.fromYmd, opts.toYmd, fromIso, toIso)),
       ),
   });
   if (salesRes.error) return { ok: false, error: salesRes.error };
@@ -590,7 +591,7 @@ export function computeHistoricalTicketAverage(headers: ReceivableHeaderRow[]): 
     ticket_average: count > 0 ? round2Report(total / count) : null,
     reliable_snapshot_count: reliable,
     legacy_incomplete_count: legacy,
-    competence: 'receivable.created_at (data da cobrança gerada, dia civil America/Sao_Paulo)',
+    competence: 'competence_date ou receivable.created_at (dia civil America/Sao_Paulo)',
     formula:
       'Σ net_amount_at_sale ÷ nº de cobranças do período; devoluções posteriores não alteram o ticket do período da venda',
   };

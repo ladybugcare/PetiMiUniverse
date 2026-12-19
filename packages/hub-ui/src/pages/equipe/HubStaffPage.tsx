@@ -17,6 +17,7 @@ import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
 import './equipe-page.css';
 import './equipe-drawer.css';
+import '../hub-compact-listings.css';
 
 type DrawerMode = 'create' | 'edit';
 

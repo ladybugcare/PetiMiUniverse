@@ -66,14 +66,13 @@ export const PetTableActions: React.FC<Props> = ({ onEdit, onArchive, onRegister
     <div className="hub-clientes__dropdown-wrap" ref={anchorRef} onClick={(e) => e.stopPropagation()}>
       <button
         type="button"
-        className="hub-clientes__btn hub-clientes__btn--ghost"
-        style={{ padding: 6, minWidth: 0 }}
+        className="hub-clientes__row-action"
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label="Ações do pet"
         onClick={() => setOpen((o) => !o)}
       >
-        <MoreVertical size={18} />
+        <MoreVertical size={15} strokeWidth={2} />
       </button>
       {open &&
         typeof document !== 'undefined' &&

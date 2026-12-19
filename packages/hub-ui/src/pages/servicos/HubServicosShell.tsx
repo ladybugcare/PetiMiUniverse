@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import HubServicosSubnav from './HubServicosSubnav';
 import '../clientes/clientes.css';
 import './servicos-page.css';
+import '../hub-compact-listings.css';
 
 const HubServicosShell: React.FC = () => {
   return (

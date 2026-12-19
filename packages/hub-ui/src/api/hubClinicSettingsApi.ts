@@ -15,6 +15,8 @@ export type HubClinicSettings = {
   cupom_width_mm?: HubCupomWidthMm;
   /** Default `per_visit`. Dias de calendário diferentes no lote sempre cobram por pet. */
   multipet_pickup_billing?: HubMultipetPickupBilling;
+  /** Default `true`. Se `false`, cadastro de tutor PF pode omitir CPF. */
+  guardian_cpf_required?: boolean;
 };
 
 export type PatchHubClinicSettingsPayload = {
@@ -22,6 +24,7 @@ export type PatchHubClinicSettingsPayload = {
   message_templates?: Record<string, string>;
   cupom_width_mm?: HubCupomWidthMm;
   multipet_pickup_billing?: HubMultipetPickupBilling;
+  guardian_cpf_required?: boolean;
 };
 
 export const hubClinicSettingsApi = {

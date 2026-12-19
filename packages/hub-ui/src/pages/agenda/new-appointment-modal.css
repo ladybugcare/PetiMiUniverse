@@ -431,6 +431,33 @@
   border-color: #c86a4d;
 }
 
+.nam-input--compact {
+  width: 72px;
+  min-width: 72px;
+  max-width: 80px;
+  height: 36px;
+  padding: 0 6px;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 72px;
+}
+
+.nam-input--compact:focus {
+  box-shadow: 0 0 0 3px rgba(200, 106, 77, 0.14);
+}
+
+.nam-input--compact::-webkit-outer-spin-button,
+.nam-input--compact::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.nam-input--compact[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
 .nam-select {
   width: 100%;
   height: 38px;
@@ -1229,11 +1256,192 @@
   margin-top: 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   background: #faf8f6;
   border: 1px solid #e8e4e0;
   border-radius: 10px;
   padding: 14px;
+}
+
+.nam-recurrence__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nam-recurrence__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nam-recurrence__chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #e8e4e0;
+  background: #fff;
+  color: #6b6560;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.nam-recurrence__chip:hover:not(.nam-recurrence__chip--active) {
+  border-color: #d4c4bc;
+  color: #2d2a28;
+}
+
+.nam-recurrence__chip--active {
+  background: rgba(200, 106, 77, 0.1);
+  border-color: rgba(200, 106, 77, 0.45);
+  color: #c86a4d;
+}
+
+.nam-recurrence__chip:focus-visible,
+.nam-dow-chip:focus-visible,
+.nam-recurrence__billing-card:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(200, 106, 77, 0.18);
+}
+
+.nam-recurrence__inline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nam-recurrence__inline--field {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.nam-recurrence__sentence,
+.nam-recurrence__unit {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: #4a3b3a;
+  line-height: 1.3;
+}
+
+.nam-recurrence__sentence strong {
+  font-weight: 700;
+  color: #c86a4d;
+}
+
+.nam-recurrence__date {
+  width: min(100%, 196px);
+}
+
+.nam-recurrence__date .hub-date-field {
+  width: 196px;
+  max-width: 100%;
+}
+
+.nam-recurrence__billing {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.nam-recurrence__billing-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #e8e4e0;
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.nam-recurrence__billing-card:hover:not(.nam-recurrence__billing-card--selected) {
+  border-color: #d4c4bc;
+}
+
+.nam-recurrence__billing-card--selected {
+  border-color: #c86a4d;
+  background: #fff8f5;
+  box-shadow: 0 0 0 1px rgba(200, 106, 77, 0.2);
+}
+
+.nam-recurrence__billing-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #f5ebe3;
+  color: #8e6e67;
+  flex-shrink: 0;
+}
+
+.nam-recurrence__billing-card--selected .nam-recurrence__billing-icon {
+  background: rgba(200, 106, 77, 0.14);
+  color: #c86a4d;
+}
+
+.nam-recurrence__billing-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nam-recurrence__billing-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #2d2a28;
+  line-height: 1.3;
+}
+
+.nam-recurrence__billing-desc {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #8e6e67;
+}
+
+.nam-recurrence__invoice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid #e8e4e0;
+}
+
+.nam-recurrence__invoice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.nam-recurrence__combo {
+  width: min(100%, 240px);
+}
+
+.nam-recurrence__preview {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #e8e4e0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #6b6560;
 }
 
 .nam-dow-chips {
@@ -1243,15 +1451,23 @@
 }
 
 .nam-dow-chip {
-  padding: 4px 10px;
-  border-radius: 20px;
+  min-width: 40px;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 999px;
   border: 1px solid #e8e4e0;
   background: #fff;
+  font-family: inherit;
   font-size: 12px;
   font-weight: 600;
   color: #6b6560;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.nam-dow-chip:hover:not(.nam-dow-chip--active) {
+  border-color: #d4c4bc;
+  color: #2d2a28;
 }
 
 .nam-dow-chip--active {
@@ -2222,6 +2438,10 @@
   .nam-pickup,
   .nam-extra-block {
     padding: 12px;
+  }
+
+  .nam-recurrence__billing {
+    grid-template-columns: 1fr;
   }
 
   .nam-multi-pet-visits__toolbar {

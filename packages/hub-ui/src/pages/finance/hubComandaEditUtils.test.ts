@@ -5,6 +5,11 @@ import {
   canSendToFinanceiroHandoff,
   canCaixaEditOpenComanda,
   canHandoffCarryoverComanda,
+  caixaCarryoverNeedsConference,
+  formatCaixaCarryoverHint,
+  formatCaixaCarryoverSummary,
+  sortCaixaCarryoverComandas,
+  summarizeCaixaCarryover,
   isCaixaCarryoverPendingComanda,
   isCaixaChargeablePendingComanda,
   isCaixaOwnedDayBoardItem,
@@ -527,6 +532,53 @@ describe('resolveCaixaCarryoverConferenceKind', () => {
         edit_scopes: { caixa: true, financeiro: true, locked_reason: null },
       }),
     ).toBe(false);
+  });
+
+  it('conferência obrigatória ignora falta de executor', () => {
+    expect(caixaCarryoverNeedsConference('origin_cancelled')).toBe(true);
+    expect(caixaCarryoverNeedsConference('operational_incomplete')).toBe(true);
+    expect(caixaCarryoverNeedsConference('needs_executor')).toBe(false);
+    expect(caixaCarryoverNeedsConference('ready')).toBe(false);
+  });
+
+  it('resume leftover e omite executor quando não há bloqueio de comissão', () => {
+    const withoutExecutor = summarizeCaixaCarryover([
+      { operational_complete: true },
+      { operational_complete: false },
+    ]);
+    expect(withoutExecutor).toEqual({
+      total: 2,
+      ready: 1,
+      operationalIncomplete: 1,
+      originCancelled: 0,
+      needsExecutor: 0,
+    });
+    expect(formatCaixaCarryoverSummary(withoutExecutor)).toBe(
+      '2 fora do painel · 1 para cobrar · 1 operação incompleta',
+    );
+    expect(formatCaixaCarryoverHint(withoutExecutor)).toBe(
+      'Pode cobrar agora. Operação incompleta e cancelamento pedem conferência. As prontas podem ir ao financeiro.',
+    );
+    expect(formatCaixaCarryoverHint(withoutExecutor)).not.toMatch(/executor/i);
+
+    const withExecutor = summarizeCaixaCarryover([
+      { operational_complete: true, handoff_block_code: 'COMMISSION_EXECUTOR_REQUIRED' },
+      { operational_complete: true, handoff_block_code: 'COMMISSION_EXECUTOR_REQUIRED' },
+    ]);
+    expect(formatCaixaCarryoverSummary(withExecutor)).toBe(
+      '2 fora do painel · 2 sem executor',
+    );
+    expect(formatCaixaCarryoverHint(withExecutor)).toMatch(/quem executou/i);
+  });
+
+  it('ordena leftover com conferência primeiro e executor por último', () => {
+    const sorted = sortCaixaCarryoverComandas([
+      { id: 'exec', operational_complete: true, handoff_block_code: 'COMMISSION_EXECUTOR_REQUIRED' },
+      { id: 'ready', operational_complete: true },
+      { id: 'cancel', operational_complete: true, handoff_block_code: 'ORIGIN_CANCELLED' },
+      { id: 'ops', operational_complete: false },
+    ]);
+    expect(sorted.map((c) => c.id)).toEqual(['cancel', 'ops', 'ready', 'exec']);
   });
 });
 

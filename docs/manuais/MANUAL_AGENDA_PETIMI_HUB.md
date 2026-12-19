@@ -127,7 +127,7 @@ Depois de criar (exceto encaixe), o sistema pode oferecer: **Novo agendamento** 
 Útil quando o cliente chega sem cadastro:
 
 - Tipo **Pessoa** ou **Empresa**
-- Nome, telefone, CPF/CNPJ, endereço (CEP com busca automática — importante para leva e traz)
+- Nome, telefone, CPF/CNPJ, endereço (CEP com busca automática — importante para leva e traz). O CPF do tutor pode ser omitido se a clínica desligar a exigência em Configurações → Cadastro de clientes; CNPJ de empresa continua obrigatório. Se o CPF for informado, precisa ser válido.
 - Pets: nome, espécie, raça/SRD, porte etc.
 - **Salvar** e seguir com o agendamento
 

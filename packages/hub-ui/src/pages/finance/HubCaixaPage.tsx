@@ -6,15 +6,11 @@ import {
   ChevronDown,
   ChevronUp,
   Coins,
-  ExternalLink,
-  Loader2,
   Lock,
   Unlock,
   Package,
-  Pencil,
   RotateCcw,
   Search,
-  SendHorizonal,
   ShoppingBag,
   User,
   X,
@@ -32,19 +28,19 @@ import {
   type HubCashSessionSummary,
   type HubPaymentMethod,
 } from '../../api/hubFinancialApi';
-import { hubComandaApi } from '../../api/hubComandaApi';
+import { hubComandaApi, type HubComandaOriginType } from '../../api/hubComandaApi';
 import { ComandaCheckoutDrawer } from './ComandaCheckoutDrawer';
-import { CaixaMetricsRow } from './CaixaMetricsRow';
+import { CaixaMetricsRow, type CaixaMetricFilter } from './CaixaMetricsRow';
 import { CaixaSessionMovementsCard } from './CaixaSessionMovementsCard';
 import { CaixaShiftBreakdown } from './CaixaShiftBreakdown';
 import {
-  caixaCarryoverConferenceLabel,
   canHandoffCarryoverComanda,
   isCaixaCarryoverPendingComanda,
   isCaixaChargeablePendingComanda,
   isCaixaOwnedDayBoardItem,
-  resolveCaixaCarryoverConferenceKind,
+  sortCaixaCarryoverComandas,
 } from './hubComandaEditUtils';
+import { CaixaCarryoverSection } from './CaixaCarryoverSection';
 import { ClientesPagination } from '../clientes/ClientesPagination';
 import { enviarPendentesAoFinanceiro } from './caixaHandoffUtils';
 import {
@@ -96,6 +92,7 @@ import '../clientes/clientes.css';
 import '../pets/pets-page.css';
 import '../servicos/servicos-page.css';
 import './hub-finance-page.css';
+import './hub-caixa-page.css';
 
 function formatBrl(n: number): string {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
@@ -114,6 +111,21 @@ function normalizeText(s: string): string {
 
 function round2(n: number): number {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
+
+function caixaQueueRank(item: HubFinanceDayBoardItem): number {
+  const receivable = item.billing.receivable_status;
+  if (receivable === 'paid') return 4;
+  if (receivable === 'pending' || receivable === 'partially_paid') return 1;
+  if (item.billing.comanda_id && item.billing.comanda_status === 'aberta') return 0;
+  if (!item.billing.comanda_id) return 2;
+  return 3;
+}
+
+function caixaQueueTime(item: HubFinanceDayBoardItem): number {
+  if (!item.starts_at) return Number.MAX_SAFE_INTEGER;
+  const time = new Date(item.starts_at).getTime();
+  return Number.isNaN(time) ? Number.MAX_SAFE_INTEGER : time;
 }
 
 const HubCaixaPage: React.FC = () => {
@@ -157,11 +169,20 @@ const HubCaixaPage: React.FC = () => {
   const [dayBoardPageSize, setDayBoardPageSize] = useState(25);
   const [carryoverPage, setCarryoverPage] = useState(1);
   const [carryoverPageSize, setCarryoverPageSize] = useState(25);
+  const [conferenceListOpen, setConferenceListOpen] = useState(false);
   const [openComandasBusy, setOpenComandasBusy] = useState(false);
   const [handoffReadyBusy, setHandoffReadyBusy] = useState(false);
 
   // Drawers
   const [checkoutComandaId, setCheckoutComandaId] = useState<string | null>(null);
+  const [checkoutOrigin, setCheckoutOrigin] = useState<{
+    originType: HubComandaOriginType;
+    originId: string;
+  } | null>(null);
+  const showCheckoutForComanda = (id: string) => {
+    setCheckoutOrigin(null);
+    setCheckoutComandaId(id);
+  };
   const [checkoutScheduleContext, setCheckoutScheduleContext] = useState<PackageSaleScheduleContext | null>(null);
   const [receivableDrawer, setReceivableDrawer] = useState<{
     comandaId: string;
@@ -189,6 +210,8 @@ const HubCaixaPage: React.FC = () => {
   const [conferenceComanda, setConferenceComanda] = useState<Record<string, unknown> | null>(null);
   const [sendingComandaId, setSendingComandaId] = useState<string | null>(null);
   const [sendingDayBoardKey, setSendingDayBoardKey] = useState<string | null>(null);
+  const [sessionRailTab, setSessionRailTab] = useState<'resumo' | 'historico'>('resumo');
+  const queueSectionRef = useRef<HTMLElement | null>(null);
 
   // Sessão de dia anterior aberta (dia civil America/Sao_Paulo)
   const isPreviousDaySession = isPreviousDaySaoPaulo(cashOpen?.opened_at);
@@ -434,7 +457,11 @@ const HubCaixaPage: React.FC = () => {
       });
     }
 
-    return result;
+    return [...result].sort((a, b) => {
+      const rank = caixaQueueRank(a) - caixaQueueRank(b);
+      if (rank !== 0) return rank;
+      return caixaQueueTime(a) - caixaQueueTime(b);
+    });
   }, [dayBoardItems, dayBoardSearch, atendimentosStatusFilter]);
 
   const pendingOpenComandasInUnit = useMemo(
@@ -449,14 +476,16 @@ const HubCaixaPage: React.FC = () => {
     const boardIds = new Set(
       dayBoardItems.map((item) => item.billing.comanda_id).filter(Boolean).map(String),
     );
-    return openComandas.filter((c) => {
-      if (!isCaixaCarryoverPendingComanda(c, today, { dayBoardComandaIds: boardIds })) return false;
-      if (!searchTerm) return true;
-      const guardian = normalizeText((c.guardian as { full_name?: string } | null)?.full_name ?? '');
-      const pet = normalizeText((c.pet as { name?: string } | null)?.name ?? '');
-      const title = normalizeText(formatComandaListTitle(c));
-      return guardian.includes(searchTerm) || pet.includes(searchTerm) || title.includes(searchTerm);
-    });
+    return sortCaixaCarryoverComandas(
+      openComandas.filter((c) => {
+        if (!isCaixaCarryoverPendingComanda(c, today, { dayBoardComandaIds: boardIds })) return false;
+        if (!searchTerm) return true;
+        const guardian = normalizeText((c.guardian as { full_name?: string } | null)?.full_name ?? '');
+        const pet = normalizeText((c.pet as { name?: string } | null)?.name ?? '');
+        const title = normalizeText(formatComandaListTitle(c));
+        return guardian.includes(searchTerm) || pet.includes(searchTerm) || title.includes(searchTerm);
+      }),
+    );
   }, [openComandas, atendimentosStatusFilter, dayBoardSearch, dayBoardItems]);
 
   const readyCarryoverComandas = useMemo(
@@ -516,6 +545,50 @@ const HubCaixaPage: React.FC = () => {
     [dayBoardFiltered, selectedKeys],
   );
 
+  const caixaOwnedItems = useMemo(
+    () => dayBoardItems.filter(isCaixaOwnedDayBoardItem),
+    [dayBoardItems],
+  );
+
+  const queueFilterCounts = useMemo(() => {
+    const counts = {
+      all: caixaOwnedItems.length,
+      sem_comanda: 0,
+      comanda_aberta: 0,
+      a_receber: 0,
+      recebido: 0,
+    };
+    for (const item of caixaOwnedItems) {
+      if (!item.billing.comanda_id && !item.billing.receivable_status) counts.sem_comanda += 1;
+      if (
+        item.billing.comanda_id &&
+        item.billing.comanda_status === 'aberta' &&
+        !item.billing.receivable_status
+      ) {
+        counts.comanda_aberta += 1;
+      }
+      if (
+        item.billing.receivable_status === 'pending' ||
+        item.billing.receivable_status === 'partially_paid'
+      ) {
+        counts.a_receber += 1;
+      }
+      if (item.billing.receivable_status === 'paid') counts.recebido += 1;
+    }
+    return counts;
+  }, [caixaOwnedItems]);
+
+  const focusQueueFilter = (filter: CaixaMetricFilter) => {
+    if (filter === 'a_receber' && queueFilterCounts.a_receber === 0 && queueFilterCounts.comanda_aberta > 0) {
+      setAtendimentosStatusFilter('comanda_aberta');
+    } else {
+      setAtendimentosStatusFilter(filter);
+    }
+    window.requestAnimationFrame(() => {
+      queueSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
   if (!permLoading && !hasPermission('hub.financial.read')) {
     return <Navigate to="/hub/clientes" replace />;
   }
@@ -556,19 +629,7 @@ const HubCaixaPage: React.FC = () => {
       <section className="hub-finance-page__section" style={{ marginTop: 24 }}>
         <button
           type="button"
-          className="hub-clientes__form-title"
-          style={{
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: 0,
-            fontWeight: 700,
-            fontSize: 15,
-            color: '#1a1a1a',
-          }}
+          className="hub-caixa-page__sessions-toggle"
           onClick={() => setShowSessionHistory((v) => !v)}
         >
           Sessões anteriores ({closedSessions.length})
@@ -701,7 +762,9 @@ const HubCaixaPage: React.FC = () => {
             <Lock size={28} strokeWidth={1.75} />
           </div>
           <h2 className="hub-caixa-page__closed-title">Caixa fechado</h2>
-          <p className="hub-caixa-page__closed-text">Inicie o turno para operar o caixa.</p>
+          <p className="hub-caixa-page__closed-text">
+            Inicie o turno para cobrar, vender e conferir o movimento da gaveta.
+          </p>
           {pendingOpenComandasInUnit.length > 0 ? (
             <div className="hub-finance-page__context-warning" role="alert" style={{ marginTop: 16, maxWidth: 520 }}>
               <AlertCircle size={16} strokeWidth={2} style={{ verticalAlign: 'middle', marginRight: 6 }} />
@@ -767,7 +830,7 @@ const HubCaixaPage: React.FC = () => {
   const onOpenComanda = async (item: HubFinanceDayBoardItem) => {
     if (!canCreateReceivable) { showError('Sem permissão para abrir comanda.'); return; }
     if (item.coverage_kind === 'series_invoice' && item.series_invoice_comanda_id) {
-      navigate(`/hub/caixa/comanda/${item.series_invoice_comanda_id}`);
+      showCheckoutForComanda(item.series_invoice_comanda_id);
       return;
     }
     if (item.coverage_kind === 'series_pending') {
@@ -781,29 +844,8 @@ const HubCaixaPage: React.FC = () => {
       showError('Não foi possível determinar a origem da comanda para esta internação.');
       return;
     }
-    setDayBoardBusy(true);
-    try {
-      const detail = await hubComandaApi.openComanda({
-        clinic_id: clinicId,
-        origin_type: origin.origin_type,
-        origin_id: origin.origin_id,
-        unit_id: unitId,
-      });
-      const comandaId = (detail.comanda as Record<string, unknown>)?.id as string | undefined;
-      showSuccess('Comanda aberta.');
-      if (comandaId) navigate(`/hub/caixa/comanda/${comandaId}`);
-      else await loadDayBoard();
-    } catch (e: unknown) {
-      const msg = (e as Error)?.message ?? '';
-      if (msg.includes('Já existe comanda aberta')) {
-        await loadDayBoard();
-        showError('Já existe uma comanda aberta para este atendimento. Use o botão Editar.');
-      } else {
-        showError(msg || 'Erro ao abrir comanda');
-      }
-    } finally {
-      setDayBoardBusy(false);
-    }
+    setCheckoutComandaId(null);
+    setCheckoutOrigin({ originType: origin.origin_type, originId: origin.origin_id });
   };
 
   const onEditComanda = (item: HubFinanceDayBoardItem) => {
@@ -881,7 +923,7 @@ const HubCaixaPage: React.FC = () => {
   };
 
   const onCheckoutFromBoard = (item: HubFinanceDayBoardItem) => {
-    if (item.billing.comanda_id) setCheckoutComandaId(item.billing.comanda_id);
+    if (item.billing.comanda_id) showCheckoutForComanda(item.billing.comanda_id);
   };
 
   const openReceivableSidePanel = (
@@ -907,7 +949,7 @@ const HubCaixaPage: React.FC = () => {
       return;
     }
     // Side panel da comanda (ComandaCheckoutDrawer / HubSidePanel).
-    setCheckoutComandaId(comandaId);
+    showCheckoutForComanda(comandaId);
   };
 
   const findDayBoardItemForHistory = (item: CaixaSessionHistoryItem): HubFinanceDayBoardItem | null => {
@@ -1008,7 +1050,7 @@ const HubCaixaPage: React.FC = () => {
     if (items.length === 1) {
       const only = items[0];
       if (only.comandaId) {
-        setCheckoutComandaId(only.comandaId);
+        showCheckoutForComanda(only.comandaId);
         return;
       }
     }
@@ -1058,6 +1100,7 @@ const HubCaixaPage: React.FC = () => {
           origin_type: origin.origin_type,
           origin_id: origin.origin_id,
           unit_id: unitId,
+          scope: 'checkout',
         });
         comandaId = (detail.comanda as Record<string, unknown>).id as string;
       }
@@ -1224,154 +1267,137 @@ const HubCaixaPage: React.FC = () => {
           Há um turno aberto de um dia anterior. Encerre o turno e inicie um novo para o dia de hoje.
         </div>
       )}
-      <div className="hub-caixa-page__session-bar">
-        <div className="hub-caixa-page__session-meta">
-          {cashOpen?.opened_by_staff && !isPreviousDaySession ? (
-            <>
-              <User size={13} aria-hidden />
-              <span>
-                Caixa aberto por{' '}
-                <strong>
-                  {cashOpen.opened_by_staff.display_name ?? cashOpen.opened_by_staff.full_name ?? 'desconhecido'}
-                </strong>
-                {cashOpen.opened_at &&
-                  ` às ${new Date(cashOpen.opened_at).toLocaleString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`}
-              </span>
-            </>
-          ) : null}
-        </div>
-        <div className="hub-caixa-page__session-actions">
-          {cashOpen ? (
-            <>
+      <header className="hub-caixa-page__command">
+        <div className="hub-caixa-page__command-top">
+          <div className="hub-caixa-page__session-status">
+            <span
+              className={`hub-caixa-page__live-dot${isPreviousDaySession ? ' hub-caixa-page__live-dot--warn' : ''}`}
+              aria-hidden
+            />
+            <div className="hub-caixa-page__session-status-copy">
+              <p className="hub-caixa-page__session-status-title">
+                {isPreviousDaySession ? 'Turno de outro dia ainda aberto' : 'Turno aberto'}
+              </p>
+              <p className="hub-caixa-page__session-status-meta">
+                {cashOpen?.opened_by_staff ? (
+                  <>
+                    <User size={12} aria-hidden style={{ verticalAlign: '-1px', marginRight: 4 }} />
+                    {cashOpen.opened_by_staff.display_name ?? cashOpen.opened_by_staff.full_name ?? 'Operador'}
+                    {cashOpen.opened_at
+                      ? ` · desde ${new Date(cashOpen.opened_at).toLocaleString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+                      : ''}
+                  </>
+                ) : (
+                  'Caixa em operação nesta unidade'
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="hub-caixa-page__session-actions">
+            {cashOpen ? (
+              <>
+                <div className="hub-caixa-page__session-actions-group">
+                  <button
+                    type="button"
+                    className="hub-clientes__btn hub-clientes__btn--primary"
+                    disabled={!canCreateReceivable}
+                    onClick={() => setShowQuickSale(true)}
+                  >
+                    <ShoppingBag size={15} strokeWidth={2} />
+                    Venda rápida
+                  </button>
+                  <button
+                    type="button"
+                    className="hub-clientes__btn hub-clientes__btn--ghost"
+                    disabled={!canCreateReceivable}
+                    onClick={() => setShowSellPackage(true)}
+                  >
+                    <Package size={15} strokeWidth={2} />
+                    Vender pacote
+                  </button>
+                </div>
+                <span className="hub-caixa-page__session-actions-split" aria-hidden />
+                <div className="hub-caixa-page__session-actions-group">
+                  {canReversePayments ? (
+                    <button
+                      type="button"
+                      className={`hub-clientes__btn hub-clientes__btn--ghost${showEstornos ? ' hub-caixa-page__session-action--active' : ''}`}
+                      aria-expanded={showEstornos}
+                      title="Estornar pagamentos (inclui venda rápida de dias anteriores)"
+                      onClick={() => {
+                        setShowSangriaPanel(false);
+                        setShowEstornos(true);
+                      }}
+                    >
+                      <RotateCcw size={15} strokeWidth={2} aria-hidden />
+                      Estornos
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={`hub-clientes__btn hub-clientes__btn--ghost${showSangriaPanel ? ' hub-caixa-page__session-action--active' : ''}`}
+                    aria-expanded={showSangriaPanel}
+                    title="Sangria: retirada de dinheiro da gaveta. Suprimento: entrada de dinheiro na gaveta."
+                    onClick={() => {
+                      setShowEstornos(false);
+                      setShowSangriaPanel(true);
+                    }}
+                  >
+                    <Coins size={15} strokeWidth={2} aria-hidden />
+                    Sangria / Suprimento
+                  </button>
+                  {hasPermission('hub.cash.session') ? (
+                    <button
+                      type="button"
+                      className="hub-clientes__btn hub-clientes__btn--ghost hub-caixa-page__session-action--close"
+                      onClick={() => {
+                        setShowEncerrarTurno(true);
+                        void load();
+                      }}
+                    >
+                      <Lock size={15} strokeWidth={2} />
+                      Encerrar turno
+                    </button>
+                  ) : null}
+                </div>
+              </>
+            ) : hasPermission('hub.cash.session') ? (
               <button
                 type="button"
                 className="hub-clientes__btn hub-clientes__btn--primary"
-                disabled={!canCreateReceivable}
-                onClick={() => setShowQuickSale(true)}
+                onClick={() => setShowIniciarTurno(true)}
               >
-                <ShoppingBag size={15} strokeWidth={2} />
-                Venda rápida
+                <Unlock size={15} strokeWidth={2} />
+                Iniciar turno
               </button>
-              <button
-                type="button"
-                className="hub-clientes__btn hub-clientes__btn--ghost"
-                disabled={!canCreateReceivable}
-                onClick={() => setShowSellPackage(true)}
-              >
-                <Package size={15} strokeWidth={2} />
-                Vender pacote
-              </button>
-              {canReversePayments ? (
-                <button
-                  type="button"
-                  className={`hub-clientes__btn hub-clientes__btn--ghost${showEstornos ? ' hub-caixa-page__session-action--active' : ''}`}
-                  aria-expanded={showEstornos}
-                  title="Estornar pagamentos (inclui venda rápida de dias anteriores)"
-                  onClick={() => {
-                    setShowSangriaPanel(false);
-                    setShowEstornos(true);
-                  }}
-                >
-                  <RotateCcw size={15} strokeWidth={2} aria-hidden />
-                  Estornos
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className={`hub-clientes__btn hub-clientes__btn--ghost${showSangriaPanel ? ' hub-caixa-page__session-action--active' : ''}`}
-                aria-expanded={showSangriaPanel}
-                title="Sangria: retirada de dinheiro da gaveta. Suprimento: entrada de dinheiro na gaveta."
-                onClick={() => {
-                  setShowEstornos(false);
-                  setShowSangriaPanel(true);
-                }}
-              >
-                <Coins size={15} strokeWidth={2} aria-hidden />
-                Sangria / Suprimento
-              </button>
-              {hasPermission('hub.cash.session') ? (
-                <button
-                  type="button"
-                  className="hub-clientes__btn hub-clientes__btn--ghost"
-                  onClick={() => {
-                    setShowEncerrarTurno(true);
-                    // Atualiza o resumo ao abrir para não mostrar valores desatualizados/zerados.
-                    void load();
-                  }}
-                >
-                  <Lock size={15} strokeWidth={2} />
-                  Encerrar turno
-                </button>
-              ) : null}
-            </>
-          ) : hasPermission('hub.cash.session') ? (
-            <button
-              type="button"
-              className="hub-clientes__btn hub-clientes__btn--primary"
-              onClick={() => setShowIniciarTurno(true)}
-            >
-              <Unlock size={15} strokeWidth={2} />
-              Iniciar turno
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      <CaixaMetricsRow
-        loading={loading || refreshing}
-        pending={pending}
-        cashOpen={!!cashOpen}
-        cashOpenedAt={cashOpen?.opened_at}
-        sessionReceivedTotal={methodsTotal}
-        dayPendingTotal={dayPendingTotal}
-        expectedBalance={expectedBalance}
-        dayBoardCount={dayBoardItems.length}
-      />
-
-      {/* ── Colunas: Movimentações | Histórico ── */}
-      <div className="hub-caixa-page__ops-row">
-        <div className="hub-caixa-page__col">
-          <CaixaSessionMovementsCard
-            cashOpen={!!cashOpen}
-            loadingMethods={(loading || refreshing) && acceptedPaymentMethods.length === 0}
-            methodsEntries={methodsEntries}
-            methodsTotal={methodsTotal}
-            depositsTotal={cashSummary?.summary.deposits_total ?? 0}
-            withdrawalsTotal={cashSummary?.summary.withdrawals_total ?? 0}
-            dayPendingTotal={dayPendingTotal}
-            cardFeeTotal={cashSummary?.summary.card_fee_total ?? 0}
-            cardNetTotal={cashSummary?.summary.card_net_total ?? 0}
-            cardWithoutFeeGrossTotal={cashSummary?.summary.card_without_fee_gross_total ?? 0}
-          />
-        </div>
-
-        <div className="hub-caixa-page__col">
-          <div className="hub-caixa-page__card hub-caixa-page__card--ops">
-            <h3
-              className="hub-caixa-page__card-title"
-              title="Pagamentos da sessão e cobranças do painel do dia"
-            >
-              Histórico da sessão
-            </h3>
-            {!cashOpen ? (
-              <p className="hub-caixa-page__empty">Inicie o turno para ver o histórico de movimentos.</p>
-            ) : sessionHistoryItems.length === 0 ? (
-              <p className="hub-caixa-page__empty">Nenhuma movimentação ou cobrança no painel do dia.</p>
-            ) : (
-              <div className="hub-caixa-page__card-body hub-caixa-page__history-scroll">
-                <CaixaSessionHistoryTimeline
-                  items={sessionHistoryItems}
-                  onSelect={onSelectSessionHistory}
-                />
-              </div>
-            )}
+            ) : null}
           </div>
         </div>
-      </div>
+        <CaixaMetricsRow
+          loading={loading || refreshing}
+          pending={queueFilterCounts.sem_comanda}
+          pendingUnit={pending}
+          cashOpen={!!cashOpen}
+          cashOpenedAt={cashOpen?.opened_at}
+          sessionReceivedTotal={methodsTotal}
+          dayPendingTotal={dayPendingTotal}
+          expectedBalance={expectedBalance}
+          dayBoardCount={dayBoardItems.length}
+          onFilterQueue={focusQueueFilter}
+        />
+      </header>
 
-      {/* ── Ações pendentes do caixa ── */}
-      <section className="hub-finance-page__section">
-        <h2 className="hub-clientes__form-title">Ações pendentes do caixa</h2>
+      <div className="hub-caixa-page__workspace">
+      <section className="hub-caixa-page__queue" ref={queueSectionRef}>
+        <div className="hub-caixa-page__queue-head">
+          <div>
+            <h2 className="hub-clientes__form-title">Ações pendentes do caixa</h2>
+            <p className="hub-caixa-page__queue-sub">
+              Busque o pet ou tutor, filtre o que falta cobrar e use Receber ou Abrir na linha.
+              Comandas de outros recortes ficam abaixo da fila do dia.
+            </p>
+          </div>
+        </div>
         <div className="hub-dayboard__toolbar">
           <HubDayNav
             dateFieldId="dayboard-date"
@@ -1422,6 +1448,7 @@ const HubCaixaPage: React.FC = () => {
                 onClick={() => setAtendimentosStatusFilter(f.id)}
               >
                 {f.label}
+                <span className="hub-caixa-page__filter-count">{queueFilterCounts[f.id]}</span>
               </button>
             ))}
           </div>
@@ -1482,6 +1509,7 @@ const HubCaixaPage: React.FC = () => {
                   onCheckout={onCheckoutFromBoard}
                   onSendToFinanceiro={onSendToFinanceiro}
                   sendingKey={sendingDayBoardKey}
+                  openingKey={null}
                   onWaive={onWaiveFromBoard}
                   onMarkExecution={onMarkExecutionFromBoard}
                   onShareComanda={onShareComanda}
@@ -1516,184 +1544,92 @@ const HubCaixaPage: React.FC = () => {
               <HubLoading variant="block" label="Carregando pendentes fora do painel…" />
             ) : null}
 
-            {extraComandas.length > 0 && (
-                <div className="hub-dayboard__group" style={{ marginTop: 16 }}>
-                  <div className="hub-dayboard__group-header" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                    <span className="hub-dayboard__group-name">
-                      Conferência — pendentes fora do painel ({extraComandas.length})
-                    </span>
-                    {canCreateReceivable && readyCarryoverComandas.length > 0 ? (
-                      <button
-                        type="button"
-                        className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
-                        disabled={handoffReadyBusy || dayBoardBusy}
-                        onClick={onHandoffReadyCarryoverBatch}
-                      >
-                        <SendHorizonal size={14} strokeWidth={2} aria-hidden />
-                        Enviar prontos ao financeiro ({readyCarryoverComandas.length})
-                      </button>
-                    ) : null}
-                  </div>
-                  <p className="hub-clientes__muted" style={{ margin: '6px 0 0', fontSize: 13, lineHeight: 1.45, maxWidth: 720 }}>
-                    Operação incompleta ou falta executor: abra a conferência no painel — com permissão você conclui o
-                    status e marca o executor sem sair do caixa. Prontas podem ir ao financeiro sem travar o turno.
-                  </p>
-                  <div className="hub-clientes__table-wrap" style={{ marginTop: 10 }}>
-                    <table className="hub-clientes__table hub-finance-page__table">
-                      <thead>
-                        <tr>
-                          <th>Tutor / Pet</th>
-                          <th>Origem</th>
-                          <th>Situação</th>
-                          <th className="hub-finance-page__th-num">A receber</th>
-                          <th>Aberta em</th>
-                          <th>Ações</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {extraComandasPaged.map((c) => {
-                          const guardian = c.guardian as { full_name?: string } | null;
-                          const pet = c.pet as { name?: string } | null;
-                          const tutorPet = [guardian?.full_name, pet?.name].filter(Boolean).join(' / ') || '—';
-                          const servicesTitle = formatComandaListTitle(c);
-                          const originLabel = formatComandaOriginLabel(c.origin_type);
-                          const kind = resolveCaixaCarryoverConferenceKind(c);
-                          const amount = Number(c.balance_due ?? c.total_amount ?? 0);
-                          const badgeClass =
-                            kind === 'ready'
-                              ? 'hub-dayboard__badge hub-dayboard__badge--open'
-                              : kind === 'needs_executor'
-                                ? 'hub-dayboard__badge hub-dayboard__badge--warn'
-                                : 'hub-dayboard__badge hub-dayboard__badge--pending';
-                          const conferenceLabel =
-                            kind === 'origin_cancelled'
-                              ? 'Conferir cancelamento'
-                              : kind === 'needs_executor'
-                                ? 'Conferir executor'
-                                : kind === 'operational_incomplete'
-                                  ? 'Conferir operação'
-                                  : 'Conferir';
-                          return (
-                            <tr key={String(c.id)}>
-                              <td>
-                                <div style={{ fontWeight: 600 }}>{tutorPet}</div>
-                                <div className="hub-clientes__muted" style={{ fontSize: 12 }}>
-                                  {servicesTitle}
-                                </div>
-                              </td>
-                              <td><span className="hub-clientes__muted">{originLabel}</span></td>
-                              <td>
-                                <span
-                                  className={badgeClass}
-                                  style={
-                                    kind === 'origin_cancelled'
-                                      ? { background: '#fee2e2', color: '#b91c1c', borderColor: '#fca5a5' }
-                                      : undefined
-                                  }
-                                >
-                                  {caixaCarryoverConferenceLabel(kind)}
-                                </span>
-                              </td>
-                              <td className="hub-finance-page__td-num">{formatBrl(amount)}</td>
-                              <td>
-                                {c.opened_at
-                                  ? new Date(String(c.opened_at)).toLocaleDateString('pt-BR', {
-                                      day: '2-digit',
-                                      month: '2-digit',
-                                      year: 'numeric',
-                                    })
-                                  : '—'}
-                              </td>
-                              <td>
-                                <div
-                                  className="hub-dayboard__item-actions"
-                                  style={{ flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}
-                                >
-                                  {kind === 'operational_incomplete' ||
-                                  kind === 'needs_executor' ||
-                                  kind === 'origin_cancelled' ? (
-                                    <button
-                                      type="button"
-                                      className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
-                                      title={conferenceLabel}
-                                      aria-label={conferenceLabel}
-                                      onClick={() => setConferenceComanda(c)}
-                                    >
-                                      <ExternalLink size={14} strokeWidth={2} aria-hidden />
-                                      {conferenceLabel}
-                                    </button>
-                                  ) : null}
-                                  {canCreateReceivable && kind === 'ready' ? (
-                                    <button
-                                      type="button"
-                                      className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
-                                      title="Enviar ao financeiro"
-                                      aria-label="Enviar ao financeiro"
-                                      aria-busy={sendingComandaId === String(c.id)}
-                                      disabled={dayBoardBusy}
-                                      onClick={() => void onSendCarryoverToFinanceiro(String(c.id))}
-                                    >
-                                      {sendingComandaId === String(c.id) ? (
-                                        <Loader2
-                                          size={14}
-                                          strokeWidth={2}
-                                          className="hub-finance-page__spin"
-                                          aria-hidden
-                                        />
-                                      ) : (
-                                        <SendHorizonal size={14} strokeWidth={2} aria-hidden />
-                                      )}
-                                      {sendingComandaId === String(c.id) ? 'Enviando…' : 'Financeiro'}
-                                    </button>
-                                  ) : null}
-                                  {canCreateReceivable && (
-                                    <button
-                                      type="button"
-                                      className="hub-dayboard__action-btn"
-                                      title="Editar comanda"
-                                      aria-label="Editar comanda"
-                                      onClick={() => navigate(`/hub/caixa/comanda/${String(c.id)}`)}
-                                    >
-                                      <Pencil size={15} strokeWidth={2} />
-                                    </button>
-                                  )}
-                                  {canCreateReceivable && (
-                                    <button
-                                      type="button"
-                                      className="hub-dayboard__action-btn hub-dayboard__action-btn--primary"
-                                      title="Cobrar agora"
-                                      aria-label="Cobrar agora"
-                                      onClick={() => setCheckoutComandaId(String(c.id))}
-                                    >
-                                      <Coins size={15} strokeWidth={2} />
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                  {extraComandas.length > carryoverPageSize ? (
-                    <ClientesPagination
-                      page={carryoverPage}
-                      pageSize={carryoverPageSize}
-                      total={extraComandas.length}
-                      entityLabel="pendentes"
-                      onPageChange={setCarryoverPage}
-                      onPageSizeChange={(n) => {
-                        setCarryoverPageSize(n);
-                        setCarryoverPage(1);
-                      }}
-                    />
-                  ) : null}
-                </div>
-            )}
+            {extraComandas.length > 0 ? (
+              <CaixaCarryoverSection
+                comandas={extraComandas}
+                paged={extraComandasPaged}
+                open={conferenceListOpen}
+                onToggle={() => setConferenceListOpen((v) => !v)}
+                canCreateReceivable={canCreateReceivable}
+                readyCount={readyCarryoverComandas.length}
+                handoffReadyBusy={handoffReadyBusy}
+                dayBoardBusy={dayBoardBusy}
+                sendingComandaId={sendingComandaId}
+                page={carryoverPage}
+                pageSize={carryoverPageSize}
+                onHandoffReady={onHandoffReadyCarryoverBatch}
+                onConference={setConferenceComanda}
+                onSendToFinanceiro={(id) => void onSendCarryoverToFinanceiro(id)}
+                onEdit={(id) => navigate(`/hub/caixa/comanda/${id}`)}
+                onCharge={showCheckoutForComanda}
+                onPageChange={setCarryoverPage}
+                onPageSizeChange={(n) => {
+                  setCarryoverPageSize(n);
+                  setCarryoverPage(1);
+                }}
+              />
+            ) : null}
           </>
         )}
       </section>
+      <aside className="hub-caixa-page__rail" aria-label="Resumo do turno">
+        <div className="hub-caixa-page__rail-tabs" role="tablist" aria-label="Painel do turno">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sessionRailTab === 'resumo'}
+            className={`hub-caixa-page__rail-tab${sessionRailTab === 'resumo' ? ' hub-caixa-page__rail-tab--active' : ''}`}
+            onClick={() => setSessionRailTab('resumo')}
+          >
+            Resumo
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sessionRailTab === 'historico'}
+            className={`hub-caixa-page__rail-tab${sessionRailTab === 'historico' ? ' hub-caixa-page__rail-tab--active' : ''}`}
+            onClick={() => setSessionRailTab('historico')}
+          >
+            Histórico
+          </button>
+        </div>
+        {sessionRailTab === 'resumo' ? (
+          <CaixaSessionMovementsCard
+            cashOpen={!!cashOpen}
+            loadingMethods={(loading || refreshing) && acceptedPaymentMethods.length === 0}
+            methodsEntries={methodsEntries}
+            methodsTotal={methodsTotal}
+            depositsTotal={cashSummary?.summary.deposits_total ?? 0}
+            withdrawalsTotal={cashSummary?.summary.withdrawals_total ?? 0}
+            dayPendingTotal={dayPendingTotal}
+            cardFeeTotal={cashSummary?.summary.card_fee_total ?? 0}
+            cardNetTotal={cashSummary?.summary.card_net_total ?? 0}
+            cardWithoutFeeGrossTotal={cashSummary?.summary.card_without_fee_gross_total ?? 0}
+          />
+        ) : (
+          <div className="hub-caixa-page__card hub-caixa-page__card--ops">
+            <h3
+              className="hub-caixa-page__card-title"
+              title="Pagamentos da sessão e cobranças do painel do dia"
+            >
+              Histórico da sessão
+            </h3>
+            {!cashOpen ? (
+              <p className="hub-caixa-page__empty">Inicie o turno para ver o histórico de movimentos.</p>
+            ) : sessionHistoryItems.length === 0 ? (
+              <p className="hub-caixa-page__empty">Nenhuma movimentação ou cobrança no painel do dia.</p>
+            ) : (
+              <div className="hub-caixa-page__card-body hub-caixa-page__history-scroll">
+                <CaixaSessionHistoryTimeline
+                  items={sessionHistoryItems}
+                  onSelect={onSelectSessionHistory}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </aside>
+      </div>
 
       {cashSummary?.summary?.snapshot_frozen &&
       cashSummary?.post_close_adjustments &&
@@ -1718,22 +1654,10 @@ const HubCaixaPage: React.FC = () => {
 
       {/* ── Histórico de sessões fechadas ── */}
       {closedSessions.length > 0 && (
-        <section className="hub-finance-page__section">
+        <section className="hub-finance-page__section hub-caixa-page__sessions">
           <button
             type="button"
-            className="hub-clientes__form-title"
-            style={{
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: 0,
-              fontWeight: 700,
-              fontSize: 15,
-              color: '#1a1a1a',
-            }}
+            className="hub-caixa-page__sessions-toggle"
             onClick={() => setShowSessionHistory((v) => !v)}
           >
             Sessões anteriores ({closedSessions.length})
@@ -2007,17 +1931,21 @@ const HubCaixaPage: React.FC = () => {
         onBundleCreated={(id) => navigate(`/hub/financeiro/cobranca-lote/${id}/pronto-para-envio`)}
       />
 
-      {clinicId && checkoutComandaId && unitId ? (
+      {clinicId && unitId && (checkoutComandaId || checkoutOrigin) ? (
         <ComandaCheckoutDrawer
-          key={checkoutComandaId}
-          open={!!checkoutComandaId}
+          key={checkoutComandaId ?? `${checkoutOrigin?.originType}:${checkoutOrigin?.originId}`}
+          open
           onClose={() => {
             setCheckoutComandaId(null);
+            setCheckoutOrigin(null);
             setCheckoutScheduleContext(null);
+            void loadDayBoard();
           }}
           clinicId={clinicId}
           unitId={unitId}
-          comandaId={checkoutComandaId}
+          {...(checkoutComandaId
+            ? { comandaId: checkoutComandaId }
+            : { originType: checkoutOrigin!.originType, originId: checkoutOrigin!.originId })}
           packageSaleSchedule={checkoutScheduleContext}
           cashSessionId={cashChecked ? (cashOpen?.id ?? null) : undefined}
           acceptedPaymentMethods={paymentCheckoutReady ? acceptedPaymentMethods : undefined}
@@ -2035,6 +1963,7 @@ const HubCaixaPage: React.FC = () => {
                   : 'Cobrança concluída.',
             );
             setCheckoutComandaId(null);
+            setCheckoutOrigin(null);
             setCheckoutScheduleContext(null);
             // onDataChanged já recarregou o caixa quando o checkout concluiu.
             if (kind === 'leave_pending') {
@@ -2147,7 +2076,7 @@ const HubCaixaPage: React.FC = () => {
                   void onOpenComanda(boardItem);
                 }}
               >
-                {dayBoardBusy ? 'Abrindo…' : 'Abrir comanda'}
+                Abrir comanda
               </button>
             ) : null}
             {selectedCashItem?.row_kind === 'payment' &&
@@ -2290,7 +2219,7 @@ const HubCaixaPage: React.FC = () => {
         unitId={unitId}
         onClose={() => setShowSellPackage(false)}
         onCheckout={(comandaId, intent, scheduleContext) => {
-          setCheckoutComandaId(comandaId);
+          showCheckoutForComanda(comandaId);
           setCheckoutScheduleContext(intent === 'checkout_and_schedule' ? scheduleContext : null);
         }}
       />
@@ -2302,7 +2231,7 @@ const HubCaixaPage: React.FC = () => {
           navigate(`/hub/caixa/comanda/${comandaId}`);
         }}
         onCheckout={(comandaId) => {
-          setCheckoutComandaId(comandaId);
+          showCheckoutForComanda(comandaId);
           setCheckoutScheduleContext(null);
         }}
       />
@@ -2338,7 +2267,7 @@ const HubCaixaPage: React.FC = () => {
             if (errors.length > 0) {
               const detail = errors[0];
               showWarning(
-                `O caixa foi fechado, mas ${errors.length} comanda(s) seguem abertas. Resolva execução, cobrança ou envio ao financeiro. ${detail}`,
+                `O caixa foi fechado, mas ${errors.length} comanda(s) seguem abertas. Resolva cobrança, operação ou envio ao financeiro. ${detail}`,
                 'Caixa fechado com pendências',
               );
             } else {
@@ -2359,7 +2288,7 @@ const HubCaixaPage: React.FC = () => {
         }
         onClose={() => setConferenceComanda(null)}
         onRefresh={refreshAfterConference}
-        onCheckout={(id) => setCheckoutComandaId(id)}
+        onCheckout={(id) => showCheckoutForComanda(id)}
         onEditComanda={(id) => navigate(`/hub/caixa/comanda/${id}`)}
         onSendToFinanceiro={(id) => void onSendFromConference(id)}
         queuePosition={conferenceIndex >= 0 ? conferenceIndex + 1 : null}
@@ -2372,7 +2301,6 @@ const HubCaixaPage: React.FC = () => {
         }
         showError={showError}
         showSuccess={showSuccess}
-        busy={dayBoardBusy || openComandasBusy}
       />
 
       <MarkExecutionModal

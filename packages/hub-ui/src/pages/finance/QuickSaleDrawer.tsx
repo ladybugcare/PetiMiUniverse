@@ -8,6 +8,7 @@ import { hubServiceTypesApi, type HubServiceType } from '../../api/hubServiceTyp
 import { hubInventoryApi, type HubInventoryItem, type HubInventoryLotRow } from '../../api/hubInventoryApi';
 import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
 import { HubSidePanel } from '../../components/HubSidePanel';
+import { HubCancelButton } from '../../components/HubCancelButton';
 import { useAlert } from '../../components/AlertProvider';
 import { HubLoading } from '../../components/HubLoading';
 import { QuickSaleCart } from './QuickSaleCart';
@@ -19,8 +20,9 @@ import {
   parseMoney,
   type ComandaItemDraft,
 } from './comandaItemDraft';
-import { isValidBrTaxId } from '../../utils/formatBrTaxId';
 import { isValidBrPhone } from '../../utils/formatBrPhone';
+import { useGuardianCpfRequired } from '../../hooks/useGuardianCpfRequired';
+import { phonesMatch, taxIdsMatch, validateGuardianTaxIdInput } from '../../utils/guardianTaxIdUi';
 import { normalizeProductQtyInput } from './quickSaleQty';
 import { matchInventoryByCode, pickLotWithStock } from '../../utils/inventoryCodeMatch';
 import '../clientes/clientes.css';
@@ -46,6 +48,10 @@ function isSellableProduct(p: HubInventoryItem): boolean {
   if (p.item_kind !== 'product') return false;
   const purpose = (p.sale_purpose ?? '').trim().toUpperCase();
   return !purpose || purpose === 'SALE';
+}
+
+function digitsOnly(s: string): string {
+  return s.replace(/\D/g, '');
 }
 
 function lotOnHand(lots: HubInventoryLotRow[], lotId: string | null | undefined): number {
@@ -83,7 +89,9 @@ function stockIssueForItems(
 
 export const QuickSaleDrawer: React.FC<Props> = ({ open, unitId, onClose, onOpened, onCheckout }) => {
   const clinicId = getStoredClinicId();
+  const guardianCpfRequired = useGuardianCpfRequired(clinicId);
   const { showError } = useAlert();
+  const [phoneDupHint, setPhoneDupHint] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [guardians, setGuardians] = useState<HubGuardian[]>([]);
@@ -440,33 +448,48 @@ export const QuickSaleDrawer: React.FC<Props> = ({ open, unitId, onClose, onOpen
       setCreateError('Telefone inválido (use DDD + número).');
       return;
     }
-    if (!taxId.trim()) {
-      setCreateError('Informe o CPF.');
-      return;
-    }
-    if (!isValidBrTaxId(taxId)) {
-      setCreateError('CPF/CNPJ inválido.');
+    const taxError = validateGuardianTaxIdInput({
+      clientKind: 'individual',
+      taxId,
+      guardianCpfRequired,
+    });
+    if (taxError) {
+      setCreateError(taxError);
       return;
     }
 
     setCreatingGuardian(true);
     try {
-      const q = digitsOnly(taxId).length >= 11 ? digitsOnly(taxId) : phone.trim();
-      if (q) {
-        const { guardians: hits } = await hubGuardiansApi.list(clinicId, false, { status: 'active', q });
-        const hit = hits[0];
+      const taxDigits = digitsOnly(taxId);
+      if (taxDigits.length >= 11) {
+        const { guardians: hits } = await hubGuardiansApi.list(clinicId, false, { status: 'active', q: taxDigits });
+        const hit = hits.find((g) => taxIdsMatch(g.tax_id, taxDigits));
         if (hit) {
           setCreateError(`Cliente já cadastrado: ${hit.full_name}. Selecione-o na lista.`);
           setCreatingGuardian(false);
           return;
         }
+      } else if (phone.trim()) {
+        const { guardians: hits } = await hubGuardiansApi.list(clinicId, false, {
+          status: 'active',
+          q: phone.trim(),
+        });
+        const hit = hits.find((g) => phonesMatch(g.phone, phone));
+        if (hit && !phoneDupHint) {
+          setPhoneDupHint(
+            `Já existe cliente com este telefone: ${hit.full_name}. Confira e clique em cadastrar de novo para continuar.`,
+          );
+          setCreatingGuardian(false);
+          return;
+        }
+        if (!hit) setPhoneDupHint(null);
       }
       const { guardian } = await hubGuardiansApi.create({
         clinic_id: clinicId,
         client_kind: 'individual',
         full_name: fullName.trim(),
         phone: phone.trim(),
-        tax_id: taxId.trim(),
+        tax_id: taxId.trim() || null,
         lead_source: 'Passante',
       });
       setGuardians((prev) => {
@@ -478,6 +501,7 @@ export const QuickSaleDrawer: React.FC<Props> = ({ open, unitId, onClose, onOpen
       setFullName('');
       setPhone('');
       setTaxId('');
+      setPhoneDupHint(null);
     } catch (e: unknown) {
       setCreateError((e as Error)?.message || 'Erro ao cadastrar tutor');
     } finally {
@@ -502,6 +526,7 @@ export const QuickSaleDrawer: React.FC<Props> = ({ open, unitId, onClose, onOpen
         pet_id: petId || null,
         unit_id: unitId,
         manual_lines: [],
+        scope: 'checkout',
       });
       comandaId = (detail.comanda as Record<string, unknown>).id as string;
       await hubComandaApi.addItems(comandaId, {
@@ -571,6 +596,7 @@ export const QuickSaleDrawer: React.FC<Props> = ({ open, unitId, onClose, onOpen
                 pet_id: petId || null,
                 unit_id: unitId!,
                 manual_lines: [],
+                scope: 'checkout',
               })
             ).comanda.id as string;
       onOpened(comandaId);
@@ -594,10 +620,8 @@ export const QuickSaleDrawer: React.FC<Props> = ({ open, unitId, onClose, onOpen
       titleIcon={<ShoppingBag size={20} strokeWidth={1.75} />}
       subtitle="Passe o código, monte o carrinho e cobre — tutor e pet são opcionais."
       footer={
-        <div className="hub-sell-package__footer">
-          <button type="button" className="hub-clientes__btn hub-clientes__btn--ghost" onClick={onClose} disabled={submitting}>
-            Cancelar
-          </button>
+        <>
+          <HubCancelButton onClick={onClose} disabled={submitting} />
           <button
             type="button"
             className="hub-clientes__btn hub-clientes__btn--ghost"
@@ -616,7 +640,7 @@ export const QuickSaleDrawer: React.FC<Props> = ({ open, unitId, onClose, onOpen
             <ShoppingBag size={16} aria-hidden />
             {submitting ? 'Abrindo…' : `Cobrar ${formatBrl(cartTotal)}`}
           </button>
-        </div>
+        </>
       }
     >
       {loading ? (
@@ -773,7 +797,7 @@ export const QuickSaleDrawer: React.FC<Props> = ({ open, unitId, onClose, onOpen
                     </div>
                     <div className="hub-clientes__field">
                       <label className="hub-clientes__label" htmlFor="quick-sale-tax">
-                        CPF
+                        CPF{guardianCpfRequired ? ' *' : ''}
                       </label>
                       <input
                         id="quick-sale-tax"
@@ -783,6 +807,7 @@ export const QuickSaleDrawer: React.FC<Props> = ({ open, unitId, onClose, onOpen
                         autoComplete="off"
                       />
                     </div>
+                    {phoneDupHint ? <p className="hub-clientes__muted">{phoneDupHint}</p> : null}
                     {createError ? <p className="hub-clientes__error">{createError}</p> : null}
                     <div className="hub-sell-package__footer" style={{ padding: 0, marginTop: 8 }}>
                       <button

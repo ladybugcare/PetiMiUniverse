@@ -5,6 +5,7 @@ import HubFiscalSubnav from './HubFiscalSubnav';
 import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
 import './fiscal-page.css';
+import '../hub-compact-listings.css';
 
 const HubFiscalShell: React.FC = () => {
   return (

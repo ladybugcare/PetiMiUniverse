@@ -14,6 +14,7 @@ import '../clientes/clientes.css';
 import '../pets/pets-page.css';
 import '../servicos/servicos-page.css';
 import './orcamentos-page.css';
+import '../hub-compact-listings.css';
 import {
   BadgeCheck,
   Eye,

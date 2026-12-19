@@ -26,8 +26,14 @@ import {
   type CoatTypeValue,
   type PetBodyPorteValue,
 } from '../../utils/hubServiceTypesPricingMatrix';
-import { isValidBrTaxId } from '../../utils/formatBrTaxId';
 import { requiredFieldPtProps } from '../../utils/requiredFieldPt';
+import { useGuardianCpfRequired } from '../../hooks/useGuardianCpfRequired';
+import {
+  isGuardianTaxIdRequired,
+  phonesMatch,
+  taxIdsMatch,
+  validateGuardianTaxIdInput,
+} from '../../utils/guardianTaxIdUi';
 
 export type QuickRegisterGuardianResult = { id: string; full_name: string };
 export type QuickRegisterPetResult = {
@@ -142,6 +148,8 @@ export const ReceptionQuickRegisterPanel: React.FC<Props> = ({
   const [petRows, setPetRows] = useState<PetDraft[]>(() => [newPetDraft()]);
 
   const isCompany = clientKind === 'company';
+  const guardianCpfRequired = useGuardianCpfRequired(clinicId);
+  const taxRequired = isGuardianTaxIdRequired(clientKind, guardianCpfRequired);
 
   useEffect(() => {
     if (!open) {
@@ -176,21 +184,30 @@ export const ReceptionQuickRegisterPanel: React.FC<Props> = ({
 
   const checkDuplicateGuardian = async () => {
     if (!clinicId || petsOnly) return;
-    const q = digitsOnly(taxId).length >= 11 ? digitsOnly(taxId) : phone.trim();
-    if (!q) {
-      setDuplicateHint(null);
-      return;
-    }
+    const taxDigits = digitsOnly(taxId);
+    const phoneQ = phone.trim();
     try {
-      const { guardians } = await hubGuardiansApi.list(clinicId, false, { status: 'active', q });
-      const hit = guardians[0];
-      if (hit) {
-        setDuplicateHint(
-          `Já existe o cliente «${hit.full_name}». Selecione-o na lista em vez de cadastrar de novo.`,
-        );
-      } else {
-        setDuplicateHint(null);
+      if (taxDigits.length >= 11) {
+        const { guardians } = await hubGuardiansApi.list(clinicId, false, { status: 'active', q: taxDigits });
+        const hit = guardians.find((g) => taxIdsMatch(g.tax_id, taxDigits));
+        if (hit) {
+          setDuplicateHint(
+            `Já existe o cliente «${hit.full_name}». Selecione-o na lista em vez de cadastrar de novo.`,
+          );
+          return;
+        }
       }
+      if (phoneQ) {
+        const { guardians } = await hubGuardiansApi.list(clinicId, false, { status: 'active', q: phoneQ });
+        const hit = guardians.find((g) => phonesMatch(g.phone, phoneQ));
+        if (hit) {
+          setDuplicateHint(
+            `Já existe cliente com este telefone: «${hit.full_name}». Confira antes de criar outro.`,
+          );
+          return;
+        }
+      }
+      setDuplicateHint(null);
     } catch {
       setDuplicateHint(null);
     }
@@ -269,12 +286,13 @@ export const ReceptionQuickRegisterPanel: React.FC<Props> = ({
         setError('Informe o telefone.');
         return;
       }
-      if (!taxId.trim()) {
-        setError(isCompany ? 'Informe o CNPJ.' : 'Informe o CPF.');
-        return;
-      }
-      if (!isValidBrTaxId(taxId)) {
-        setError(isCompany ? 'CNPJ inválido.' : 'CPF inválido.');
+      const taxError = validateGuardianTaxIdInput({
+        clientKind,
+        taxId,
+        guardianCpfRequired,
+      });
+      if (taxError) {
+        setError(taxError);
         return;
       }
     } else if (!guardianId) {
@@ -295,10 +313,10 @@ export const ReceptionQuickRegisterPanel: React.FC<Props> = ({
     setSubmitting(true);
     try {
       if (!petsOnly) {
-        const q = digitsOnly(taxId).length >= 11 ? digitsOnly(taxId) : phone.trim();
-        if (q) {
-          const { guardians } = await hubGuardiansApi.list(clinicId, false, { status: 'active', q });
-          const hit = guardians[0];
+        const taxDigits = digitsOnly(taxId);
+        if (taxDigits.length >= 11) {
+          const { guardians } = await hubGuardiansApi.list(clinicId, false, { status: 'active', q: taxDigits });
+          const hit = guardians.find((g) => taxIdsMatch(g.tax_id, taxDigits));
           if (hit) {
             setError(`Cliente já cadastrado: ${hit.full_name}. Selecione-o na lista.`);
             setSubmitting(false);
@@ -311,7 +329,7 @@ export const ReceptionQuickRegisterPanel: React.FC<Props> = ({
           full_name: fullName.trim(),
           legal_name: isCompany && legalName.trim() ? legalName.trim() : null,
           phone: phone.trim(),
-          tax_id: taxId.trim(),
+          tax_id: taxId.trim() || null,
           lead_source: 'Passante',
           postal_code: emptyOrNull(postalCode),
           state: emptyOrNull(stateUf),
@@ -476,6 +494,7 @@ export const ReceptionQuickRegisterPanel: React.FC<Props> = ({
                 <div className="nam-field">
                   <label className="nam-label" htmlFor="rqr-tax">
                     {isCompany ? 'CNPJ' : 'CPF'}
+                    {taxRequired ? ' *' : ''}
                   </label>
                   <HubBrTaxIdInput
                     id="rqr-tax"
@@ -485,7 +504,9 @@ export const ReceptionQuickRegisterPanel: React.FC<Props> = ({
                     onChange={setTaxId}
                     onBlur={() => void checkDuplicateGuardian()}
                     placeholder={isCompany ? '00.000.000/0000-00' : '000.000.000-00'}
-                    {...requiredFieldPtProps(isCompany ? 'Informe o CNPJ.' : 'Informe o CPF.')}
+                    {...(taxRequired
+                      ? requiredFieldPtProps(isCompany ? 'Informe o CNPJ.' : 'Informe o CPF.')
+                      : {})}
                   />
                 </div>
               </div>

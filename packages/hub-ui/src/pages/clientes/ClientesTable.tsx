@@ -51,7 +51,6 @@ export const ClientesTable: React.FC<ClientesTableProps> = ({
               <th>{nameColumnLabel}</th>
               <th>Contato</th>
               <th>Pets</th>
-              <th>Último atendimento</th>
               <th className="hub-clientes__th-status">Status</th>
               <th className="hub-clientes__th-actions">Ações</th>
             </tr>
@@ -59,7 +58,7 @@ export const ClientesTable: React.FC<ClientesTableProps> = ({
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="hub-clientes__muted" style={{ textAlign: 'center', padding: 28 }}>
+                <td colSpan={5} className="hub-clientes__muted" style={{ textAlign: 'center', padding: 28 }}>
                   Nenhum cliente encontrado com os filtros actuais.
                 </td>
               </tr>
@@ -106,20 +105,17 @@ export const ClientesTable: React.FC<ClientesTableProps> = ({
                       </div>
                     </td>
                     <td>
-                      <div className="hub-clientes__pet-dots" style={{ paddingLeft: pets.length ? 6 : 0 }}>
-                        {pets.slice(0, 4).map((p) => (
-                          <span key={p.id + p.role} className="hub-clientes__pet-dot" title={p.name}>
-                            {p.name.slice(0, 1).toUpperCase()}
-                          </span>
-                        ))}
-                        {pets.length === 0 && <span className="hub-clientes__muted">—</span>}
-                      </div>
-                    </td>
-                    <td>
-                      <span className="hub-clientes__muted">—</span>
-                      <div className="hub-clientes__muted" style={{ fontSize: 11, marginTop: 2 }}>
-                        Sem dados de agenda
-                      </div>
+                      {pets.length === 0 ? (
+                        <span className="hub-clientes__muted">—</span>
+                      ) : (
+                        <span className="hub-clientes__pet-names" title={pets.map((p) => p.name).join(', ')}>
+                          {pets
+                            .slice(0, 3)
+                            .map((p) => p.name)
+                            .join(', ')}
+                          {pets.length > 3 ? ` +${pets.length - 3}` : ''}
+                        </span>
+                      )}
                     </td>
                     <td className="hub-clientes__td-status">
                       <span

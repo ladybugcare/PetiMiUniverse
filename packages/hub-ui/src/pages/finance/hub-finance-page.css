@@ -4286,6 +4286,7 @@
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .hub-dayboard__badge--open {
@@ -4631,6 +4632,10 @@
   text-decoration: none;
 }
 
+.hub-dayboard__table .hub-clientes__pill {
+  white-space: nowrap;
+}
+
 .hub-dayboard__pill--open {
   background: #fef3c7;
   color: #92400e;
@@ -4664,6 +4669,12 @@
   align-items: flex-start;
   gap: 4px;
   max-width: 220px;
+}
+
+.hub-dayboard__coverage-note {
+  display: block;
+  font-size: 12px;
+  margin-top: 2px;
 }
 
 .hub-dayboard__group-pill {
@@ -5840,6 +5851,130 @@ h3.hub-caixa-page__card-title {
   margin-top: 0;
 }
 
+.hub-checkout-drawer__sale-date {
+  padding: 12px 14px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hub-border-subtle, #ebe6e1);
+  background: #fff;
+}
+
+.hub-checkout-drawer__sale-date-reason {
+  margin-top: 10px;
+}
+
+.hub-checkout-drawer__field {
+  display: flex;
+  flex-direction: column;
+}
+
+.hub-checkout-drawer__field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--hc-text-muted, #8e6e67);
+  cursor: default;
+}
+
+.hub-checkout-drawer__field-control {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid #d6d6d6;
+  border-radius: 10px;
+  background: #fff;
+  color: #4a3b3a;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  box-sizing: border-box;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.hub-checkout-drawer__field-control--textarea {
+  min-height: 88px;
+  padding: 10px 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.hub-checkout-drawer__field-control::placeholder {
+  color: var(--hc-text-muted, #8e6e67);
+  opacity: 0.85;
+  font-weight: 400;
+}
+
+.hub-checkout-drawer__field-control:hover {
+  border-color: #c9b8b4;
+}
+
+.hub-checkout-drawer__field-control:focus {
+  outline: none;
+  border-color: #c86a4d;
+  box-shadow: 0 0 0 3px rgba(200, 106, 77, 0.14);
+}
+
+.hub-checkout-drawer__sale-date .hub-checkout-drawer__choice-group {
+  margin-top: 10px;
+}
+
+.hub-checkout-drawer__sale-date .hub-checkout-drawer__choice-group > .hub-clientes__label {
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.hub-checkout-drawer__session-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.hub-checkout-drawer__prepaid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hub-border-subtle, #ebe6e1);
+}
+
+.hub-checkout-drawer__prepaid-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--hub-text, #3d3834);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.hub-checkout-drawer__prepaid-label input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #c86a4d;
+  cursor: pointer;
+}
+
+.hub-checkout-drawer__prepaid-label input:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(200, 106, 77, 0.14);
+  border-radius: 4px;
+}
+
+.hub-checkout-drawer__prepaid .hub-checkout-drawer__advanced-hint {
+  margin: 0 0 0 24px;
+}
+
 .hub-checkout-drawer__section-head {
   display: flex;
   align-items: center;
@@ -5855,6 +5990,10 @@ h3.hub-caixa-page__card-title {
   text-transform: uppercase;
   letter-spacing: 0.02em;
   color: var(--hub-text-secondary, #6b6560);
+}
+
+.hub-checkout-drawer__section > .hub-checkout-drawer__section-title {
+  margin-bottom: 8px;
 }
 
 .hub-checkout-drawer__section-action {
@@ -5993,8 +6132,12 @@ h3.hub-caixa-page__card-title {
   margin-top: 4px;
   border: 1px solid var(--hub-border-subtle, #ebe6e1);
   border-radius: 10px;
-  padding: 0 14px 14px;
+  padding: 0 14px;
   background: var(--hub-surface-muted, #faf8f6);
+}
+
+.hub-checkout-drawer__advanced[open] {
+  padding-bottom: 14px;
 }
 
 .hub-checkout-drawer__advanced-summary {
@@ -6007,6 +6150,20 @@ h3.hub-caixa-page__card-title {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.hub-checkout-drawer__advanced-summary:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(200, 106, 77, 0.14);
+  border-radius: 8px;
+}
+
+.hub-checkout-drawer__advanced-summary-state {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hc-text-muted, #8e6e67);
+  text-align: right;
 }
 
 .hub-checkout-drawer__advanced-summary::before {
@@ -6033,6 +6190,85 @@ h3.hub-caixa-page__card-title {
   flex-direction: column;
   gap: 14px;
   padding-top: 2px;
+}
+
+.hub-checkout-drawer__advanced-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.hub-checkout-drawer__choice-group > .hub-checkout-drawer__field-label {
+  margin-bottom: 6px;
+}
+
+.hub-checkout-drawer__segmented {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid var(--hub-border-subtle, #ebe6e1);
+}
+
+.hub-checkout-drawer__segmented-option {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--hub-text-secondary, #6b6560);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.hub-checkout-drawer__segmented-option:hover:not(.hub-checkout-drawer__segmented-option--active) {
+  background: rgba(200, 106, 77, 0.06);
+  color: var(--hub-text, #3d3834);
+}
+
+.hub-checkout-drawer__segmented-option--active {
+  background: #fff7f3;
+  color: #c86a4d;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px #c86a4d;
+}
+
+.hub-checkout-drawer__segmented-option:focus-within {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(200, 106, 77, 0.14);
+}
+
+.hub-checkout-drawer__segmented-option--active:focus-within {
+  box-shadow:
+    inset 0 0 0 1px #c86a4d,
+    0 0 0 3px rgba(200, 106, 77, 0.14);
+}
+
+.hub-checkout-drawer__segmented-option input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+
+select.hub-checkout-drawer__field-control {
+  appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path fill='none' stroke='%238e6e67' stroke-width='1.5' d='M1 1.5 6 6.5 11 1.5'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
 }
 
 .hub-checkout-drawer__choice-group {
@@ -6730,6 +6966,40 @@ h3.hub-caixa-page__card-title {
   width: 100%;
 }
 
+.hub-quote-detail--comanda .hub-quote-detail__inner {
+  max-width: none;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+.hub-comanda-sale-date {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hub-comanda-sale-date .hub-quote-detail__card-title {
+  margin: 0;
+}
+
+.hub-comanda-sale-date .hub-quote-detail__card-sub {
+  margin: 0;
+}
+
+.hub-comanda-sale-date .hub-date-field,
+.hub-comanda-sale-date .hub-checkout-drawer__field,
+.hub-comanda-sale-date .hub-checkout-drawer__field-control {
+  width: 100%;
+  max-width: 100%;
+}
+
+@media (min-width: 1021px) {
+  .hub-quote-detail--comanda .hub-quote-detail__grid {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
+    gap: 20px;
+  }
+}
+
 /* Cobrança em conjunto */
 .hub-batch-charge {
   display: flex;
@@ -6866,20 +7136,20 @@ h3.hub-caixa-page__card-title {
 
 .hub-checkout-payment-lines__totals {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--hc-border, #e5dcd6);
-  border-radius: 10px;
-  background: #fffaf7;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--hc-border, #e5dcd6);
 }
 
-.hub-checkout-payment-lines__totals .ui-label {
+.hub-checkout-payment-lines__metric-label {
   display: block;
+  margin-bottom: 2px;
   font-size: 11px;
+  font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--hc-muted, #8a7a72);
+  color: var(--hc-text-muted, #8e6e67);
 }
 
 .hub-checkout-payment-lines__remaining {
@@ -6897,9 +7167,55 @@ h3.hub-caixa-page__card-title {
 
 .hub-checkout-payment-lines__row {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   gap: 8px;
   align-items: end;
+}
+
+.hub-checkout-payment-lines__row--extra {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.hub-checkout-payment-lines__row--removable {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+}
+
+.hub-checkout-payment-lines__row--extra.hub-checkout-payment-lines__row--removable {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+.hub-checkout-payment-lines__row .hub-clientes__field {
+  margin: 0;
+  min-width: 0;
+}
+
+.hub-checkout-payment-lines__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--hc-border, #e5dcd6);
+  background: #fff;
+  color: var(--hc-text-muted, #8e6e67);
+  cursor: pointer;
+}
+
+.hub-checkout-payment-lines__remove:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.hub-checkout-payment-lines__remove:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.hub-checkout-payment-lines__add {
+  align-self: flex-start;
 }
 
 .hub-checkout-payment-lines__hint {
@@ -6913,13 +7229,17 @@ h3.hub-caixa-page__card-title {
   color: #b45309;
 }
 
-.hub-checkout-payment-lines__spacer {
-  min-height: 1px;
-}
-
 @media (max-width: 640px) {
-  .hub-checkout-payment-lines__row {
+  .hub-checkout-payment-lines__totals,
+  .hub-checkout-payment-lines__row,
+  .hub-checkout-payment-lines__row--extra,
+  .hub-checkout-payment-lines__row--removable,
+  .hub-checkout-payment-lines__row--extra.hub-checkout-payment-lines__row--removable {
     grid-template-columns: 1fr;
+  }
+
+  .hub-checkout-payment-lines__remove {
+    justify-self: start;
   }
 }
 

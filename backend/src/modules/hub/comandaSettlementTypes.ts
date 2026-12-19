@@ -148,6 +148,10 @@ export type SettleComandaInput = {
   actorUserId?: string | null;
   unitId?: string | null;
   acknowledgeActivePaymentLink?: boolean;
+  /** Data comercial YYYY-MM-DD. Ausente ou hoje = fluxo atual. */
+  saleDate?: string | null;
+  saleDateReason?: string | null;
+  cashDisposition?: 'drawer_today' | 'already_closed' | null;
 };
 
 export type SettleComandaResult = {

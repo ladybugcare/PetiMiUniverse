@@ -470,6 +470,7 @@ export const GuardianDetailPanel: React.FC<GuardianDetailPanelProps> = ({
         unit_id: unitId ?? undefined,
         ...(resolvedPetId ? { pet_id: resolvedPetId } : {}),
         manual_lines: [],
+        scope: 'checkout',
       });
       const comandaId = (detail.comanda as Record<string, unknown>).id as string;
       navigate(`/hub/caixa/comanda/${comandaId}`);

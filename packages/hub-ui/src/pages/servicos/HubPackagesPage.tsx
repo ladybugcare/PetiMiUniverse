@@ -9,6 +9,7 @@ import { HubLoading, HubRefreshingBanner } from '../../components/HubLoading';
 import { useKeepContentLoad } from '../../hooks/useKeepContentLoad';
 import '../clientes/clientes.css';
 import './servicos-page.css';
+import '../hub-compact-listings.css';
 
 function formatBrl(n: number): string {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);

@@ -18,6 +18,7 @@ import { movementDirection, parseDirectionFilter, type EstoqueDirectionFilter } 
 import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
 import './estoque.css';
+import '../hub-compact-listings.css';
 
 function movementLabel(t: string): string {
   const map: Record<string, string> = {

@@ -61,7 +61,12 @@ export type HubComandaEditScopes = {
   extras?: boolean;
 };
 
-export type HubComandaEventType = 'item_added' | 'item_removed' | 'item_updated' | 'items_synced';
+export type HubComandaEventType =
+  | 'item_added'
+  | 'item_removed'
+  | 'item_updated'
+  | 'items_synced'
+  | 'sale_date_set';
 
 export type HubComandaEvent = {
   id: string;
@@ -124,6 +129,15 @@ export type HubComandaDetailResponse = {
   /** Lançamentos de pagamento (posted/reversed) para a timeline — um por método/valor. */
   payments?: HubComandaTimelinePayment[];
   pending_price_approvals?: HubComandaPendingPriceApproval[];
+  origin_starts_at?: string | null;
+  sale_date_events?: Array<{
+    id: string;
+    previous_sale_date: string | null;
+    sale_date: string | null;
+    reason: string | null;
+    actor_user_id: string | null;
+    created_at: string;
+  }>;
 };
 
 export type HubComandaPetEmbed = HubPublicComandaPet;
@@ -180,8 +194,8 @@ export type HubComandaOpenBody = {
   manual_lines?: HubComandaManualLine[];
   hub_case_id?: string | null;
   hub_encounter_id?: string | null;
-  /** Recorte da gaveta de checkout — omite timeline, eventos e saldos de pacote. */
-  scope?: 'checkout';
+  /** Recorte do detalhe. Omitir = checkout (abrir comanda). `full` só se o caller precisar da ficha. */
+  scope?: 'checkout' | 'full';
 };
 
 export type HubComandaDetailScope = 'full' | 'checkout';
@@ -301,6 +315,9 @@ export type SettleComandaBody = {
   tutor_items_group_index?: number | null;
   due_date?: string | null;
   payments?: SettleComandaPaymentInput[];
+  sale_date?: string | null;
+  sale_date_reason?: string | null;
+  cash_disposition?: 'drawer_today' | 'already_closed' | null;
 };
 
 export type SettleComandaResponse = {
@@ -411,8 +428,10 @@ export const hubComandaApi = {
   async getSettlementPreview(
     comandaId: string,
     clinicId: string,
+    opts?: { originCheck?: boolean },
   ): Promise<SettlementPreview> {
     const q = new URLSearchParams({ clinic_id: clinicId });
+    if (opts?.originCheck === false) q.set('origin_check', '0');
     return apiRequest(
       `${base}/${encodeURIComponent(comandaId)}/settlement-preview?${q}`,
     ) as Promise<SettlementPreview>;
@@ -426,6 +445,16 @@ export const hubComandaApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }) as Promise<SettleComandaResponse>;
+  },
+
+  async correctSaleDate(
+    comandaId: string,
+    body: { clinic_id: string; sale_date: string; reason: string },
+  ): Promise<HubComandaDetailResponse> {
+    return apiRequest(`${base}/${encodeURIComponent(comandaId)}/sale-date`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }) as Promise<HubComandaDetailResponse>;
   },
 
   async checkout(
@@ -455,6 +484,9 @@ export const hubComandaApi = {
         tendered_amount?: number | null;
       }>;
       waive_reason?: string;
+      sale_date?: string | null;
+      sale_date_reason?: string | null;
+      cash_disposition?: 'drawer_today' | 'already_closed' | null;
     }
   ): Promise<{ comanda: unknown; receivable_ids: string[]; detail: HubComandaDetailResponse }> {
     return apiRequest(`${base}/${encodeURIComponent(comandaId)}/checkout`, {

@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import { HubTabs } from '../../components/HubTabs';
 import '../clientes/clientes.css';
 import './orcamentos-page.css';
+import '../hub-compact-listings.css';
 
 const HubOrcamentosLayout: React.FC = () => {
   return (

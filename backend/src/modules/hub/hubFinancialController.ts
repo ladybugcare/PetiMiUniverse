@@ -5,6 +5,7 @@ import { supabaseAdmin } from '../../config/supabase';
 import { resolveStaffIdForUser } from './hubStaffResolve';
 import { recordComandaEvent } from './comandaEvents';
 import { checkPermission } from '../../middleware/authMiddleware';
+import { commercialPeriodOrFilter } from './hubSaleDatePolicy';
 import {
   buildServiceLineEventBody,
   computeCanonicalPayloadHash,
@@ -142,6 +143,7 @@ import {
 import {
   buildManualDayBoardItem,
   buildManualServicesFromReceivableLines,
+  saleDateBoardLabel,
   type ManualDayBoardComanda,
   type ManualDayBoardLine,
 } from './hubFinanceDayBoardManual';
@@ -1492,6 +1494,7 @@ const paymentBodySchema = z
     payment_method: hubPaymentMethodSchema,
     installments: z.number().int().min(1).max(99).optional(),
     payment_date: z.string().datetime({ offset: true }).optional(),
+    payment_date_reason: z.string().trim().max(2000).optional().nullable(),
     notes: z.string().trim().max(2000).optional().nullable(),
     cash_session_id: uuidStr.optional().nullable(),
     idempotency_key: uuidStr.optional().nullable(),
@@ -1576,7 +1579,36 @@ export const postHubFinanceReceivablePayment = async (req: Request, res: Respons
       // (e somente após checagem de idempotency_key no fallback de testes) — evita débito 2x em replay e órfão em falha.
     }
 
-    const payAt = payment_date ?? new Date().toISOString();
+    let payAt = payment_date ?? new Date().toISOString();
+    if (payment_date) {
+      const payYmd = new Date(payment_date).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const todayYmd = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      if (payYmd !== todayYmd && payment_method === 'cash') {
+        return res.status(409).json({
+          error:
+            'Dinheiro com data anterior entra pela correção histórica, ou na gaveta de hoje com a data de hoje.',
+          code: 'CASH_PAST_DATE',
+        });
+      }
+      if (payYmd !== todayYmd) {
+        try {
+          const { resolveSaleDateForActor } = await import('./hubSaleDateApply.js');
+          const { saleDateNoonIso } = await import('./hubSaleDatePolicy.js');
+          const resolvedPay = await resolveSaleDateForActor({
+            userId,
+            clinicId: clinic_id,
+            saleDate: payYmd,
+            reason: parsed.data.payment_date_reason,
+          });
+          if (resolvedPay.saleDate) payAt = saleDateNoonIso(resolvedPay.saleDate);
+        } catch (e) {
+          const { saleDateErrorPayload } = await import('./hubSaleDateApply.js');
+          const mapped = saleDateErrorPayload(e);
+          if (mapped) return res.status(mapped.status).json(mapped.body);
+          throw e;
+        }
+      }
+    }
     let tenderedAmount: number | null = null;
     let changeAmount: number | null = null;
     let paymentNotes = notes ?? null;
@@ -5879,7 +5911,7 @@ export const getHubFinanceDayBoard = async (req: Request, res: Response) => {
         let mq = supabaseAdmin
           .from('hub_comandas')
           .select(
-            `id, origin_id, status, opened_at, total_amount, finance_handoff_at, guardian_id, pet_id,
+            `id, origin_id, status, opened_at, sale_date, total_amount, finance_handoff_at, guardian_id, pet_id,
             guardian:hub_guardians(id, full_name),
             pet:hub_pets(id, name)`,
           )
@@ -5891,7 +5923,9 @@ export const getHubFinanceDayBoard = async (req: Request, res: Response) => {
         if (openMode) {
           mq = mq.in('origin_id', openManualIds);
         } else {
-          mq = mq.gte('opened_at', dayStart).lte('opened_at', dayEnd);
+          mq = mq.or(
+            `and(opened_at.gte.${dayStart},opened_at.lte.${dayEnd}),and(sale_date.gte.${fromYmd},sale_date.lte.${toYmd})`,
+          );
         }
         if (unit_id) mq = mq.or(`unit_id.eq.${unit_id},unit_id.is.null`);
         const { data: manualRows, error: manualErr } = await mq;
@@ -5915,6 +5949,7 @@ export const getHubFinanceDayBoard = async (req: Request, res: Response) => {
             origin_id: originId,
             status: String(row.status ?? 'aberta'),
             opened_at: (row.opened_at as string | null) ?? null,
+            sale_date: (row.sale_date as string | null) ?? null,
             total_amount: row.total_amount == null ? null : Number(row.total_amount),
             finance_handoff_at: (row.finance_handoff_at as string | null) ?? null,
             guardian_id: (row.guardian_id as string | null) ?? null,
@@ -5965,6 +6000,72 @@ export const getHubFinanceDayBoard = async (req: Request, res: Response) => {
             },
           });
         }
+      }
+    }
+
+    // Vendas lançadas depois, com competência no período, entram no board do dia da venda.
+    if (!openMode) {
+      const seenOrigin = new Set(items.map((i) => `${i.origin_type}:${i.origin_id}`));
+      let lateQ = supabaseAdmin
+        .from('hub_comandas')
+        .select(
+          `id, origin_type, origin_id, status, opened_at, sale_date, total_amount, finance_handoff_at, guardian_id, pet_id,
+          guardian:hub_guardians(id, full_name),
+          pet:hub_pets(id, name)`,
+        )
+        .eq('clinic_id', clinic_id)
+        .neq('status', 'cancelada')
+        .is('deleted_at', null)
+        .gte('sale_date', fromYmd)
+        .lte('sale_date', toYmd)
+        .not('origin_id', 'is', null);
+      if (unit_id) lateQ = lateQ.or(`unit_id.eq.${unit_id},unit_id.is.null`);
+      const { data: lateRows, error: lateErr } = await lateQ;
+      if (lateErr) throw new Error(lateErr.message);
+      for (const row of lateRows ?? []) {
+        const originType = String(row.origin_type ?? '');
+        const originId = row.origin_id as string | null;
+        if (!originType || !originId) continue;
+        const key = `${originType}:${originId}`;
+        if (seenOrigin.has(key)) continue;
+        const openedYmd = row.opened_at
+          ? new Date(row.opened_at as string).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+          : null;
+        const saleYmd = String(row.sale_date ?? '').slice(0, 10);
+        if (openedYmd && saleYmd && openedYmd === saleYmd) continue;
+        seenOrigin.add(key);
+        const g = row.guardian as
+          | { id: string; full_name: string }
+          | { id: string; full_name: string }[]
+          | null;
+        const p = row.pet as
+          | { id: string; name: string }
+          | { id: string; name: string }[]
+          | null;
+        originKeys.push({ origin_type: originType, origin_id: originId });
+        items.push({
+          origin_type: originType,
+          origin_id: originId,
+          origin_label: saleDateBoardLabel('Venda', saleYmd, (row.opened_at as string | null) ?? null),
+          service_group: null,
+          starts_at: (row.opened_at as string | null) ?? null,
+          guardian_id: (row.guardian_id as string | null) ?? null,
+          guardian: g ? (Array.isArray(g) ? (g[0] ?? null) : g) : null,
+          pet_id: (row.pet_id as string | null) ?? null,
+          pet: p ? (Array.isArray(p) ? (p[0] ?? null) : p) : null,
+          operational_status: String(row.status ?? 'open'),
+          estimated_amount: row.total_amount == null ? 0 : Number(row.total_amount),
+          services: [],
+          billing: {
+            comanda_id: row.id as string,
+            comanda_status: String(row.status ?? ''),
+            has_receivable: false,
+            receivable_status: null,
+            finance_handoff_at: (row.finance_handoff_at as string | null) ?? null,
+            active_receivable_id: null,
+            due_date: null,
+          },
+        });
       }
     }
 
@@ -6091,7 +6192,7 @@ export const getHubFinanceDayBoard = async (req: Request, res: Response) => {
           const { data: cmdRows } = await supabaseAdmin
             .from('hub_comandas')
             .select(
-              `id, origin_id, status, opened_at, total_amount, finance_handoff_at, guardian_id, pet_id,
+              `id, origin_id, status, opened_at, sale_date, total_amount, finance_handoff_at, guardian_id, pet_id,
               guardian:hub_guardians(id, full_name),
               pet:hub_pets(id, name)`,
             )
@@ -6111,6 +6212,7 @@ export const getHubFinanceDayBoard = async (req: Request, res: Response) => {
               origin_id: (row.origin_id as string) ?? '',
               status: String(row.status ?? 'aberta'),
               opened_at: (row.opened_at as string | null) ?? null,
+              sale_date: (row.sale_date as string | null) ?? null,
               total_amount: row.total_amount == null ? null : Number(row.total_amount),
               finance_handoff_at: (row.finance_handoff_at as string | null) ?? null,
               guardian_id: (row.guardian_id as string | null) ?? null,
@@ -7001,8 +7103,7 @@ export const getHubFinanceTopServicesReport = async (req: Request, res: Response
       .eq('unit_id', unit_id)
       .is('deleted_at', null)
       .neq('status', 'cancelled')
-      .gte('created_at', fromIso)
-      .lte('created_at', toIso);
+      .or(commercialPeriodOrFilter(fromYmd, toYmd, fromIso, toIso));
     if (recErr) return res.status(500).json({ error: recErr.message });
     const ids = (recs ?? []).map((r) => r.id as string);
     if (ids.length === 0) return res.json({ period: { from: fromYmd, to: toYmd }, items: [] });
@@ -7037,7 +7138,7 @@ export const getHubFinanceTopServicesReport = async (req: Request, res: Response
       kind: 'top_services_line_total',
       domain: 'comercial',
       timezone: REPORT_TIMEZONE,
-      competence: `receivable.created_at (dia civil ${REPORT_TIMEZONE})`,
+      competence: `competence_date ou receivable.created_at (dia civil ${REPORT_TIMEZONE})`,
       notes:
         'Σ line_total das linhas de serviço na data da cobrança. Não abate devolução comercial nem usa net_amount_at_sale. Não é recebido bruto.',
       items,
@@ -7119,7 +7220,7 @@ export const getHubFinanceProductSalesReport = async (req: Request, res: Respons
     return res.json({
       period: { from: fromYmd, to: toYmd },
       competence: {
-        sales: 'receivable.created_at (data da cobrança gerada)',
+        sales: 'competence_date ou receivable.created_at (data comercial da venda)',
         returns: 'hub_product_return_events.created_at',
       },
       mix,
@@ -7214,7 +7315,7 @@ export const getHubFinanceMovementBySectorReport = async (req: Request, res: Res
     return res.json({
       period: { from: fromYmd, to: toYmd },
       competence: {
-        sales: 'receivable.created_at (data da cobrança gerada)',
+        sales: 'competence_date ou receivable.created_at (data comercial da venda)',
         returns: 'hub_product_return_events.created_at',
       },
       summary: {
@@ -7320,13 +7421,12 @@ export const getHubFinanceSalesAdjustmentsReport = async (req: Request, res: Res
     const { data: recs, error: recErr } = await supabaseAdmin
       .from('hub_receivables')
       .select(
-        'id, final_amount, original_amount, net_amount_at_sale, returned_amount, status, created_at, guardian_id, guardian:hub_guardians(id, full_name)',
+        'id, final_amount, original_amount, net_amount_at_sale, returned_amount, status, created_at, competence_date, guardian_id, guardian:hub_guardians(id, full_name)',
       )
       .eq('clinic_id', clinic_id)
       .eq('unit_id', unit_id)
       .is('deleted_at', null)
-      .gte('created_at', fromIso)
-      .lte('created_at', toIso)
+      .or(commercialPeriodOrFilter(fromYmd, toYmd, fromIso, toIso))
       .order('created_at', { ascending: false })
       .order('id', { ascending: false });
     if (recErr) return res.status(500).json({ error: recErr.message });

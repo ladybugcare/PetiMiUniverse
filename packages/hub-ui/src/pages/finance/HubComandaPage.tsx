@@ -32,6 +32,7 @@ import { ComandaCheckoutDrawer } from './ComandaCheckoutDrawer';
 import { HubComandaReceivableDrawer } from './HubComandaReceivableDrawer';
 import { ComandaItemsSection } from './ComandaItemsSection';
 import HubComandaDetailLayout from './HubComandaDetailLayout';
+import { HubDateField } from '../../components/HubDateField';
 import { MarkExecutionModal, type MarkExecutionTarget } from './MarkExecutionModal';
 import { supportsMarkExecutionOrigin } from './caixaConferenceActions';
 import { ymdSaoPaulo } from '../../utils/ymdSaoPaulo';
@@ -105,6 +106,10 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
   const canWrite = hasPermission('hub.receivables.create');
   const canApprovePrices = hasPermission('hub.financial.write');
   const canRecebeCreate = hasPermission('hub.recebe.create');
+  const canCorrectSaleDate = hasPermission('hub.financial.adjust');
+  const [saleDateDraft, setSaleDateDraft] = useState(() => ymdSaoPaulo());
+  const [saleDateReasonDraft, setSaleDateReasonDraft] = useState('');
+  const [saleDateSaving, setSaleDateSaving] = useState(false);
 
   const { loading, refreshing, begin, succeed, finish } = useKeepContentLoad(comandaId);
   const [saving, setSaving] = useState(false);
@@ -161,20 +166,11 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
     if (!comandaId || !clinicId) return;
     begin();
     try {
-      const [detail, stRes, addonsRes, invRes, lotsRes] = await Promise.all([
-        hubComandaApi.getComandaDetail(comandaId, clinicId),
-        hubServiceTypesApi.list(clinicId),
-        // A listagem padrão exclui adicionais (is_addon); a comanda precisa deles para lançar hidratação etc.
-        hubServiceTypesApi
-          .list(clinicId, false, false, true)
-          .catch(() => ({ service_types: [] as HubServiceType[] })),
-        hubInventoryApi.items.list(clinicId).catch(() => ({ items: [] as HubInventoryItem[] })),
-        hubInventoryApi.lots.list(clinicId, { forSale: true }).catch(() => ({ lots: [] as HubInventoryLotRow[] })),
-      ]);
+      const detail = await hubComandaApi.getComandaDetail(comandaId, clinicId);
       setPayload(detail);
-      setServiceTypes([...stRes.service_types, ...(addonsRes.service_types ?? [])]);
-      setInventoryItems(invRes.items ?? []);
-      setInventoryLots(lotsRes.lots ?? []);
+      const loadedSale = String((detail.comanda as { sale_date?: string | null }).sale_date ?? '').slice(0, 10);
+      setSaleDateDraft(/^\d{4}-\d{2}-\d{2}$/.test(loadedSale) ? loadedSale : ymdSaoPaulo());
+      setSaleDateReasonDraft(String((detail.comanda as { sale_date_reason?: string | null }).sale_date_reason ?? ''));
 
       const invoicedSet = new Set(detail.invoiced_item_ids ?? []);
       const returnedSet = new Set(detail.returned_item_ids ?? []);
@@ -203,6 +199,30 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
   useEffect(() => {
     void load();
   }, [load, refreshKey]);
+
+  useEffect(() => {
+    if (!clinicId) return;
+    let cancelled = false;
+    void Promise.all([
+      hubServiceTypesApi.list(clinicId),
+      // A listagem padrão exclui adicionais (is_addon); a comanda precisa deles para lançar hidratação etc.
+      hubServiceTypesApi
+        .list(clinicId, false, false, true)
+        .catch(() => ({ service_types: [] as HubServiceType[] })),
+      hubInventoryApi.items.list(clinicId).catch(() => ({ items: [] as HubInventoryItem[] })),
+      hubInventoryApi.lots.list(clinicId, { forSale: true }).catch(() => ({ lots: [] as HubInventoryLotRow[] })),
+    ]).then(([stRes, addonsRes, invRes, lotsRes]) => {
+      if (cancelled) return;
+      setServiceTypes([...stRes.service_types, ...(addonsRes.service_types ?? [])]);
+      setInventoryItems(invRes.items ?? []);
+      setInventoryLots(lotsRes.lots ?? []);
+    }).catch(() => {
+      /* catálogo é auxiliar para lançar itens; a ficha já abriu com o detalhe */
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [clinicId]);
 
   useEffect(() => {
     if (!clinicId || !canRecebeCreate) {
@@ -992,6 +1012,74 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
       />
     ) : null;
 
+  const sidebarBeforeTimeline =
+    canCorrectSaleDate && clinicId ? (
+      <section className="hub-quote-detail__card hub-comanda-sale-date">
+        <h2 className="hub-quote-detail__card-title">Corrigir data da venda</h2>
+        <p className="hub-quote-detail__card-sub">
+          A correção altera a competência comercial. Pagamentos já lançados e a sessão de caixa não mudam.
+        </p>
+        {(payload?.sale_date_events ?? []).length > 0 ? (
+          <ul className="hub-finance-page__item-list">
+            {(payload?.sale_date_events ?? []).map((ev) => (
+              <li key={ev.id} className="hub-finance-page__item-list-row">
+                <span>
+                  {ev.previous_sale_date
+                    ? `${String(ev.previous_sale_date).slice(0, 10).split('-').reverse().join('/')} → `
+                    : ''}
+                  {ev.sale_date ? String(ev.sale_date).slice(0, 10).split('-').reverse().join('/') : 'hoje'}
+                </span>
+                <span>{ev.reason}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <HubDateField
+          id="comanda-sale-date-correction"
+          label="Data da venda"
+          valueIso={saleDateDraft}
+          onChangeIso={setSaleDateDraft}
+        />
+        <div className="hub-checkout-drawer__field hub-checkout-drawer__sale-date-reason">
+          <label className="hub-checkout-drawer__field-label" htmlFor="comanda-sale-date-reason">
+            Motivo
+          </label>
+          <input
+            id="comanda-sale-date-reason"
+            className="hub-checkout-drawer__field-control"
+            value={saleDateReasonDraft}
+            onChange={(e) => setSaleDateReasonDraft(e.target.value)}
+          />
+        </div>
+        <button
+          type="button"
+          className="hub-quote-detail__btn hub-quote-detail__btn--outline hub-quote-detail__btn--block"
+          disabled={saleDateSaving}
+          onClick={() => {
+            void (async () => {
+              if (!comandaId || !clinicId) return;
+              setSaleDateSaving(true);
+              try {
+                const detail = await hubComandaApi.correctSaleDate(comandaId, {
+                  clinic_id: clinicId,
+                  sale_date: saleDateDraft,
+                  reason: saleDateReasonDraft.trim(),
+                });
+                setPayload(detail);
+                showSuccess('Data da venda corrigida.');
+              } catch (e: unknown) {
+                showError((e as Error)?.message || 'Não foi possível corrigir a data da venda.');
+              } finally {
+                setSaleDateSaving(false);
+              }
+            })();
+          }}
+        >
+          {saleDateSaving ? 'Salvando…' : 'Salvar data da venda'}
+        </button>
+      </section>
+    ) : null;
+
   return (
     <>
       <HubRefreshingBanner show={refreshing} label="Atualizando comanda…" />
@@ -1000,6 +1088,8 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
         status={status}
         openedAt={comandaRow.opened_at as string | null}
         closedAt={comandaRow.closed_at as string | null}
+        saleDate={(comandaRow.sale_date as string | null) ?? null}
+        saleDateReason={(comandaRow.sale_date_reason as string | null) ?? null}
         guardian={guardian}
         pets={pets}
         allowedGuardians={allowedGuardians}
@@ -1068,6 +1158,7 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
         itemsSection={itemsSection}
         notesSection={notesSection}
         sidebarActions={sidebarActions}
+        sidebarBeforeTimeline={sidebarBeforeTimeline}
       />
 
       {showReceivableDrawer && mode === 'financeiro' && comandaId && (

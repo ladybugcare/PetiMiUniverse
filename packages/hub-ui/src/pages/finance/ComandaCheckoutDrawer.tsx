@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Calendar, Download, MessageCircle, Printer } from 'lucide-react';
+import { Calendar, Download, MessageCircle, Printer, Receipt } from 'lucide-react';
 import { usePermissions } from '@petimi/web-core';
 import { HubSidePanel } from '../../components/HubSidePanel';
+import { HubCancelButton } from '../../components/HubCancelButton';
 import { HubLoading } from '../../components/HubLoading';
 import { HubDateField } from '../../components/HubDateField';
 import {
@@ -38,11 +39,13 @@ import {
   filterEnabledPaymentMethods,
   paymentMethodLabel,
 } from '../../utils/hubPaymentMethods';
-import { ymdSaoPaulo } from '../../utils/ymdSaoPaulo';
+import { ymdSaoPaulo, ymdSaoPauloFromIso } from '../../utils/ymdSaoPaulo';
 import {
   CheckoutDrawerActionTabs,
+  CheckoutDrawerAdvancedOptions,
   CheckoutDrawerBillingShell,
   CheckoutDrawerCancelReasonField,
+  CheckoutDrawerPrepaidField,
   CheckoutDrawerHero,
   CheckoutDrawerSummaryCell,
   CheckoutDrawerSummaryGrid,
@@ -138,6 +141,9 @@ export function ComandaCheckoutDrawer({
   const [tutorGroupIdx, setTutorGroupIdx] = useState(0);
   const [action, setAction] = useState<CheckoutDrawerBillingAction>('receive_now');
   const [dueDate, setDueDate] = useState(() => ymdSaoPaulo());
+  const [saleDate, setSaleDate] = useState(() => ymdSaoPaulo());
+  const [saleDateReason, setSaleDateReason] = useState('');
+  const [cashDisposition, setCashDisposition] = useState<'drawer_today' | 'already_closed' | ''>('');
   const [paymentLines, setPaymentLines] = useState<CheckoutPaymentLine[]>([]);
   const [acceptedPaymentMethods, setAcceptedPaymentMethods] = useState<HubPaymentMethod[]>([]);
   const [cardMachineFees, setCardMachineFees] = useState<CardMachineFees>(emptyCardMachineFees);
@@ -246,6 +252,14 @@ export function ComandaCheckoutDrawer({
       setSuccessActionError(null);
       setReceivableDetail(null);
       setPaymentLines([]);
+      setSaleDate(ymdSaoPaulo());
+      setSaleDateReason('');
+      setCashDisposition('');
+      setGrouping('all');
+      setTutorGroupIdx(0);
+      setPaymentTiming('on_checkout');
+      setAction('receive_now');
+      setWaiveReason('');
       paymentIdempotencyKeysRef.current = {};
       setPreview(null);
       setPreviewLoading(false);
@@ -317,8 +331,17 @@ export function ComandaCheckoutDrawer({
     setPreviewLoading(true);
     void (async () => {
       try {
-        const p = await hubComandaApi.getSettlementPreview(comandaIdForPreview, clinicId);
+        const p = await hubComandaApi.getSettlementPreview(comandaIdForPreview, clinicId, {
+          originCheck: false,
+        });
         if (!cancelled) setPreview(p);
+        if (!cancelled) setPreviewLoading(false);
+        try {
+          const withOrigin = await hubComandaApi.getSettlementPreview(comandaIdForPreview, clinicId);
+          if (!cancelled) setPreview(withOrigin);
+        } catch {
+          // Aviso de divergência com a origem é opcional; o preview rápido já libera o caixa.
+        }
       } catch (e: unknown) {
         const status = (e as { status?: number }).status ?? 0;
         const code = (e as { code?: string }).code;
@@ -341,13 +364,6 @@ export function ComandaCheckoutDrawer({
   const settleAvailable = Boolean(preview?.settle_available);
   const settleBalanceDue = Number(preview?.balance_due ?? 0);
 
-  // Força agrupamento «tudo junto» quando allow_by_pet=false.
-  useEffect(() => {
-    if (settleAvailable && preview && preview.allow_by_pet === false && grouping === 'by_pet') {
-      setGrouping('all');
-    }
-  }, [settleAvailable, preview, grouping]);
-
   const openItems = useMemo(() => {
     if (!detail) return [];
     const set = new Set(detail.open_item_ids);
@@ -358,6 +374,7 @@ export function ComandaCheckoutDrawer({
     () => round2(openItems.reduce((s, it) => s + Number(it.line_total ?? 0), 0)),
     [openItems],
   );
+  const showCheckoutPetColumn = openItems.some((it) => Boolean(String(it.pet_name ?? '').trim()));
 
   const balanceDue = Number(detail?.balance_due ?? 0);
   const paidTotal = Number(detail?.paid_total ?? 0);
@@ -371,6 +388,28 @@ export function ComandaCheckoutDrawer({
     (detail?.active_receivable_ids?.length ?? 0) > 0;
 
   const financeReceivableOnlyBlocked = mode === 'financeiro' && isReceivableOnlyMode;
+  const canAdjustOlderSaleDate = hasPermission('hub.financial.adjust');
+  const todayYmd = ymdSaoPaulo();
+  const saleDateIsPast = saleDate < todayYmd;
+  const showSaleDateFields =
+    !isReceivableOnlyMode && (action === 'receive_now' || action === 'leave_pending');
+  const hasCashPayment = paymentLines.some((line) => line.method === 'cash');
+
+  useEffect(() => {
+    if (!detail?.comanda) return;
+    const existing = String(detail.comanda.sale_date ?? '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(existing)) {
+      setSaleDate(existing);
+      setSaleDateReason(String(detail.comanda.sale_date_reason ?? ''));
+      return;
+    }
+    const appointmentYmd = ymdSaoPauloFromIso(detail.origin_starts_at);
+    if (appointmentYmd && appointmentYmd < ymdSaoPaulo()) {
+      setSaleDate(appointmentYmd);
+      return;
+    }
+    setSaleDate(ymdSaoPaulo());
+  }, [detail]);
 
   useEffect(() => {
     if (!open || !isReceivableOnlyMode || !activeReceivableId) {
@@ -493,6 +532,31 @@ export function ComandaCheckoutDrawer({
     settleAvailable || isReceivableOnlyMode || (grouping === 'all' && groupTotals.length <= 1);
   const allowMixedPayments = canPartialPay;
   const allowByPet = !settleAvailable || preview?.allow_by_pet !== false;
+  const petGroupOptions = useMemo(() => {
+    const byPet = new Map<string, string>();
+    for (const it of openItems) {
+      if (it.pet_id && !byPet.has(it.pet_id)) {
+        byPet.set(it.pet_id, it.pet_name?.trim() || `Pet (${it.pet_id.slice(0, 8)}…)`);
+      }
+    }
+    return [...byPet.keys()].sort().map((id, index) => ({
+      index,
+      label: byPet.get(id) ?? 'Pet',
+    }));
+  }, [openItems]);
+  const hasTutorOnlyItems = openItems.some((it) => !it.pet_id);
+  const canGroupByPet = allowByPet && petGroupOptions.length >= 2;
+  const showAdvancedOptions =
+    !isReceivableOnlyMode &&
+    canGroupByPet &&
+    (action === 'receive_now' || action === 'leave_pending');
+
+  // Força agrupamento «tudo junto» quando não há 2+ pets ou allow_by_pet=false.
+  useEffect(() => {
+    if (!canGroupByPet && grouping === 'by_pet') {
+      setGrouping('all');
+    }
+  }, [canGroupByPet, grouping]);
   const legacyMixedBalanceBlocked =
     !settleAvailable &&
     !previewLoading &&
@@ -710,9 +774,46 @@ export function ComandaCheckoutDrawer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, settleAvailable, preview?.comanda_id]);
 
+  const saleDateFields = ():
+    | { ok: true; sale_date?: string; sale_date_reason?: string; cash_disposition?: 'drawer_today' | 'already_closed' }
+    | { ok: false; error: string } => {
+    if (!showSaleDateFields) return { ok: true };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(saleDate)) return { ok: false, error: 'Informe a data da venda.' };
+    if (saleDate > todayYmd) return { ok: false, error: 'A data da venda não pode ser futura.' };
+    if (!saleDateIsPast) return { ok: true, sale_date: saleDate };
+    const yesterday = (() => {
+      const [y, m, d] = todayYmd.split('-').map(Number);
+      return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+    })();
+    if (saleDate < yesterday && !canAdjustOlderSaleDate) {
+      return { ok: false, error: 'Só o financeiro, o gestor ou o admin pode lançar venda anterior a ontem.' };
+    }
+    if (saleDateReason.trim().length < 3) {
+      return { ok: false, error: 'Informe o motivo da venda com data anterior (mín. 3 caracteres).' };
+    }
+    const needsCashChoice = action === 'receive_now' && hasCashPayment;
+    if (needsCashChoice && cashDisposition !== 'drawer_today' && cashDisposition !== 'already_closed') {
+      return { ok: false, error: 'Informe se o dinheiro ainda está na gaveta de hoje.' };
+    }
+    return {
+      ok: true,
+      sale_date: saleDate,
+      sale_date_reason: saleDateReason.trim(),
+      cash_disposition:
+        needsCashChoice && (cashDisposition === 'drawer_today' || cashDisposition === 'already_closed')
+          ? cashDisposition
+          : undefined,
+    };
+  };
+
   const submit = async () => {
     if (!detail?.comanda?.id) return;
     const comandaId = detail.comanda.id as string;
+    const salePayload = saleDateFields();
+    if (!salePayload.ok) {
+      setError(salePayload.error);
+      return;
+    }
 
     // Fluxo legado bloqueado quando há saldo misto e settle v1 indisponível.
     if (!settleAvailable && legacyMixedBalanceBlocked && action === 'receive_now') {
@@ -777,6 +878,9 @@ export function ComandaCheckoutDrawer({
             openItems.length > 0 && grouping === 'by_pet' ? tutorGroupIdx : undefined,
           due_date: mode === 'bill_only' ? dueDate : undefined,
           payments,
+          sale_date: salePayload.sale_date,
+          sale_date_reason: salePayload.sale_date_reason,
+          cash_disposition: salePayload.cash_disposition,
         };
         const fingerprint = JSON.stringify(bodyBase);
         if (!settleIdemRef.current || settleIdemRef.current.fingerprint !== fingerprint) {
@@ -825,6 +929,8 @@ export function ComandaCheckoutDrawer({
           action: 'leave_pending',
           due_date: dueDate,
           payment_timing: paymentTiming,
+          sale_date: salePayload.sale_date,
+          sale_date_reason: salePayload.sale_date_reason,
         });
         notifyDataChanged();
         setSuccessState({
@@ -856,6 +962,8 @@ export function ComandaCheckoutDrawer({
           tutor_items_group_index: grouping === 'by_pet' ? tutorGroupIdx : undefined,
           action: 'receive_now',
           payment_timing: paymentTiming,
+          sale_date: salePayload.sale_date,
+          sale_date_reason: salePayload.sale_date_reason,
         });
         notifyDataChanged();
         setSuccessState({
@@ -947,6 +1055,9 @@ export function ComandaCheckoutDrawer({
         action: 'receive_now',
         payments: payments.length ? payments : undefined,
         payment_timing: paymentTiming,
+        sale_date: salePayload.sale_date,
+        sale_date_reason: salePayload.sale_date_reason,
+        cash_disposition: salePayload.cash_disposition,
       });
       // Sucesso: limpa keys para que uma nova operação legítima (mesmo payload)
       // gere UUIDs novas. Em erro (catch), as keys permanecem para retry.
@@ -1068,11 +1179,13 @@ export function ComandaCheckoutDrawer({
     <HubSidePanel
       open={open}
       title={successState ? 'Cobrança registrada' : 'Cobrar — Comanda'}
+      titleIcon={<Receipt size={20} strokeWidth={1.75} aria-hidden />}
       subtitle={
         successState
           ? 'Envie a confirmação ou cobrança ao cliente antes de fechar.'
           : 'Confirme os itens e registre o pagamento ou envie ao financeiro.'
       }
+      size="wide"
       onClose={successState ? finishSuccess : onClose}
       footer={
         successState ? (
@@ -1101,14 +1214,9 @@ export function ComandaCheckoutDrawer({
           </div>
         ) : (
           <div className="hub-finance-page__drawer-footer">
-            <button
-              type="button"
-              className="hub-clientes__btn hub-clientes__btn--ghost"
-              onClick={onClose}
-              disabled={loading}
-            >
+            <HubCancelButton onClick={onClose} disabled={loading}>
               Fechar
-            </button>
+            </HubCancelButton>
             <button
               type="button"
               className="hub-clientes__btn hub-clientes__btn--primary"
@@ -1399,7 +1507,7 @@ export function ComandaCheckoutDrawer({
                         <thead>
                           <tr>
                             <th>Descrição</th>
-                            <th>Pet</th>
+                            {showCheckoutPetColumn ? <th>Pet</th> : null}
                             <th>Qtd</th>
                             <th>Unit.</th>
                             <th>Total</th>
@@ -1409,7 +1517,9 @@ export function ComandaCheckoutDrawer({
                           {openItems.map((it) => (
                             <tr key={it.id}>
                               <td>{it.description}</td>
-                              <td className="hub-checkout-drawer__cell-muted">{it.pet_name ?? '—'}</td>
+                              {showCheckoutPetColumn ? (
+                                <td className="hub-checkout-drawer__cell-muted">{it.pet_name ?? '—'}</td>
+                              ) : null}
                               <td className="hub-checkout-drawer__cell-muted">{Number(it.quantity ?? 1)}</td>
                               <td className="hub-checkout-drawer__cell-muted">
                                 {formatBrl(Number(it.unit_amount ?? 0))}
@@ -1480,6 +1590,62 @@ export function ComandaCheckoutDrawer({
                   </section>
                 )}
 
+                {showSaleDateFields ? (
+                  <section className="hub-checkout-drawer__section hub-checkout-drawer__sale-date">
+                    <HubDateField
+                      id="checkout-sale-date"
+                      label="Data da venda"
+                      valueIso={saleDate}
+                      onChangeIso={setSaleDate}
+                      showTodayButton={saleDateIsPast}
+                      hint={
+                        saleDateIsPast
+                          ? 'Data anterior pede o motivo e não altera estoque nem nota fiscal.'
+                          : undefined
+                      }
+                    />
+                    {saleDateIsPast ? (
+                      <>
+                        <div className="hub-checkout-drawer__field hub-checkout-drawer__sale-date-reason">
+                          <label className="hub-checkout-drawer__field-label" htmlFor="checkout-sale-date-reason">
+                            Motivo da data anterior
+                          </label>
+                          <input
+                            id="checkout-sale-date-reason"
+                            className="hub-checkout-drawer__field-control"
+                            value={saleDateReason}
+                            onChange={(e) => setSaleDateReason(e.target.value)}
+                            maxLength={2000}
+                          />
+                        </div>
+                        {action === 'receive_now' && hasCashPayment ? (
+                          <fieldset className="hub-checkout-drawer__choice-group">
+                            <legend className="hub-clientes__label">O dinheiro ainda está na gaveta de hoje?</legend>
+                            <label className="hub-checkout-drawer__choice">
+                              <input
+                                type="radio"
+                                name="checkout-cash-disposition"
+                                checked={cashDisposition === 'drawer_today'}
+                                onChange={() => setCashDisposition('drawer_today')}
+                              />
+                              <span>Sim, ainda está na gaveta de hoje</span>
+                            </label>
+                            <label className="hub-checkout-drawer__choice">
+                              <input
+                                type="radio"
+                                name="checkout-cash-disposition"
+                                checked={cashDisposition === 'already_closed'}
+                                onChange={() => setCashDisposition('already_closed')}
+                              />
+                              <span>Não, já saiu ou já foi conferido no caixa daquele dia</span>
+                            </label>
+                          </fieldset>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </section>
+                ) : null}
+
                 <CheckoutDrawerBillingShell>
                   <CheckoutDrawerActionTabs
                     action={action}
@@ -1532,10 +1698,15 @@ export function ComandaCheckoutDrawer({
                       </p>
                     ) : null}
                     {cashSessionId ? (
-                      <p className="hub-clientes__muted">
+                      <p className="hub-checkout-drawer__session-hint">
                         Sessão de caixa aberta — recebimentos em dinheiro entram no histórico do dia.
                       </p>
                     ) : null}
+                    <CheckoutDrawerPrepaidField
+                      checked={paymentTiming === 'advance'}
+                      onChange={(checked) => setPaymentTiming(checked ? 'advance' : 'on_checkout')}
+                      serviceInProgress={detail?.operational_complete === false}
+                    />
                   </section>
                 )}
 
@@ -1566,106 +1737,18 @@ export function ComandaCheckoutDrawer({
                   />
                 )}
 
-                {(action === 'receive_now' || action === 'leave_pending') && !isReceivableOnlyMode && (
-                  <details className="hub-checkout-drawer__advanced">
-                    <summary className="hub-checkout-drawer__advanced-summary">Opções avançadas</summary>
-                    <div className="hub-checkout-drawer__advanced-body">
-                      <fieldset className="hub-checkout-drawer__choice-group">
-                        <legend className="hub-clientes__label">Agrupamento</legend>
-                        <label
-                          className={`hub-checkout-drawer__choice${grouping === 'all' ? ' hub-checkout-drawer__choice--selected' : ''}`}
-                        >
-                          <input
-                            type="radio"
-                            name="checkout-grp"
-                            checked={grouping === 'all'}
-                            onChange={() => setGrouping('all')}
-                          />
-                          <span className="hub-checkout-drawer__choice-radio" aria-hidden />
-                          <span className="hub-checkout-drawer__choice-label">Tudo em uma cobrança</span>
-                        </label>
-                        {allowByPet && (
-                          <label
-                            className={`hub-checkout-drawer__choice${grouping === 'by_pet' ? ' hub-checkout-drawer__choice--selected' : ''}`}
-                          >
-                            <input
-                              type="radio"
-                              name="checkout-grp"
-                              checked={grouping === 'by_pet'}
-                              onChange={() => setGrouping('by_pet')}
-                            />
-                            <span className="hub-checkout-drawer__choice-radio" aria-hidden />
-                            <span className="hub-checkout-drawer__choice-label">Separar por pet</span>
-                          </label>
-                        )}
-                        {allowByPet && grouping === 'by_pet' && (
-                          <div className="hub-clientes__field">
-                            <label className="hub-clientes__label" htmlFor="tutor-group-idx">
-                              Itens do tutor — anexar ao grupo índice
-                            </label>
-                            <input
-                              id="tutor-group-idx"
-                              type="number"
-                              min={0}
-                              className="hub-clientes__input"
-                              style={{ maxWidth: 80 }}
-                              value={tutorGroupIdx}
-                              onChange={(e) => setTutorGroupIdx(Number(e.target.value) || 0)}
-                            />
-                          </div>
-                        )}
-                      </fieldset>
-
-                      {action === 'receive_now' && (
-                        <fieldset className="hub-checkout-drawer__choice-group">
-                          <legend className="hub-clientes__label">Momento do pagamento</legend>
-                          <label
-                            className={`hub-checkout-drawer__choice${paymentTiming === 'on_checkout' ? ' hub-checkout-drawer__choice--selected' : ''}`}
-                          >
-                            <input
-                              type="radio"
-                              name="checkout-pt"
-                              checked={paymentTiming === 'on_checkout'}
-                              onChange={() => setPaymentTiming('on_checkout')}
-                            />
-                            <span className="hub-checkout-drawer__choice-radio" aria-hidden />
-                            <span className="hub-checkout-drawer__choice-label">
-                              No fechamento (após o serviço)
-                            </span>
-                          </label>
-                          <label
-                            className={`hub-checkout-drawer__choice${paymentTiming === 'advance' ? ' hub-checkout-drawer__choice--selected' : ''}`}
-                          >
-                            <input
-                              type="radio"
-                              name="checkout-pt"
-                              checked={paymentTiming === 'advance'}
-                              onChange={() => setPaymentTiming('advance')}
-                            />
-                            <span className="hub-checkout-drawer__choice-radio" aria-hidden />
-                            <span className="hub-checkout-drawer__choice-label">
-                              Antecipado (antes de concluir o serviço)
-                            </span>
-                          </label>
-                        </fieldset>
-                      )}
-
-                      {groupTotals.length > 0 && (
-                        <div className="hub-checkout-drawer__charge-summary">
-                          <p className="hub-clientes__label">Resumo por cobrança</p>
-                          <ul className="hub-checkout-drawer__charge-summary-list">
-                            {groupTotals.map((g) => (
-                              <li key={g.groupIndex} className="hub-checkout-drawer__charge-summary-row">
-                                <span>{g.label}</span>
-                                <strong>{formatBrl(g.total)}</strong>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  </details>
-                )}
+                {showAdvancedOptions && (action === 'receive_now' || action === 'leave_pending') ? (
+                  <CheckoutDrawerAdvancedOptions
+                    grouping={grouping}
+                    onGroupingChange={setGrouping}
+                    tutorGroupIdx={tutorGroupIdx}
+                    onTutorGroupIdxChange={setTutorGroupIdx}
+                    petGroupOptions={petGroupOptions}
+                    hasTutorOnlyItems={hasTutorOnlyItems}
+                    groupTotals={groupTotals}
+                    formatMoney={formatBrl}
+                  />
+                ) : null}
                 </CheckoutDrawerBillingShell>
               </>
             ) : null}

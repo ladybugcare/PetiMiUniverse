@@ -70,7 +70,7 @@ erDiagram
 - **Significado**: pessoa **ou empresa** (PJ) com quem a clínica opera no dia a dia — contato, consentimento, preferências. O **pet** é o centro emocional para o tutor; o **guardian** é o centro **operacional e financeiro** na relação clínica–cliente.
 - **Persistência (Hub)**: tabela `hub_guardians` por `clinic_id`, com soft delete (`deleted_at`). Campos de perfil ampliados (migração `007_alter_hub_guardians_client_profile.sql`):
   - **`client_kind`**: `individual` (tutor PF) ou `company` (cliente empresa com vários pets).
-  - **Identidade**: `full_name` (nome de exibição / fantasia), `legal_name` (razão social, opcional para PJ), `phone` (obrigatório na criação via API), `email`, `birth_date`, `sex` (`M`/`F`/`U`), `tax_id` (CPF/CNPJ), `id_doc_type`, `id_doc_number`, `lead_source` (origem).
+  - **Identidade**: `full_name` (nome de exibição / fantasia), `legal_name` (razão social, opcional para PJ), `phone` (obrigatório na criação via API), `email`, `birth_date`, `sex` (`M`/`F`/`U`), `tax_id` (CPF/CNPJ), `id_doc_type`, `id_doc_number`, `lead_source` (origem). CPF de tutor PF é obrigatório por padrão; a clínica pode tornar opcional em Configurações → Cadastro de clientes (`hub_clinic_settings.guardian_cpf_required`). Se o CPF for informado, o dígito verificador continua sendo validado. CNPJ de cliente empresa permanece obrigatório. Orçamento/prospect continua exigindo CPF/CNPJ.
   - **Endereço**: `postal_code`, `state`, `city`, `district`, `street`, `street_number`, `complement`.
   - **Operação**: `client_status` `active` | `inactive` (independente do arquivamento por `deleted_at`); notas internas em `notes`.
 - **Campos típicos (visão produto)**: alinhados ao tela **Clientes** do PetMi Hub (lista + painel + cadastro PF/PJ).

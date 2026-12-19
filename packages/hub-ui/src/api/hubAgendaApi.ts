@@ -423,6 +423,24 @@ export const hubAgendaApi = {
     }>;
   },
 
+  async concludeForCaixa(
+    id: string,
+    clinicId: string,
+  ): Promise<{
+    appointment: HubAppointment;
+    final_status: string;
+    steps_applied: HubAppointmentStatus[];
+  }> {
+    return apiRequest(`${basePath}/${encodeURIComponent(id)}/caixa-conclude`, {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId }),
+    }) as Promise<{
+      appointment: HubAppointment;
+      final_status: string;
+      steps_applied: HubAppointmentStatus[];
+    }>;
+  },
+
   async upsertCalendarBlock(payload: {
     clinic_id: string;
     block_date: string;

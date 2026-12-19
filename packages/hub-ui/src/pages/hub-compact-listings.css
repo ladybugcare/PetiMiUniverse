@@ -1,0 +1,139 @@
+/* Listagens compactas — mesmo ritmo da fila do caixa */
+
+.hub-clientes.hub-clientes-page .hub-clientes__table th,
+.hub-clientes.hub-clientes-page .hub-clientes__table td,
+.hub-clientes.hub-pets-page .hub-clientes__table th,
+.hub-clientes.hub-pets-page .hub-clientes__table td,
+.hub-orcamentos .hub-clientes__table th,
+.hub-orcamentos .hub-clientes__table td,
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-clientes__table th,
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-clientes__table td,
+.hub-fiscal-shell .hub-clientes__table th,
+.hub-fiscal-shell .hub-clientes__table td,
+.hub-estoque-shell .hub-clientes__table th,
+.hub-estoque-shell .hub-clientes__table td,
+.hub-servicos-shell:not(.hub-config-shell) .hub-clientes__table th,
+.hub-servicos-shell:not(.hub-config-shell) .hub-clientes__table td,
+.hub-equipe-page .hub-clientes__table th,
+.hub-equipe-page .hub-clientes__table td,
+.hub-servicos-shell:not(.hub-config-shell) .hub-servicos-page .hub-servicos__table-wrap .hub-clientes__table thead th,
+.hub-servicos-shell:not(.hub-config-shell) .hub-servicos-page .hub-servicos__table-wrap .hub-clientes__table tbody td,
+.hub-estoque-shell .hub-servicos-page .hub-servicos__table-wrap .hub-clientes__table thead th,
+.hub-estoque-shell .hub-servicos-page .hub-servicos__table-wrap .hub-clientes__table tbody td,
+.hub-orcamentos .hub-servicos-page .hub-servicos__table-wrap .hub-clientes__table thead th,
+.hub-orcamentos .hub-servicos-page .hub-servicos__table-wrap .hub-clientes__table tbody td,
+.hub-equipe-page .hub-servicos__table-wrap .hub-clientes__table thead th,
+.hub-equipe-page .hub-servicos__table-wrap .hub-clientes__table tbody td {
+  padding: 6px 10px;
+}
+
+.hub-clientes.hub-clientes-page .hub-clientes__table,
+.hub-clientes.hub-pets-page .hub-clientes__table,
+.hub-orcamentos .hub-clientes__table,
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-clientes__table,
+.hub-fiscal-shell .hub-clientes__table,
+.hub-estoque-shell .hub-clientes__table,
+.hub-servicos-shell:not(.hub-config-shell) .hub-clientes__table,
+.hub-equipe-page .hub-clientes__table {
+  font-size: 13px;
+}
+
+.hub-clientes.hub-clientes-page .hub-clientes__avatar,
+.hub-clientes.hub-pets-page .hub-clientes__avatar,
+.hub-clientes.hub-pets-page .hub-pets-table-avatar,
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-dayboard__table .hub-clientes__avatar,
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-dayboard__table .hub-pets-table-avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 11px;
+}
+
+.hub-clientes.hub-clientes-page .hub-clientes__tutor-cell,
+.hub-clientes.hub-pets-page .hub-clientes__tutor-cell,
+.hub-servicos-shell:not(.hub-config-shell) .hub-servicos-page .hub-servicos__svc-cell,
+.hub-estoque-shell .hub-servicos-page .hub-servicos__svc-cell {
+  gap: 8px;
+}
+
+.hub-clientes.hub-clientes-page .hub-clientes__table .hub-clientes__pill,
+.hub-clientes.hub-pets-page .hub-clientes__table .hub-clientes__pill,
+.hub-orcamentos .hub-clientes__table .hub-clientes__pill,
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-clientes__table .hub-clientes__pill,
+.hub-fiscal-shell .hub-clientes__table .hub-clientes__pill,
+.hub-estoque-shell .hub-clientes__table .hub-clientes__pill,
+.hub-servicos-shell:not(.hub-config-shell) .hub-clientes__table .hub-clientes__pill,
+.hub-equipe-page .hub-clientes__table .hub-clientes__pill,
+.hub-orcamentos .hub-orcamentos__status {
+  padding: 1px 7px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.hub-orcamentos .hub-servicos-page .hub-servicos__icon-btn,
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-dayboard__table .hub-dayboard__action-btn,
+.hub-fiscal-shell .hub-servicos__icon-btn,
+.hub-estoque-shell .hub-servicos-page .hub-servicos__icon-btn,
+.hub-servicos-shell:not(.hub-config-shell) .hub-servicos-page .hub-servicos__icon-btn,
+.hub-equipe-page .hub-servicos__icon-btn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+}
+
+.hub-servicos-shell:not(.hub-config-shell) .hub-servicos-page .hub-servicos__svc-icon-ring,
+.hub-estoque-shell .hub-servicos-page .hub-servicos__svc-icon-ring,
+.hub-fiscal-shell .hub-fiscal__doc-icon {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+}
+
+.hub-servicos-shell:not(.hub-config-shell) .hub-servicos-page .hub-servicos__svc-icon-ring svg,
+.hub-estoque-shell .hub-servicos-page .hub-servicos__svc-icon-ring svg,
+.hub-fiscal-shell .hub-fiscal__doc-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.hub-servicos-shell:not(.hub-config-shell) .hub-servicos-page .hub-servicos__svc-title,
+.hub-estoque-shell .hub-servicos-page .hub-servicos__svc-title {
+  font-size: 13px;
+}
+
+.hub-servicos-shell:not(.hub-config-shell) .hub-servicos-page .hub-servicos__svc-desc,
+.hub-estoque-shell .hub-servicos-page .hub-servicos__svc-desc {
+  font-size: 11px;
+  -webkit-line-clamp: 1;
+}
+
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-dayboard__table .hub-dayboard__services-wrap {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  max-width: 280px;
+}
+
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-dayboard__table .hub-dayboard__services-cell {
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-dayboard__table .hub-dayboard__coverage-note {
+  display: inline;
+  margin-top: 0;
+  font-size: 11px;
+}
+
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-dayboard__table .hub-dayboard__op-badge {
+  padding: 1px 7px;
+  font-size: 11px;
+}
+
+.hub-finance-page:not(.hub-caixa-page):not(.hub-relatorios-page) .hub-dayboard__table .hub-dayboard__action-btn--labeled {
+  width: auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+}

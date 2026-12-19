@@ -154,6 +154,17 @@ async function billComandaCheckoutTsFallback(opts: {
   };
 
   try {
+    const { data: comandaSale } = await supabaseAdmin
+      .from('hub_comandas')
+      .select('sale_date')
+      .eq('id', opts.comandaId)
+      .eq('clinic_id', opts.clinicId)
+      .maybeSingle();
+    const competenceDate =
+      comandaSale?.sale_date && /^\d{4}-\d{2}-\d{2}$/.test(String(comandaSale.sale_date).slice(0, 10))
+        ? String(comandaSale.sale_date).slice(0, 10)
+        : null;
+
     for (const g of opts.groups) {
       const { data: rec, error: rErr } = await supabaseAdmin
         .from('hub_receivables')
@@ -174,6 +185,7 @@ async function billComandaCheckoutTsFallback(opts: {
           status: 'pending',
           due_date: g.due_date,
           notes: null,
+          competence_date: competenceDate,
         })
         .select('id')
         .single();
