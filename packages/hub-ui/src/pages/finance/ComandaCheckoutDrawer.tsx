@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Calendar, Download, MessageCircle, Printer, Receipt } from 'lucide-react';
 import { usePermissions } from '@petimi/web-core';
+import { useAlert } from '../../components/AlertProvider';
 import { HubSidePanel } from '../../components/HubSidePanel';
 import { HubCancelButton } from '../../components/HubCancelButton';
 import { HubLoading } from '../../components/HubLoading';
@@ -22,10 +23,8 @@ import {
   type HubPaymentMethod,
 } from '../../api/hubFinancialApi';
 import {
-  buildWhatsAppMessageChargePending,
   buildWhatsAppMessagePaymentReceipt,
   formatBrlLabel,
-  formatDueDateLabel,
   guardianFirstName,
   waMeUrlWithText,
 } from './hubComandaShareUtils';
@@ -128,6 +127,7 @@ export function ComandaCheckoutDrawer({
   ...rest
 }: ComandaCheckoutDrawerProps) {
   const navigate = useNavigate();
+  const { showSuccess } = useAlert();
   const { hasPermission } = usePermissions();
   const canMarkExecution = hasPermission('hub.financial.write') || hasPermission('hub.receivables.create');
   const [executionSaved, setExecutionSaved] = useState<MarkExecutionSavedResult | null>(null);
@@ -152,7 +152,7 @@ export function ComandaCheckoutDrawer({
   const [waiveReason, setWaiveReason] = useState('');
   const [receivableDetail, setReceivableDetail] = useState<HubFinanceReceivableDetail | null>(null);
   const [successState, setSuccessState] = useState<{
-    kind: 'leave_pending' | 'receive_now';
+    kind: 'receive_now';
     comandaId: string;
     amount: number;
     paymentMethod?: HubPaymentMethod;
@@ -594,6 +594,12 @@ export function ComandaCheckoutDrawer({
     onDataChanged?.();
   };
 
+  const finishLeavePending = (comandaId: string, receivableIds: string[]) => {
+    showSuccess('Cobrança pendente criada.');
+    onSuccess?.({ receivableIds, comandaId, kind: 'leave_pending' });
+    onClose();
+  };
+
   // Valida linhas de pagamento (reaproveitado por /settle e /checkout legado).
   const buildValidatedLines = ():
     | {
@@ -693,8 +699,12 @@ export function ComandaCheckoutDrawer({
           }
           setSettleRetrying(false);
           notifyDataChanged();
+          if (opts.kind === 'leave_pending') {
+            finishLeavePending(comandaId, result.receivable_ids ?? []);
+            return;
+          }
           setSuccessState({
-            kind: opts.kind,
+            kind: 'receive_now',
             comandaId,
             amount: opts.amount,
             paymentMethod: opts.paymentMethodHint,
@@ -746,7 +756,7 @@ export function ComandaCheckoutDrawer({
         }
       }
     },
-    [loadComanda],
+    [finishLeavePending, loadComanda],
   );
 
   // Ao reabrir com uma operação pendente, tenta concluir primeiro usando a mesma chave/body.
@@ -921,7 +931,6 @@ export function ComandaCheckoutDrawer({
       }
 
       if (action === 'leave_pending') {
-        const totalPending = groupTotals.reduce((s, g) => s + g.total, 0);
         const res = await hubComandaApi.checkout(comandaId, {
           clinic_id: clinicId,
           grouping,
@@ -933,12 +942,7 @@ export function ComandaCheckoutDrawer({
           sale_date_reason: salePayload.sale_date_reason,
         });
         notifyDataChanged();
-        setSuccessState({
-          kind: 'leave_pending',
-          comandaId,
-          amount: totalPending,
-          receivableIds: res.receivable_ids ?? [],
-        });
+        finishLeavePending(comandaId, res.receivable_ids ?? []);
         return;
       }
 
@@ -1105,22 +1109,14 @@ export function ComandaCheckoutDrawer({
       const { public_token } = await hubComandaApi.ensurePublicToken(successState.comandaId, clinicId);
       const publicUrl = hubComandaApi.publicLink(public_token);
       const firstName = guardianFirstName(guardianName);
-      const msg =
-        successState.kind === 'leave_pending'
-          ? buildWhatsAppMessageChargePending(
-              firstName,
-              formatBrlLabel(successState.amount),
-              formatDueDateLabel(dueDate),
-              publicUrl,
-            )
-          : buildWhatsAppMessagePaymentReceipt(
-              firstName,
-              formatBrlLabel(successState.amount),
-              paymentMethodLabel(
-                successState.paymentMethod ??
-                  (paymentLines.length === 1 ? paymentLines[0].method : 'pix'),
-              ),
-            );
+      const msg = buildWhatsAppMessagePaymentReceipt(
+        firstName,
+        formatBrlLabel(successState.amount),
+        paymentMethodLabel(
+          successState.paymentMethod ??
+            (paymentLines.length === 1 ? paymentLines[0].method : 'pix'),
+        ),
+      );
       const wa = waMeUrlWithText(guardianPhone, msg);
       if (wa) window.open(wa, '_blank', 'noopener,noreferrer');
     } finally {
@@ -1182,7 +1178,7 @@ export function ComandaCheckoutDrawer({
       titleIcon={<Receipt size={20} strokeWidth={1.75} aria-hidden />}
       subtitle={
         successState
-          ? 'Envie a confirmação ou cobrança ao cliente antes de fechar.'
+          ? 'Envie a confirmação ao cliente antes de fechar.'
           : 'Confirme os itens e registre o pagamento ou envie ao financeiro.'
       }
       size="wide"
@@ -1246,11 +1242,9 @@ export function ComandaCheckoutDrawer({
         {successState ? (
           <section className="hub-checkout-drawer__success">
             <p className="hub-checkout-drawer__success-text">
-              {successState.kind === 'leave_pending'
-                ? 'Cobrança pendente criada. Avise o tutor pelo WhatsApp ou compartilhe a comanda.'
-                : successState.amount <= 0.02
-                  ? 'Comanda encerrada com cobertura total (sem recebível avulso).'
-                  : 'Pagamento registrado. Envie a confirmação ao tutor se desejar.'}
+              {successState.amount <= 0.02
+                ? 'Comanda encerrada com cobertura total (sem recebível avulso).'
+                : 'Pagamento registrado. Envie a confirmação ao tutor se desejar.'}
             </p>
             {successState.changeAmount != null && successState.changeAmount > 0.009 ? (
               <p className="hub-clientes__muted">

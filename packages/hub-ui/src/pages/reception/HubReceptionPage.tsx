@@ -306,7 +306,7 @@ const HubReceptionPage: React.FC = () => {
   };
 
   const maybeOfferReleaseAfterCheckout = useCallback(
-    async (petId: string | null) => {
+    async (petId: string | null, kind?: 'receive_now' | 'leave_pending') => {
       const targetPetId = petId || pendingReleasePetId;
       setPendingReleasePetId(null);
       if (!targetPetId || !canManage || !clinicId || !unitId) {
@@ -324,11 +324,13 @@ const HubReceptionPage: React.FC = () => {
         if (!exit) return;
         const action: ReceptionResolveAction = exit.kind === 'embarque' ? 'embarquei' : 'entreguei';
         showConfirm(
-          `Cobrança registrada. Liberar ${exit.pet.name} agora?`,
+          kind === 'leave_pending'
+            ? `Cobrança pendente. Liberar ${exit.pet.name} agora?`
+            : `Pagamento registrado. Liberar ${exit.pet.name} agora?`,
           () => {
             void run(exit, action);
           },
-          'Cobrar e liberar',
+          kind === 'leave_pending' ? 'Liberar agora' : 'Cobrar e liberar',
         );
       } catch (e: unknown) {
         showError((e as Error)?.message || 'Erro ao atualizar o balcão');
@@ -787,7 +789,7 @@ const HubReceptionPage: React.FC = () => {
             const petId = checkout.petId;
             setCheckout(null);
             if (payload.kind === 'receive_now' || payload.kind === 'leave_pending') {
-              void maybeOfferReleaseAfterCheckout(petId);
+              void maybeOfferReleaseAfterCheckout(petId, payload.kind);
             } else {
               void load();
             }
