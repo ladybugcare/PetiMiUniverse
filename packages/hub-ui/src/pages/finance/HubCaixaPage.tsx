@@ -1955,13 +1955,9 @@ const HubCaixaPage: React.FC = () => {
             void load();
           }}
           onSuccess={({ comandaId, kind, receivableIds }) => {
-            showSuccess(
-              kind === 'leave_pending'
-                ? 'Comanda enviada ao financeiro.'
-                : kind === 'cancel'
-                  ? 'Comanda cancelada.'
-                  : 'Cobrança concluída.',
-            );
+            if (kind !== 'leave_pending') {
+              showSuccess(kind === 'cancel' ? 'Comanda cancelada.' : 'Cobrança concluída.');
+            }
             setCheckoutComandaId(null);
             setCheckoutOrigin(null);
             setCheckoutScheduleContext(null);

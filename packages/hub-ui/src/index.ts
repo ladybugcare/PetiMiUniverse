@@ -81,6 +81,7 @@ export { hubInvitationsApi } from './api/hubInvitationsApi';
 export type { HubStaffMember, HubProfessionalKind, HubStaffAccessRole } from './api/hubStaffApi';
 export { HubVetStampImageField } from './components/clinical/HubVetStampImageField';
 export { HubSignaturePadModal } from './components/clinical/HubSignaturePadModal';
+export { HubCreateVetStampModal } from './components/clinical/HubCreateVetStampModal';
 export {
   HubMissingStampConfirmModal,
   resolveMissingStampFlags,

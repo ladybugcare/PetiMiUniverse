@@ -65,8 +65,8 @@ export const HubMissingStampConfirmModal: React.FC<HubMissingStampConfirmModalPr
         </p>
       </div>
       <p className="hub-modal__hint">
-        Cadastre a assinatura (na tela ou por imagem) e o carimbo em Meu perfil (ou na Equipe) para
-        aparecerem automaticamente nas próximas emissões.
+        Cadastre a assinatura (na tela ou por imagem) e o carimbo (criado no Hub ou por imagem) em Meu
+        perfil (ou na Equipe) para aparecerem automaticamente nas próximas emissões.
       </p>
     </HubModal>
   );

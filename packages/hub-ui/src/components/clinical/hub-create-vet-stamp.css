@@ -1,0 +1,128 @@
+.hub-create-stamp {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.hub-create-stamp__stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(280px, 100%);
+  aspect-ratio: 1 / 1;
+  border: 1.5px dashed #d9ccc4;
+  border-radius: 16px;
+  background:
+    linear-gradient(45deg, #f3eee9 25%, transparent 25%),
+    linear-gradient(-45deg, #f3eee9 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #f3eee9 75%),
+    linear-gradient(-45deg, transparent 75%, #f3eee9 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+  background-color: #fff;
+  overflow: hidden;
+}
+
+.hub-create-stamp__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hub-create-stamp__blocked {
+  margin: 0;
+  padding: 8px 16px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--hc-muted, #8e6e67);
+}
+
+.hub-create-stamp__facts {
+  margin: 0;
+  width: 100%;
+  display: grid;
+  gap: 8px;
+}
+
+.hub-create-stamp__fact {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.hub-create-stamp__fact dt {
+  margin: 0;
+  color: var(--hc-muted, #8e6e67);
+}
+
+.hub-create-stamp__fact dd {
+  margin: 0;
+  font-weight: 650;
+  color: var(--hc-text, #4a3b3a);
+  text-align: right;
+}
+
+.hub-create-stamp__note {
+  margin: 0;
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--hc-muted, #8e6e67);
+}
+
+.hub-create-stamp__error {
+  margin: 0;
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #b91c1c;
+}
+
+.hub-create-stamp__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hub-create-stamp__btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.hub-create-stamp__btn--primary {
+  background: var(--hc-brand, #c86a4d);
+  border-color: var(--hc-brand, #c86a4d);
+  color: #fff;
+}
+
+.hub-create-stamp__btn--primary:hover:not(:disabled) {
+  filter: brightness(0.96);
+}
+
+.hub-create-stamp__btn--ghost {
+  background: #fff;
+  border-color: var(--hc-border, #e5dcd6);
+  color: var(--hc-text, #4a3b3a);
+}
+
+.hub-create-stamp__btn--ghost:hover:not(:disabled) {
+  background: #f7f1ec;
+  border-color: #d4c6bf;
+}
