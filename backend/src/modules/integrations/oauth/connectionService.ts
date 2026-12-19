@@ -283,19 +283,23 @@ export async function refreshAccessToken(opts: {
   };
 }
 
+/** Escopos pedidos ao ChatGPT. O cabeçalho 401 não pode anunciar só leitura. */
+export function defaultMcpScopes(env: NodeJS.ProcessEnv = process.env): string[] {
+  const clinicalOn = String(env.PETMI_MCP_CLINICAL_ENABLED ?? '').toLowerCase() === 'true';
+  return clinicalOn
+    ? [
+        'petmi.grooming.read',
+        'petmi.grooming.write',
+        'petmi.clinical.read',
+        'petmi.clinical.write',
+        'offline_access',
+      ]
+    : ['petmi.grooming.read', 'petmi.grooming.write', 'offline_access'];
+}
+
 export function parseScopes(raw: string | undefined | null): string[] {
-  const clinicalOn = String(process.env.PETMI_MCP_CLINICAL_ENABLED ?? '').toLowerCase() === 'true';
-  const allowed = new Set<string>([
-    'petmi.grooming.read',
-    'petmi.grooming.write',
-    'offline_access',
-    ...(clinicalOn ? ['petmi.clinical.read', 'petmi.clinical.write'] : []),
-  ]);
-  const source = raw?.trim()
-    ? raw
-    : clinicalOn
-      ? 'petmi.grooming.read petmi.grooming.write petmi.clinical.read petmi.clinical.write offline_access'
-      : 'petmi.grooming.read petmi.grooming.write offline_access';
+  const allowed = new Set<string>(defaultMcpScopes());
+  const source = raw?.trim() ? raw : defaultMcpScopes().join(' ');
   return source
     .split(/[\s+]+/)
     .map((s) => s.trim())

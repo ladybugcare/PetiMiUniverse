@@ -1,10 +1,11 @@
 import { Router, type Request, type Response } from 'express';
 import { authenticateUser, checkPermission } from '../../../middleware/authMiddleware';
 import { supabaseAdmin } from '../../../config/supabase';
-import { MCP_SCOPES, publicApiBase } from './oauthCrypto';
+import { publicApiBase } from './oauthCrypto';
 import {
   assertClinicUserActive,
   createConnection,
+  defaultMcpScopes,
   exchangeAuthCode,
   isPetmiMcpEnabled,
   issueAuthCode,
@@ -39,7 +40,7 @@ export function oauthProtectedResourceHandler(_req: Request, res: Response) {
   res.json({
     resource,
     authorization_servers: [publicApiBase()],
-    scopes_supported: [...MCP_SCOPES],
+    scopes_supported: defaultMcpScopes(),
     resource_documentation: 'https://petmi.app',
   });
 }
@@ -56,7 +57,7 @@ export function oauthAuthorizationServerHandler(_req: Request, res: Response) {
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
-    scopes_supported: [...MCP_SCOPES],
+    scopes_supported: defaultMcpScopes(),
     client_id_metadata_document_supported: true,
   });
 }
@@ -141,7 +142,7 @@ oauthRouter.get('/consent/context', authenticateUser, async (req, res) => {
       .in('clinic_id', clinicIds.length ? clinicIds : ['00000000-0000-0000-0000-000000000000']);
 
     return res.json({
-      scopes_supported: [...MCP_SCOPES],
+      scopes_supported: defaultMcpScopes(),
       memberships: (memberships ?? []).map((m: { clinic_id: string; unit_id: string | null; role: string }) => ({
         ...m,
         clinics: { id: m.clinic_id, name: clinicNameById.get(m.clinic_id) || m.clinic_id },

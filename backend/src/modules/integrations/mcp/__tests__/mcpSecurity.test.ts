@@ -11,6 +11,7 @@ import { resetActionsRegistrationForTests } from '../../../hub/actions/registerA
 import { callMcpTool, listMcpTools, scopeAllowsAction } from '../mcpServer';
 import { buildMcpIdempotencyKey } from '../mcpIdempotency';
 import { isAllowedOAuthRedirectUri } from '../../oauth/redirectAllowlist';
+import { defaultMcpScopes, parseScopes } from '../../oauth/connectionService';
 import { isAlexaRbacEnforced, isPetmiMcpClinicalEnabled } from '../mcpFeatureFlags';
 import { clearIdempotencyForTests } from '../../../hub/actions/idempotency';
 import { clearConfirmationsForTests } from '../../../hub/actions/confirmationStore';
@@ -23,6 +24,18 @@ describe('mcp security contracts', () => {
     process.env.PETMI_ACTION_CONFIRMATIONS_DB = 'false';
     process.env.PETMI_MCP_CLINICAL_ENABLED = 'false';
     delete process.env.PETMI_ALEXA_ENFORCE_RBAC;
+  });
+
+  it('desafio OAuth pede escrita e, com a flag, escopo clínico', () => {
+    expect(defaultMcpScopes({ PETMI_MCP_CLINICAL_ENABLED: 'false' })).toEqual([
+      'petmi.grooming.read',
+      'petmi.grooming.write',
+      'offline_access',
+    ]);
+    expect(defaultMcpScopes({ PETMI_MCP_CLINICAL_ENABLED: 'true' })).toContain('petmi.clinical.write');
+    process.env.PETMI_MCP_CLINICAL_ENABLED = 'true';
+    expect(parseScopes('petmi.grooming.read')).toEqual(['petmi.grooming.read']);
+    expect(parseScopes('')).toEqual(defaultMcpScopes());
   });
 
   it('escopo vazio nega', () => {

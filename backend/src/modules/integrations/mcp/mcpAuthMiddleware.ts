@@ -3,6 +3,7 @@ import { verifyAccessToken } from '../oauth/oauthCrypto';
 import {
   assertClinicUserActive,
   assertClinicUserUnit,
+  defaultMcpScopes,
   isPetmiMcpEnabled,
 } from '../oauth/connectionService';
 import { publicApiBase } from '../oauth/oauthCrypto';
@@ -29,7 +30,7 @@ export async function mcpAuthMiddleware(
       .status(401)
       .set(
         'WWW-Authenticate',
-        `Bearer resource_metadata="${publicApiBase()}/.well-known/oauth-protected-resource", scope="petmi.grooming.read"`,
+        `Bearer resource_metadata="${publicApiBase()}/.well-known/oauth-protected-resource", scope="${defaultMcpScopes().join(' ')}"`,
       )
       .json({ error: 'unauthorized' });
     return;
