@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   clinicCursorFromYmd,
+  computeTurnSummary,
   dayBoardItemFromHubAppointment,
   dayBoardPrimaryActionLabel,
+  filterCockpitQueue,
   formatCockpitDayLabel,
   formatCockpitShortDate,
+  groupCockpitQueue,
   isDayBoardHospitalization,
   isDayBoardSurgery,
   isFinalOperationalStatus,
   isSurgeryPendingDestination,
   itemOperationalStatus,
+  matchesCockpitSearch,
   resolveDayBoardPrimaryAction,
 } from './vetCockpitUtils';
 import type { HubAppointment } from '../../../api/hubAgendaApi';
@@ -207,6 +211,81 @@ describe('itemOperationalStatus com cirurgia concluída', () => {
         surgery_status: 'completed',
       }),
     ).toBe('completed');
+  });
+});
+
+describe('itemOperationalStatus sem prontuário', () => {
+  it('não marca Em atendimento quando a agenda está in_progress sem encounter', () => {
+    expect(
+      itemOperationalStatus({
+        kind: 'appointment_slot',
+        appointment_id: 'a1',
+        appointment_status: 'in_progress',
+      }),
+    ).toBe('checked_in');
+  });
+
+  it('mantém Em atendimento quando o encounter já existe', () => {
+    expect(
+      itemOperationalStatus({
+        kind: 'encounter',
+        encounter_id: 'e1',
+        status: 'in_progress',
+      }),
+    ).toBe('in_progress');
+  });
+});
+
+describe('fila da operação do dia', () => {
+  const waiting = {
+    kind: 'appointment_slot' as const,
+    appointment_id: 'a-wait',
+    appointment_status: 'checked_in',
+    pet: { id: 'p1', name: 'Maya' },
+    guardian: { id: 'g1', full_name: 'Tiago Ferreira' },
+    service_type: { id: 't1', name: 'Consulta' },
+    starts_at: '2099-01-01T12:00:00.000Z',
+  };
+  const inCare = {
+    kind: 'encounter' as const,
+    encounter_id: 'e1',
+    status: 'in_progress' as const,
+    pet: { id: 'p2', name: 'Bidu' },
+    guardian: { id: 'g2', full_name: 'Rafael Gomes' },
+    service_type: { id: 't1', name: 'Consulta clínica' },
+    starts_at: '2020-01-01T12:00:00.000Z',
+  };
+  const done = {
+    kind: 'encounter' as const,
+    encounter_id: 'e2',
+    status: 'completed' as const,
+    pet: { id: 'p3', name: 'Thor' },
+    starts_at: '2020-01-01T10:00:00.000Z',
+  };
+
+  it('resume restantes, atendimento, atraso e encerrados', () => {
+    const summary = computeTurnSummary([waiting, inCare, done]);
+    expect(summary.remaining).toBe(2);
+    expect(summary.inCare).toBe(1);
+    expect(summary.done).toBe(1);
+    expect(summary.late).toBe(1);
+    expect(summary.total).toBe(3);
+  });
+
+  it('filtra por indicador e busca pet ou tutor', () => {
+    const items = [waiting, inCare, done];
+    expect(filterCockpitQueue(items, 'atendimento', '').map((i) => i.pet?.name)).toEqual(['Bidu']);
+    expect(filterCockpitQueue(items, 'finalizados', '').map((i) => i.pet?.name)).toEqual(['Thor']);
+    expect(matchesCockpitSearch(waiting, 'tiago')).toBe(true);
+    expect(filterCockpitQueue(items, 'tudo', 'maya').map((i) => i.pet?.name)).toEqual(['Maya']);
+  });
+
+  it('agrupa atendimento, espera e encerrados', () => {
+    expect(groupCockpitQueue([waiting, inCare, done]).map((g) => g.id)).toEqual([
+      'atendimento',
+      'espera',
+      'encerrado',
+    ]);
   });
 });
 

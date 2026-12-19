@@ -8,7 +8,35 @@ export function waitLabel(iso: string): string {
   if (min < 1) return 'agora';
   if (min < 60) return `há ${min} min`;
   const h = Math.floor(min / 60);
-  return `há ${h} h`;
+  if (h < 24) return `há ${h} h`;
+  const d = Math.floor(h / 24);
+  return d === 1 ? 'há 1 dia' : `há ${d} dias`;
+}
+
+/** Iniciais do pet, ignorando prefixos entre colchetes comuns em dados de demo. */
+export function petInitials(name: string): string {
+  const cleaned = name
+    .replace(/\[[^\]]*]/g, ' ')
+    .replace(/[^\p{L}\s]/gu, ' ')
+    .trim();
+  const parts = (cleaned || name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
+}
+
+/** Remove o nome do pet repetido no fim do rótulo da cobrança. */
+export function chargeServiceLabel(label: string, petName: string): string {
+  const pet = petName.trim();
+  if (!pet) return label;
+  const suffixes = [` — ${pet}`, ` – ${pet}`, ` - ${pet}`, ` · ${pet}`];
+  for (const suffix of suffixes) {
+    if (label.endsWith(suffix)) {
+      const next = label.slice(0, -suffix.length).trim();
+      return next || label;
+    }
+  }
+  return label;
 }
 
 export function formatTime(iso?: string | null): string | null {
@@ -88,21 +116,31 @@ export function custodyMetaParts(item: ReceptionBoardItem): string[] {
   const modality = modalityLabel(item);
   if (modality) parts.push(modality);
 
-  const planned = formatTime(item.context?.starts_at);
-  if (item.kind === 'chegada' && planned) parts.push(planned);
-  if (item.kind === 'saida_prevista' && planned) parts.push(`saída ${planned}`);
-
   const ready = formatTime(item.context?.ready_at);
   if ((item.kind === 'retirada_balcao' || item.kind === 'embarque') && ready) {
     parts.push(`pronto ${ready}`);
   }
 
-  if (item.status === 'open' && item.kind !== 'saida_prevista' && item.kind !== 'no_consultorio') {
+  return parts;
+}
+
+/** Horário ou espera mais útil para o olho no card — sem repetir o serviço. */
+export function custodyTimeLabel(item: ReceptionBoardItem): string | null {
+  const planned = formatTime(item.context?.starts_at);
+  if (item.kind === 'chegada' && planned) return planned;
+  if (item.kind === 'saida_prevista' && planned) return planned;
+
+  if ((item.kind === 'retirada_balcao' || item.kind === 'embarque') && item.status === 'open') {
     const wait = waitLabel(item.opened_at);
-    if (wait) parts.push(wait);
+    if (wait) return wait;
   }
 
-  return parts;
+  if (item.status === 'open') {
+    const wait = waitLabel(item.opened_at);
+    if (wait) return wait;
+  }
+
+  return planned;
 }
 
 export function scheduleDestinationPath(

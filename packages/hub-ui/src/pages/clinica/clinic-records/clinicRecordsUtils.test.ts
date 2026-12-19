@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { HubEncounter } from '../../../api/hubClinicalApi';
 import {
+  clinicRecordsTabBadge,
   findOpenEncounter,
   listOpenEncounters,
+  matchesClinicRecordsPetSearch,
   solicitacaoDedicatedPath,
   solicitacaoExamOrderPath,
   solicitacaoReferralPath,
@@ -68,6 +70,32 @@ describe('listOpenEncounters', () => {
 
   it('retorna vazio quando não há aberto', () => {
     expect(listOpenEncounters([enc({ id: '1', status: 'cancelled' })])).toEqual([]);
+  });
+});
+
+describe('matchesClinicRecordsPetSearch', () => {
+  const pet = {
+    name: 'Cacau',
+    species: 'Cão',
+    primary_guardian: { guardian_name: 'Júlio César' },
+  };
+
+  it('encontra pet, tutor ou espécie sem depender de acento', () => {
+    expect(matchesClinicRecordsPetSearch(pet, 'julio')).toBe(true);
+    expect(matchesClinicRecordsPetSearch(pet, 'CAO')).toBe(true);
+    expect(matchesClinicRecordsPetSearch(pet, 'cacau')).toBe(true);
+    expect(matchesClinicRecordsPetSearch(pet, 'melancia')).toBe(false);
+  });
+
+  it('sem busca, qualquer pet entra', () => {
+    expect(matchesClinicRecordsPetSearch(pet, '   ')).toBe(true);
+  });
+});
+
+describe('clinicRecordsTabBadge', () => {
+  it('esconde zero e mostra contagem positiva', () => {
+    expect(clinicRecordsTabBadge(0)).toBeNull();
+    expect(clinicRecordsTabBadge(3)).toBe(3);
   });
 });
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   BedDouble,
   ChevronRight,
@@ -57,6 +57,7 @@ import { HOSP_STATUS_LABEL } from '../hospital/hospDisplay';
 import { SURGERY_STATUS_LABEL } from '../surgery/surgDisplay';
 import {
   CLINIC_RECORDS_TABS,
+  clinicRecordsTabBadge,
   encounterStatusLabel,
   encounterTypeLabel,
   examLabKindLabel,
@@ -167,6 +168,24 @@ function RecordGroup({
   );
 }
 
+function TabEmpty({
+  title,
+  hint,
+  action,
+}: {
+  title: string;
+  hint?: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="hub-clinic-records__empty">
+      <p className="hub-clinic-records__empty-title">{title}</p>
+      {hint ? <p className="hub-clinic-records__empty-hint">{hint}</p> : null}
+      {action ? <div className="hub-clinic-records__empty-action">{action}</div> : null}
+    </div>
+  );
+}
+
 const ClinicRecordsDetail: React.FC<Props> = ({
   pet,
   loading,
@@ -209,6 +228,7 @@ const ClinicRecordsDetail: React.FC<Props> = ({
   const [dewormings, setDewormings] = useState<HubDeworming[]>([]);
   const [lightbox, setLightbox] = useState<{ images: HubLightboxImage[]; index: number } | null>(null);
   const { showConfirm, showError, showSuccess } = useAlert();
+  const navigate = useNavigate();
 
   const orphanAttachments = useMemo(
     () => attachments.filter((a) => !a.hub_exam_id || !exams.some((ex) => ex.id === a.hub_exam_id)),
@@ -268,8 +288,9 @@ const ClinicRecordsDetail: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    if (!clinicId || !pet?.id || (tab !== 'vacinas' && tab !== 'termos')) return;
+    if (!clinicId || !pet?.id) return;
     let cancelled = false;
+    setDewormings([]);
     void hubClinicalApi
       .listDewormings(clinicId, { petId: pet.id })
       .then((r) => {
@@ -281,7 +302,7 @@ const ClinicRecordsDetail: React.FC<Props> = ({
     return () => {
       cancelled = true;
     };
-  }, [clinicId, pet?.id, tab, vaccinations.length]);
+  }, [clinicId, pet?.id, vaccinations.length]);
 
   if (loading && !refreshing && !pet) {
     return (
@@ -295,9 +316,9 @@ const ClinicRecordsDetail: React.FC<Props> = ({
     return (
       <div className="hub-clinic-records__detail hub-clinic-records__detail--empty">
         <FileSearch size={32} aria-hidden />
-        <p>Selecione um pet na lista para abrir o prontuário.</p>
+        <p>Escolha um pet na lista para abrir o prontuário.</p>
         <p className="hub-clientes__muted">
-          A operação do dia (fila, internar, cirurgia) fica em{' '}
+          Busque por nome, tutor ou espécie. A operação do dia fica em{' '}
           <Link to="/hub/clinica" className="hub-clientes__link">
             Consultório
           </Link>
@@ -326,24 +347,24 @@ const ClinicRecordsDetail: React.FC<Props> = ({
     pet.breed || pet.species || null,
     sexLabel(pet.sex),
     petAgeDetailedLabel(pet.birth_date ?? null),
-    `Castrado(a): ${neuteredLabel(pet.neutered)}`,
+    pet.neutered === true || pet.neutered === false ? `Castrado(a): ${neuteredLabel(pet.neutered)}` : null,
     situation !== 'Ativo' ? situation : null,
   ].filter((part) => part && part !== '—');
 
-  const summaryChips: Array<{
-    id: ClinicRecordsTabId;
-    label: string;
-    value: number;
-  }> = [
-    { id: 'casos', label: 'Casos', value: activeCasesCount },
-    { id: 'timeline', label: 'Atend.', value: encounters.length },
-    { id: 'prescricoes', label: 'Rx', value: prescriptions.length },
-    { id: 'vacinas', label: 'Vacinas', value: vaccinations.length + dewormings.length },
-    { id: 'cirurgias', label: 'Cirurgias', value: surgeries.length },
-    { id: 'internacoes', label: 'Intern.', value: hospitalizations.length },
-    { id: 'exames', label: 'Exames', value: examsBundleCount },
-    { id: 'flags', label: 'Alertas', value: flags.length },
-  ];
+  const tabCounts: Partial<Record<ClinicRecordsTabId, number>> = {
+    casos: activeCasesCount,
+    timeline: encounters.length,
+    prescricoes: prescriptions.length,
+    vacinas: vaccinations.length + dewormings.length,
+    cirurgias: surgeries.length,
+    internacoes: hospitalizations.length,
+    exames: examsBundleCount,
+    flags: flags.length,
+  };
+  const tabItems = CLINIC_RECORDS_TABS.map((item) => ({
+    ...item,
+    badge: clinicRecordsTabBadge(tabCounts[item.id] ?? 0),
+  }));
 
   return (
     <div className="hub-clinic-records__detail hub-clinic-records__detail--with-footer hub-loading-host">
@@ -414,25 +435,6 @@ const ClinicRecordsDetail: React.FC<Props> = ({
             </div>
           ) : null}
 
-          <div className="hub-clinic-records__summary" aria-label="Resumo do prontuário">
-            {summaryChips.map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                className={[
-                  'hub-clinic-records__summary-chip',
-                  tab === chip.id ? 'hub-clinic-records__summary-chip--active' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                onClick={() => onTabChange(chip.id)}
-                aria-pressed={tab === chip.id}
-              >
-                <span className="hub-clinic-records__summary-chip-value">{chip.value}</span>
-                <span className="hub-clinic-records__summary-chip-label">{chip.label}</span>
-              </button>
-            ))}
-          </div>
         </header>
 
         <HubTabs
@@ -441,13 +443,29 @@ const ClinicRecordsDetail: React.FC<Props> = ({
           variant="page"
           activeId={tab}
           onTabChange={(id) => onTabChange(id as ClinicRecordsTabId)}
-          items={CLINIC_RECORDS_TABS}
+          items={tabItems}
         />
 
         {tab === 'casos' ? (
           <div className="hub-clinic-records__section">
             {cases.length === 0 ? (
-              <p className="hub-clinic-records__tab-empty">Nenhum caso clínico registrado.</p>
+              <TabEmpty
+                title="Nenhum caso clínico ainda"
+                hint="Os casos aparecem quando um atendimento é aberto e vinculado a um problema clínico."
+                action={
+                  canStartNewOps ? (
+                    <button
+                      type="button"
+                      className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                      disabled={startingEncounter}
+                      onClick={onStartEncounter}
+                    >
+                      <Stethoscope size={14} aria-hidden />
+                      Iniciar atendimento
+                    </button>
+                  ) : null
+                }
+              />
             ) : (
               <div className="hub-clinic-records__cases">
                 {sortCases(cases).map((c) => {
@@ -457,10 +475,12 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                       key={c.id}
                       className={[
                         'hub-clinic-records__case',
+                        'hub-clinic-records__case--clickable',
                         open ? 'hub-clinic-records__case--open' : '',
                       ]
                         .filter(Boolean)
                         .join(' ')}
+                      onClick={() => navigate(`/hub/clinica/casos/${c.id}`)}
                     >
                       <div className="hub-clinic-records__case-main">
                         <div className="hub-clinic-records__card-head">
@@ -480,6 +500,7 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                       <Link
                         to={`/hub/clinica/casos/${c.id}`}
                         className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm hub-clinic-records__case-action"
+                        onClick={(e) => e.stopPropagation()}
                       >
                         Ver caso
                         <ChevronRight size={14} aria-hidden />
@@ -495,48 +516,93 @@ const ClinicRecordsDetail: React.FC<Props> = ({
         {tab === 'timeline' ? (
           <div className="hub-clinic-records__section">
             {timelineEvents.length === 0 && encounters.length === 0 ? (
-              <p className="hub-clinic-records__tab-empty">Sem histórico clínico.</p>
+              <TabEmpty
+                title="Sem histórico clínico"
+                hint="Consultas, procedimentos e demais eventos deste pet aparecem aqui."
+                action={
+                  canStartNewOps ? (
+                    <button
+                      type="button"
+                      className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                      disabled={startingEncounter}
+                      onClick={onStartEncounter}
+                    >
+                      <Stethoscope size={14} aria-hidden />
+                      Iniciar atendimento
+                    </button>
+                  ) : null
+                }
+              />
             ) : timelineEvents.length > 0 ? (
               <ol className="hub-clinic-records__timeline">
                 {timelineEvents.map((ev) => (
                   <li key={ev.id} className="hub-clinic-records__timeline-item">
                     <span className="hub-clinic-records__timeline-dot" aria-hidden />
-                    <div>
+                    <div className="hub-clinic-records__timeline-body">
                       <strong>{ev.title}</strong>
                       {ev.body ? <p className="hub-clinic-records__card-body">{ev.body}</p> : null}
                       <p className="hub-clinic-records__card-meta">
                         {formatRecordDateTime(ev.event_at)}
                         {ev.created_by_member ? ` · ${ev.created_by_member.full_name}` : ''}
                       </p>
+                      {ev.hub_encounter_id ? (
+                        <Link
+                          to={`/hub/clinica/atendimentos/${ev.hub_encounter_id}`}
+                          className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
+                        >
+                          Abrir atendimento
+                          <ChevronRight size={14} aria-hidden />
+                        </Link>
+                      ) : ev.hub_case_id ? (
+                        <Link
+                          to={`/hub/clinica/casos/${ev.hub_case_id}`}
+                          className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+                        >
+                          Ver caso
+                          <ChevronRight size={14} aria-hidden />
+                        </Link>
+                      ) : null}
                     </div>
                   </li>
                 ))}
               </ol>
             ) : (
-              <div className="hub-clinic-records__cards">
-                {encounters.map((e) => (
-                  <article key={e.id} className="hub-clinic-records__card">
-                    <div className="hub-clinic-records__card-head">
-                      <strong className="hub-clinic-records__card-title">
-                        {encounterTypeLabel(e.encounter_type)}
-                      </strong>
-                      <span className={`hub-clinic-records__status hub-clinic-records__status--${e.status}`}>
-                        {encounterStatusLabel(e.status)}
-                      </span>
-                    </div>
-                    <p className="hub-clinic-records__card-body">
-                      {e.chief_complaint || e.summary_notes || 'Sem descrição.'}
-                    </p>
-                    <p className="hub-clinic-records__card-meta">{formatRecordDateTime(e.started_at)}</p>
-                    <Link
-                      to={`/hub/clinica/atendimentos/${e.id}`}
-                      className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
+              <div className="hub-clinic-records__cases">
+                {[...encounters]
+                  .sort(
+                    (a, b) =>
+                      new Date(b.started_at || 0).getTime() - new Date(a.started_at || 0).getTime(),
+                  )
+                  .map((e) => (
+                    <article
+                      key={e.id}
+                      className="hub-clinic-records__case hub-clinic-records__case--clickable"
+                      onClick={() => navigate(`/hub/clinica/atendimentos/${e.id}`)}
                     >
-                      Abrir atendimento
-                      <ChevronRight size={14} aria-hidden />
-                    </Link>
-                  </article>
-                ))}
+                      <div className="hub-clinic-records__case-main">
+                        <div className="hub-clinic-records__card-head">
+                          <strong className="hub-clinic-records__card-title">
+                            {encounterTypeLabel(e.encounter_type)}
+                          </strong>
+                          <span className={`hub-clinic-records__status hub-clinic-records__status--${e.status}`}>
+                            {encounterStatusLabel(e.status)}
+                          </span>
+                        </div>
+                        <p className="hub-clinic-records__card-body">
+                          {e.chief_complaint || e.summary_notes || 'Sem descrição.'}
+                        </p>
+                        <p className="hub-clinic-records__card-meta">{formatRecordDateTime(e.started_at)}</p>
+                      </div>
+                      <Link
+                        to={`/hub/clinica/atendimentos/${e.id}`}
+                        className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm hub-clinic-records__case-action"
+                        onClick={(ev) => ev.stopPropagation()}
+                      >
+                        Abrir atendimento
+                        <ChevronRight size={14} aria-hidden />
+                      </Link>
+                    </article>
+                  ))}
               </div>
             )}
           </div>
@@ -544,7 +610,7 @@ const ClinicRecordsDetail: React.FC<Props> = ({
 
         {tab === 'prescricoes' ? (
           <div className="hub-clinic-records__section">
-            {canStartNewOps && pet ? (
+            {canStartNewOps && pet && prescriptions.length > 0 ? (
               <div className="hub-clinic-records__section-actions">
                 <Link
                   to={`/hub/clinica/receitas/nova?petId=${encodeURIComponent(pet.id)}`}
@@ -556,7 +622,21 @@ const ClinicRecordsDetail: React.FC<Props> = ({
               </div>
             ) : null}
             {prescriptions.length === 0 ? (
-              <p className="hub-clinic-records__tab-empty">Nenhuma prescrição ou receita registrada.</p>
+              <TabEmpty
+                title="Nenhuma prescrição ou receita"
+                hint="Receitas emitidas neste prontuário ficam listadas aqui."
+                action={
+                  canStartNewOps && pet ? (
+                    <Link
+                      to={`/hub/clinica/receitas/nova?petId=${encodeURIComponent(pet.id)}`}
+                      className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                    >
+                      <Pill size={14} aria-hidden />
+                      Receita rápida
+                    </Link>
+                  ) : null
+                }
+              />
             ) : clinicId ? (
               <HubPrescriptionHistoryList
                 prescriptions={prescriptions}
@@ -575,7 +655,7 @@ const ClinicRecordsDetail: React.FC<Props> = ({
 
         {tab === 'vacinas' ? (
           <div className="hub-clinic-records__section">
-            {canStartNewOps ? (
+            {canStartNewOps && (vaccinations.length > 0 || dewormings.length > 0) ? (
               <div className="hub-clinic-records__section-actions">
                 <button
                   type="button"
@@ -588,7 +668,22 @@ const ClinicRecordsDetail: React.FC<Props> = ({
               </div>
             ) : null}
             {vaccinations.length === 0 && dewormings.length === 0 ? (
-              <p className="hub-clinic-records__tab-empty">Nenhuma vacina ou vermifugação registrada.</p>
+              <TabEmpty
+                title="Nenhuma vacina ou vermifugação"
+                hint="Aplicações da clínica e da carteirinha entram neste histórico."
+                action={
+                  canStartNewOps ? (
+                    <button
+                      type="button"
+                      className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                      onClick={() => setPreventiveOpen(true)}
+                    >
+                      <Syringe size={14} aria-hidden />
+                      Vacinar / vermifugar
+                    </button>
+                  ) : null
+                }
+              />
             ) : (
               <div className="hub-rx-history-list">
                 {(['clinic', 'external'] as const).map((group) => {
@@ -730,9 +825,23 @@ const ClinicRecordsDetail: React.FC<Props> = ({
         {tab === 'cirurgias' ? (
           <div className="hub-clinic-records__section">
             {surgeries.length === 0 ? (
-              <p className="hub-clinic-records__tab-empty">Nenhuma cirurgia registrada neste prontuário.</p>
+              <TabEmpty
+                title="Nenhuma cirurgia neste prontuário"
+                hint="Cirurgias agendadas, em andamento ou concluídas aparecem aqui."
+                action={
+                  canStartNewOps && pet ? (
+                    <Link
+                      to={`/hub/clinica?surgery=1&pet_id=${encodeURIComponent(pet.id)}`}
+                      className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                    >
+                      <Scissors size={14} aria-hidden />
+                      Nova cirurgia
+                    </Link>
+                  ) : null
+                }
+              />
             ) : (
-              <div className="hub-clinic-records__cards">
+              <div className="hub-clinic-records__cases">
                 {[...surgeries]
                   .sort(
                     (a, b) =>
@@ -740,25 +849,32 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                       new Date(a.completed_at || a.started_at || a.scheduled_at || 0).getTime(),
                   )
                   .map((s) => (
-                    <article key={s.id} className="hub-clinic-records__card">
-                      <div className="hub-clinic-records__card-head">
-                        <strong className="hub-clinic-records__card-title">{s.title}</strong>
-                        <span className={`hub-dayboard__op-badge hub-dayboard__op-badge--${s.status}`}>
-                          {SURGERY_STATUS_LABEL[s.status] || s.status}
-                        </span>
+                    <article
+                      key={s.id}
+                      className="hub-clinic-records__case hub-clinic-records__case--clickable"
+                      onClick={() => navigate(`/hub/clinica/cirurgias/${s.id}`)}
+                    >
+                      <div className="hub-clinic-records__case-main">
+                        <div className="hub-clinic-records__card-head">
+                          <strong className="hub-clinic-records__card-title">{s.title}</strong>
+                          <span className={`hub-dayboard__op-badge hub-dayboard__op-badge--${s.status}`}>
+                            {SURGERY_STATUS_LABEL[s.status] || s.status}
+                          </span>
+                        </div>
+                        <p className="hub-clinic-records__card-meta">
+                          {s.completed_at
+                            ? `Concluída em ${formatRecordDateTime(s.completed_at)}`
+                            : s.scheduled_at
+                              ? `Agendada para ${formatRecordDateTime(s.scheduled_at)}`
+                              : 'Sem data'}
+                          {s.anesthetic_risk ? ` · ASA ${s.anesthetic_risk}` : ''}
+                        </p>
                       </div>
-                      <p className="hub-clinic-records__card-meta">
-                        {s.completed_at
-                          ? `Concluída em ${formatRecordDateTime(s.completed_at)}`
-                          : s.scheduled_at
-                            ? `Agendada para ${formatRecordDateTime(s.scheduled_at)}`
-                            : 'Sem data'}
-                        {s.anesthetic_risk ? ` · ASA ${s.anesthetic_risk}` : ''}
-                      </p>
-                      <div className="hub-clinic-records__chip-row">
+                      <div className="hub-clinic-records__case-actions">
                         <Link
                           to={`/hub/clinica/cirurgias/${s.id}`}
                           className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
+                          onClick={(e) => e.stopPropagation()}
                         >
                           Abrir ficha
                           <ChevronRight size={14} aria-hidden />
@@ -767,6 +883,7 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                           <Link
                             to={`/hub/clinica/casos/${s.hub_case_id}`}
                             className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+                            onClick={(e) => e.stopPropagation()}
                           >
                             Ver caso
                             <ChevronRight size={14} aria-hidden />
@@ -783,46 +900,80 @@ const ClinicRecordsDetail: React.FC<Props> = ({
         {tab === 'internacoes' ? (
           <div className="hub-clinic-records__section">
             {hospitalizations.length === 0 ? (
-              <p className="hub-clinic-records__tab-empty">Nenhuma internação registrada neste prontuário.</p>
+              <TabEmpty
+                title="Nenhuma internação neste prontuário"
+                hint="Internações ativas e já encerradas ficam neste histórico."
+                action={
+                  canStartNewOps && pet ? (
+                    <Link
+                      to={`/hub/clinica?admit=1&pet_id=${encodeURIComponent(pet.id)}`}
+                      className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                    >
+                      <BedDouble size={14} aria-hidden />
+                      Internar
+                    </Link>
+                  ) : null
+                }
+              />
             ) : (
-              <div className="hub-clinic-records__cards">
-                {hospitalizations.map((h) => (
-                  <article key={h.id} className="hub-clinic-records__card">
-                    <div className="hub-clinic-records__card-head">
-                      <strong className="hub-clinic-records__card-title">
-                        {h.reason?.trim() || h.hub_hospital_beds?.code
-                          ? `Internação${h.hub_hospital_beds?.code ? ` · leito ${h.hub_hospital_beds.code}` : ''}`
-                          : 'Internação'}
-                      </strong>
-                      <span className={`hub-dayboard__op-badge hub-dayboard__op-badge--${h.status === 'active' ? 'in_progress' : h.status}`}>
-                        {HOSP_STATUS_LABEL[h.status] || h.status}
-                      </span>
-                    </div>
-                    <p className="hub-clinic-records__card-meta">
-                      Entrada {formatRecordDateTime(h.admitted_at)}
-                      {h.discharged_at ? ` · Alta ${formatRecordDateTime(h.discharged_at)}` : ''}
-                    </p>
-                    {h.reason ? <p className="hub-clinic-records__card-body">{h.reason}</p> : null}
-                    <div className="hub-clinic-records__chip-row">
-                      <Link
-                        to={`/hub/clinica/internacoes/${h.id}`}
-                        className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
+              <div className="hub-clinic-records__cases">
+                {[...hospitalizations]
+                  .sort(
+                    (a, b) =>
+                      new Date(b.admitted_at || 0).getTime() - new Date(a.admitted_at || 0).getTime(),
+                  )
+                  .map((h) => {
+                    const bed = h.hub_hospital_beds?.label || h.hub_hospital_beds?.code;
+                    return (
+                      <article
+                        key={h.id}
+                        className={[
+                          'hub-clinic-records__case',
+                          'hub-clinic-records__case--clickable',
+                          h.status === 'active' ? 'hub-clinic-records__case--open' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                        onClick={() => navigate(`/hub/clinica/internacoes/${h.id}`)}
                       >
-                        Abrir ficha
-                        <ChevronRight size={14} aria-hidden />
-                      </Link>
-                      {h.hub_case_id ? (
-                        <Link
-                          to={`/hub/clinica/casos/${h.hub_case_id}`}
-                          className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
-                        >
-                          Ver caso
-                          <ChevronRight size={14} aria-hidden />
-                        </Link>
-                      ) : null}
-                    </div>
-                  </article>
-                ))}
+                        <div className="hub-clinic-records__case-main">
+                          <div className="hub-clinic-records__card-head">
+                            <strong className="hub-clinic-records__card-title">
+                              {h.reason?.trim() || 'Internação'}
+                            </strong>
+                            <span className={`hub-dayboard__op-badge hub-dayboard__op-badge--${h.status === 'active' ? 'in_progress' : h.status}`}>
+                              {HOSP_STATUS_LABEL[h.status] || h.status}
+                            </span>
+                          </div>
+                          <p className="hub-clinic-records__card-meta">
+                            Entrada {formatRecordDateTime(h.admitted_at)}
+                            {h.discharged_at ? ` · Alta ${formatRecordDateTime(h.discharged_at)}` : ''}
+                            {bed ? ` · Leito ${bed}` : h.status === 'active' ? ' · Sem leito' : ''}
+                          </p>
+                        </div>
+                        <div className="hub-clinic-records__case-actions">
+                          <Link
+                            to={`/hub/clinica/internacoes/${h.id}`}
+                            className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            Abrir ficha
+                            <ChevronRight size={14} aria-hidden />
+                          </Link>
+                          {h.hub_case_id ? (
+                            <Link
+                              to={`/hub/clinica/casos/${h.hub_case_id}`}
+                              className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              Ver caso
+                              <ChevronRight size={14} aria-hidden />
+                            </Link>
+                          ) : null}
+                        </div>
+                      </article>
+                    );
+                  })}
               </div>
             )}
           </div>
@@ -830,7 +981,7 @@ const ClinicRecordsDetail: React.FC<Props> = ({
 
         {tab === 'exames' ? (
           <div className="hub-clinic-records__section">
-            {canStartNewOps ? (
+            {canStartNewOps && (exams.length > 0 || referrals.length > 0 || attachments.length > 0) ? (
               <div className="hub-clinic-records__section-actions">
                 <button
                   type="button"
@@ -853,12 +1004,34 @@ const ClinicRecordsDetail: React.FC<Props> = ({
               </div>
             ) : null}
             {exams.length === 0 && referrals.length === 0 && attachments.length === 0 ? (
-              <p className="hub-clinic-records__tab-empty">
-                Nenhum exame, encaminhamento ou anexo.
-                {canStartNewOps
-                  ? ' Use Pedir exame ou Encaminhar para vincular a um atendimento e emitir o pedido.'
-                  : null}
-              </p>
+              <TabEmpty
+                title="Nenhum exame, encaminhamento ou anexo"
+                hint="O pedido fica vinculado a um atendimento deste pet."
+                action={
+                  canStartNewOps ? (
+                    <>
+                      <button
+                        type="button"
+                        className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                        disabled={startingEncounter}
+                        onClick={onRequestExamOrder}
+                      >
+                        <FlaskConical size={14} aria-hidden />
+                        Pedir exame
+                      </button>
+                      <button
+                        type="button"
+                        className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
+                        disabled={startingEncounter}
+                        onClick={onRequestReferral}
+                      >
+                        <Share2 size={14} aria-hidden />
+                        Encaminhar
+                      </button>
+                    </>
+                  ) : null
+                }
+              />
             ) : (
               <div className="hub-rx-history-list">
                 {exams.length > 0 ? (
@@ -1132,21 +1305,33 @@ const ClinicRecordsDetail: React.FC<Props> = ({
           <div className="hub-clinic-records__section hub-clinic-records__flags">
             <section className="hub-clinic-records__block">
               <h3>Castrado(a)</h3>
-              <p className="hub-clinic-records__card-meta">Atual: {neuteredLabel(pet.neutered)}</p>
+              <p className="hub-clinic-records__card-meta">
+                {pet.neutered === true || pet.neutered === false
+                  ? `Atual: ${neuteredLabel(pet.neutered)}`
+                  : 'Ainda não informado'}
+              </p>
               {canWritePets ? (
-                <div className="hub-clinic-records__chip-row">
+                <div className="hub-clinic-records__chip-row" role="group" aria-label="Castrado ou não">
                   <button
                     type="button"
-                    className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
+                    className={[
+                      'hub-clientes__btn hub-clientes__btn--sm',
+                      pet.neutered === true ? 'hub-clientes__btn--primary' : 'hub-clientes__btn--outline',
+                    ].join(' ')}
                     disabled={savingFicha || pet.neutered === true}
+                    aria-pressed={pet.neutered === true}
                     onClick={() => onSaveHealthFicha({ neutered: true })}
                   >
                     Sim
                   </button>
                   <button
                     type="button"
-                    className="hub-clientes__btn hub-clientes__btn--outline hub-clientes__btn--sm"
+                    className={[
+                      'hub-clientes__btn hub-clientes__btn--sm',
+                      pet.neutered === false ? 'hub-clientes__btn--primary' : 'hub-clientes__btn--outline',
+                    ].join(' ')}
                     disabled={savingFicha || pet.neutered === false}
+                    aria-pressed={pet.neutered === false}
                     onClick={() => onSaveHealthFicha({ neutered: false })}
                   >
                     Não
@@ -1158,14 +1343,16 @@ const ClinicRecordsDetail: React.FC<Props> = ({
             <section className="hub-clinic-records__block">
               <h3>Alertas clínicos</h3>
               {flags.length === 0 ? (
-                <p className="hub-clientes__muted">Nenhum alerta ativo.</p>
+                <p className="hub-clientes__muted">Nenhum alerta ativo. Alergias e condições importantes aparecem no topo do prontuário.</p>
               ) : (
                 <ul className="hub-clinic-records__flag-list">
                   {flags.map((f) => (
                     <li key={f.flag_key}>
                       <span>
-                        {f.label || defaultClinicalFlagLabel(f.flag_key)}{' '}
-                        <span className="hub-clientes__muted">({f.flag_key})</span>
+                        <strong>{f.label || defaultClinicalFlagLabel(f.flag_key)}</strong>
+                        {f.label && f.label !== defaultClinicalFlagLabel(f.flag_key) ? (
+                          <span className="hub-clientes__muted"> · {defaultClinicalFlagLabel(f.flag_key)}</span>
+                        ) : null}
                       </span>
                       {canWrite ? (
                         <button
@@ -1181,31 +1368,41 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                 </ul>
               )}
               {canWrite ? (
-                <div className="hub-clientes__form-stack hub-clinic-records__flag-form">
-                  <label className="hub-clientes__label">Tipo de alerta</label>
-                  <HubSearchableCombobox
-                    id="clinic-records-flag-type"
-                    className="hub-combobox--clientes"
-                    options={PET_CLINICAL_FLAG_OPTIONS.map((o) => ({
-                      value: o.key,
-                      label: o.label,
-                    }))}
-                    value={newFlagKey}
-                    onChange={onNewFlagKeyChange}
-                    clearable={false}
-                    ariaLabel="Tipo de alerta"
-                  />
-                  <label className="hub-clientes__label">Descrição</label>
-                  <input
-                    className="hub-clientes__input"
-                    value={newFlagLabel}
-                    onChange={(e) => onNewFlagLabelChange(e.target.value)}
-                    placeholder="Ex.: Alergia a dipirona"
-                  />
+                <div className="hub-clinic-records__flag-form">
+                  <label className="hub-clientes__label" htmlFor="clinic-records-flag-type">
+                    Tipo de alerta
+                    <HubSearchableCombobox
+                      id="clinic-records-flag-type"
+                      className="hub-combobox--clientes"
+                      options={PET_CLINICAL_FLAG_OPTIONS.map((o) => ({
+                        value: o.key,
+                        label: o.label,
+                      }))}
+                      value={newFlagKey}
+                      onChange={onNewFlagKeyChange}
+                      clearable={false}
+                      ariaLabel="Tipo de alerta"
+                    />
+                  </label>
+                  <label className="hub-clientes__label" htmlFor="clinic-records-flag-label">
+                    Descrição
+                    <input
+                      id="clinic-records-flag-label"
+                      className="hub-clientes__input"
+                      value={newFlagLabel}
+                      onChange={(e) => onNewFlagLabelChange(e.target.value)}
+                      placeholder={
+                        newFlagKey === 'other'
+                          ? 'Descreva o alerta'
+                          : `Opcional. Ex.: ${defaultClinicalFlagLabel(newFlagKey)}`
+                      }
+                    />
+                  </label>
                   <button
                     type="button"
                     className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
                     onClick={onAddFlag}
+                    disabled={newFlagKey === 'other' && !newFlagLabel.trim()}
                   >
                     Adicionar alerta
                   </button>
@@ -1250,53 +1447,55 @@ const ClinicRecordsDetail: React.FC<Props> = ({
                 <Stethoscope size={16} aria-hidden />
                 {startingEncounter ? 'Abrindo…' : 'Iniciar atendimento'}
               </button>
-              <Link
-                to={`/hub/clinica/receitas/nova?petId=${encodeURIComponent(pet.id)}`}
-                className="hub-clientes__btn hub-clientes__btn--ghost"
-              >
-                <Pill size={16} aria-hidden />
-                Receita
-              </Link>
-              <button
-                type="button"
-                className="hub-clientes__btn hub-clientes__btn--ghost"
-                disabled={startingEncounter}
-                onClick={onRequestExamOrder}
-              >
-                <FlaskConical size={16} aria-hidden />
-                Exames
-              </button>
-              <button
-                type="button"
-                className="hub-clientes__btn hub-clientes__btn--ghost"
-                disabled={startingEncounter}
-                onClick={onRequestReferral}
-              >
-                <Share2 size={16} aria-hidden />
-                Encaminhar
-              </button>
-              <Link
-                to={`/hub/clinica?admit=1&pet_id=${encodeURIComponent(pet.id)}`}
-                className="hub-clientes__btn hub-clientes__btn--ghost"
-              >
-                <BedDouble size={16} aria-hidden />
-                Internar
-              </Link>
-              <Link
-                to={`/hub/clinica?surgery=1&pet_id=${encodeURIComponent(pet.id)}`}
-                className="hub-clientes__btn hub-clientes__btn--ghost"
-              >
-                <Scissors size={16} aria-hidden />
-                Cirurgia
-              </Link>
-              <button
-                type="button"
-                className="hub-clientes__btn hub-clientes__btn--ghost"
-                onClick={() => setPreventiveOpen(true)}
-              >
-                <Syringe size={16} aria-hidden />
-                Vacinar
-              </button>
+              <div className="hub-clinic-records__footer-actions">
+                <Link
+                  to={`/hub/clinica/receitas/nova?petId=${encodeURIComponent(pet.id)}`}
+                  className="hub-clientes__btn hub-clientes__btn--ghost"
+                >
+                  <Pill size={16} aria-hidden />
+                  Receita
+                </Link>
+                <button
+                  type="button"
+                  className="hub-clientes__btn hub-clientes__btn--ghost"
+                  disabled={startingEncounter}
+                  onClick={onRequestExamOrder}
+                >
+                  <FlaskConical size={16} aria-hidden />
+                  Exames
+                </button>
+                <button
+                  type="button"
+                  className="hub-clientes__btn hub-clientes__btn--ghost"
+                  disabled={startingEncounter}
+                  onClick={onRequestReferral}
+                >
+                  <Share2 size={16} aria-hidden />
+                  Encaminhar
+                </button>
+                <Link
+                  to={`/hub/clinica?admit=1&pet_id=${encodeURIComponent(pet.id)}`}
+                  className="hub-clientes__btn hub-clientes__btn--ghost"
+                >
+                  <BedDouble size={16} aria-hidden />
+                  Internar
+                </Link>
+                <Link
+                  to={`/hub/clinica?surgery=1&pet_id=${encodeURIComponent(pet.id)}`}
+                  className="hub-clientes__btn hub-clientes__btn--ghost"
+                >
+                  <Scissors size={16} aria-hidden />
+                  Cirurgia
+                </Link>
+                <button
+                  type="button"
+                  className="hub-clientes__btn hub-clientes__btn--ghost"
+                  onClick={() => setPreventiveOpen(true)}
+                >
+                  <Syringe size={16} aria-hidden />
+                  Vacinar
+                </button>
+              </div>
             </>
           ) : (
             <p className="hub-clinic-records__footer-note">

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { BedDouble, Plus, Scissors, Search } from 'lucide-react';
 import { useAuth, usePermissions, type AppRole } from '@petimi/web-core';
 import { useAlert } from '../../../components/AlertProvider';
 import { HubLoading } from '../../../components/HubLoading';
@@ -12,6 +13,9 @@ import {
   hubVetCockpitApi,
   type DayBoardItem,
   type HubEncounterOperationalPhase,
+  type HubHospitalBed,
+  type HubHospitalization,
+  type HubSurgery,
   type VetCockpitPatientContext,
 } from '../../../api/hubClinicalApi';
 import CompleteEncounterCasePrompt from '../CompleteEncounterCasePrompt.tsx';
@@ -42,8 +46,14 @@ import ClinicWalkInPanel from '../ClinicWalkInPanel';
 import HubClinicHospitalPage from '../HubClinicHospitalPage';
 import HubClinicSurgeriesPage from '../HubClinicSurgeriesPage';
 import VetCockpitHeader from './VetCockpitHeader';
-import VetCockpitOpsSection from './VetCockpitOpsSection';
 import VetCockpitHistory from './VetCockpitHistory';
+import VetCockpitOpsKpiStrip from './VetCockpitOpsKpiStrip';
+import {
+  cockpitOpsFilterLabel,
+  computeOpsCounts,
+  type CockpitOpsCounts,
+  type CockpitOpsFilter,
+} from './cockpitOpsBoard';
 import VetCockpitQueue from './VetCockpitQueue';
 import VetCockpitPatientPanel, { type VetCockpitDrawerSection } from './VetCockpitPatientPanel';
 import {
@@ -51,6 +61,7 @@ import {
   cockpitEncounterPath,
   computeTurnSummary,
   dayBoardItemFromHubAppointment,
+  filterCockpitQueue,
   formatCockpitDayLabel,
   isDayBoardHospitalization,
   isDayBoardSurgery,
@@ -58,6 +69,7 @@ import {
   readStoredSelection,
   resolveDayBoardPrimaryAction,
   writeStoredSelection,
+  type CockpitQueueFilter,
 } from './vetCockpitUtils';
 import '../clinica-page.css';
 import '../../clientes/clientes.css';
@@ -65,6 +77,14 @@ import '../../../components/HubViewDateToolbar.css';
 import './vet-cockpit.css';
 
 const POLL_MS = 30_000;
+
+const EMPTY_OPS_COUNTS: CockpitOpsCounts = {
+  internados: 0,
+  semLeito: 0,
+  leitosLivres: 0,
+  cirurgias: 0,
+  emCirurgia: 0,
+};
 
 type CockpitTab = 'hoje' | 'andamento' | 'historico';
 
@@ -101,9 +121,12 @@ const HubVetCockpitPage: React.FC = () => {
   const [admitOpen, setAdmitOpen] = useState(false);
   const [surgeryCreateOpen, setSurgeryCreateOpen] = useState(false);
   const [cockpitTab, setCockpitTab] = useState<CockpitTab>('hoje');
-  const [dayOpsOpen, setDayOpsOpen] = useState(true);
-  const [hospSectionOpen, setHospSectionOpen] = useState(true);
-  const [surgSectionOpen, setSurgSectionOpen] = useState(true);
+  const [queueFilter, setQueueFilter] = useState<CockpitQueueFilter>('tudo');
+  const [queueSearch, setQueueSearch] = useState('');
+  const [opsFilter, setOpsFilter] = useState<CockpitOpsFilter>('tudo');
+  const [opsSearch, setOpsSearch] = useState('');
+  const [opsCounts, setOpsCounts] = useState<CockpitOpsCounts>(EMPTY_OPS_COUNTS);
+  const [opsLoading, setOpsLoading] = useState(false);
   const [opsPresetPetId, setOpsPresetPetId] = useState<string | null>(null);
   const [opsPresetCaseId, setOpsPresetCaseId] = useState<string | null>(null);
   const [opsPresetGuardianId, setOpsPresetGuardianId] = useState<string | null>(null);
@@ -161,12 +184,12 @@ const HubVetCockpitPage: React.FC = () => {
     if (qCase) setOpsPresetCaseId(qCase);
     if (wantAdmit) {
       setAdmitOpen(true);
-      setHospSectionOpen(true);
+      setOpsFilter('tudo');
       setCockpitTab('andamento');
     }
     if (wantSurgery) {
       setSurgeryCreateOpen(true);
-      setSurgSectionOpen(true);
+      setOpsFilter('tudo');
       setCockpitTab('andamento');
     }
     const next = new URLSearchParams(searchParams);
@@ -260,10 +283,46 @@ const HubVetCockpitPage: React.FC = () => {
     showError,
   ]);
 
+  const loadOpsBoard = useCallback(async () => {
+    if (!clinicId) return;
+    setOpsLoading(true);
+    try {
+      const [bedsRes, hospRes, surgRes] = await Promise.all([
+        hubClinicalApi.listBeds(clinicId),
+        hubClinicalApi.listHospitalizations(clinicId, 'active'),
+        hubClinicalApi.listSurgeries(clinicId),
+      ]);
+      const beds: HubHospitalBed[] = bedsRes.beds ?? [];
+      const hospitalizations: HubHospitalization[] = hospRes.hospitalizations ?? [];
+      const surgeries: HubSurgery[] = surgRes.surgeries ?? [];
+      setOpsCounts(computeOpsCounts(hospitalizations, surgeries, beds));
+    } catch (e: unknown) {
+      showError((e as Error)?.message || 'Erro ao carregar cirurgias e internações');
+    } finally {
+      setOpsLoading(false);
+    }
+  }, [clinicId, showError]);
+
   useEffect(() => {
     if (!clinicId || !accessAllowed) return;
     void loadQueue();
   }, [clinicId, accessAllowed, loadQueue]);
+
+  useEffect(() => {
+    if (cockpitTab !== 'andamento' || !clinicId || !accessAllowed) return;
+    void loadOpsBoard();
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadOpsBoard();
+    }, POLL_MS);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void loadOpsBoard();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [cockpitTab, clinicId, accessAllowed, loadOpsBoard]);
 
   useEffect(() => {
     if (!clinicId || !accessAllowed || !staffId) return;
@@ -396,7 +455,7 @@ const HubVetCockpitPage: React.FC = () => {
       item?.service_type?.service_group === 'internacao' ? item.service_type.id : null,
     );
     setAdmitOpen(true);
-    setHospSectionOpen(true);
+    setOpsFilter('tudo');
     setCockpitTab('andamento');
   };
 
@@ -593,6 +652,34 @@ const HubVetCockpitPage: React.FC = () => {
   };
 
   const summary = useMemo(() => computeTurnSummary(items, selected), [items, selected]);
+  const visibleQueue = useMemo(
+    () => filterCockpitQueue(items, queueFilter, queueSearch),
+    [items, queueFilter, queueSearch],
+  );
+
+  useEffect(() => {
+    if (visibleQueue.length === 0) return;
+    if (selected && visibleQueue.some((item) => itemKey(item) === itemKey(selected))) return;
+    const next = visibleQueue[0] ?? null;
+    setSelected(next);
+    writeStoredSelection(next ? itemKey(next) : null);
+  }, [visibleQueue, selected]);
+  const queueFilterLabel =
+    queueFilter === 'restantes'
+      ? 'restantes'
+      : queueFilter === 'atendimento'
+        ? 'em atendimento'
+        : queueFilter === 'atrasados'
+          ? 'atrasados'
+          : queueFilter === 'finalizados'
+            ? 'finalizados'
+            : null;
+  const opsFilterLabel = cockpitOpsFilterLabel(opsFilter);
+  const showHospSection = opsFilter === 'tudo' || opsFilter === 'internados' || opsFilter === 'sem_leito';
+  const showSurgSection = opsFilter === 'tudo' || opsFilter === 'cirurgias' || opsFilter === 'em_cirurgia';
+  const hospSectionCount = opsFilter === 'sem_leito' ? opsCounts.semLeito : opsCounts.internados;
+  const surgSectionCount = opsFilter === 'em_cirurgia' ? opsCounts.emCirurgia : opsCounts.cirurgias;
+  const surgSectionTitle = opsFilter === 'em_cirurgia' ? 'Cirurgias em andamento' : 'Cirurgias abertas';
 
   const openAgendaForScheduling = useCallback(
     (initial: NewAppointmentInitial) => {
@@ -686,12 +773,27 @@ const HubVetCockpitPage: React.FC = () => {
         {cockpitTab === 'hoje' ? (
           <HubDayNav dateFieldId="vet-cockpit-date" value={cursor} onChange={setCursor} />
         ) : (
-          <p className="hub-clientes__muted" style={{ margin: 0 }}>
+          <p className="hub-clientes__muted vet-cockpit-toolbar__hint" style={{ margin: 0 }}>
             {cockpitTab === 'historico'
               ? 'Atendimentos, cirurgias e internações já encerrados.'
-              : 'O que ainda está aberto na clínica.'}
+              : 'Internados, leitos e cirurgias em aberto.'}
           </p>
         )}
+        {cockpitTab === 'hoje' || cockpitTab === 'andamento' ? (
+          <label className="vet-cockpit-toolbar__search">
+            <Search size={16} aria-hidden />
+            <input
+              type="search"
+              value={cockpitTab === 'hoje' ? queueSearch : opsSearch}
+              onChange={(e) =>
+                cockpitTab === 'hoje' ? setQueueSearch(e.target.value) : setOpsSearch(e.target.value)
+              }
+              placeholder={cockpitTab === 'hoje' ? 'Buscar pet ou tutor' : 'Buscar pet, tutor ou procedimento'}
+              aria-label={cockpitTab === 'hoje' ? 'Buscar pet ou tutor' : 'Buscar pet, tutor ou procedimento'}
+              autoComplete="off"
+            />
+          </label>
+        ) : null}
         {canWrite ? (
           <div className="vet-cockpit-toolbar__actions" role="group" aria-label="Operação do dia">
             <button
@@ -704,6 +806,7 @@ const HubVetCockpitPage: React.FC = () => {
                 setWalkInOpen(true);
               }}
             >
+              <Plus size={16} aria-hidden />
               Novo atendimento
             </button>
             <button
@@ -712,10 +815,11 @@ const HubVetCockpitPage: React.FC = () => {
               onClick={() => {
                 clearOpsPresets();
                 setAdmitOpen(true);
-                setHospSectionOpen(true);
+                setOpsFilter('tudo');
                 setCockpitTab('andamento');
               }}
             >
+              <BedDouble size={16} aria-hidden />
               Internar
             </button>
             <button
@@ -724,10 +828,11 @@ const HubVetCockpitPage: React.FC = () => {
               onClick={() => {
                 clearOpsPresets();
                 setSurgeryCreateOpen(true);
-                setSurgSectionOpen(true);
+                setOpsFilter('tudo');
                 setCockpitTab('andamento');
               }}
             >
+              <Scissors size={16} aria-hidden />
               Nova cirurgia
             </button>
           </div>
@@ -745,86 +850,120 @@ const HubVetCockpitPage: React.FC = () => {
 
       <div className="vet-cockpit-ops-sections">
         {cockpitTab === 'hoje' ? (
-        <VetCockpitOpsSection
-          id="dia"
-          title="Operação do dia"
-          open={dayOpsOpen}
-          onToggle={() => setDayOpsOpen((v) => !v)}
-        >
-          <VetCockpitHeader summary={summary} dateLabel={formatCockpitDayLabel(cursor, summary.total)} />
-          <div className="vet-cockpit-layout">
-            <VetCockpitQueue
-              items={items}
-              selectedKey={selected ? itemKey(selected) : null}
-              onSelect={handleSelect}
+          <section className="vet-cockpit-day" aria-label="Operação do dia">
+            <VetCockpitHeader
+              summary={summary}
+              dateLabel={formatCockpitDayLabel(cursor, summary.total)}
+              filter={queueFilter}
               loading={loading || staffLoading}
-              refreshing={refreshing}
-              badgeHints={badgeHints}
+              onFilterChange={setQueueFilter}
             />
-            <VetCockpitPatientPanel
-              item={selected}
-              context={patientContext}
-              loading={contextLoading}
-              canWrite={canWrite}
-              completing={completing}
-              phaseBusy={phaseBusy}
-              onStartConsultation={handleStartConsultation}
-              onOpenSurgery={
-                selected?.surgery_id
-                  ? () => navigate(`/hub/clinica/cirurgias/${selected.surgery_id}`)
-                  : undefined
-              }
-              onOpenHospitalization={(hospitalizationId) =>
-                navigate(`/hub/clinica/internacoes/${hospitalizationId}`)
-              }
-              onOpenRecord={(section) => {
-                const encId = selected?.encounter_id ?? patientContext?.encounter?.id;
-                if (encId) openEncounter(encId, section);
-              }}
-              onAdmit={() => openAdmitFromItem(selected)}
-              onClinicalDischarge={handleClinicalDischarge}
-              onComplete={() => void handleComplete()}
-              onSetOperationalPhase={(phase) => void handleSetOperationalPhase(phase)}
-            />
-          </div>
-        </VetCockpitOpsSection>
+            {queueFilterLabel ? (
+              <p className="vet-cockpit-day__filter-hint">
+                Mostrando só {queueFilterLabel}.
+                <button type="button" className="vet-cockpit-day__filter-clear" onClick={() => setQueueFilter('tudo')}>
+                  Ver tudo
+                </button>
+              </p>
+            ) : null}
+            <div className="vet-cockpit-layout">
+              <VetCockpitQueue
+                items={visibleQueue}
+                selectedKey={selected ? itemKey(selected) : null}
+                onSelect={handleSelect}
+                loading={loading || staffLoading}
+                refreshing={refreshing}
+                badgeHints={badgeHints}
+                filter={queueFilter}
+                searchActive={Boolean(queueSearch.trim())}
+                onClearFilters={() => {
+                  setQueueFilter('tudo');
+                  setQueueSearch('');
+                }}
+              />
+              <VetCockpitPatientPanel
+                item={selected}
+                context={patientContext}
+                loading={contextLoading}
+                canWrite={canWrite}
+                completing={completing}
+                phaseBusy={phaseBusy}
+                onStartConsultation={handleStartConsultation}
+                onOpenSurgery={
+                  selected?.surgery_id
+                    ? () => navigate(`/hub/clinica/cirurgias/${selected.surgery_id}`)
+                    : undefined
+                }
+                onOpenHospitalization={(hospitalizationId) =>
+                  navigate(`/hub/clinica/internacoes/${hospitalizationId}`)
+                }
+                onOpenRecord={(section) => {
+                  const encId = selected?.encounter_id ?? patientContext?.encounter?.id;
+                  if (encId) openEncounter(encId, section);
+                }}
+                onAdmit={() => openAdmitFromItem(selected)}
+                onClinicalDischarge={handleClinicalDischarge}
+                onComplete={() => void handleComplete()}
+                onSetOperationalPhase={(phase) => void handleSetOperationalPhase(phase)}
+              />
+            </div>
+          </section>
         ) : null}
 
         {cockpitTab === 'andamento' ? (
-          <>
-        <VetCockpitOpsSection
-          id="internacoes"
-          title="Internações ativas"
-          open={hospSectionOpen}
-          onToggle={() => setHospSectionOpen((v) => !v)}
-        >
-          <HubClinicHospitalPage
-            embedded
-            admitOpen={admitOpen}
-            onAdmitOpenChange={setAdmitOpen}
-            presetPetId={opsPresetPetId}
-            presetCaseId={opsPresetCaseId}
-            presetGuardianId={opsPresetGuardianId}
-            presetAppointmentId={opsPresetAppointmentId}
-            presetDailyServiceTypeId={opsPresetDailyServiceTypeId}
-          />
-        </VetCockpitOpsSection>
+          <section className="vet-cockpit-ops-board" aria-label="Cirurgias e internações">
+            <VetCockpitOpsKpiStrip
+              counts={opsCounts}
+              filter={opsFilter}
+              loading={opsLoading && opsCounts.internados + opsCounts.cirurgias === 0}
+              onChange={setOpsFilter}
+            />
+            {opsFilterLabel ? (
+              <p className="vet-cockpit-day__filter-hint">
+                Mostrando só {opsFilterLabel}.
+                <button type="button" className="vet-cockpit-day__filter-clear" onClick={() => setOpsFilter('tudo')}>
+                  Ver tudo
+                </button>
+              </p>
+            ) : null}
 
-        <VetCockpitOpsSection
-          id="cirurgias"
-          title="Cirurgias (agendadas / em andamento)"
-          open={surgSectionOpen}
-          onToggle={() => setSurgSectionOpen((v) => !v)}
-        >
-          <HubClinicSurgeriesPage
-            embedded
-            createOpen={surgeryCreateOpen}
-            onCreateOpenChange={setSurgeryCreateOpen}
-            presetPetId={opsPresetPetId}
-            presetCaseId={opsPresetCaseId}
-          />
-        </VetCockpitOpsSection>
-          </>
+            {showHospSection ? (
+              <div className="vet-cockpit-ops-board__head">
+                <h2>{opsFilter === 'sem_leito' ? 'Internados sem leito' : 'Internações ativas'}</h2>
+                <span>{opsLoading && hospSectionCount === 0 ? '—' : hospSectionCount}</span>
+              </div>
+            ) : null}
+            <HubClinicHospitalPage
+              embedded
+              admitOpen={admitOpen}
+              onAdmitOpenChange={setAdmitOpen}
+              presetPetId={opsPresetPetId}
+              presetCaseId={opsPresetCaseId}
+              presetGuardianId={opsPresetGuardianId}
+              presetAppointmentId={opsPresetAppointmentId}
+              presetDailyServiceTypeId={opsPresetDailyServiceTypeId}
+              opsFilter={opsFilter}
+              opsSearch={opsSearch}
+              onMutated={() => void loadOpsBoard()}
+            />
+
+            {showSurgSection ? (
+              <div className="vet-cockpit-ops-board__head">
+                <h2>{surgSectionTitle}</h2>
+                <span>{opsLoading && surgSectionCount === 0 ? '—' : surgSectionCount}</span>
+              </div>
+            ) : null}
+            <HubClinicSurgeriesPage
+              embedded
+              createOpen={surgeryCreateOpen}
+              onCreateOpenChange={setSurgeryCreateOpen}
+              presetPetId={opsPresetPetId}
+              presetCaseId={opsPresetCaseId}
+              opsFilter={opsFilter}
+              opsSearch={opsSearch}
+              onMutated={() => void loadOpsBoard()}
+            />
+          </section>
         ) : null}
 
         {cockpitTab === 'historico' ? (

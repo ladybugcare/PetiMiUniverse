@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { ReceptionBoardItem } from '../../api/hubReceptionApi';
-import { isAttentionBlocking, kindLabel, pillClass } from './balcaoUi';
+import {
+  chargeServiceLabel,
+  custodyTimeLabel,
+  isAttentionBlocking,
+  kindLabel,
+  petInitials,
+  pillClass,
+  waitLabel,
+} from './balcaoUi';
 
 function item(
   partial: Partial<ReceptionBoardItem> & Pick<ReceptionBoardItem, 'kind'>,
@@ -31,5 +39,36 @@ describe('balcaoUi — autorizar_extra urgente', () => {
   it('rótulo e pill de urgência', () => {
     expect(kindLabel(item({ kind: 'autorizar_extra' }))).toBe('Autorizar extra');
     expect(pillClass(item({ kind: 'autorizar_extra' }))).toContain('hub-reception__pill--failure');
+  });
+});
+
+describe('balcaoUi — leitura rápida no card', () => {
+  it('mostra iniciais sem prefixo de demo', () => {
+    expect(petInitials('[Demo Clínica] Amora')).toBe('AM');
+    expect(petInitials('Spike')).toBe('SP');
+    expect(petInitials('Ana Clara')).toBe('AC');
+  });
+
+  it('tira o nome do pet do rótulo da cobrança', () => {
+    expect(chargeServiceLabel('Banho & Tosa — Banho — [Demo Clínica] Amora', '[Demo Clínica] Amora')).toBe(
+      'Banho & Tosa — Banho',
+    );
+    expect(chargeServiceLabel('Clínica — aaaaaaa', 'Bidu')).toBe('Clínica — aaaaaaa');
+  });
+
+  it('prioriza horário da agenda na chegada', () => {
+    expect(
+      custodyTimeLabel(
+        item({
+          kind: 'chegada',
+          context: { starts_at: '2026-12-19T12:00:00.000Z' },
+        }),
+      ),
+    ).toMatch(/^\d{2}:\d{2}$/);
+  });
+
+  it('resume esperas longas em dias', () => {
+    const iso = new Date(Date.now() - 50 * 60 * 60 * 1000).toISOString();
+    expect(waitLabel(iso)).toBe('há 2 dias');
   });
 });

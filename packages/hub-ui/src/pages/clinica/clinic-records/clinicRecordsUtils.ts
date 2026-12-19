@@ -57,6 +57,32 @@ export function encounterTypeLabel(type: string): string {
   return ENCOUNTER_TYPE_LABEL[type as HubEncounterType] ?? type;
 }
 
+export function normalizeClinicRecordsSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase();
+}
+
+export function matchesClinicRecordsPetSearch(
+  pet: {
+    name: string;
+    species?: string | null;
+    primary_guardian?: { guardian_name?: string | null } | null;
+  },
+  rawQuery: string,
+): boolean {
+  const q = normalizeClinicRecordsSearch(rawQuery.trim());
+  if (!q) return true;
+  return [pet.name, pet.species, pet.primary_guardian?.guardian_name]
+    .filter(Boolean)
+    .some((part) => normalizeClinicRecordsSearch(String(part)).includes(q));
+}
+
+export function clinicRecordsTabBadge(count: number): number | null {
+  return count > 0 ? count : null;
+}
+
 export function formatRecordDate(value?: string | null): string {
   if (!value) return '—';
   const iso = value.includes('T') ? value : `${value}T12:00:00`;

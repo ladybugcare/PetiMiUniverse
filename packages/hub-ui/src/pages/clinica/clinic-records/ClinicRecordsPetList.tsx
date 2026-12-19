@@ -1,8 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import type { HubPet } from '../../../api/hubPetsApi';
-import { HubSearchableCombobox } from '../../../components/HubSearchableCombobox';
-import type { HubComboboxOption } from '../../../components/HubSearchableCombobox';
+import { HubPetAvatar } from '../../../components/HubPetAvatar';
 import { petAgeDetailedLabel } from '../../pets/petAge';
 import {
   hasValidPetDeath,
@@ -20,6 +19,13 @@ type Props = {
   loading?: boolean;
 };
 
+const SITUATION_FILTERS: Array<{ id: PetSituationFilter; label: string }> = [
+  { id: 'all', label: 'Todas' },
+  { id: 'active', label: 'Ativos' },
+  { id: 'deceased', label: 'Falecidos' },
+  { id: 'archived', label: 'Arquivados' },
+];
+
 /** Separa `[Demo Clínica] Cacau` → nome legível + contexto curto. */
 function splitPetListLabel(name: string): { primary: string; context: string | null } {
   const trimmed = name.trim();
@@ -28,6 +34,22 @@ function splitPetListLabel(name: string): { primary: string; context: string | n
     return { primary: match[2].trim(), context: match[1].trim() };
   }
   return { primary: trimmed || 'Sem nome', context: null };
+}
+
+function useNarrowRecordsLayout(): boolean {
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 960px)').matches,
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 960px)');
+    const sync = () => setNarrow(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  return narrow;
 }
 
 const ClinicRecordsPetList: React.FC<Props> = ({
@@ -41,16 +63,57 @@ const ClinicRecordsPetList: React.FC<Props> = ({
   loading,
 }) => {
   const hasQuery = search.trim().length > 0;
+  const narrow = useNarrowRecordsLayout();
+  const [listExpanded, setListExpanded] = useState(true);
+  const selectedItemRef = useRef<HTMLButtonElement | null>(null);
+  const selectedPet = pets.find((pet) => pet.id === selectedId);
+  const collapsed = narrow && Boolean(selectedId) && !listExpanded;
 
-  const situationFilterOptions = useMemo(
-    (): HubComboboxOption[] => [
-      { value: 'all', label: 'Todas as situações' },
-      { value: 'active', label: 'Ativos' },
-      { value: 'deceased', label: 'Falecidos' },
-      { value: 'archived', label: 'Arquivados' },
-    ],
-    [],
-  );
+  useEffect(() => {
+    if (narrow && selectedId) setListExpanded(false);
+    if (!narrow) setListExpanded(true);
+  }, [narrow, selectedId]);
+
+  useEffect(() => {
+    if (collapsed) return;
+    selectedItemRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [collapsed, selectedId, pets.length]);
+
+  const situationFilterOptions = useMemo(() => SITUATION_FILTERS, []);
+
+  const handleSelect = (petId: string) => {
+    onSelect(petId);
+    if (narrow) setListExpanded(false);
+  };
+
+  if (collapsed && selectedPet) {
+    const { primary } = splitPetListLabel(selectedPet.name);
+    const guardian = selectedPet.primary_guardian?.guardian_name;
+    return (
+      <div className="hub-clinic-records__queue hub-clinic-records__queue--collapsed">
+        <div className="hub-clinic-records__queue-switch">
+          <HubPetAvatar
+            name={primary}
+            avatarUrl={selectedPet.avatar_url}
+            className="hub-clinic-records__avatar"
+          />
+          <div className="hub-clinic-records__queue-text">
+            <span className="hub-clinic-records__queue-pet">{primary}</span>
+            {guardian ? (
+              <span className="hub-clinic-records__queue-guardian">{guardian}</span>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+            onClick={() => setListExpanded(true)}
+          >
+            Trocar pet
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="hub-clinic-records__queue">
@@ -66,10 +129,16 @@ const ClinicRecordsPetList: React.FC<Props> = ({
           <Search size={16} aria-hidden className="hub-clinic-records__search-icon" />
           <input
             type="search"
-            placeholder="Pet ou tutor…"
+            placeholder="Pet, tutor ou espécie…"
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
-            aria-label="Buscar pet ou tutor"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && hasQuery) {
+                e.preventDefault();
+                onSearchChange('');
+              }
+            }}
+            aria-label="Buscar pet, tutor ou espécie"
             autoComplete="off"
           />
           {hasQuery ? (
@@ -84,30 +153,51 @@ const ClinicRecordsPetList: React.FC<Props> = ({
           ) : null}
         </div>
 
-        <div className="hub-clinic-records__situation">
-          <HubSearchableCombobox
-            id="hub-clinic-records-situation"
-            className="hub-combobox--clientes hub-clinic-records__situation-combo"
-            options={situationFilterOptions}
-            value={situationFilter}
-            onChange={(v) =>
-              onSituationFilterChange((v || 'all') as PetSituationFilter)
-            }
-            placeholder="Situação"
-            searchPlaceholder="Buscar…"
-            allowCreate={false}
-            clearable={false}
-            ariaLabel="Situação"
-          />
+        <div className="hub-clinic-records__situation" role="group" aria-label="Situação">
+          {situationFilterOptions.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className={[
+                'hub-clinic-records__situation-chip',
+                situationFilter === option.id ? 'hub-clinic-records__situation-chip--active' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              aria-pressed={situationFilter === option.id}
+              onClick={() => onSituationFilterChange(option.id)}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
       </div>
 
       {loading ? (
         <p className="hub-clientes__muted hub-clinic-records__queue-empty">Carregando pets…</p>
       ) : pets.length === 0 ? (
-        <p className="hub-clientes__muted hub-clinic-records__queue-empty">
-          {hasQuery ? 'Nenhum pet encontrado com esse nome ou tutor.' : 'Nenhum pet nesta situação.'}
-        </p>
+        <div className="hub-clinic-records__queue-empty">
+          <p className="hub-clientes__muted">
+            {hasQuery ? 'Nenhum pet encontrado com esse nome, tutor ou espécie.' : 'Nenhum pet nesta situação.'}
+          </p>
+          {hasQuery ? (
+            <button
+              type="button"
+              className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+              onClick={() => onSearchChange('')}
+            >
+              Limpar busca
+            </button>
+          ) : situationFilter !== 'all' ? (
+            <button
+              type="button"
+              className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+              onClick={() => onSituationFilterChange('all')}
+            >
+              Ver todas as situações
+            </button>
+          ) : null}
+        </div>
       ) : (
         <ul className="hub-clinic-records__queue-list">
           {pets.map((pet) => {
@@ -122,6 +212,7 @@ const ClinicRecordsPetList: React.FC<Props> = ({
             return (
               <li key={pet.id}>
                 <button
+                  ref={selected ? selectedItemRef : undefined}
                   type="button"
                   className={[
                     'hub-clinic-records__queue-item',
@@ -130,10 +221,15 @@ const ClinicRecordsPetList: React.FC<Props> = ({
                   ]
                     .filter(Boolean)
                     .join(' ')}
-                  onClick={() => onSelect(pet.id)}
+                  onClick={() => handleSelect(pet.id)}
                   aria-current={selected ? 'true' : undefined}
                   title={pet.name}
                 >
+                  <HubPetAvatar
+                    name={primary}
+                    avatarUrl={pet.avatar_url}
+                    className="hub-clinic-records__avatar"
+                  />
                   <div className="hub-clinic-records__queue-text">
                     <span className="hub-clinic-records__queue-pet">{primary}</span>
                     {metaBits.length > 0 ? (

@@ -11,10 +11,15 @@ export function isFinalOperationalStatus(status: string): boolean {
 export function itemOperationalStatus(item: DayBoardItem): string {
   // Cirurgia concluída sem alta: preferir "Finalizado" mesmo se o encounter ainda estiver aberto.
   if (item.surgery_status === 'completed') return 'completed';
-  const base = (item.status as string) || item.appointment_status || 'waiting';
+  const hasEncounter = Boolean(item.encounter_id) || item.kind === 'encounter';
+  const base = hasEncounter
+    ? (item.status as string) || item.appointment_status || 'waiting'
+    : item.appointment_status || (item.status as string) || 'waiting';
   const phase = (item as { operational_phase?: HubEncounterOperationalPhase | null }).operational_phase;
-  if (base === 'in_progress' && phase === 'awaiting_exams') return 'awaiting_exams';
-  if (base === 'in_progress' && phase === 'exams_returned') return 'exams_returned';
+  if (hasEncounter && base === 'in_progress' && phase === 'awaiting_exams') return 'awaiting_exams';
+  if (hasEncounter && base === 'in_progress' && phase === 'exams_returned') return 'exams_returned';
+  // Agenda em andamento sem prontuário: a fila ainda precisa de "Iniciar consulta".
+  if (!hasEncounter && base === 'in_progress') return 'checked_in';
   return base;
 }
 
@@ -75,19 +80,27 @@ export function isItemEmergency(item: DayBoardItem): boolean {
 
 export type TurnSummary = {
   remaining: number;
+  inCare: number;
   current: DayBoardItem | null;
   next: DayBoardItem | null;
   late: number;
+  done: number;
   total: number;
 };
 
+const IN_CARE_STATUSES = new Set(['in_progress', 'awaiting_exams', 'exams_returned']);
+
+export function isInCareStatus(status: string): boolean {
+  return IN_CARE_STATUSES.has(status);
+}
+
 export function computeTurnSummary(items: DayBoardItem[], selected?: DayBoardItem | null): TurnSummary {
   const pending = items.filter((i) => !FINAL_STATUSES.has(itemOperationalStatus(i)));
-  const inProgress = items.filter((i) => itemOperationalStatus(i) === 'in_progress');
+  const inCareItems = items.filter((i) => isInCareStatus(itemOperationalStatus(i)));
   const current =
     selected && !FINAL_STATUSES.has(itemOperationalStatus(selected))
       ? selected
-      : inProgress[0] ?? null;
+      : inCareItems[0] ?? null;
   const currentIdx = current ? items.indexOf(current) : -1;
   let next: DayBoardItem | null = null;
   for (let i = currentIdx + 1; i < items.length; i += 1) {
@@ -99,16 +112,91 @@ export function computeTurnSummary(items: DayBoardItem[], selected?: DayBoardIte
   }
   if (!next) {
     next =
-      pending.find((i) => i !== current && itemOperationalStatus(i) !== 'in_progress') ?? null;
+      pending.find((i) => i !== current && !isInCareStatus(itemOperationalStatus(i))) ?? null;
   }
   const late = items.filter((i) => isItemLate(i)).length;
+  const done = items.filter((i) => FINAL_STATUSES.has(itemOperationalStatus(i))).length;
   return {
     remaining: pending.length,
+    inCare: inCareItems.length,
     current,
     next,
     late,
+    done,
     total: items.length,
   };
+}
+
+export type CockpitQueueFilter = 'tudo' | 'restantes' | 'atendimento' | 'atrasados' | 'finalizados';
+
+export type CockpitQueueGroupId = 'atendimento' | 'espera' | 'encerrado';
+
+export const COCKPIT_QUEUE_GROUP_LABEL: Record<CockpitQueueGroupId, string> = {
+  atendimento: 'Em atendimento',
+  espera: 'Na espera',
+  encerrado: 'Encerrados',
+};
+
+export function cockpitQueueGroup(item: DayBoardItem): CockpitQueueGroupId {
+  const st = itemOperationalStatus(item);
+  if (FINAL_STATUSES.has(st)) return 'encerrado';
+  if (isInCareStatus(st)) return 'atendimento';
+  return 'espera';
+}
+
+export function matchesCockpitQueueFilter(item: DayBoardItem, filter: CockpitQueueFilter): boolean {
+  if (filter === 'tudo') return true;
+  const st = itemOperationalStatus(item);
+  if (filter === 'restantes') return !FINAL_STATUSES.has(st);
+  if (filter === 'atendimento') return isInCareStatus(st);
+  if (filter === 'atrasados') return isItemLate(item);
+  return FINAL_STATUSES.has(st);
+}
+
+export function matchesCockpitSearch(item: DayBoardItem, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  const hay = [
+    item.pet?.name,
+    item.guardian?.full_name,
+    item.service_type?.name,
+    item.title,
+    item.surgery_title,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return hay.includes(q);
+}
+
+export function filterCockpitQueue(
+  items: DayBoardItem[],
+  filter: CockpitQueueFilter,
+  search: string,
+): DayBoardItem[] {
+  return items.filter((item) => matchesCockpitQueueFilter(item, filter) && matchesCockpitSearch(item, search));
+}
+
+export function groupCockpitQueue(items: DayBoardItem[]): Array<{ id: CockpitQueueGroupId; items: DayBoardItem[] }> {
+  const buckets: Record<CockpitQueueGroupId, DayBoardItem[]> = {
+    atendimento: [],
+    espera: [],
+    encerrado: [],
+  };
+  for (const item of items) buckets[cockpitQueueGroup(item)].push(item);
+  return (['atendimento', 'espera', 'encerrado'] as const)
+    .map((id) => ({ id, items: buckets[id] }))
+    .filter((group) => group.items.length > 0);
+}
+
+export function cockpitQueueServiceLabel(item: DayBoardItem): string {
+  if (isDayBoardSurgery(item)) {
+    return item.surgery_title || item.title || item.service_type?.name || 'Cirurgia';
+  }
+  if (isDayBoardHospitalization(item)) {
+    return item.title || item.service_type?.name || 'Internação';
+  }
+  return item.service_type?.name || item.title || 'Consulta';
 }
 
 export function isDayBoardSurgery(item: DayBoardItem): boolean {

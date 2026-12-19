@@ -71,6 +71,95 @@ async function petsWithOpenCharge(clinicId: string, petIds: string[]): Promise<S
   return out;
 }
 
+const PET_SOURCE_TABLE: Record<string, string> = {
+  appointment: 'hub_appointments',
+  grooming_session: 'hub_grooming_sessions',
+  grooming_event: 'hub_grooming_session_events',
+  encounter: 'hub_encounters',
+  hospitalization: 'hub_hospitalizations',
+  pickup_stop: 'hub_pickup_stops',
+  boarding_reservation: 'hub_boarding_reservations',
+};
+
+async function resolveBoardPetIds(
+  clinicId: string,
+  rows: Array<{ id: unknown; pet_id?: unknown; source_type?: unknown; source_id?: unknown }>,
+): Promise<Map<string, string>> {
+  const resolved = new Map<string, string>();
+  const missingByType = new Map<string, Array<{ handoffId: string; sourceId: string }>>();
+  for (const row of rows) {
+    const handoffId = String(row.id);
+    const existing = (row.pet_id as string | null) ?? null;
+    if (existing) {
+      resolved.set(handoffId, existing);
+      continue;
+    }
+    const sourceType = String(row.source_type ?? '');
+    const sourceId = String(row.source_id ?? '');
+    if (!PET_SOURCE_TABLE[sourceType] || !sourceId) continue;
+    const list = missingByType.get(sourceType) ?? [];
+    list.push({ handoffId, sourceId });
+    missingByType.set(sourceType, list);
+  }
+  if (missingByType.size === 0) return resolved;
+
+  await Promise.all(
+    [...missingByType.entries()].map(async ([sourceType, items]) => {
+      const sourceIds = [...new Set(items.map((item) => item.sourceId))];
+      const petBySource = new Map<string, string>();
+      if (sourceType === 'grooming_event') {
+        const { data: events } = await supabaseAdmin
+          .from('hub_grooming_session_events')
+          .select('id, hub_grooming_session_id')
+          .in('id', sourceIds);
+        const sessionIds = [
+          ...new Set(
+            (events ?? [])
+              .map((ev) => ev.hub_grooming_session_id as string | null)
+              .filter((id): id is string => Boolean(id)),
+          ),
+        ];
+        const sessionPet = new Map<string, string>();
+        if (sessionIds.length) {
+          const { data: sessions } = await supabaseAdmin
+            .from('hub_grooming_sessions')
+            .select('id, pet_id')
+            .eq('clinic_id', clinicId)
+            .in('id', sessionIds);
+          for (const session of sessions ?? []) {
+            if (session.pet_id) sessionPet.set(session.id as string, session.pet_id as string);
+          }
+        }
+        for (const ev of events ?? []) {
+          const petId = sessionPet.get(ev.hub_grooming_session_id as string);
+          if (petId) petBySource.set(ev.id as string, petId);
+        }
+      } else {
+        const table = PET_SOURCE_TABLE[sourceType];
+        const { data } = await supabaseAdmin
+          .from(table)
+          .select('id, pet_id')
+          .eq('clinic_id', clinicId)
+          .in('id', sourceIds);
+        for (const row of data ?? []) {
+          if (row.pet_id) petBySource.set(row.id as string, row.pet_id as string);
+        }
+      }
+      for (const item of items) {
+        const petId = petBySource.get(item.sourceId);
+        if (!petId) continue;
+        resolved.set(item.handoffId, petId);
+        void supabaseAdmin
+          .from('hub_reception_handoffs')
+          .update({ pet_id: petId, updated_at: new Date().toISOString() })
+          .eq('id', item.handoffId)
+          .is('pet_id', null);
+      }
+    }),
+  );
+  return resolved;
+}
+
 /** Recupera pet_id pela origem quando o handoff ficou sem pet (ex.: ON DELETE SET NULL). */
 async function resolvePetIdFromSource(
   clinicId: string,
@@ -170,28 +259,7 @@ export const getHubReceptionBoard = async (req: Request, res: Response) => {
       ),
     );
 
-    const resolvedPetIds = new Map<string, string>();
-    await Promise.all(
-      dayRows.map(async (row) => {
-        const existing = (row.pet_id as string | null) ?? null;
-        if (existing) {
-          resolvedPetIds.set(row.id as string, existing);
-          return;
-        }
-        const recovered = await resolvePetIdFromSource(
-          parsed.data.clinic_id,
-          String(row.source_type),
-          String(row.source_id),
-        );
-        if (!recovered) return;
-        resolvedPetIds.set(row.id as string, recovered);
-        void supabaseAdmin
-          .from('hub_reception_handoffs')
-          .update({ pet_id: recovered, updated_at: new Date().toISOString() })
-          .eq('id', row.id)
-          .is('pet_id', null);
-      }),
-    );
+    const resolvedPetIds = await resolveBoardPetIds(parsed.data.clinic_id, dayRows);
 
     const petIds = [...new Set([...resolvedPetIds.values()])];
     const guardianIds = [
@@ -218,9 +286,11 @@ export const getHubReceptionBoard = async (req: Request, res: Response) => {
     let chargePendingByPet: Set<string> | null = null;
     const userId = req.user?.id;
     if (userId) {
-      const canSeeCharge =
-        (await checkPermission(userId, parsed.data.clinic_id, 'hub.financial.read')) ||
-        (await checkPermission(userId, parsed.data.clinic_id, 'hub.cash.receive'));
+      const [canReadFinance, canReceiveCash] = await Promise.all([
+        checkPermission(userId, parsed.data.clinic_id, 'hub.financial.read'),
+        checkPermission(userId, parsed.data.clinic_id, 'hub.cash.receive'),
+      ]);
+      const canSeeCharge = canReadFinance || canReceiveCash;
       if (canSeeCharge) {
         chargePendingByPet = await petsWithOpenCharge(parsed.data.clinic_id, petIds);
       }

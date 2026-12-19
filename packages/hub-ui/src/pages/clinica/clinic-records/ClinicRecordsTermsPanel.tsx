@@ -189,8 +189,7 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
             Termos emitidos
           </h3>
           <p className="hub-clientes__muted" style={{ margin: '4px 0 0', fontSize: 12 }}>
-            Avulsos e termos elegíveis ao histórico (vacina, alta, cirurgia, óbito…). Modelos já
-            emitidos ficam em «Todas» para reemitir se precisar.
+            Termos deste pet, inclusive os ligados a vacina, alta, cirurgia ou óbito.
           </p>
         </div>
         {canWrite ? (
@@ -212,9 +211,24 @@ export const ClinicRecordsTermsPanel: React.FC<Props> = ({
           {error}
         </p>
       ) : docs.length === 0 ? (
-        <p className="hub-clinic-records__tab-empty">
-          Nenhum termo emitido para este pet ainda.
-        </p>
+        <div className="hub-clinic-records__empty">
+          <p className="hub-clinic-records__empty-title">Nenhum termo emitido ainda</p>
+          <p className="hub-clinic-records__empty-hint">
+            Emita um termo para este pet e acompanhe o comprovante assinado aqui.
+          </p>
+          {canWrite ? (
+            <div className="hub-clinic-records__empty-action">
+              <button
+                type="button"
+                className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
+                onClick={() => setEmitOpen(true)}
+              >
+                <Printer size={14} aria-hidden />
+                Emitir termo
+              </button>
+            </div>
+          ) : null}
+        </div>
       ) : (
         <ul className="hub-clinic-records__terms-list">
           {docs.map((doc) => {

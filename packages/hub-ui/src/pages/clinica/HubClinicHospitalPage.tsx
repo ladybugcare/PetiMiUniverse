@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRightLeft, BedDouble, FileText, Link2, LogOut } from 'lucide-react';
+import { BedDouble } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { useAlert } from '../../components/AlertProvider';
 import { hubClinicalApi, type HubHospitalBed, type HubHospitalization } from '../../api/hubClinicalApi';
 import { getSelectedUnitId, useSelectedUnitId } from '../../utils/useSelectedUnitId';
 import { HubSidePanel } from '../../components/HubSidePanel';
 import { HubCancelButton } from '../../components/HubCancelButton';
+import { HubPetAvatar } from '../../components/HubPetAvatar';
 import ClinicalCaseLinkFields, {
   type ClinicalCaseLinkValue,
   isCaseLinkResolved,
@@ -17,11 +18,14 @@ import {
   buildHospAdmitReason,
   formatHospDate,
   HOSP_STATUS_LABEL,
-  petInitials,
 } from './hospital/hospDisplay';
 import HospBedAssignPanel from './hospital/HospBedAssignPanel';
 import HospDischargePanel from './hospital/HospDischargePanel';
 import HospAdmitForm, { type HospAdmitDraft } from './hospital/HospAdmitForm';
+import {
+  filterHospitalizations,
+  type CockpitOpsFilter,
+} from './vet-cockpit/cockpitOpsBoard';
 
 export type HubClinicHospitalPageProps = {
   /** Lista embutida no Consultório (sem toolbar primária de admissão). */
@@ -35,6 +39,9 @@ export type HubClinicHospitalPageProps = {
   presetGuardianId?: string | null;
   presetAppointmentId?: string | null;
   presetDailyServiceTypeId?: string | null;
+  opsFilter?: CockpitOpsFilter;
+  opsSearch?: string;
+  onMutated?: () => void;
 };
 
 const HubClinicHospitalPage: React.FC<HubClinicHospitalPageProps> = ({
@@ -46,6 +53,9 @@ const HubClinicHospitalPage: React.FC<HubClinicHospitalPageProps> = ({
   presetGuardianId,
   presetAppointmentId,
   presetDailyServiceTypeId,
+  opsFilter = 'tudo',
+  opsSearch = '',
+  onMutated,
 }) => {
   const clinicId = getStoredClinicId();
   const unitId = useSelectedUnitId();
@@ -100,6 +110,7 @@ const HubClinicHospitalPage: React.FC<HubClinicHospitalPageProps> = ({
     ]);
     setBeds(b.beds ?? []);
     setHosp(h.hospitalizations ?? []);
+    onMutated?.();
   };
 
   useEffect(() => {
@@ -269,6 +280,13 @@ const HubClinicHospitalPage: React.FC<HubClinicHospitalPageProps> = ({
     !submitting &&
     isCaseLinkResolved(admitDraft.caseLink, hasActiveCases);
 
+  const visibleHosp = useMemo(() => {
+    if (!embedded) return hosp;
+    return filterHospitalizations(hosp, opsFilter, opsSearch);
+  }, [hosp, embedded, opsFilter, opsSearch]);
+  const boardVisible = !embedded || (opsFilter !== 'cirurgias' && opsFilter !== 'em_cirurgia');
+  const searchActive = Boolean(opsSearch.trim());
+
   if (!canRead) {
     return <p className="hub-clientes__muted hub-clinic-page__pad">Sem permissão.</p>;
   }
@@ -296,163 +314,179 @@ const HubClinicHospitalPage: React.FC<HubClinicHospitalPageProps> = ({
       >
         {bedSubmitting ? 'Salvando…' : 'Adicionar leito'}
       </button>
-      {!embedded ? (
-        <button type="button" className="hub-clientes__btn hub-clientes__btn--primary" onClick={() => setAdmitOpen(true)}>
-          Internar pet
-        </button>
-      ) : null}
     </div>
   ) : null;
 
+  const emptyHospCopy = hosp.length === 0
+    ? 'Nenhuma internação ativa.'
+    : searchActive
+      ? 'Nenhuma internação corresponde à busca.'
+      : opsFilter === 'sem_leito'
+        ? 'Nenhum internado sem leito.'
+        : 'Nenhuma internação neste filtro.';
+
   return (
     <div className={`hub-clinic-hospital${embedded ? ' hub-clinic-hospital--embedded' : ''}`}>
-      {bedComposer}
-
-      <h3 className="hub-clinic-section-title">Mapa de leitos</h3>
-      <div className="hub-clinic-beds-grid">
-        {beds.map((b) => {
-          const st = String(b.status || 'available');
-          return (
-            <div key={b.id} className={`hub-clinic-bed hub-clinic-bed--${st}`}>
-              <span className="hub-clinic-bed__dot" aria-hidden />
-              <span className="hub-clinic-bed__code">{b.label || b.code}</span>
-              <span className="hub-clinic-bed__status">{BED_STATUS_LABEL[st] ?? st}</span>
+      {boardVisible ? (
+        <>
+          {!embedded ? (
+            <div className="hub-hosp-beds-toolbar">
+              {canWrite ? (
+                <button type="button" className="hub-clientes__btn hub-clientes__btn--primary" onClick={() => setAdmitOpen(true)}>
+                  Internar pet
+                </button>
+              ) : null}
             </div>
-          );
-        })}
-        {beds.length === 0 ? (
-          <p className="hub-clientes__muted hub-hosp-beds-empty">
-            Nenhum leito configurado. Cadastre o código acima para montar o mapa.
-          </p>
-        ) : null}
-      </div>
+          ) : null}
 
-      {!embedded ? <h3 className="hub-clinic-section-title">Internações ativas</h3> : null}
-      {hosp.length === 0 ? (
-        <div className="hub-dayboard__empty">Nenhuma internação ativa.</div>
-      ) : (
-        <div className="hub-clientes__table-wrap">
-          <table className="hub-clientes__table hub-dayboard__table">
-            <thead>
-              <tr>
-                <th>Pet</th>
-                <th>Leito</th>
-                <th>Tutor</th>
-                <th>Entrada</th>
-                <th>Status</th>
-                <th>Caso</th>
-                <th className="hub-clientes__th-actions">Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              {hosp.map((h) => {
-                const petName = h.hub_pets?.name || 'Pet';
-                const bed = h.hub_hospital_beds?.label || h.hub_hospital_beds?.code;
-                const tutor = h.hub_guardians?.full_name;
-                return (
-                  <tr
-                    key={h.id}
-                    className="hub-dayboard__row-click"
-                    onClick={() => openHospitalization(h.id)}
-                  >
-                    <td>
-                      <div className="hub-clientes__tutor-cell">
-                        <span className="hub-clientes__avatar">{petInitials(petName)}</span>
-                        <span>
-                          <span className="hub-clientes__tutor-name hub-dayboard__pet-name">{petName}</span>
-                          {h.reason ? <small className="hub-hosp-admit__row-reason">{h.reason}</small> : null}
-                        </span>
-                      </div>
-                    </td>
-                    <td>{bed || <span className="hub-clientes__muted">Sem leito</span>}</td>
-                    <td>{tutor || <span className="hub-clientes__muted">—</span>}</td>
-                    <td className="hub-dayboard__time-cell">{formatHospDate(h.admitted_at)}</td>
-                    <td>
-                      <span className={`hub-dayboard__op-badge hub-dayboard__op-badge--${h.status === 'active' ? 'in_progress' : h.status}`}>
-                        {HOSP_STATUS_LABEL[h.status] || h.status}
-                      </span>
-                    </td>
-                    <td onClick={(e) => e.stopPropagation()}>
-                      {h.hub_case_id ? (
-                        <button
-                          type="button"
-                          className="hub-clientes__pill hub-dayboard__pill--open hub-dayboard__pill--link"
-                          title="Abrir caso clínico"
-                          onClick={() => navigate(`/hub/clinica/casos/${h.hub_case_id}`)}
-                        >
-                          {h.hub_clinical_cases?.title?.trim() || 'Vinculado'}
-                        </button>
-                      ) : (
-                        <span className="hub-clientes__pill hub-dayboard__pill--none">Sem caso</span>
-                      )}
-                    </td>
-                    <td className="hub-clientes__td-actions" onClick={(e) => e.stopPropagation()}>
-                      <div className="hub-clientes__td-actions-inner hub-dayboard__actions">
-                        <button
-                          type="button"
-                          className="hub-dayboard__action-btn"
-                          title="Abrir internação"
-                          aria-label="Abrir internação"
-                          onClick={() => openHospitalization(h.id)}
-                        >
-                          <BedDouble size={15} strokeWidth={2} />
-                        </button>
-                        {h.hub_case_id ? (
-                          <button
-                            type="button"
-                            className="hub-dayboard__action-btn"
-                            title="Ver caso"
-                            aria-label="Ver caso"
-                            onClick={() => navigate(`/hub/clinica/casos/${h.hub_case_id}`)}
-                          >
-                            <FileText size={15} strokeWidth={2} />
-                          </button>
-                        ) : canWrite ? (
-                          <button
-                            type="button"
-                            className="hub-dayboard__action-btn"
-                            title="Vincular caso"
-                            aria-label="Vincular caso"
-                            onClick={() => {
-                              setLinkCaseHosp(h);
-                              setLinkCaseValue({});
-                              setLinkCaseHasActive(false);
-                            }}
-                          >
-                            <Link2 size={15} strokeWidth={2} />
-                          </button>
-                        ) : null}
-                        {canWrite ? (
-                          <button
-                            type="button"
-                            className="hub-dayboard__action-btn"
-                            title={h.hub_hospital_bed_id ? 'Trocar leito' : 'Atribuir leito'}
-                            aria-label={h.hub_hospital_bed_id ? 'Trocar leito' : 'Atribuir leito'}
-                            onClick={() => setAssignBedHosp(h)}
-                          >
-                            <ArrowRightLeft size={15} strokeWidth={2} />
-                          </button>
-                        ) : null}
-                        {canWrite ? (
-                          <button
-                            type="button"
-                            className="hub-dayboard__action-btn"
-                            title="Alta / encerrar"
-                            aria-label="Alta / encerrar"
-                            onClick={() => setDischargeHosp(h)}
-                          >
-                            <LogOut size={15} strokeWidth={2} />
-                          </button>
-                        ) : null}
-                      </div>
-                    </td>
+          <div className={embedded ? 'hub-clinic-hospital__beds-bar' : undefined}>
+            <div className={embedded ? 'hub-clinic-hospital__beds-map' : undefined}>
+              <h3 className="hub-clinic-section-title">Mapa de leitos</h3>
+              <div className="hub-clinic-beds-grid">
+                {beds.map((b) => {
+                  const st = String(b.status || 'available');
+                  return (
+                    <div key={b.id} className={`hub-clinic-bed hub-clinic-bed--${st}`}>
+                      <span className="hub-clinic-bed__dot" aria-hidden />
+                      <span className="hub-clinic-bed__code">{b.label || b.code}</span>
+                      <span className="hub-clinic-bed__status">{BED_STATUS_LABEL[st] ?? st}</span>
+                    </div>
+                  );
+                })}
+                {beds.length === 0 ? (
+                  <p className="hub-clientes__muted hub-hosp-beds-empty">
+                    Nenhum leito configurado. Cadastre o código abaixo para montar o mapa.
+                  </p>
+                ) : null}
+              </div>
+            </div>
+            {bedComposer}
+          </div>
+
+          {!embedded ? <h3 className="hub-clinic-section-title">Internações ativas</h3> : null}
+          {visibleHosp.length === 0 ? (
+            <div className="hub-dayboard__empty">{emptyHospCopy}</div>
+          ) : (
+            <div className="hub-clientes__table-wrap hub-clinic-ops-table-wrap">
+              <table className="hub-clientes__table hub-dayboard__table hub-clinic-ops-table">
+                <thead>
+                  <tr>
+                    <th>Pet</th>
+                    <th>Leito</th>
+                    <th>Tutor</th>
+                    <th>Entrada</th>
+                    <th>Status</th>
+                    <th>Caso</th>
+                    <th className="hub-clientes__th-actions">Ações</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+                </thead>
+                <tbody>
+                  {visibleHosp.map((h) => {
+                    const petName = h.hub_pets?.name || 'Pet';
+                    const bed = h.hub_hospital_beds?.label || h.hub_hospital_beds?.code;
+                    const tutor = h.hub_guardians?.full_name;
+                    return (
+                      <tr
+                        key={h.id}
+                        className={`hub-dayboard__row-click${!bed ? ' hub-clinic-ops-table__row--alert' : ''}`}
+                        onClick={() => openHospitalization(h.id)}
+                      >
+                        <td className="hub-clinic-ops-table__col-pet">
+                          <div className="hub-clientes__tutor-cell">
+                            <HubPetAvatar name={petName} className="hub-clinic-ops-table__avatar" />
+                            <span>
+                              <span className="hub-clientes__tutor-name hub-dayboard__pet-name">{petName}</span>
+                              {h.reason ? <small className="hub-hosp-admit__row-reason">{h.reason}</small> : null}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="hub-clinic-ops-table__col-bed">
+                          {bed ? (
+                            bed
+                          ) : (
+                            <span className="hub-clinic-ops-table__bed-missing">Sem leito</span>
+                          )}
+                        </td>
+                        <td className="hub-clinic-ops-table__col-tutor">{tutor || <span className="hub-clientes__muted">—</span>}</td>
+                        <td className="hub-dayboard__time-cell hub-clinic-ops-table__col-when">{formatHospDate(h.admitted_at)}</td>
+                        <td className="hub-clinic-ops-table__col-status">
+                          <span className={`hub-dayboard__op-badge hub-dayboard__op-badge--${h.status === 'active' ? 'in_progress' : h.status}`}>
+                            {HOSP_STATUS_LABEL[h.status] || h.status}
+                          </span>
+                        </td>
+                        <td className="hub-clinic-ops-table__col-case" onClick={(e) => e.stopPropagation()}>
+                          {h.hub_case_id ? (
+                            <button
+                              type="button"
+                              className="hub-clientes__pill hub-dayboard__pill--open hub-dayboard__pill--link"
+                              title="Abrir caso clínico"
+                              onClick={() => navigate(`/hub/clinica/casos/${h.hub_case_id}`)}
+                            >
+                              {h.hub_clinical_cases?.title?.trim() || 'Vinculado'}
+                            </button>
+                          ) : (
+                            <span className="hub-clientes__pill hub-dayboard__pill--none">Sem caso</span>
+                          )}
+                        </td>
+                        <td className="hub-clientes__td-actions hub-clinic-ops-table__col-actions" onClick={(e) => e.stopPropagation()}>
+                          <div className="hub-clientes__td-actions-inner hub-dayboard__actions">
+                            <button
+                              type="button"
+                              className="hub-clinic-ops-table__btn hub-clinic-ops-table__btn--primary"
+                              onClick={() => openHospitalization(h.id)}
+                            >
+                              Ficha
+                            </button>
+                            {canWrite ? (
+                              <button
+                                type="button"
+                                className="hub-clinic-ops-table__btn"
+                                onClick={() => setAssignBedHosp(h)}
+                              >
+                                {h.hub_hospital_bed_id || bed ? 'Trocar leito' : 'Atribuir leito'}
+                              </button>
+                            ) : null}
+                            {h.hub_case_id ? (
+                              <button
+                                type="button"
+                                className="hub-clinic-ops-table__btn"
+                                onClick={() => navigate(`/hub/clinica/casos/${h.hub_case_id}`)}
+                              >
+                                Caso
+                              </button>
+                            ) : canWrite ? (
+                              <button
+                                type="button"
+                                className="hub-clinic-ops-table__btn"
+                                onClick={() => {
+                                  setLinkCaseHosp(h);
+                                  setLinkCaseValue({});
+                                  setLinkCaseHasActive(false);
+                                }}
+                              >
+                                Vincular
+                              </button>
+                            ) : null}
+                            {canWrite ? (
+                              <button
+                                type="button"
+                                className="hub-clinic-ops-table__btn"
+                                onClick={() => setDischargeHosp(h)}
+                              >
+                                Alta
+                              </button>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      ) : null}
 
       {clinicId ? (
         <HospBedAssignPanel

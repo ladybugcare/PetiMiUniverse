@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Check, FileText, Link2, Play, Scissors } from 'lucide-react';
+import { Scissors } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { useAlert } from '../../components/AlertProvider';
 import { hubClinicalApi, hubClinicalExamsApi, type HubSurgery } from '../../api/hubClinicalApi';
@@ -12,10 +12,12 @@ import ClinicalCaseLinkFields, {
 } from '../../components/clinical/ClinicalCaseLinkFields';
 import { useMyStaffMember } from '../../hooks/useMyStaffMember';
 import { getSelectedUnitId } from '../../utils/useSelectedUnitId';
+import { HubPetAvatar } from '../../components/HubPetAvatar';
 import { uniqueExamTypes } from './examOrderOptions';
-import { formatHospDateTime, petInitials } from './hospital/hospDisplay';
+import { formatHospDateTime } from './hospital/hospDisplay';
 import SurgCreateForm, { emptySurgCreateDraft, type SurgCreateDraft } from './surgery/SurgCreateForm';
 import { futureSurgeryStartCopy, isSurgeryScheduledInFuture, SURGERY_STATUS_LABEL } from './surgery/surgDisplay';
+import { filterSurgeries, type CockpitOpsFilter } from './vet-cockpit/cockpitOpsBoard';
 
 export type HubClinicSurgeriesPageProps = {
   /** Lista embutida no Consultório (sem botão primário de criação). */
@@ -24,6 +26,9 @@ export type HubClinicSurgeriesPageProps = {
   onCreateOpenChange?: (open: boolean) => void;
   presetPetId?: string | null;
   presetCaseId?: string | null;
+  opsFilter?: CockpitOpsFilter;
+  opsSearch?: string;
+  onMutated?: () => void;
 };
 
 const HubClinicSurgeriesPage: React.FC<HubClinicSurgeriesPageProps> = ({
@@ -32,6 +37,9 @@ const HubClinicSurgeriesPage: React.FC<HubClinicSurgeriesPageProps> = ({
   onCreateOpenChange,
   presetPetId,
   presetCaseId,
+  opsFilter = 'tudo',
+  opsSearch = '',
+  onMutated,
 }) => {
   const clinicId = getStoredClinicId();
   const navigate = useNavigate();
@@ -61,7 +69,10 @@ const HubClinicSurgeriesPage: React.FC<HubClinicSurgeriesPageProps> = ({
 
   const reload = () => {
     if (!clinicId) return Promise.resolve();
-    return hubClinicalApi.listSurgeries(clinicId).then((r) => setRows(r.surgeries ?? []));
+    return hubClinicalApi.listSurgeries(clinicId).then((r) => {
+      setRows(r.surgeries ?? []);
+      onMutated?.();
+    });
   };
 
   useEffect(() => {
@@ -284,9 +295,10 @@ const HubClinicSurgeriesPage: React.FC<HubClinicSurgeriesPageProps> = ({
     isCaseLinkResolved(createDraft.caseLink, hasActiveCases);
 
   const visibleRows = useMemo(() => {
-    if (!embedded) return rows;
-    return rows.filter((s) => s.status === 'scheduled' || s.status === 'in_progress');
-  }, [rows, embedded]);
+    if (!embedded) return filterSurgeries(rows, 'tudo', '');
+    return filterSurgeries(rows, opsFilter, opsSearch, { openOnly: true });
+  }, [rows, embedded, opsFilter, opsSearch]);
+  const boardVisible = !embedded || (opsFilter !== 'internados' && opsFilter !== 'sem_leito');
 
   if (!canRead) {
     return <p className="hub-clientes__muted hub-clinic-page__pad">Sem permissão.</p>;
@@ -302,133 +314,135 @@ const HubClinicSurgeriesPage: React.FC<HubClinicSurgeriesPageProps> = ({
         </div>
       )}
 
-      {!embedded ? <h3 className="hub-clinic-section-title">Cirurgias</h3> : null}
-      {visibleRows.length === 0 ? (
-        <div className="hub-dayboard__empty">
-          {embedded ? 'Nenhuma cirurgia em andamento ou agendada.' : 'Nenhuma cirurgia registrada.'}
-        </div>
-      ) : (
-        <div className="hub-clientes__table-wrap">
-          <table className="hub-clientes__table hub-dayboard__table">
-            <thead>
-              <tr>
-                <th>Pet</th>
-                <th>Tutor</th>
-                <th>Agendada</th>
-                <th>ASA</th>
-                <th>Status</th>
-                <th>Caso</th>
-                <th className="hub-clientes__th-actions">Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleRows.map((s) => {
-                const petName = s.hub_pets?.name || 'Pet';
-                const tutor = s.hub_guardians?.full_name;
-                return (
-                  <tr
-                    key={s.id}
-                    className="hub-dayboard__row-click"
-                    onClick={() => openSurgery(s.id)}
-                  >
-                    <td>
-                      <div className="hub-clientes__tutor-cell">
-                        <span className="hub-clientes__avatar">{petInitials(petName)}</span>
-                        <span>
-                          <span className="hub-clientes__tutor-name hub-dayboard__pet-name">{petName}</span>
-                          {s.title ? <small className="hub-hosp-admit__row-reason">{s.title}</small> : null}
-                        </span>
-                      </div>
-                    </td>
-                    <td>{tutor || <span className="hub-clientes__muted">—</span>}</td>
-                    <td className="hub-dayboard__time-cell">{formatHospDateTime(s.scheduled_at)}</td>
-                    <td>{s.anesthetic_risk ? `ASA ${s.anesthetic_risk}` : <span className="hub-clientes__muted">—</span>}</td>
-                    <td>
-                      <span className={`hub-dayboard__op-badge hub-dayboard__op-badge--${s.status}`}>
-                        {SURGERY_STATUS_LABEL[s.status] || s.status}
-                      </span>
-                    </td>
-                    <td onClick={(e) => e.stopPropagation()}>
-                      {s.hub_case_id ? (
-                        <button
-                          type="button"
-                          className="hub-clientes__pill hub-dayboard__pill--open hub-dayboard__pill--link"
-                          title="Abrir caso clínico"
-                          onClick={() => navigate(`/hub/clinica/casos/${s.hub_case_id}`)}
-                        >
-                          {s.hub_clinical_cases?.title?.trim() || 'Vinculado'}
-                        </button>
-                      ) : (
-                        <span className="hub-clientes__pill hub-dayboard__pill--none">Sem caso</span>
-                      )}
-                    </td>
-                    <td className="hub-clientes__td-actions" onClick={(e) => e.stopPropagation()}>
-                      <div className="hub-clientes__td-actions-inner hub-dayboard__actions">
-                        <button
-                          type="button"
-                          className="hub-dayboard__action-btn"
-                          title="Abrir cirurgia"
-                          aria-label="Abrir cirurgia"
-                          onClick={() => openSurgery(s.id)}
-                        >
-                          <Scissors size={15} strokeWidth={2} />
-                        </button>
-                        {s.hub_case_id ? (
-                          <button
-                            type="button"
-                            className="hub-dayboard__action-btn"
-                            title="Ver caso"
-                            aria-label="Ver caso"
-                            onClick={() => navigate(`/hub/clinica/casos/${s.hub_case_id}`)}
-                          >
-                            <FileText size={15} strokeWidth={2} />
-                          </button>
-                        ) : canWrite ? (
-                          <button
-                            type="button"
-                            className="hub-dayboard__action-btn"
-                            title="Vincular caso"
-                            aria-label="Vincular caso"
-                            onClick={() => {
-                              setLinkCaseSurg(s);
-                              setLinkCaseValue({});
-                              setLinkCaseHasActive(false);
-                            }}
-                          >
-                            <Link2 size={15} strokeWidth={2} />
-                          </button>
-                        ) : null}
-                        {canWrite && s.status === 'scheduled' ? (
-                          <button
-                            type="button"
-                            className="hub-dayboard__action-btn"
-                            title="Iniciar"
-                            aria-label="Iniciar cirurgia"
-                            onClick={() => confirmStartSurgery(s)}
-                          >
-                            <Play size={15} strokeWidth={2} />
-                          </button>
-                        ) : null}
-                        {canWrite && s.status === 'in_progress' ? (
-                          <button
-                            type="button"
-                            className="hub-dayboard__action-btn"
-                            title="Concluir"
-                            aria-label="Concluir cirurgia"
-                            onClick={() => void patchStatus(s.id, 'completed')}
-                          >
-                            <Check size={15} strokeWidth={2} />
-                          </button>
-                        ) : null}
-                      </div>
-                    </td>
+      {boardVisible ? (
+        <>
+          {!embedded ? <h3 className="hub-clinic-section-title">Cirurgias</h3> : null}
+          {visibleRows.length === 0 ? (
+            <div className="hub-dayboard__empty">
+              {!embedded
+                ? 'Nenhuma cirurgia registrada.'
+                : rows.filter((s) => s.status === 'scheduled' || s.status === 'in_progress').length === 0
+                  ? 'Nenhuma cirurgia em andamento ou agendada.'
+                  : opsSearch.trim()
+                    ? 'Nenhuma cirurgia corresponde à busca.'
+                    : opsFilter === 'em_cirurgia'
+                      ? 'Nenhuma cirurgia em andamento.'
+                      : 'Nenhuma cirurgia neste filtro.'}
+            </div>
+          ) : (
+            <div className="hub-clientes__table-wrap hub-clinic-ops-table-wrap">
+              <table className="hub-clientes__table hub-dayboard__table hub-clinic-ops-table">
+                <thead>
+                  <tr>
+                    <th>Pet</th>
+                    <th>Tutor</th>
+                    <th>Agendada</th>
+                    <th>ASA</th>
+                    <th>Status</th>
+                    <th>Caso</th>
+                    <th className="hub-clientes__th-actions">Ações</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+                </thead>
+                <tbody>
+                  {visibleRows.map((s) => {
+                    const petName = s.hub_pets?.name || 'Pet';
+                    const tutor = s.hub_guardians?.full_name;
+                    return (
+                      <tr
+                        key={s.id}
+                        className={`hub-dayboard__row-click${s.status === 'in_progress' ? ' hub-clinic-ops-table__row--care' : ''}`}
+                        onClick={() => openSurgery(s.id)}
+                      >
+                        <td className="hub-clinic-ops-table__col-pet">
+                          <div className="hub-clientes__tutor-cell">
+                            <HubPetAvatar name={petName} className="hub-clinic-ops-table__avatar" />
+                            <span>
+                              <span className="hub-clientes__tutor-name hub-dayboard__pet-name">{petName}</span>
+                              {s.title ? <small className="hub-hosp-admit__row-reason">{s.title}</small> : null}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="hub-clinic-ops-table__col-tutor">{tutor || <span className="hub-clientes__muted">—</span>}</td>
+                        <td className="hub-dayboard__time-cell hub-clinic-ops-table__col-when">{formatHospDateTime(s.scheduled_at)}</td>
+                        <td className="hub-clinic-ops-table__col-asa">{s.anesthetic_risk ? `ASA ${s.anesthetic_risk}` : <span className="hub-clientes__muted">—</span>}</td>
+                        <td className="hub-clinic-ops-table__col-status">
+                          <span className={`hub-dayboard__op-badge hub-dayboard__op-badge--${s.status}`}>
+                            {s.status === 'in_progress' ? 'Em cirurgia' : SURGERY_STATUS_LABEL[s.status] || s.status}
+                          </span>
+                        </td>
+                        <td className="hub-clinic-ops-table__col-case" onClick={(e) => e.stopPropagation()}>
+                          {s.hub_case_id ? (
+                            <button
+                              type="button"
+                              className="hub-clientes__pill hub-dayboard__pill--open hub-dayboard__pill--link"
+                              title="Abrir caso clínico"
+                              onClick={() => navigate(`/hub/clinica/casos/${s.hub_case_id}`)}
+                            >
+                              {s.hub_clinical_cases?.title?.trim() || 'Vinculado'}
+                            </button>
+                          ) : (
+                            <span className="hub-clientes__pill hub-dayboard__pill--none">Sem caso</span>
+                          )}
+                        </td>
+                        <td className="hub-clientes__td-actions hub-clinic-ops-table__col-actions" onClick={(e) => e.stopPropagation()}>
+                          <div className="hub-clientes__td-actions-inner hub-dayboard__actions">
+                            <button
+                              type="button"
+                              className="hub-clinic-ops-table__btn hub-clinic-ops-table__btn--primary"
+                              onClick={() => openSurgery(s.id)}
+                            >
+                              Ficha
+                            </button>
+                            {canWrite && s.status === 'scheduled' ? (
+                              <button
+                                type="button"
+                                className="hub-clinic-ops-table__btn"
+                                onClick={() => confirmStartSurgery(s)}
+                              >
+                                Iniciar
+                              </button>
+                            ) : null}
+                            {canWrite && s.status === 'in_progress' ? (
+                              <button
+                                type="button"
+                                className="hub-clinic-ops-table__btn"
+                                onClick={() => void patchStatus(s.id, 'completed')}
+                              >
+                                Concluir
+                              </button>
+                            ) : null}
+                            {s.hub_case_id ? (
+                              <button
+                                type="button"
+                                className="hub-clinic-ops-table__btn"
+                                onClick={() => navigate(`/hub/clinica/casos/${s.hub_case_id}`)}
+                              >
+                                Caso
+                              </button>
+                            ) : canWrite ? (
+                              <button
+                                type="button"
+                                className="hub-clinic-ops-table__btn"
+                                onClick={() => {
+                                  setLinkCaseSurg(s);
+                                  setLinkCaseValue({});
+                                  setLinkCaseHasActive(false);
+                                }}
+                              >
+                                Vincular
+                              </button>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      ) : null}
 
       <HubSidePanel
         open={createOpen}

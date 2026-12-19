@@ -765,6 +765,316 @@
   max-width: 220px;
 }
 
+.hub-clinic-ops-table-wrap {
+  max-height: min(28rem, 52vh);
+  overflow: auto;
+  border: 1px solid var(--hc-border, #e8ddd8);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.hub-clinic-ops-table {
+  margin: 0;
+}
+
+.hub-clinic-ops-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #faf7f5;
+}
+
+.hub-clinic-ops-table td,
+.hub-clinic-ops-table th {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.hub-clinic-ops-table__avatar,
+.hub-clinic-ops-table .hub-pet-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  background: #f3ece8;
+  color: var(--hc-text, #4a3b3a);
+}
+
+.hub-clinic-ops-table__row--alert td:first-child {
+  box-shadow: inset 3px 0 0 #d97706;
+}
+
+.hub-clinic-ops-table__row--care td:first-child {
+  box-shadow: inset 3px 0 0 #2f7a62;
+}
+
+.hub-clinic-ops-table__bed-missing {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.hub-clinic-ops-table__btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--hc-border, #e8ddd8);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--hc-text, #4a3b3a);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hub-clinic-ops-table__btn:hover {
+  background: #f5ebe3;
+  border-color: var(--hc-brand, #c86a4d);
+  color: var(--hc-brand, #c86a4d);
+}
+
+.hub-clinic-ops-table__btn--primary {
+  background: var(--hc-brand, #c86a4d);
+  border-color: var(--hc-brand, #c86a4d);
+  color: #fff;
+}
+
+.hub-clinic-ops-table__btn--primary:hover {
+  filter: brightness(0.96);
+  color: #fff;
+}
+
+.hub-clinic-ops-table .hub-dayboard__pet-name,
+.hub-clinic-ops-table .hub-hosp-admit__row-reason {
+  display: block;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-clinic-ops-table .hub-clientes__tutor-cell {
+  min-width: 0;
+}
+
+.hub-clinic-ops-table__col-tutor,
+.hub-clinic-ops-table__col-bed {
+  white-space: nowrap;
+}
+
+.hub-clinic-hospital button.hub-dayboard__pill--link,
+.hub-clinic-surgeries button.hub-dayboard__pill--link,
+.hub-clinic-hospital .hub-dayboard__pill--none,
+.hub-clinic-surgeries .hub-dayboard__pill--none {
+  max-width: 12rem;
+}
+
+.hub-clinic-hospital,
+.hub-clinic-surgeries {
+  container-type: inline-size;
+}
+
+.hub-clinic-hospital__beds-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+}
+
+.hub-clinic-hospital__beds-map {
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.hub-clinic-hospital__beds-bar .hub-clinic-section-title {
+  margin-bottom: 6px;
+}
+
+.hub-clinic-hospital__beds-bar .hub-clinic-beds-grid,
+.hub-clinic-hospital__beds-bar .hub-hosp-beds-toolbar {
+  margin-bottom: 0;
+}
+
+/* Conteúdo estreito (monitor quadrado com menu lateral): linha compacta, sem rolagem. */
+@container (max-width: 1080px) {
+  .hub-clinic-ops-table-wrap {
+    overflow-x: hidden;
+  }
+
+  .hub-clinic-ops-table,
+  .hub-clinic-ops-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .hub-clinic-ops-table thead {
+    display: none;
+  }
+
+  .hub-clinic-ops-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    width: 100%;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--hc-border, #e8ddd8);
+  }
+
+  .hub-clinic-ops-table tr::after {
+    content: '';
+    flex: 1 0 100%;
+    order: 4;
+    height: 0;
+  }
+
+  .hub-clinic-ops-table tr:last-child {
+    border-bottom: none;
+  }
+
+  .hub-clinic-ops-table tr:hover {
+    background: #fdfaf8;
+  }
+
+  .hub-clinic-ops-table td {
+    display: block;
+    width: auto;
+    padding: 0;
+    border: none;
+    background: transparent;
+  }
+
+  .hub-clinic-ops-table__col-pet {
+    flex: 1 1 8rem;
+    min-width: 0;
+    order: 1;
+  }
+
+  .hub-clinic-ops-table .hub-clientes__tutor-cell {
+    min-width: 0;
+  }
+
+  .hub-clinic-ops-table__col-status {
+    flex: 0 0 auto;
+    order: 2;
+  }
+
+  .hub-clinic-ops-table__col-bed,
+  .hub-clinic-ops-table__col-tutor,
+  .hub-clinic-ops-table__col-when,
+  .hub-clinic-ops-table__col-asa,
+  .hub-clinic-ops-table__col-case {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    font-size: 12px;
+    color: var(--hc-text-muted, #8e6e67);
+  }
+
+  .hub-clinic-ops-table__col-bed { order: 5; }
+  .hub-clinic-ops-table__col-tutor { order: 6; }
+  .hub-clinic-ops-table__col-when { order: 7; }
+  .hub-clinic-ops-table__col-asa { order: 8; }
+  .hub-clinic-ops-table__col-case { order: 9; }
+
+  .hub-clinic-ops-table__col-bed::after,
+  .hub-clinic-ops-table__col-tutor::after,
+  .hub-clinic-ops-table__col-when::after,
+  .hub-clinic-ops-table__col-asa::after {
+    content: '·';
+    margin-left: 8px;
+    color: #b7a59c;
+  }
+
+  .hub-clinic-ops-table__col-asa:has(.hub-clientes__muted) {
+    display: none;
+  }
+
+  .hub-clinic-ops-table__col-actions {
+    flex: 0 0 auto;
+    order: 3;
+    width: auto;
+    min-width: max-content;
+    margin-left: auto;
+  }
+
+  .hub-clinic-ops-table .hub-dayboard__actions {
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+  }
+
+  .hub-clinic-ops-table__btn {
+    padding: 0 7px;
+    min-height: 26px;
+  }
+
+  .hub-clinic-ops-table .hub-dayboard__pet-name,
+  .hub-clinic-ops-table .hub-hosp-admit__row-reason {
+    max-width: 100%;
+  }
+
+  .hub-clinic-hospital button.hub-dayboard__pill--link,
+  .hub-clinic-surgeries button.hub-dayboard__pill--link,
+  .hub-clinic-hospital .hub-dayboard__pill--none,
+  .hub-clinic-surgeries .hub-dayboard__pill--none {
+    max-width: min(18rem, 100%);
+  }
+
+  .hub-clinic-hospital .hub-dayboard__table .hub-clientes__td-actions,
+  .hub-clinic-surgeries .hub-dayboard__table .hub-clientes__td-actions {
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .hub-clinic-ops-table__row--alert {
+    box-shadow: inset 3px 0 0 #d97706;
+  }
+
+  .hub-clinic-ops-table__row--care {
+    box-shadow: inset 3px 0 0 #2f7a62;
+  }
+
+  .hub-clinic-ops-table__row--alert td:first-child,
+  .hub-clinic-ops-table__row--care td:first-child {
+    box-shadow: none;
+  }
+}
+
+@container (max-width: 640px) {
+  .hub-clinic-ops-table tr::after {
+    order: 3;
+  }
+
+  .hub-clinic-ops-table__col-actions {
+    flex: 1 1 100%;
+    order: 10;
+    width: 100%;
+    min-width: 0;
+    margin-left: 0;
+  }
+
+  .hub-clinic-ops-table .hub-dayboard__actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .hub-clinic-hospital .hub-dayboard__table .hub-clientes__td-actions,
+  .hub-clinic-surgeries .hub-dayboard__table .hub-clientes__td-actions {
+    white-space: normal;
+  }
+}
+
 .hub-hosp-beds-empty,
 .hub-hosp-empty {
   margin: 0;
@@ -799,7 +1109,7 @@
 .hub-clinic-surgeries .hub-dayboard__table .hub-clientes__th-actions,
 .hub-clinic-surgeries .hub-dayboard__table .hub-clientes__td-actions {
   width: 1%;
-  min-width: 108px;
+  min-width: 220px;
   white-space: nowrap;
 }
 
@@ -810,6 +1120,36 @@
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
+}
+
+@container (max-width: 1080px) {
+  .hub-clinic-hospital .hub-dayboard__table .hub-clientes__td-actions,
+  .hub-clinic-surgeries .hub-dayboard__table .hub-clientes__td-actions {
+    width: auto;
+    min-width: max-content;
+    white-space: nowrap;
+  }
+
+  .hub-clinic-hospital .hub-dayboard__actions,
+  .hub-clinic-surgeries .hub-dayboard__actions {
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+  }
+}
+
+@container (max-width: 640px) {
+  .hub-clinic-hospital .hub-dayboard__table .hub-clientes__td-actions,
+  .hub-clinic-surgeries .hub-dayboard__table .hub-clientes__td-actions {
+    width: 100%;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .hub-clinic-hospital .hub-dayboard__actions,
+  .hub-clinic-surgeries .hub-dayboard__actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
 }
 
 .hub-clinic-hospital .hub-dayboard__row-click,
@@ -883,12 +1223,11 @@
   border: none;
   cursor: pointer;
   font: inherit;
-  max-width: 16rem;
+  max-width: 12rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration: none;
 }
 
 .hub-clinic-hospital button.hub-dayboard__pill--link:hover,

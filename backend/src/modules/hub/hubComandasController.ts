@@ -367,10 +367,8 @@ async function fetchOpenComandaOriginKeys(clinicId: string): Promise<Set<string>
     const oid = row.origin_id as string | null;
     if (oid) set.add(`${row.origin_type as string}:${oid}`);
   }
-  const { expandBoardingAppointmentOriginKeys } = await import('./boardingOriginKeys');
-  const { expandGroomingAppointmentOriginKeys } = await import('./groomingOriginKeys');
-  const withBoarding = await expandBoardingAppointmentOriginKeys(clinicId, set);
-  return expandGroomingAppointmentOriginKeys(clinicId, withBoarding);
+  const { expandAppointmentAliasKeys } = await import('./hubOriginAliasKeys');
+  return expandAppointmentAliasKeys(clinicId, set);
 }
 
 /** Origens de comandas não canceladas que já têm recebível (source_type do recebível pode ser manual). */
@@ -401,10 +399,8 @@ async function fetchBilledComandaOriginKeys(clinicId: string): Promise<Set<strin
       keys.add(`${c.origin_type as string}:${c.origin_id as string}`);
     }
   }
-  const { expandBoardingAppointmentOriginKeys } = await import('./boardingOriginKeys');
-  const { expandGroomingAppointmentOriginKeys } = await import('./groomingOriginKeys');
-  const withBoarding = await expandBoardingAppointmentOriginKeys(clinicId, keys);
-  return expandGroomingAppointmentOriginKeys(clinicId, withBoarding);
+  const { expandAppointmentAliasKeys } = await import('./hubOriginAliasKeys');
+  return expandAppointmentAliasKeys(clinicId, keys);
 }
 
 /**

@@ -6,8 +6,10 @@ import { renderTemplate } from '../../utils/hubMessageTemplates';
 import { useMessageTemplates } from '../../utils/useMessageTemplates';
 import {
   custodyMetaParts,
+  custodyTimeLabel,
   isAttentionBlocking,
   kindLabel,
+  petInitials,
   pillClass,
   primaryAction,
   scheduleDestinationPath,
@@ -56,10 +58,13 @@ const BalcaoCustodyRow: React.FC<BalcaoCustodyRowProps> = ({
   const showChargeBadge = item.charge_pending === true;
   const tutor = item.guardian?.full_name || 'Sem tutor';
   const metaParts = custodyMetaParts(item);
+  const timeLabel = custodyTimeLabel(item);
   const blocking = isAttentionBlocking(item);
   const openManage = item.status === 'open' && canManage;
   const showChargeCta = openManage && showChargeBadge;
   const metaText = metaParts.join(' · ');
+  const tone =
+    blocking ? 'alert' : late ? 'late' : item.kind === 'chegada' || item.kind === 'no_consultorio' ? 'arrive' : 'leave';
 
   const runPrimary = () => {
     if (!action) return;
@@ -78,6 +83,7 @@ const BalcaoCustodyRow: React.FC<BalcaoCustodyRowProps> = ({
     <li
       className={[
         'hub-balcao-row',
+        `hub-balcao-row--${tone}`,
         late ? 'hub-balcao-row--late' : '',
         item.status !== 'open' ? 'hub-balcao-row--done' : '',
         muted ? 'hub-balcao-row--muted' : '',
@@ -97,31 +103,36 @@ const BalcaoCustodyRow: React.FC<BalcaoCustodyRowProps> = ({
       tabIndex={0}
       aria-label={`${item.pet.name} — ${kindLabel(item)}`}
     >
-      <div className="hub-balcao-row__body">
-        <div className="hub-balcao-row__identity">
-          <p className="hub-balcao-row__pet" title={item.pet.name}>
-            {item.pet.name}
-          </p>
-          <p className="hub-balcao-row__tutor" title={tutor}>
+      <div className="hub-balcao-row__main">
+        <span className="hub-balcao-row__avatar" aria-hidden>
+          {petInitials(item.pet.name)}
+        </span>
+        <div className="hub-balcao-row__body">
+          <div className="hub-balcao-row__top">
+            <p className="hub-balcao-row__pet" title={item.pet.name}>
+              {item.pet.name}
+            </p>
+            {timeLabel ? (
+              <span className="hub-balcao-row__time" title={timeLabel}>
+                {timeLabel}
+              </span>
+            ) : null}
+          </div>
+          <p className="hub-balcao-row__tutor" title={`${tutor}${metaText ? ` · ${metaText}` : ''}`}>
             {tutor}
+            {metaText ? ` · ${metaText}` : ''}
           </p>
-        </div>
-
-        <div className="hub-balcao-row__signal">
-          <span className={pillClass(item)}>{kindLabel(item)}</span>
-          {late ? <span className="hub-grooming-queue__late-tag">Em atraso</span> : null}
-          {/* Badge só quando não há CTA Cobrar (evita duplicar sinal) */}
-          {showChargeBadge && !showChargeCta ? (
-            <span className="hub-balcao-row__charge-badge">Cobrar</span>
+          <div className="hub-balcao-row__signal">
+            <span className={pillClass(item)}>{kindLabel(item)}</span>
+            {late ? <span className="hub-grooming-queue__late-tag">Em atraso</span> : null}
+            {showChargeBadge && !showChargeCta ? (
+              <span className="hub-balcao-row__charge-badge">Cobrar</span>
+            ) : null}
+          </div>
+          {item.kind === 'lt_falha' && item.context?.failure_reason ? (
+            <p className="hub-reception__failure-reason">{item.context.failure_reason}</p>
           ) : null}
-          <span className="hub-balcao-row__meta" title={metaText || undefined}>
-            {metaText || '—'}
-          </span>
         </div>
-
-        {item.kind === 'lt_falha' && item.context?.failure_reason ? (
-          <p className="hub-reception__failure-reason">{item.context.failure_reason}</p>
-        ) : null}
       </div>
 
       <div

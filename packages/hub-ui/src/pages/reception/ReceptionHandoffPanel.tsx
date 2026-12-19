@@ -19,7 +19,7 @@ import {
   type ReceptionResolveAction,
   type ReceptionResolvePayload,
 } from '../../api/hubReceptionApi';
-import { pillClass } from './balcaoUi';
+import { petInitials, pillClass } from './balcaoUi';
 import '../clientes/clientes.css';
 import '../clientes/clientes-drawer.css';
 import '../clinica/clinica-page.css';
@@ -233,13 +233,6 @@ function primaryAction(item: ReceptionBoardItem): { action: ReceptionResolveActi
   return null;
 }
 
-function petInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`.toUpperCase();
-}
-
 export type ReceptionHandoffPanelProps = {
   open: boolean;
   item: ReceptionBoardItem | null;
@@ -249,6 +242,7 @@ export type ReceptionHandoffPanelProps = {
   onClose: () => void;
   onAction: (item: ReceptionBoardItem, action: ReceptionResolveAction, payload?: ReceptionResolvePayload) => void;
   onScheduleDestination: (item: ReceptionBoardItem) => void;
+  onFocusCobrar?: () => void;
 };
 
 const ReceptionHandoffPanel: React.FC<ReceptionHandoffPanelProps> = ({
@@ -260,6 +254,7 @@ const ReceptionHandoffPanel: React.FC<ReceptionHandoffPanelProps> = ({
   onClose,
   onAction,
   onScheduleDestination,
+  onFocusCobrar,
 }) => {
   const { showError } = useAlert();
   const templates = useMessageTemplates();
@@ -688,6 +683,10 @@ const ReceptionHandoffPanel: React.FC<ReceptionHandoffPanelProps> = ({
                 onClick={(e) => {
                   e.preventDefault();
                   onClose();
+                  if (onFocusCobrar) {
+                    onFocusCobrar();
+                    return;
+                  }
                   window.requestAnimationFrame(() => {
                     document.getElementById('hub-balcao-cobrar')?.scrollIntoView({
                       behavior: 'smooth',

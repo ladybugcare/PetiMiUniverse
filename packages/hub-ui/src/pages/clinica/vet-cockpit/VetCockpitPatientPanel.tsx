@@ -20,6 +20,7 @@ import type { DayBoardItem } from '../../../api/hubClinicalApi';
 import type { VetCockpitPatientContext } from '../../../api/hubClinicalApi';
 import type { HubEncounterOperationalPhase } from '../../../api/hubClinicalApi';
 import { HubLoading } from '../../../components/HubLoading';
+import { HubPetAvatar } from '../../../components/HubPetAvatar';
 import { formatHubClinicalExamStatus, formatPrescriptionLine } from '../clinicalDisplay';
 import { petAgeDetailedLabel } from '../../pets/petAge';
 import {
@@ -128,7 +129,11 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
   if (!item) {
     return (
       <div className="vet-cockpit-panel vet-cockpit-panel--empty">
-        <p className="hub-clientes__muted">Selecione um paciente na fila para ver o contexto clínico.</p>
+        <span className="vet-cockpit-panel__empty-icon" aria-hidden>
+          <Stethoscope size={22} strokeWidth={1.75} />
+        </span>
+        <p className="vet-cockpit-panel__empty-title">Nenhum paciente selecionado</p>
+        <p className="hub-clientes__muted">Escolha um pet na fila para ver o contexto clínico e iniciar o atendimento.</p>
       </div>
     );
   }
@@ -265,40 +270,49 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
     <div className="vet-cockpit-panel vet-cockpit-panel--with-footer">
       <div className="vet-cockpit-panel__scroll">
         <header className="vet-cockpit-panel__header">
-          <div className="vet-cockpit-panel__title-row">
-            <h1 className="vet-cockpit-panel__pet-name">{pet.name}</h1>
-            <span className={`vet-cockpit-queue__pill ${statusPillClass(st)}`}>
-              {isSurgery && st === 'in_progress' ? 'Em cirurgia' : VET_QUEUE_STATUS_LABEL[st] || st}
-            </span>
-          </div>
-          <div className="vet-cockpit-panel__subtitle-row">
-            <p className="vet-cockpit-panel__pet-line">
-              {[
-                context.guardian?.full_name ? `Tutor: ${context.guardian.full_name}` : null,
-                pet.breed || pet.species,
-                sexLabel(pet.sex),
-                petAgeDetailedLabel(pet.birth_date ?? null),
-                hasWeight ? weight : null,
-              ]
-                .filter((part) => part && part !== '—')
-                .join(' · ')}
-              {guardianPhone ? (
-                <>
-                  {' · '}
-                  <a className="vet-cockpit-panel__phone vet-cockpit-panel__phone--inline" href={`tel:${guardianPhone}`}>
-                    {guardianPhone}
-                  </a>
-                </>
-              ) : null}
-            </p>
-            {pet.id ? (
-              <Link
-                to={`/hub/clinica/prontuarios?petId=${encodeURIComponent(pet.id)}`}
-                className="hub-clientes__link vet-cockpit-panel__prontuario-link"
-              >
-                Histórico →
-              </Link>
-            ) : null}
+          <div className="vet-cockpit-panel__identity">
+            <HubPetAvatar
+              name={pet.name}
+              avatarUrl={item.pet?.avatar_url}
+              className="vet-cockpit-panel__avatar"
+            />
+            <div className="vet-cockpit-panel__identity-text">
+              <div className="vet-cockpit-panel__title-row">
+                <h1 className="vet-cockpit-panel__pet-name">{pet.name}</h1>
+                <span className={`vet-cockpit-queue__pill ${statusPillClass(st)}`}>
+                  {isSurgery && st === 'in_progress' ? 'Em cirurgia' : VET_QUEUE_STATUS_LABEL[st] || st}
+                </span>
+              </div>
+              <div className="vet-cockpit-panel__subtitle-row">
+                <p className="vet-cockpit-panel__pet-line">
+                  {[
+                    context.guardian?.full_name ? `Tutor: ${context.guardian.full_name}` : null,
+                    pet.breed || pet.species,
+                    sexLabel(pet.sex),
+                    petAgeDetailedLabel(pet.birth_date ?? null),
+                    hasWeight ? weight : null,
+                  ]
+                    .filter((part) => part && part !== '—')
+                    .join(' · ')}
+                  {guardianPhone ? (
+                    <>
+                      {' · '}
+                      <a className="vet-cockpit-panel__phone vet-cockpit-panel__phone--inline" href={`tel:${guardianPhone}`}>
+                        {guardianPhone}
+                      </a>
+                    </>
+                  ) : null}
+                </p>
+                {pet.id ? (
+                  <Link
+                    to={`/hub/clinica/prontuarios?petId=${encodeURIComponent(pet.id)}`}
+                    className="hub-clientes__link vet-cockpit-panel__prontuario-link"
+                  >
+                    Ver prontuário
+                  </Link>
+                ) : null}
+              </div>
+            </div>
           </div>
 
           {emergency || isSurgery || context.flags.length > 0 ? (
@@ -493,7 +507,11 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
             </div>
           ) : (
             <p className="hub-clientes__muted vet-cockpit-panel__history-hint">
-              Exames, vacinas e atendimentos anteriores.
+              {[
+                `${context.recent_encounters.length} atendimento${context.recent_encounters.length === 1 ? '' : 's'}`,
+                `${context.recent_exams.length} exame${context.recent_exams.length === 1 ? '' : 's'}`,
+                `${context.recent_vaccinations.length} vacina${context.recent_vaccinations.length === 1 ? '' : 's'}`,
+              ].join(' · ')}
             </p>
           )}
         </section>

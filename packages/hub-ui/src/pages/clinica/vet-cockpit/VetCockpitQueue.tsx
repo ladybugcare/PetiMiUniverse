@@ -1,10 +1,13 @@
 import React from 'react';
-import { AlertCircle, BedDouble, Clock, FlaskConical, Pill, Scissors } from 'lucide-react';
+import { AlertCircle, BedDouble, Clock, FlaskConical, Inbox, Pill, Scissors } from 'lucide-react';
 import { HubRefreshingBanner } from '../../../components/HubLoading';
 import type { DayBoardItem } from '../../../api/hubClinicalApi';
 import { HubPetAvatar } from '../../../components/HubPetAvatar';
 import {
+  COCKPIT_QUEUE_GROUP_LABEL,
+  cockpitQueueServiceLabel,
   formatQueueTime,
+  groupCockpitQueue,
   isItemEmergency,
   isItemLate,
   itemKey,
@@ -13,6 +16,7 @@ import {
   itemOperationalStatus,
   itemStartsAt,
   VET_QUEUE_STATUS_LABEL,
+  type CockpitQueueFilter,
 } from './vetCockpitUtils';
 
 type Props = {
@@ -22,6 +26,9 @@ type Props = {
   loading?: boolean;
   refreshing?: boolean;
   badgeHints?: Record<string, { examsAvailable?: boolean; rxDraft?: boolean; hospitalized?: boolean }>;
+  filter?: CockpitQueueFilter;
+  searchActive?: boolean;
+  onClearFilters?: () => void;
 };
 
 function statusPillClass(status: string): string {
@@ -62,98 +69,144 @@ function queueItemTags(
   return tags;
 }
 
-const VetCockpitQueue: React.FC<Props> = ({ items, selectedKey, onSelect, loading, refreshing, badgeHints }) => {
+const FILTER_EMPTY_LABEL: Record<Exclude<CockpitQueueFilter, 'tudo'>, string> = {
+  restantes: 'Nenhum atendimento restante neste filtro.',
+  atendimento: 'Nenhum pet em atendimento agora.',
+  atrasados: 'Nenhum atendimento atrasado.',
+  finalizados: 'Nenhum atendimento encerrado neste dia.',
+};
+
+const VetCockpitQueue: React.FC<Props> = ({
+  items,
+  selectedKey,
+  onSelect,
+  loading,
+  refreshing,
+  badgeHints,
+  filter = 'tudo',
+  searchActive = false,
+  onClearFilters,
+}) => {
+  const groups = groupCockpitQueue(items);
+  const showGroups = groups.length > 1;
+
+  const emptyCopy = searchActive
+    ? 'Nenhum pet ou tutor corresponde à busca.'
+    : filter !== 'tudo'
+      ? FILTER_EMPTY_LABEL[filter]
+      : 'Nenhum atendimento na fila neste dia.';
+
   return (
     <div className="vet-cockpit-queue hub-loading-host">
       <h2 className="vet-cockpit-queue__title">
         Minha fila
-        {items.length > 0 ? (
-          <span className="vet-cockpit-queue__count">{items.length}</span>
-        ) : null}
+        {items.length > 0 ? <span className="vet-cockpit-queue__count">{items.length}</span> : null}
       </h2>
       <HubRefreshingBanner show={Boolean(refreshing)} label="Atualizando fila…" />
       {loading && items.length === 0 ? (
         <p className="hub-clientes__muted">Carregando fila…</p>
       ) : items.length === 0 ? (
-        <p className="hub-clientes__muted">Nenhum atendimento na fila neste dia.</p>
+        <div className="vet-cockpit-queue__empty" role="status">
+          <span className="vet-cockpit-queue__empty-icon" aria-hidden>
+            <Inbox size={22} strokeWidth={1.75} />
+          </span>
+          <p className="vet-cockpit-queue__empty-title">
+            {searchActive || filter !== 'tudo' ? 'Nada para mostrar' : 'Fila livre neste dia'}
+          </p>
+          <p className="vet-cockpit-queue__empty-text">{emptyCopy}</p>
+          {(searchActive || filter !== 'tudo') && onClearFilters ? (
+            <button type="button" className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm" onClick={onClearFilters}>
+              Limpar filtros
+            </button>
+          ) : null}
+        </div>
       ) : (
-        <ul className="vet-cockpit-queue__list">
-          {items.map((item) => {
-            const key = itemKey(item);
-            const st = itemOperationalStatus(item);
-            const petName = item.pet?.name || 'Sem pet';
-            const svc = isDayBoardSurgery(item)
-              ? item.surgery_title || item.title || item.service_type?.name || 'Cirurgia'
-              : isDayBoardHospitalization(item)
-                ? item.title || item.service_type?.name || 'Internação'
-                : item.service_type?.name || item.title || 'Consulta';
-            const statusLabel =
-              isDayBoardSurgery(item) && st === 'in_progress'
-                ? 'Em cirurgia'
-                : VET_QUEUE_STATUS_LABEL[st] || st;
-            const time = formatQueueTime(itemStartsAt(item));
-            const hints = badgeHints?.[item.pet_id || key];
-            const selected = selectedKey === key;
-            const late = isItemLate(item);
-            const emergency = isItemEmergency(item);
-            const tags = queueItemTags(item, hints);
+        <div className="vet-cockpit-queue__groups">
+          {groups.map((group) => (
+            <section key={group.id} className="vet-cockpit-queue__group" aria-label={COCKPIT_QUEUE_GROUP_LABEL[group.id]}>
+              {showGroups ? (
+                <h3 className="vet-cockpit-queue__group-title">
+                  {COCKPIT_QUEUE_GROUP_LABEL[group.id]}
+                  <span className="vet-cockpit-queue__count">{group.items.length}</span>
+                </h3>
+              ) : null}
+              <ul className="vet-cockpit-queue__list">
+                {group.items.map((item) => {
+                  const key = itemKey(item);
+                  const st = itemOperationalStatus(item);
+                  const petName = item.pet?.name || 'Sem pet';
+                  const tutor = item.guardian?.full_name?.trim() || 'Sem tutor';
+                  const svc = cockpitQueueServiceLabel(item);
+                  const statusLabel =
+                    isDayBoardSurgery(item) && st === 'in_progress'
+                      ? 'Em cirurgia'
+                      : VET_QUEUE_STATUS_LABEL[st] || st;
+                  const time = formatQueueTime(itemStartsAt(item));
+                  const hints = badgeHints?.[item.pet_id || key];
+                  const selected = selectedKey === key;
+                  const late = isItemLate(item);
+                  const emergency = isItemEmergency(item);
+                  const tags = queueItemTags(item, hints);
+                  const done = st === 'completed' || st === 'done' || st === 'cancelled';
 
-            return (
-              <li key={key}>
-                <button
-                  type="button"
-                  className={[
-                    'vet-cockpit-queue__item',
-                    selected ? 'vet-cockpit-queue__item--selected' : '',
-                    emergency ? 'vet-cockpit-queue__item--emergency' : late ? 'vet-cockpit-queue__item--late' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  onClick={() => onSelect(item)}
-                  aria-current={selected ? 'true' : undefined}
-                >
-                  <div className="vet-cockpit-queue__meta">
-                    <span className="vet-cockpit-queue__time">
-                      <Clock size={13} strokeWidth={2} aria-hidden className="vet-cockpit-queue__time-icon" />
-                      {time}
-                    </span>
-                    <span className="vet-cockpit-queue__service">{svc}</span>
-                  </div>
-                  <div className="vet-cockpit-queue__identity">
-                    <HubPetAvatar
-                      name={petName}
-                      avatarUrl={item.pet?.avatar_url}
-                      className="vet-cockpit-queue__avatar"
-                    />
-                    <div className="vet-cockpit-queue__identity-text">
-                      <span className="vet-cockpit-queue__pet">{petName}</span>
-                      <span className={`vet-cockpit-queue__pill ${statusPillClass(st)}`}>
-                        {statusLabel}
-                      </span>
-                    </div>
-                  </div>
-                  {tags.length > 0 ? (
-                    <div className="vet-cockpit-queue__tags" aria-label="Indicadores">
-                      {tags.map((tag) => (
-                        <span key={tag.key} className={`vet-cockpit-queue__tag ${tag.className}`}>
-                          {tag.key === 'emergency' ? <AlertCircle size={12} aria-hidden /> : null}
-                          {tag.key === 'late' ? <Clock size={12} aria-hidden /> : null}
-                          {tag.key === 'exams' ? <FlaskConical size={12} aria-hidden /> : null}
-                          {tag.key === 'rx' ? <Pill size={12} aria-hidden /> : null}
-                          {tag.key === 'surgery' ? <Scissors size={12} aria-hidden /> : null}
-                          {tag.key === 'hospital' || tag.key === 'hospital_slot' ? (
-                            <BedDouble size={12} aria-hidden />
-                          ) : null}
-                          {tag.label}
+                  return (
+                    <li key={key}>
+                      <button
+                        type="button"
+                        className={[
+                          'vet-cockpit-queue__item',
+                          selected ? 'vet-cockpit-queue__item--selected' : '',
+                          emergency ? 'vet-cockpit-queue__item--emergency' : late ? 'vet-cockpit-queue__item--late' : '',
+                          done ? 'vet-cockpit-queue__item--done' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                        onClick={() => onSelect(item)}
+                        aria-current={selected ? 'true' : undefined}
+                      >
+                        <HubPetAvatar
+                          name={petName}
+                          avatarUrl={item.pet?.avatar_url}
+                          className="vet-cockpit-queue__avatar"
+                        />
+                        <span className="vet-cockpit-queue__body">
+                          <span className="vet-cockpit-queue__top">
+                            <span className="vet-cockpit-queue__pet">{petName}</span>
+                            <span className="vet-cockpit-queue__time">
+                              <Clock size={12} strokeWidth={2} aria-hidden className="vet-cockpit-queue__time-icon" />
+                              {time}
+                            </span>
+                          </span>
+                          <span className="vet-cockpit-queue__meta-line">
+                            {tutor}
+                            {' · '}
+                            {svc}
+                          </span>
+                          <span className="vet-cockpit-queue__tags" aria-label="Indicadores">
+                            <span className={`vet-cockpit-queue__pill ${statusPillClass(st)}`}>{statusLabel}</span>
+                            {tags.map((tag) => (
+                              <span key={tag.key} className={`vet-cockpit-queue__tag ${tag.className}`}>
+                                {tag.key === 'emergency' ? <AlertCircle size={12} aria-hidden /> : null}
+                                {tag.key === 'late' ? <Clock size={12} aria-hidden /> : null}
+                                {tag.key === 'exams' ? <FlaskConical size={12} aria-hidden /> : null}
+                                {tag.key === 'rx' ? <Pill size={12} aria-hidden /> : null}
+                                {tag.key === 'surgery' ? <Scissors size={12} aria-hidden /> : null}
+                                {tag.key === 'hospital' || tag.key === 'hospital_slot' ? (
+                                  <BedDouble size={12} aria-hidden />
+                                ) : null}
+                                {tag.label}
+                              </span>
+                            ))}
+                          </span>
                         </span>
-                      ))}
-                    </div>
-                  ) : null}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+        </div>
       )}
     </div>
   );

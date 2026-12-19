@@ -158,19 +158,20 @@ async function loadReturnStops(
     ),
   ];
   const out = new Map<string, { status: string; completed_at: string | null }>();
-  for (const part of chunkIds(ids)) {
+  const rows = await mapIdChunks(ids, async (part) => {
     const { data, error } = await supabaseAdmin
       .from('hub_pickup_stops')
       .select('id, status, completed_at')
       .eq('clinic_id', clinicId)
       .in('id', part);
     if (error) throw new Error(error.message);
-    for (const r of data ?? []) {
-      out.set(r.id as string, {
-        status: String(r.status),
-        completed_at: (r.completed_at as string | null) ?? null,
-      });
-    }
+    return data ?? [];
+  });
+  for (const r of rows) {
+    out.set(r.id as string, {
+      status: String(r.status),
+      completed_at: (r.completed_at as string | null) ?? null,
+    });
   }
   return out;
 }
@@ -254,14 +255,16 @@ async function persistReconcile(
       if (error) throw new Error(error.message);
     }
   }
-  for (const row of reconciled.refresh) {
-    const { error } = await supabaseAdmin
-      .from('hub_reception_handoffs')
-      .update({ context: row.context, updated_at: now })
-      .eq('id', row.id)
-      .eq('status', 'open');
-    if (error) throw new Error(error.message);
-  }
+  await Promise.all(
+    reconciled.refresh.map(async (row) => {
+      const { error } = await supabaseAdmin
+        .from('hub_reception_handoffs')
+        .update({ context: row.context, updated_at: now })
+        .eq('id', row.id)
+        .eq('status', 'open');
+      if (error) throw new Error(error.message);
+    }),
+  );
   if (reconciled.insert.length > 0) {
     const payload = reconciled.insert.map((h) => ({
       clinic_id: clinicId,
@@ -559,6 +562,12 @@ function chunkIds(ids: string[], size = 80): string[][] {
   return out;
 }
 
+async function mapIdChunks<T>(ids: string[], loader: (part: string[]) => Promise<T[]>): Promise<T[]> {
+  if (ids.length === 0) return [];
+  const chunks = await Promise.all(chunkIds(ids).map((part) => loader(part)));
+  return chunks.flat();
+}
+
 async function selectByPetIds<T>(
   table: string,
   clinicId: string,
@@ -566,16 +575,13 @@ async function selectByPetIds<T>(
   columns: string,
   opts?: { activeOnly?: boolean },
 ): Promise<T[]> {
-  if (petIds.length === 0) return [];
-  const rows: T[] = [];
-  for (const part of chunkIds(petIds)) {
+  return mapIdChunks(petIds, async (part) => {
     let q = supabaseAdmin.from(table).select(columns).eq('clinic_id', clinicId).in('pet_id', part);
     if (opts?.activeOnly) q = q.is('deleted_at', null);
     const { data, error } = await q;
     if (error) throw new Error(error.message);
-    rows.push(...((data ?? []) as T[]));
-  }
-  return rows;
+    return (data ?? []) as T[];
+  });
 }
 
 export async function collectReceptionPetIds(clinicId: string, unitId: string, dayYmd: string): Promise<string[]> {
@@ -670,8 +676,21 @@ function groupByPetId<T extends { pet_id?: string | null }>(rows: T[]): Map<stri
   return map;
 }
 
+const unitSyncInflight = new Map<string, Promise<void>>();
+
 /** Reconcilia a unidade com poucas leituras em lote (evita timeout do quadro). */
 export async function syncReceptionUnit(clinicId: string, unitId: string, dayYmd: string): Promise<void> {
+  const key = `${clinicId}:${unitId}:${dayYmd}`;
+  const existing = unitSyncInflight.get(key);
+  if (existing) return existing;
+  const pending = syncReceptionUnitNow(clinicId, unitId, dayYmd).finally(() => {
+    if (unitSyncInflight.get(key) === pending) unitSyncInflight.delete(key);
+  });
+  unitSyncInflight.set(key, pending);
+  return pending;
+}
+
+async function syncReceptionUnitNow(clinicId: string, unitId: string, dayYmd: string): Promise<void> {
   const petIds = await collectReceptionPetIds(clinicId, unitId, dayYmd);
   if (petIds.length === 0) return;
 
@@ -760,77 +779,58 @@ export async function syncReceptionUnit(clinicId: string, unitId: string, dayYmd
   ]);
 
   const typeIds = [...new Set(apptRows.map((a) => a.hub_service_type_id).filter((id): id is string => Boolean(id)))];
-  const typeById = new Map<string, { service_group: string | null; name: string | null }>();
-  if (typeIds.length > 0) {
-    for (const part of chunkIds(typeIds)) {
-      const { data: types, error } = await supabaseAdmin.from('hub_service_types').select('id, service_group, name').in('id', part);
-      if (error) throw new Error(error.message);
-      for (const t of types ?? []) {
-        typeById.set(t.id as string, {
-          service_group: (t.service_group as string | null) ?? null,
-          name: (t.name as string | null) ?? null,
-        });
-      }
-    }
-  }
-
   const sessionIds = sessionRows.map((s) => s.id);
   const apptIds = apptRows.map((a) => a.id);
-  const [eventRows, launchedRows, stopRows] = await Promise.all([
-    (async () => {
-      if (sessionIds.length === 0) return [] as Array<Record<string, unknown>>;
-      const rows: Array<Record<string, unknown>> = [];
-      for (const part of chunkIds(sessionIds)) {
-        const { data, error } = await supabaseAdmin
-          .from('hub_grooming_events')
-          .select('id, hub_grooming_session_id, payload, body, created_at')
-          .eq('clinic_id', clinicId)
-          .eq('event_type', 'extra_request')
-          .in('hub_grooming_session_id', part);
-        if (error) throw new Error(error.message);
-        rows.push(...((data ?? []) as Array<Record<string, unknown>>));
-      }
-      return rows;
-    })(),
-    (async () => {
-      if (sessionIds.length === 0) return [] as Array<{ hub_grooming_session_id: string; hub_service_type_id: string }>;
-      const rows: Array<{ hub_grooming_session_id: string; hub_service_type_id: string }> = [];
-      for (const part of chunkIds(sessionIds)) {
-        const { data, error } = await supabaseAdmin
-          .from('hub_grooming_session_extras')
-          .select('hub_grooming_session_id, hub_service_type_id')
-          .eq('clinic_id', clinicId)
-          .in('hub_grooming_session_id', part);
-        if (error) throw new Error(error.message);
-        rows.push(...((data ?? []) as Array<{ hub_grooming_session_id: string; hub_service_type_id: string }>));
-      }
-      return rows;
-    })(),
-    (async () => {
-      if (apptIds.length === 0) return [] as Array<Record<string, unknown>>;
-      const rows: Array<Record<string, unknown>> = [];
-      for (const part of chunkIds(apptIds)) {
-        const { data, error } = await supabaseAdmin
-          .from('hub_pickup_stops')
-          .select(STOP_COLUMNS)
-          .eq('clinic_id', clinicId)
-          .in('hub_appointment_id', part);
-        if (error) throw new Error(error.message);
-        rows.push(...((data ?? []) as Array<Record<string, unknown>>));
-      }
-      return rows;
-    })(),
+  const [typeRows, eventRows, launchedRows, stopRows] = await Promise.all([
+    mapIdChunks(typeIds, async (part) => {
+      const { data: types, error } = await supabaseAdmin.from('hub_service_types').select('id, service_group, name').in('id', part);
+      if (error) throw new Error(error.message);
+      return (types ?? []) as Array<{ id: string; service_group: string | null; name: string | null }>;
+    }),
+    mapIdChunks(sessionIds, async (part) => {
+      const { data, error } = await supabaseAdmin
+        .from('hub_grooming_events')
+        .select('id, hub_grooming_session_id, payload, body, created_at')
+        .eq('clinic_id', clinicId)
+        .eq('event_type', 'extra_request')
+        .in('hub_grooming_session_id', part);
+      if (error) throw new Error(error.message);
+      return (data ?? []) as Array<Record<string, unknown>>;
+    }),
+    mapIdChunks(sessionIds, async (part) => {
+      const { data, error } = await supabaseAdmin
+        .from('hub_grooming_session_extras')
+        .select('hub_grooming_session_id, hub_service_type_id')
+        .eq('clinic_id', clinicId)
+        .in('hub_grooming_session_id', part);
+      if (error) throw new Error(error.message);
+      return (data ?? []) as Array<{ hub_grooming_session_id: string; hub_service_type_id: string }>;
+    }),
+    mapIdChunks(apptIds, async (part) => {
+      const { data, error } = await supabaseAdmin
+        .from('hub_pickup_stops')
+        .select(STOP_COLUMNS)
+        .eq('clinic_id', clinicId)
+        .in('hub_appointment_id', part);
+      if (error) throw new Error(error.message);
+      return (data ?? []) as Array<Record<string, unknown>>;
+    }),
   ]);
+  const typeById = new Map(
+    typeRows.map((t) => [
+      t.id,
+      { service_group: t.service_group ?? null, name: t.name ?? null },
+    ]),
+  );
 
   const routeIds = [...new Set(stopRows.map((s) => s.hub_pickup_route_id).filter((id): id is string => typeof id === 'string'))];
   const driverByRoute = new Map<string, string | null>();
-  if (routeIds.length > 0) {
-    for (const part of chunkIds(routeIds)) {
-      const { data: routes, error } = await supabaseAdmin.from('hub_pickup_routes').select('id, driver_staff_id').in('id', part);
-      if (error) throw new Error(error.message);
-      for (const r of routes ?? []) driverByRoute.set(r.id as string, (r.driver_staff_id as string | null) ?? null);
-    }
-  }
+  const routeRows = await mapIdChunks(routeIds, async (part) => {
+    const { data: routes, error } = await supabaseAdmin.from('hub_pickup_routes').select('id, driver_staff_id').in('id', part);
+    if (error) throw new Error(error.message);
+    return (routes ?? []) as Array<{ id: string; driver_staff_id: string | null }>;
+  });
+  for (const r of routeRows) driverByRoute.set(r.id, r.driver_staff_id ?? null);
 
   const apptsByPet = groupByPetId(apptRows);
   const sessionsByPet = groupByPetId(sessionRows);
@@ -883,10 +883,19 @@ export async function syncReceptionUnit(clinicId: string, unitId: string, dayYmd
   const inserts: DesiredHandoff[] = [];
   const refreshRows: Array<{ id: string; context: ReceptionContext }> = [];
 
+  const legsByPet = new Map<string, CustodySnapshot['legs']>();
+  await Promise.all(
+    petIds.map(async (petId) => {
+      const appointments = apptsByPet.get(petId) ?? [];
+      const legs = buildCustodyLegs(appointments, stopByAppt, driverByRoute);
+      legsByPet.set(petId, legs);
+      await recoverBoardedEmbarqueHandoffs(clinicId, petId, legs);
+    }),
+  );
+
   for (const petId of petIds) {
     const appointments = apptsByPet.get(petId) ?? [];
-    const legs = buildCustodyLegs(appointments, stopByAppt, driverByRoute);
-    await recoverBoardedEmbarqueHandoffs(clinicId, petId, legs);
+    const legs = legsByPet.get(petId) ?? [];
     const apptIdSet = new Set(appointments.map((a) => a.id));
     const failedReturns = buildFailedReturns(
       appointments,

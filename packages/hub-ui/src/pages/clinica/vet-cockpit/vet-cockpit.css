@@ -23,7 +23,56 @@
 
 .vet-cockpit-toolbar {
   margin-top: 0;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
+}
+
+.vet-cockpit-toolbar__hint {
+  flex: 0 1 auto;
+}
+
+.vet-cockpit-page .hub-view-date-toolbar__icon-btn,
+.vet-cockpit-page .hub-date-field__control,
+.vet-cockpit-page .hub-date-field__today {
+  min-height: 40px;
+  height: 40px;
+  box-sizing: border-box;
+}
+
+.vet-cockpit-page .hub-view-date-toolbar__icon-btn {
+  width: 40px;
+}
+
+.vet-cockpit-toolbar__search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: min(240px, 100%);
+  flex: 1 1 220px;
+  max-width: 360px;
+  height: 40px;
+  min-height: 40px;
+  max-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--hc-border, #e5dcd6);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--hc-text-muted, #8e6e67);
+  box-sizing: border-box;
+}
+
+.vet-cockpit-toolbar__search:focus-within {
+  border-color: var(--hc-brand, #c86a4d);
+  box-shadow: 0 0 0 3px rgba(200, 106, 77, 0.16);
+}
+
+.vet-cockpit-toolbar__search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  color: var(--hc-text, #4a3b3a);
 }
 
 .vet-cockpit-toolbar__actions {
@@ -35,8 +84,45 @@
   margin-left: auto;
 }
 
+.vet-cockpit-toolbar__actions .hub-clientes__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+}
+
 .vet-cockpit-tabs {
-  margin-bottom: 16px;
+  margin-bottom: 12px;
+}
+
+.vet-cockpit-day {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vet-cockpit-day__filter-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 0;
+  font-size: 13px;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.vet-cockpit-day__filter-clear {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--hc-brand, #c86a4d);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vet-cockpit-day__filter-clear:hover {
+  text-decoration: underline;
 }
 
 .vet-cockpit-history {
@@ -494,8 +580,10 @@
 }
 
 .hub-clinic-hospital__embedded-beds {
-  justify-content: flex-start;
-  margin-bottom: 12px;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  margin-top: 0;
+  margin-bottom: 0;
 }
 
 .hub-clinic-hospital__embedded-beds:has(.hub-clientes__muted) {
@@ -507,50 +595,235 @@
 }
 
 .hub-clinic-hospital__embedded-beds .hub-clinic-hospital__bed-input {
-  max-width: 220px;
+  width: 176px;
+  max-width: 176px;
 }
 
 .vet-cockpit-summary {
-  margin-bottom: 14px;
+  margin-bottom: 0;
 }
 
 .vet-cockpit-summary__date {
   margin: 0 0 8px;
-  font-size: 0.95rem;
+  font-size: 0.88rem;
   font-weight: 600;
   color: var(--hc-text, #4a3b3a);
 }
 
 .vet-cockpit-summary__metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
   margin-bottom: 0;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 }
 
-.vet-cockpit-summary .hub-clientes__metric-card {
-  padding: 12px 14px;
+.vet-cockpit-kpi {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: #fff;
+  border: 1px solid var(--hc-border, #e5dcd6);
+  border-radius: 12px;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
 
-.vet-cockpit-summary__metric-name {
-  font-size: 1.05rem;
+.vet-cockpit-kpi:hover {
+  border-color: #d4c4bb;
+  background: #fdf8f5;
 }
 
-.vet-cockpit-summary__metric-name--empty {
+.vet-cockpit-kpi--active {
+  border-color: var(--hc-brand, #c86a4d);
+  box-shadow: 0 0 0 1px rgba(200, 106, 77, 0.28);
+  background: #fdf6f2;
+}
+
+.vet-cockpit-kpi__icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: #f3ece8;
+  color: var(--hc-text-muted, #8e6e67);
+  flex-shrink: 0;
+}
+
+.vet-cockpit-kpi--care.vet-cockpit-kpi--hot .vet-cockpit-kpi__icon {
+  background: #e7f3ee;
+  color: #2f7a62;
+}
+
+.vet-cockpit-kpi--hosp.vet-cockpit-kpi--hot .vet-cockpit-kpi__icon {
+  background: #f5ebe3;
+  color: #8a4a35;
+}
+
+.vet-cockpit-kpi--surg.vet-cockpit-kpi--hot .vet-cockpit-kpi__icon {
+  background: rgba(137, 194, 175, 0.22);
+  color: #3d6d5f;
+}
+
+.vet-cockpit-kpi--bed.vet-cockpit-kpi--hot .vet-cockpit-kpi__icon {
+  background: #fff4e5;
+  color: #b45309;
+}
+
+.vet-cockpit-ops-board {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vet-cockpit-ops-board__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.vet-cockpit-ops-board__head h2 {
+  margin: 0;
   font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--hc-text, #4a3b3a);
+}
+
+.vet-cockpit-ops-board__head span {
+  min-width: 1.4rem;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f3ece8;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--hc-text-muted, #8e6e67);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.vet-cockpit-kpi--late.vet-cockpit-kpi--hot .vet-cockpit-kpi__icon,
+.vet-cockpit-kpi--alert .vet-cockpit-kpi__icon {
+  background: #fff4e5;
+  color: #b45309;
+}
+
+.vet-cockpit-kpi--done.vet-cockpit-kpi--hot .vet-cockpit-kpi__icon {
+  background: #edf7f0;
+  color: #2f6f4e;
+}
+
+.vet-cockpit-kpi--alert {
+  border-color: #f0d3a8;
+  background: #fffaf3;
+}
+
+.vet-cockpit-kpi__copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.vet-cockpit-kpi__value {
+  font-size: 1.2rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--hc-text, #4a3b3a);
+}
+
+.vet-cockpit-kpi__label {
+  font-size: 12px;
   font-weight: 600;
   color: var(--hc-text-muted, #8e6e67);
 }
 
-.vet-cockpit-summary__metric-card--late .hub-clientes__metric-value {
-  color: #b45309;
-}
-
 .vet-cockpit-layout {
   display: grid;
-  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  gap: 12px;
   align-items: stretch;
   width: 100%;
   min-height: 520px;
+}
+
+@media (max-width: 1280px) {
+  .vet-cockpit-page__pad {
+    padding: 16px;
+  }
+
+  .vet-cockpit-toolbar {
+    margin-bottom: 8px;
+    padding-bottom: 10px;
+  }
+
+  .vet-cockpit-toolbar__hint {
+    display: none;
+  }
+
+  .vet-cockpit-tabs {
+    margin-bottom: 8px;
+  }
+
+  .vet-cockpit-ops-board {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .vet-cockpit-kpi {
+    padding: 8px 8px;
+    gap: 6px;
+  }
+
+  .vet-cockpit-kpi__icon {
+    width: 26px;
+    height: 26px;
+  }
+
+  .vet-cockpit-kpi__label {
+    font-size: 11px;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 1100px) {
+  .vet-cockpit-toolbar__search {
+    flex: 1 1 200px;
+    max-width: 320px;
+    height: 40px;
+  }
+
+  .vet-cockpit-toolbar__actions .hub-clientes__btn {
+    min-height: 36px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+
+@media (max-height: 860px) {
+  .vet-cockpit-ops-board .hub-clinic-ops-table-wrap {
+    max-height: min(26rem, calc(100vh - 22rem));
+  }
+}
+
+@media (max-width: 900px) {
+  .vet-cockpit-toolbar__search {
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: none;
+    height: 40px;
+    min-height: 40px;
+    max-height: 40px;
+  }
 }
 
 @media (max-width: 960px) {
@@ -574,13 +847,13 @@
   background: var(--hc-card, #fff);
   border: 1px solid var(--hc-border, #e8ddd8);
   border-radius: var(--hc-radius, 14px);
-  padding: 14px;
-  max-height: calc(100vh - 340px);
+  padding: 12px;
+  max-height: calc(100vh - 300px);
   overflow: auto;
 }
 
 .vet-cockpit-queue__title {
-  margin: 0 0 14px;
+  margin: 0 0 10px;
   padding: 0 2px;
   display: flex;
   align-items: center;
@@ -589,6 +862,61 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.vet-cockpit-queue__groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vet-cockpit-queue__group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0 2px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hc-text-muted, #8e6e67);
+}
+
+.vet-cockpit-queue__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  min-height: 220px;
+  padding: 24px 12px;
+}
+
+.vet-cockpit-queue__empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #fdf6f2;
+  color: var(--hc-brand, #c86a4d);
+}
+
+.vet-cockpit-queue__empty-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--hc-text, #4a3b3a);
+}
+
+.vet-cockpit-queue__empty-text {
+  margin: 0;
+  max-width: 240px;
+  font-size: 13px;
+  line-height: 1.4;
   color: var(--hc-text-muted, #8e6e67);
 }
 
@@ -614,23 +942,27 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .vet-cockpit-queue__item {
   width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 10px;
   text-align: left;
   border: 1px solid var(--hc-border, #e8ddd8);
   border-radius: 12px;
-  padding: 10px 12px;
+  padding: 10px;
   background: var(--hc-card, #fff);
   cursor: pointer;
   font-family: inherit;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.vet-cockpit-queue__item--done {
+  opacity: 0.78;
 }
 
 .vet-cockpit-queue__item:hover {
@@ -646,32 +978,21 @@
 
 .vet-cockpit-queue__item--late {
   border-left: 3px solid #d97706;
-  padding-left: 10px;
+  padding-left: 8px;
 }
 
 .vet-cockpit-queue__item--emergency {
   border-left: 3px solid #dc2626;
-  padding-left: 10px;
-}
-
-.vet-cockpit-queue__meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: rgba(74, 59, 58, 0.04);
+  padding-left: 8px;
 }
 
 .vet-cockpit-queue__time {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
   font-weight: 700;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1;
   color: var(--hc-text, #4a3b3a);
   font-variant-numeric: tabular-nums;
@@ -682,35 +1003,33 @@
   opacity: 0.75;
 }
 
-.vet-cockpit-queue__service {
-  margin: 0;
+.vet-cockpit-queue__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vet-cockpit-queue__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vet-cockpit-queue__meta-line {
   min-width: 0;
   font-size: 12px;
-  font-weight: 600;
+  line-height: 1.35;
   color: var(--hc-text-muted, #8e6e67);
-  line-height: 1.3;
-  text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.vet-cockpit-queue__identity {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.vet-cockpit-queue__identity-text {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-  min-width: 0;
-}
-
-.vet-cockpit-queue__avatar {
+.vet-cockpit-queue__avatar,
+.vet-cockpit-queue .hub-pet-avatar {
   width: 36px;
   height: 36px;
   border-radius: 10px;
@@ -728,14 +1047,15 @@
 }
 
 .vet-cockpit-queue__pet {
+  min-width: 0;
+  flex: 1;
   font-weight: 700;
-  font-size: 15px;
+  font-size: 14px;
   color: var(--hc-text, #4a3b3a);
-  line-height: 1.2;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 100%;
 }
 
 .vet-cockpit-queue__pill {
@@ -823,7 +1143,7 @@
   border: 1px solid var(--hc-border, #e8ddd8);
   border-radius: var(--hc-radius, 14px);
   padding: 20px;
-  max-height: calc(100vh - 340px);
+  max-height: calc(100vh - 300px);
   overflow: auto;
 }
 
@@ -843,9 +1163,57 @@
 
 .vet-cockpit-panel--empty {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   min-height: 320px;
+  text-align: center;
+  padding: 28px 20px;
+}
+
+.vet-cockpit-panel__empty-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #fdf6f2;
+  color: var(--hc-brand, #c86a4d);
+}
+
+.vet-cockpit-panel__empty-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--hc-text, #4a3b3a);
+}
+
+.vet-cockpit-panel__identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.vet-cockpit-panel__avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--hc-brand, #c86a4d);
+  background: rgba(200, 106, 77, 0.12);
+  border: 1px solid rgba(200, 106, 77, 0.18);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.vet-cockpit-panel__identity-text {
+  min-width: 0;
+  flex: 1;
 }
 
 .vet-cockpit-panel__title-row {
@@ -1079,14 +1447,11 @@ button.vet-cockpit-snapshot-card:hover {
 
 .vet-cockpit-actions {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 6px;
   flex-shrink: 0;
   padding: 10px 16px 0;
   border-top: 1px solid rgba(15, 23, 42, 0.08);
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
 }
 
 .vet-cockpit-panel__footer {
@@ -1321,23 +1686,30 @@ button.vet-cockpit-snapshot-card:hover {
     margin-bottom: 6px;
   }
 
+  .vet-cockpit-toolbar__search {
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: none;
+    height: 40px;
+    min-height: 40px;
+    max-height: 40px;
+  }
+
   .vet-cockpit-summary__metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
 
-  .vet-cockpit-summary .hub-clientes__metric-card {
-    padding: 10px;
+  .vet-cockpit-kpi {
+    padding: 8px 10px;
   }
 
-  .vet-cockpit-summary .hub-clientes__metric-label {
-    font-size: 10px;
-    margin-bottom: 2px;
+  .vet-cockpit-kpi__value {
+    font-size: 1.05rem;
   }
 
-  .vet-cockpit-summary .hub-clientes__metric-value,
-  .vet-cockpit-summary__metric-name {
-    font-size: 1rem;
+  .vet-cockpit-kpi__label {
+    font-size: 11px;
   }
 
   .vet-cockpit-ops__header {
@@ -1349,8 +1721,15 @@ button.vet-cockpit-snapshot-card:hover {
   }
 
   .vet-cockpit-queue__item {
-    gap: 6px;
-    padding: 10px;
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 6px 8px;
+    padding: 8px;
+  }
+
+  .vet-cockpit-queue__avatar,
+  .vet-cockpit-queue .hub-pet-avatar {
+    width: 32px;
+    height: 32px;
   }
 
   .vet-cockpit-panel__scroll {
@@ -1359,6 +1738,15 @@ button.vet-cockpit-snapshot-card:hover {
 
   .vet-cockpit-panel__pet-name {
     font-size: 1.15rem;
+  }
+
+  .vet-cockpit-panel__identity {
+    gap: 10px;
+  }
+
+  .vet-cockpit-panel__avatar {
+    width: 40px;
+    height: 40px;
   }
 
   .vet-cockpit-panel__subtitle-row {
@@ -1435,5 +1823,23 @@ button.vet-cockpit-snapshot-card:hover {
 
   .vet-cockpit-panel__footer:has(> :nth-child(3)) > :last-child {
     grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 960px) {
+  .vet-cockpit-queue,
+  .vet-cockpit-panel,
+  .vet-cockpit-panel--with-footer {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .vet-cockpit-panel__scroll {
+    overflow: visible;
+    min-height: 0;
+  }
+
+  .hub-clinic-ops-table-wrap {
+    max-height: min(22rem, 48vh);
   }
 }

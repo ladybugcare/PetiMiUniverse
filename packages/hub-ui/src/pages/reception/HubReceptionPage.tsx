@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Columns, List, Search, UserPlus } from 'lucide-react';
+import { Columns, Inbox, List, Search, UserPlus } from 'lucide-react';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { useAlert } from '../../components/AlertProvider';
 import { HubLoading, HubRefreshingBanner } from '../../components/HubLoading';
@@ -34,6 +34,7 @@ import {
   type BalcaoViewMode,
 } from './balcaoBoard';
 import { formatBrl, scheduleDestinationPath, walkInPath } from './balcaoUi';
+import '../../components/HubViewDateToolbar.css';
 import '../clientes/clientes.css';
 import '../clinica/clinica-page.css';
 import '../grooming/grooming-page.css';
@@ -96,6 +97,7 @@ const HubReceptionPage: React.FC = () => {
   const [viewMode, setViewMode] = useState<BalcaoViewMode>(readViewMode);
   const [checkout, setCheckout] = useState<CheckoutTarget | null>(null);
   const [chargeBusyKey, setChargeBusyKey] = useState<string | null>(null);
+  const [chargesLoading, setChargesLoading] = useState(false);
   const [pendingReleasePetId, setPendingReleasePetId] = useState<string | null>(null);
   const cobrarColumnRef = useRef<HTMLElement | null>(null);
   const loadKey = clinicId && unitId ? `${clinicId}|${unitId}|${day}` : null;
@@ -116,18 +118,24 @@ const HubReceptionPage: React.FC = () => {
       setDayBoardItems([]);
       setOpenComandas([]);
       setUnbilledItems([]);
+      setChargesLoading(false);
       return;
     }
-    const [board, comandasRes, unbilled] = await Promise.all([
-      hubFinancialApi.getDayBoard(clinicId, unitId, day).catch(() => [] as HubFinanceDayBoardItem[]),
-      hubComandaApi
-        .listComandas({ clinic_id: clinicId, unit_id: unitId, status: 'aberta', enrich: 'light' })
-        .catch(() => ({ comandas: [] as Array<Record<string, unknown>> })),
-      hubFinancialApi.listUnbilledCompleted(clinicId, unitId).catch(() => [] as HubFinanceUnbilledItem[]),
-    ]);
-    setDayBoardItems(board);
-    setOpenComandas(comandasRes.comandas ?? []);
-    setUnbilledItems(unbilled);
+    setChargesLoading(true);
+    try {
+      const [board, comandasRes, unbilled] = await Promise.all([
+        hubFinancialApi.getDayBoard(clinicId, unitId, day).catch(() => [] as HubFinanceDayBoardItem[]),
+        hubComandaApi
+          .listComandas({ clinic_id: clinicId, unit_id: unitId, status: 'aberta', enrich: 'light' })
+          .catch(() => ({ comandas: [] as Array<Record<string, unknown>> })),
+        hubFinancialApi.listUnbilledCompleted(clinicId, unitId).catch(() => [] as HubFinanceUnbilledItem[]),
+      ]);
+      setDayBoardItems(board);
+      setOpenComandas(comandasRes.comandas ?? []);
+      setUnbilledItems(unbilled);
+    } finally {
+      setChargesLoading(false);
+    }
   }, [clinicId, unitId, day, canSeeChargeHint]);
 
   const load = useCallback(async () => {
@@ -138,8 +146,9 @@ const HubReceptionPage: React.FC = () => {
     }
     const seq = ++loadSeqRef.current;
     begin();
+    const chargesPromise = loadChargeQueue();
     try {
-      const [res] = await Promise.all([hubReceptionApi.board(clinicId, unitId, day), loadChargeQueue()]);
+      const res = await hubReceptionApi.board(clinicId, unitId, day);
       if (seq !== loadSeqRef.current) return;
       setItems(res.items ?? []);
       succeed();
@@ -149,6 +158,7 @@ const HubReceptionPage: React.FC = () => {
     } finally {
       if (seq === loadSeqRef.current) finish();
     }
+    await chargesPromise;
   }, [clinicId, unitId, day, canRead, showError, begin, succeed, finish, loadChargeQueue]);
 
   useEffect(() => {
@@ -460,7 +470,40 @@ const HubReceptionPage: React.FC = () => {
     desk.feitos.length === 0 &&
     chargeQueue.length === 0;
 
+  const deskEmpty =
+    !q &&
+    filterChip === 'tudo' &&
+    desk.atencao.length === 0 &&
+    desk.chegadasPending.length === 0 &&
+    desk.chegadasInSector.length === 0 &&
+    desk.saidasReady.length === 0 &&
+    desk.saidasPreparing.length === 0 &&
+    chargeQueue.length === 0 &&
+    !chargesLoading;
+
+  const filterEmpty =
+    !q &&
+    filterChip !== 'tudo' &&
+    desk.atencao.length === 0 &&
+    desk.chegadasPending.length === 0 &&
+    desk.chegadasInSector.length === 0 &&
+    desk.saidasReady.length === 0 &&
+    desk.saidasPreparing.length === 0 &&
+    chargeQueue.length === 0 &&
+    !(filterChip === 'cobrar' && chargesLoading);
+
   const emptyCol = (msg: string) => <p className="hub-clientes__muted hub-balcao-col__empty">{msg}</p>;
+
+  const filterLabel =
+    filterChip === 'chegadas'
+      ? 'Chegadas'
+      : filterChip === 'saidas'
+        ? 'Saídas'
+        : filterChip === 'cobrar'
+          ? 'Cobranças'
+          : filterChip === 'atencao'
+            ? 'Atenção'
+            : null;
 
   const chegadasBody = (
     <>
@@ -497,13 +540,15 @@ const HubReceptionPage: React.FC = () => {
   );
 
   const cobrarBody =
-    chargeQueue.length === 0 ? (
+    chargesLoading && chargeQueue.length === 0 ? (
+      emptyCol('Carregando cobranças…')
+    ) : chargeQueue.length === 0 ? (
       emptyCol('Nada a cobrar no balcão.')
     ) : (
       <>
         {chargeTotal > 0 ? (
           <p className="hub-balcao-col__total">
-            Pendente operacional: <strong>{formatBrl(chargeTotal)}</strong>
+            A receber no balcão: <strong>{formatBrl(chargeTotal)}</strong>
           </p>
         ) : null}
         {renderChargeGroups()}
@@ -531,41 +576,54 @@ const HubReceptionPage: React.FC = () => {
             autoComplete="off"
           />
         </label>
-        <div className="hub-balcao__view-toggle" role="toolbar" aria-label="Visualização">
-          <button
-            type="button"
-            className={`hub-clientes__btn hub-clientes__btn--sm${viewMode === 'columns' ? ' hub-clientes__btn--primary' : ' hub-clientes__btn--ghost'}`}
-            aria-pressed={viewMode === 'columns'}
-            onClick={() => persistViewMode('columns')}
-          >
-            <Columns size={14} aria-hidden /> Colunas
-          </button>
-          <button
-            type="button"
-            className={`hub-clientes__btn hub-clientes__btn--sm${viewMode === 'list' ? ' hub-clientes__btn--primary' : ' hub-clientes__btn--ghost'}`}
-            aria-pressed={viewMode === 'list'}
-            onClick={() => persistViewMode('list')}
-          >
-            <List size={14} aria-hidden /> Lista
-          </button>
+        <div className="hub-balcao__toolbar-end">
+          <div className="hub-view-date-toolbar__view-switch" role="toolbar" aria-label="Visualização">
+            <button
+              type="button"
+              className={`hub-view-date-toolbar__view-btn${viewMode === 'columns' ? ' hub-view-date-toolbar__view-btn--active' : ''}`}
+              aria-pressed={viewMode === 'columns'}
+              onClick={() => persistViewMode('columns')}
+            >
+              <Columns size={14} aria-hidden /> Colunas
+            </button>
+            <button
+              type="button"
+              className={`hub-view-date-toolbar__view-btn${viewMode === 'list' ? ' hub-view-date-toolbar__view-btn--active' : ''}`}
+              aria-pressed={viewMode === 'list'}
+              onClick={() => persistViewMode('list')}
+            >
+              <List size={14} aria-hidden /> Lista
+            </button>
+          </div>
+          {canManage ? (
+            <button
+              type="button"
+              className="hub-clientes__btn hub-clientes__btn--primary hub-balcao__walkin"
+              onClick={goWalkIn}
+            >
+              <UserPlus size={16} aria-hidden /> Chegada sem agenda
+            </button>
+          ) : null}
         </div>
-        {canManage ? (
-          <button
-            type="button"
-            className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm hub-balcao__walkin"
-            onClick={goWalkIn}
-          >
-            <UserPlus size={14} aria-hidden /> Chegada sem agenda
-          </button>
-        ) : null}
       </div>
 
       <BalcaoKpiStrip
         filter={filterChip}
         counts={kpiCounts}
         showCobrar={canSeeChargeHint}
+        loading={loading}
+        chargesLoading={chargesLoading && chargeQueueAll.length === 0}
         onChange={setFilterChip}
       />
+
+      {filterLabel ? (
+        <p className="hub-balcao__filter-hint">
+          Mostrando só {filterLabel.toLowerCase()}.
+          <button type="button" className="hub-balcao__filter-clear" onClick={() => setFilterChip('tudo')}>
+            Ver tudo
+          </button>
+        </p>
+      ) : null}
 
       <HubRefreshingBanner show={refreshing} label="Atualizando balcão…" />
 
@@ -580,6 +638,32 @@ const HubReceptionPage: React.FC = () => {
             onClick={() => setSearchQ('')}
           >
             Limpar busca
+          </button>
+        </div>
+      ) : deskEmpty ? (
+        <div className="hub-balcao-empty" role="status">
+          <div className="hub-balcao-empty__icon" aria-hidden>
+            <Inbox size={26} strokeWidth={1.75} />
+          </div>
+          <h2 className="hub-balcao-empty__title">Balcão livre agora</h2>
+          <p className="hub-balcao-empty__text">
+            Não há chegadas, saídas nem cobranças pendentes neste dia.
+          </p>
+          {canManage ? (
+            <button type="button" className="hub-clientes__btn hub-clientes__btn--primary" onClick={goWalkIn}>
+              <UserPlus size={16} aria-hidden /> Chegada sem agenda
+            </button>
+          ) : null}
+        </div>
+      ) : filterEmpty ? (
+        <div className="hub-grooming-page__empty-filters" role="status">
+          <p className="hub-clientes__muted">Nada neste filtro.</p>
+          <button
+            type="button"
+            className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+            onClick={() => setFilterChip('tudo')}
+          >
+            Ver tudo
           </button>
         </div>
       ) : (
@@ -628,6 +712,7 @@ const HubReceptionPage: React.FC = () => {
               {showCobrar ? (
                 <section
                   ref={cobrarColumnRef}
+                  id="hub-balcao-cobrar"
                   className="hub-balcao-col hub-balcao-col--charge"
                   aria-label="Cobranças"
                   data-testid="hub-balcao-cobrar"
@@ -641,7 +726,8 @@ const HubReceptionPage: React.FC = () => {
             </div>
           ) : null}
 
-          {(viewMode === 'list' || filterChip === 'atencao') && filterChip !== 'cobrar' ? (
+          {(viewMode === 'list' || filterChip === 'atencao' || filterChip === 'cobrar') &&
+          !(viewMode === 'columns' && filterChip === 'cobrar') ? (
             <div className="hub-balcao-list-view" data-testid="hub-balcao-list">
               {filterChip === 'atencao' && desk.atencao.length === 0 ? (
                 <p className="hub-clientes__muted">Nada pedindo o balcão.</p>
@@ -671,8 +757,10 @@ const HubReceptionPage: React.FC = () => {
               {showCobrar && filterChip !== 'atencao' ? (
                 <section
                   ref={cobrarColumnRef}
+                  id="hub-balcao-cobrar"
                   className="hub-balcao-list-section hub-balcao-col--charge"
                   aria-label="Cobranças"
+                  data-testid="hub-balcao-cobrar"
                 >
                   <h3 className="hub-balcao-col__title">
                     Cobranças <span className="hub-balcao-col__count">{chargeQueue.length}</span>
@@ -681,28 +769,14 @@ const HubReceptionPage: React.FC = () => {
                 </section>
               ) : null}
               {showFeitos ? (
-                <section className="hub-balcao-list-section hub-balcao-list-section--muted" aria-label="Feitos">
-                  <h3 className="hub-balcao-col__title">
+                <details className="hub-balcao-list-section hub-balcao-list-section--muted hub-balcao-feitos">
+                  <summary className="hub-balcao-col__title">
                     Feitos <span className="hub-balcao-col__count">{desk.feitos.length}</span>
-                  </h3>
+                  </summary>
                   <ul className="hub-balcao-rows">{renderCustodyRows(desk.feitos, true)}</ul>
-                </section>
+                </details>
               ) : null}
             </div>
-          ) : null}
-
-          {filterChip === 'cobrar' && showCobrar ? (
-            <section
-              ref={cobrarColumnRef}
-              className="hub-balcao-list-section hub-balcao-col--charge"
-              aria-label="Cobranças"
-              data-testid="hub-balcao-cobrar"
-            >
-              <h3 className="hub-balcao-col__title">
-                Cobranças <span className="hub-balcao-col__count">{chargeQueue.length}</span>
-              </h3>
-              {cobrarBody}
-            </section>
           ) : null}
         </>
       )}
@@ -717,6 +791,7 @@ const HubReceptionPage: React.FC = () => {
           onClose={() => setSelected(null)}
           onAction={(item, action, payload) => void run(item, action, payload)}
           onScheduleDestination={goScheduleDestination}
+          onFocusCobrar={focusCobrar}
         />
       ) : null}
 

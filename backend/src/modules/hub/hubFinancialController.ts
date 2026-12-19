@@ -135,6 +135,11 @@ import {
 } from './hubFinanceDayBoardOpen';
 import { coalesceUnbilledCount, unbilledCountCacheKey } from './hubUnbilledCount';
 import {
+  coalesceUnbilledList,
+  fillUnbilledPreviewAmounts,
+  unbilledListCacheKey,
+} from './unbilledPreviewAmounts';
+import {
   buildManualDayBoardItem,
   buildManualServicesFromReceivableLines,
   type ManualDayBoardComanda,
@@ -4133,14 +4138,18 @@ async function fetchBilledOriginKeysFromComandas(clinicId: string): Promise<Set<
 
   const comandaIds = comandas.map((c) => c.id as string);
   const billedComandaIds = new Set<string>();
-  for (const part of chunkIds(comandaIds)) {
-    const { data: receivables, error: rErr } = await supabaseAdmin
-      .from('hub_receivables')
-      .select('comanda_id, status')
-      .eq('clinic_id', clinicId)
-      .in('comanda_id', part)
-      .is('deleted_at', null)
-      .neq('status', 'cancelled');
+  const receivableChunks = await Promise.all(
+    chunkIds(comandaIds).map((part) =>
+      supabaseAdmin
+        .from('hub_receivables')
+        .select('comanda_id, status')
+        .eq('clinic_id', clinicId)
+        .in('comanda_id', part)
+        .is('deleted_at', null)
+        .neq('status', 'cancelled'),
+    ),
+  );
+  for (const { data: receivables, error: rErr } of receivableChunks) {
     if (rErr) throw new Error(rErr.message);
     for (const r of receivables ?? []) {
       if (r.comanda_id) billedComandaIds.add(r.comanda_id as string);
@@ -4153,38 +4162,20 @@ async function fetchBilledOriginKeysFromComandas(clinicId: string): Promise<Set<
       keys.add(`${c.origin_type as string}:${c.origin_id as string}`);
     }
   }
-  const { expandBoardingAppointmentOriginKeys } = await import('./boardingOriginKeys');
-  const { expandGroomingAppointmentOriginKeys } = await import('./groomingOriginKeys');
-  const withBoarding = await expandBoardingAppointmentOriginKeys(clinicId, keys);
-  return expandGroomingAppointmentOriginKeys(clinicId, withBoarding);
+  const { expandAppointmentAliasKeys } = await import('./hubOriginAliasKeys');
+  return expandAppointmentAliasKeys(clinicId, keys);
 }
 
 async function collectUnbilledItems(
   clinicId: string,
   unitId: string | undefined,
-  keys: Set<string>,
   opts?: { includeAmounts?: boolean },
 ): Promise<UnbilledItem[]> {
-  // Quando false, pula buildPreview/loadHospitalization (N+1) — só conta itens.
+  // Quando false, pula o preenchimento de valores — só conta itens.
   const includeAmounts = opts?.includeAmounts !== false;
   const items: UnbilledItem[] = [];
-  let comandaOpenKeys: Set<string>;
-  let billedViaComandaKeys: Set<string>;
-  try {
-    [comandaOpenKeys, billedViaComandaKeys] = await Promise.all([
-      fetchOpenComandaOriginKeysExported(clinicId),
-      fetchBilledOriginKeysFromComandas(clinicId),
-    ]);
-  } catch {
-    comandaOpenKeys = new Set();
-    billedViaComandaKeys = new Set();
-  }
-
-  const unbilledBoardingCtx = {
-    activeReceivableKeys: keys,
-    comandaOpenKeys,
-    billedViaComandaKeys,
-  };
+  const groomingAppointmentBySessionId = new Map<string, string | null>();
+  const encounterAppointmentById = new Map<string, string | null>();
 
   const personEmbed = includeAmounts
     ? ', pet:hub_pets(id, name), guardian:hub_guardians(id, full_name)'
@@ -4275,7 +4266,14 @@ async function collectUnbilledItems(
     .limit(200);
   if (unitId) hq = hq.eq('unit_id', unitId);
 
-  const [groomRes, encRes, quoteRes, apptRes, boardingRes, hospRes] = await Promise.all([
+  const comandaKeysPromise = Promise.all([
+    fetchOpenComandaOriginKeysExported(clinicId),
+    fetchBilledOriginKeysFromComandas(clinicId),
+  ]).catch(() => [new Set<string>(), new Set<string>()] as [Set<string>, Set<string>]);
+
+  const [keys, comandaKeyPair, groomRes, encRes, quoteRes, apptRes, boardingRes, hospRes] = await Promise.all([
+    fetchActiveReceivableKeysExpanded(clinicId),
+    comandaKeysPromise,
     gq,
     eq,
     qq,
@@ -4283,6 +4281,12 @@ async function collectUnbilledItems(
     bq,
     hq,
   ]);
+  const [comandaOpenKeys, billedViaComandaKeys] = comandaKeyPair;
+  const unbilledBoardingCtx = {
+    activeReceivableKeys: keys,
+    comandaOpenKeys,
+    billedViaComandaKeys,
+  };
   const groomRows = groomRes.data as Array<Record<string, unknown>> | null;
   const gErr = groomRes.error;
   if (gErr) throw new Error(gErr.message);
@@ -4295,9 +4299,7 @@ async function collectUnbilledItems(
     if (apptId && keys.has(`appointment:${apptId}`)) continue;
     if (apptId && comandaOpenKeys.has(`appointment:${apptId}`)) continue;
     if (apptId && billedViaComandaKeys.has(`appointment:${apptId}`)) continue;
-    const estimated_amount = includeAmounts
-      ? (await buildPreviewForGroomingSession(clinicId, row.id as string)).subtotal
-      : 0;
+    if (includeAmounts) groomingAppointmentBySessionId.set(row.id as string, apptId ?? null);
     const pet = row.pet as { id: string; name: string } | { id: string; name: string }[] | null;
     const g = row.guardian as { id: string; full_name: string } | { id: string; full_name: string }[] | null;
     items.push({
@@ -4313,7 +4315,7 @@ async function collectUnbilledItems(
       guardian: g ? (Array.isArray(g) ? g[0] : g) : null,
       pet: pet ? (Array.isArray(pet) ? pet[0] : pet) : null,
       staff: null,
-      estimated_amount,
+      estimated_amount: 0,
       operational_status: String(row.grooming_stage),
     });
   }
@@ -4328,9 +4330,7 @@ async function collectUnbilledItems(
     const apptIdEnc = row.hub_appointment_id as string | null | undefined;
     if (apptIdEnc && comandaOpenKeys.has(`appointment:${apptIdEnc}`)) continue;
     if (apptIdEnc && billedViaComandaKeys.has(`appointment:${apptIdEnc}`)) continue;
-    const estimated_amount = includeAmounts
-      ? (await buildPreviewForEncounter(clinicId, row.id as string)).subtotal
-      : 0;
+    if (includeAmounts) encounterAppointmentById.set(row.id as string, apptIdEnc ?? null);
     const pet = row.pet as { id: string; name: string } | { id: string; name: string }[] | null;
     const g = row.guardian as { id: string; full_name: string } | { id: string; full_name: string }[] | null;
     items.push({
@@ -4342,7 +4342,7 @@ async function collectUnbilledItems(
       guardian: g ? (Array.isArray(g) ? g[0] : g) : null,
       pet: pet ? (Array.isArray(pet) ? pet[0] : pet) : null,
       staff: null,
-      estimated_amount,
+      estimated_amount: 0,
       operational_status: String(row.status),
     });
   }
@@ -4354,9 +4354,7 @@ async function collectUnbilledItems(
     if (keys.has(`quote:${row.id}`)) continue;
     if (comandaOpenKeys.has(`quote:${row.id}`)) continue;
     if (billedViaComandaKeys.has(`quote:${row.id}`)) continue;
-    const estimated_amount = includeAmounts
-      ? (await buildPreviewForQuote(clinicId, row.id as string)).final_amount
-      : Number(row.total_amount ?? 0);
+    const estimated_amount = includeAmounts ? 0 : Number(row.total_amount ?? 0);
     const prospect = row.prospect as { full_name?: string } | { full_name?: string }[] | null;
     const prospectName = prospect
       ? Array.isArray(prospect)
@@ -4429,9 +4427,6 @@ async function collectUnbilledItems(
     if (comandaOpenKeys.has(`appointment:${id}`)) continue;
     if (billedViaComandaKeys.has(`appointment:${id}`)) continue;
     if (apptIdsWithOperation.has(id)) continue;
-    const estimated_amount = includeAmounts
-      ? (await buildPreviewForAppointment(clinicId, id)).subtotal
-      : 0;
     const pet = row.pet as { id: string; name: string } | { id: string; name: string }[] | null;
     const g = row.guardian as { id: string; full_name: string } | { id: string; full_name: string }[] | null;
     items.push({
@@ -4443,7 +4438,7 @@ async function collectUnbilledItems(
       guardian: g ? (Array.isArray(g) ? g[0] : g) : null,
       pet: pet ? (Array.isArray(pet) ? pet[0] : pet) : null,
       staff: null,
-      estimated_amount,
+      estimated_amount: 0,
       operational_status: String(row.status),
     });
   }
@@ -4590,6 +4585,10 @@ async function collectUnbilledItems(
   }
 
   if (includeAmounts) {
+    await fillUnbilledPreviewAmounts(clinicId, items, {
+      groomingAppointmentBySessionId,
+      encounterAppointmentById,
+    });
     items.sort((a, b) => {
       const ta = a.completed_at ? new Date(a.completed_at).getTime() : 0;
       const tb = b.completed_at ? new Date(b.completed_at).getTime() : 0;
@@ -4608,17 +4607,14 @@ const unbilledQuerySchema = z
 
 async function fetchActiveReceivableKeysExpanded(clinicId: string): Promise<Set<string>> {
   const keys = await fetchActiveReceivableKeys(clinicId);
-  const { expandBoardingAppointmentOriginKeys } = await import('./boardingOriginKeys');
-  const { expandGroomingAppointmentOriginKeys } = await import('./groomingOriginKeys');
-  const withBoarding = await expandBoardingAppointmentOriginKeys(clinicId, keys);
-  return expandGroomingAppointmentOriginKeys(clinicId, withBoarding);
+  const { expandAppointmentAliasKeys } = await import('./hubOriginAliasKeys');
+  return expandAppointmentAliasKeys(clinicId, keys);
 }
 
 /** Contagem compartilhada: sidebar, caixa, summary e dashboard reusam a varredura em voo. */
 async function countHubUnbilledItems(clinicId: string, unitId?: string): Promise<number> {
   return coalesceUnbilledCount(unbilledCountCacheKey(clinicId, unitId), async () => {
-    const keys = await fetchActiveReceivableKeysExpanded(clinicId);
-    const items = await collectUnbilledItems(clinicId, unitId, keys, { includeAmounts: false });
+    const items = await collectUnbilledItems(clinicId, unitId, { includeAmounts: false });
     return items.length;
   });
 }
@@ -4641,8 +4637,9 @@ export const getHubFinanceUnbilledCompleted = async (req: Request, res: Response
     });
     if (!unitScope.ok) return res.status(unitScope.status).json({ error: unitScope.error });
     const unit_id = unitScope.unitId ?? undefined;
-    const keys = await fetchActiveReceivableKeysExpanded(clinic_id);
-    const items = await collectUnbilledItems(clinic_id, unit_id, keys);
+    const items = await coalesceUnbilledList(unbilledListCacheKey(clinic_id, unit_id), () =>
+      collectUnbilledItems(clinic_id, unit_id),
+    );
     return res.json({ items, count: items.length });
   } catch (e: unknown) {
     console.error('getHubFinanceUnbilledCompleted', e);

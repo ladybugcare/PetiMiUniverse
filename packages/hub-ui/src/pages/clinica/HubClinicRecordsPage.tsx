@@ -28,6 +28,7 @@ import ClinicRecordsDetail from './clinic-records/ClinicRecordsDetail';
 import ClinicRecordsPetList from './clinic-records/ClinicRecordsPetList';
 import {
   listOpenEncounters,
+  matchesClinicRecordsPetSearch,
   solicitacaoDedicatedPath,
   type ClinicRecordsSolicitacaoKind,
   type ClinicRecordsTabId,
@@ -183,14 +184,7 @@ const HubClinicRecordsPage: React.FC = () => {
   }, [initialTab]);
 
   const filteredPets = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const list = q
-      ? pets.filter((p) => {
-          const name = p.name.toLowerCase();
-          const guardian = (p.primary_guardian?.guardian_name ?? '').toLowerCase();
-          return name.includes(q) || guardian.includes(q);
-        })
-      : pets;
+    const list = pets.filter((p) => matchesClinicRecordsPetSearch(p, search));
     return [...list].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   }, [pets, search]);
 
@@ -200,9 +194,9 @@ const HubClinicRecordsPage: React.FC = () => {
     (clinicId && selectedId ? petFromEncounterContext(selectedId, clinicId, encounters) : undefined);
 
   const petsForList = useMemo(() => {
-    if (!selectedPet || pets.some((p) => p.id === selectedPet.id)) return filteredPets;
+    if (!selectedPet || filteredPets.some((p) => p.id === selectedPet.id)) return filteredPets;
     return [selectedPet, ...filteredPets];
-  }, [filteredPets, pets, selectedPet]);
+  }, [filteredPets, selectedPet]);
 
   const loadPetClinical = useCallback(async () => {
     if (!clinicId || !selectedId) return;
@@ -293,13 +287,18 @@ const HubClinicRecordsPage: React.FC = () => {
   };
 
   const addFlag = async () => {
-    if (!clinicId || !selectedId || !newFlagLabel.trim() || !canWrite) return;
+    if (!clinicId || !selectedId || !canWrite) return;
+    const label = newFlagLabel.trim() || defaultClinicalFlagLabel(newFlagKey);
+    if (newFlagKey === 'other' && !newFlagLabel.trim()) {
+      showError('Descreva o alerta quando o tipo for Outro.');
+      return;
+    }
     try {
       await hubClinicalApi.upsertPetFlag({
         clinic_id: clinicId,
         pet_id: selectedId,
         flag_key: newFlagKey,
-        label: newFlagLabel.trim(),
+        label,
         profile_source: 'clinic',
       });
       setNewFlagLabel('');
