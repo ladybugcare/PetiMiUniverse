@@ -48,6 +48,36 @@ describe('examOrderValidation', () => {
     expect(h1).toBe(h2);
     expect(h1).toHaveLength(64);
   });
+
+  it('mantém photo_url da clínica no snapshot de exames', () => {
+    const snapshot = buildExamOrderSnapshot({
+      encounterId: 'enc-1',
+      documentVersion: 1,
+      scope: 'encounter_bundle',
+      issuedAt: '2026-01-01T12:00:00.000Z',
+      parties: {
+        clinic: { id: 'c1', name: 'Clínica', photo_url: 'https://cdn.example/clinics/logo.png' },
+        pet: { id: 'p1', name: 'Rex', species: 'Cão', breed: null },
+        guardian: { id: 'g1', full_name: 'Maria' },
+        veterinarian: { id: 'v1', full_name: 'Dr. João', crmv: '123', crmv_uf: 'SP', signature_image_url: null, stamp_image_url: null },
+      },
+      exams: [
+        {
+          exam_id: 'e1',
+          exam_type: 'Hemograma',
+          lab_kind: 'external',
+          lab_name: null,
+          external_lab_name: 'Lab X',
+          clinical_indication: 'Anemia',
+          fasting_required: true,
+          collection_instructions: null,
+          urgency: 'routine',
+          notes: null,
+        },
+      ],
+    });
+    expect(snapshot.clinic.photo_url).toBe('https://cdn.example/clinics/logo.png');
+  });
 });
 
 describe('specialistReferralValidation', () => {

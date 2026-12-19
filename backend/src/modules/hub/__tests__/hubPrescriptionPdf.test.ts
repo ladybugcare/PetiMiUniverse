@@ -88,4 +88,63 @@ describe('hubPrescriptionPdf — receita validável', () => {
     expect(pdfBuffer.subarray(0, 5).toString()).toBe('%PDF-');
     expect(pdfBuffer.length).toBeGreaterThan(500);
   });
+
+  it('streamValidatablePrescriptionPdf gera PDF com logo da clínica', async () => {
+    const png1x1 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAPyklBQ==',
+      'base64',
+    );
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      arrayBuffer: async () => png1x1,
+    } as unknown as globalThis.Response);
+
+    const sink = new PassThrough();
+    const chunks: Buffer[] = [];
+    sink.on('data', (c) => chunks.push(c as Buffer));
+    const res = Object.assign(sink, { setHeader: () => undefined }) as unknown as Response;
+
+    try {
+      await streamValidatablePrescriptionPdf(
+        res,
+        {
+          id: snapshot.prescription_id,
+          clinic_id: snapshot.clinic.id,
+          prescribed_at: snapshot.issued_at,
+          notes: snapshot.notes,
+          items: snapshot.medications.map((m, i) => ({ ...m, order_index: i })),
+          clinic: { ...snapshot.clinic, photo_url: 'https://cdn.example/clinics/logo.png' },
+          pet: snapshot.pet,
+          guardian: snapshot.guardian,
+          staff: {
+            full_name: snapshot.veterinarian.full_name,
+            crmv: snapshot.veterinarian.crmv,
+            crmv_uf: snapshot.veterinarian.crmv_uf,
+            signature_image_url: snapshot.veterinarian.signature_image_url,
+            stamp_image_url: snapshot.veterinarian.stamp_image_url,
+          },
+        },
+        {
+          validation_code: 'RX-TEST-LOGO',
+          public_url: 'http://localhost:3002/receita/token-test',
+          content_hash: 'a'.repeat(64),
+          issued_at: snapshot.issued_at,
+          expires_at: '2099-01-01T00:00:00.000Z',
+          disclaimers: snapshot.disclaimers,
+        },
+      );
+
+      await new Promise<void>((resolve, reject) => {
+        sink.on('end', resolve);
+        sink.on('error', reject);
+      });
+
+      const pdfBuffer = Buffer.concat(chunks);
+      expect(pdfBuffer.subarray(0, 5).toString()).toBe('%PDF-');
+      expect(pdfBuffer.length).toBeGreaterThan(500);
+      expect(fetchSpy).toHaveBeenCalledWith('https://cdn.example/clinics/logo.png');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

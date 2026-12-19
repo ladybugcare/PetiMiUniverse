@@ -18,6 +18,7 @@ export type PrescriptionSnapshotClinic = {
   address?: string | null;
   city?: string | null;
   state?: string | null;
+  photo_url?: string | null;
 };
 
 export type PrescriptionSnapshotPet = {
@@ -279,6 +280,7 @@ export function buildPrescriptionSnapshot(input: {
       address: input.clinic.address ?? null,
       city: input.clinic.city ?? null,
       state: input.clinic.state ?? null,
+      photo_url: input.clinic.photo_url ?? null,
     },
     pet: {
       id: input.pet.id,
@@ -456,6 +458,7 @@ export function mapLoadedIssueContext(
       address: clinic.address ?? null,
       city: clinic.city ?? null,
       state: clinic.state ?? null,
+      photo_url: clinic.photo_url ?? null,
     },
     pet: {
       id: petRow?.id ?? String(rx.pet_id),

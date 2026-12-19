@@ -1,5 +1,7 @@
 export type TutorPaymentProviderId = 'infinitepay';
 
+export type TutorPaymentCapability = 'checkout_link' | 'infinite_tap';
+
 export type CreateCheckoutLinkInput = {
   orderNsu: string;
   amountCents: number;
@@ -43,6 +45,7 @@ export type PaymentCheckResult = {
 
 export interface TutorPaymentProvider {
   readonly id: TutorPaymentProviderId;
+  readonly capabilities: readonly TutorPaymentCapability[];
   createCheckoutLink(input: CreateCheckoutLinkInput): Promise<CreateCheckoutLinkResult>;
   /** Reenvia payload canônico exact (recovery creation_unknown). */
   createCheckoutLinkFromExactPayload(opts: {
@@ -50,4 +53,13 @@ export interface TutorPaymentProvider {
     requestPayload: Record<string, unknown>;
   }): Promise<CreateCheckoutLinkResult>;
   paymentCheck(input: PaymentCheckInput): Promise<PaymentCheckResult>;
+  buildInfiniteTapDeeplink?(input: {
+    amountCents: number;
+    paymentMethod: 'credit' | 'debit';
+    installments: number;
+    orderId: string;
+    resultUrl: string;
+    handle?: string | null;
+    docNumber?: string | null;
+  }): string;
 }

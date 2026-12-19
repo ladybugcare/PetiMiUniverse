@@ -15,6 +15,7 @@ export type ClinicalPartySnapshot = {
     address?: string | null;
     city?: string | null;
     state?: string | null;
+    photo_url?: string | null;
   };
   pet: {
     id: string;
@@ -222,7 +223,7 @@ export async function loadEncounterIssueParties(
     .select(
       `
       id, clinic_id, pet_id, hub_case_id, guardian_id, hub_staff_member_id,
-      clinic:clinics(id, name, phone, email, address, city, state),
+      clinic:clinics(id, name, phone, email, address, city, state, photo_url),
       pet:hub_pets(id, name, species, breed, birth_date),
       guardian:hub_guardians(${GUARDIAN_SELECT}),
       staff:hub_staff_members(id, full_name, crmv, crmv_uf, signature_image_url, stamp_image_url)
@@ -293,6 +294,7 @@ export async function loadEncounterIssueParties(
         address: clinic.address ?? null,
         city: clinic.city ?? null,
         state: clinic.state ?? null,
+        photo_url: clinic.photo_url ?? null,
       },
       pet: {
         id: petRow?.id ?? String(row.pet_id),

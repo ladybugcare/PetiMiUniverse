@@ -13,7 +13,8 @@ Interfaces (Alexa, ChatGPT, futuro voice nativo) chamam a **PetMi Action Engine*
 | `PETMI_OAUTH_JWT_SECRET` | Assinatura dos access tokens MCP |
 | `PETMI_PUBLIC_API_URL` | Base HTTPS da API (metadata OAuth/MCP) |
 | `PETMI_HUB_WEB_URL` | URL do Hub (consentimento OAuth) |
-| `PETMI_ALEXA_ENFORCE_RBAC=true` | Valida `checkPermission` no actor da allowlist Alexa |
+| `PETMI_ALEXA_ENFORCE_RBAC` | Default ligado. `false` só desliga o RBAC em emergência |
+| `PETMI_MCP_CLINICAL_ENABLED=true` | Liga o catálogo clínico. Default desligado |
 | `PETMI_MCP_RATE_LIMIT_MAX` | Req/min no `/mcp` (default 60) |
 
 ## Endpoints

@@ -183,7 +183,7 @@ export async function listIntentsForSource(opts: {
 }) {
   const { data, error } = await supabaseAdmin
     .from('hub_payment_intents')
-    .select('id, status, checkout_url, amount_cents, valid_until, provider, created_at, order_nsu')
+    .select('id, status, channel, checkout_url, amount_cents, valid_until, provider, created_at, order_nsu')
     .eq('clinic_id', opts.clinicId)
     .eq('source_type', opts.sourceType)
     .eq('source_id', opts.sourceId)
@@ -355,6 +355,13 @@ export async function createOrReusePaymentIntent(opts: {
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
+
+  if (existingOpen && String(existingOpen.channel) === 'infinite_tap') {
+    throw Object.assign(
+      new Error('Há uma cobrança por aproximação em andamento. Cancele-a antes de gerar o link.'),
+      { status: 409, code: 'RECEBE_TAP_OPEN' },
+    );
+  }
 
   if (existingOpen && !opts.forceNew) {
     if (

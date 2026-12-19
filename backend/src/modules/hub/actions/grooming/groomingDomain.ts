@@ -777,12 +777,52 @@ export async function handleListPending(scope: VoiceScope): Promise<VoiceCommand
   };
 }
 
-export function handleFinishBath(petName: string | null | undefined): VoiceCommandResult {
-  const name = (petName ?? '').trim() || 'o pet';
+export async function handleFinishBath(
+  scope: VoiceScope,
+  petName: string | null | undefined,
+): Promise<VoiceCommandResult> {
+  const name = (petName ?? '').trim();
+  if (!name) {
+    return {
+      status: 'not_found',
+      message: 'Qual pet você quer consultar? O fim do banho não marca o atendimento como pronto.',
+    };
+  }
+  const targets = await loadDayTargets(scope);
+  const { matches } = resolveGroomingTargets(targets, name);
+  const picked = pickVoiceTarget(matches as DayTarget[]);
+  if (picked.kind === 'none') {
+    return {
+      status: 'not_found',
+      message: `Não encontrei ${name} na fila de banho e tosa de hoje. Confira no Hub.`,
+      petName: name,
+    };
+  }
+  if (picked.kind === 'homonyms') return disambiguationResult(picked.matches);
+
+  const target = picked.target;
+  const stageLabel = GROOMING_STAGE_LABELS[target.stage] ?? target.stage;
+  if (target.stage === 'ready' || target.stage === 'delivered' || target.stage === 'closed') {
+    return {
+      status: 'executed',
+      message: `${target.petName} já está ${stageLabel.toLowerCase()}. O fim do banho não altera o estágio.`,
+      sessionId: target.sessionId ?? undefined,
+      petName: target.petName,
+    };
+  }
+  if (target.stage === 'in_service' || target.stage === 'finishing') {
+    return {
+      status: 'executed',
+      message: `${target.petName} ainda está em atendimento (${stageLabel}). Para registrar o fim, marque como pronta. O banho terminado não muda o estágio sozinho.`,
+      sessionId: target.sessionId ?? undefined,
+      petName: target.petName,
+    };
+  }
   return {
     status: 'executed',
-    message: `Para registrar o fim do atendimento, diga que ${name} está pronto.`,
-    petName: petName ?? undefined,
+    message: `${target.petName} está em ${stageLabel}. O atendimento do salão ainda não está pronto, e o fim do banho não marca pronto sozinho.`,
+    sessionId: target.sessionId ?? undefined,
+    petName: target.petName,
   };
 }
 

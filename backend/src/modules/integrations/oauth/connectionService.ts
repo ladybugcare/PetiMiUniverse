@@ -4,7 +4,6 @@ import {
   randomToken,
   signAccessToken,
   verifyPkce,
-  type McpScope,
 } from './oauthCrypto';
 
 export function isPetmiMcpEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -90,6 +89,22 @@ export async function assertClinicUserActive(userId: string, clinicId: string): 
   return true;
 }
 
+/** Membership da clínica com unidade nula (acesso amplo) ou igual à unidade da conexão. */
+export async function assertClinicUserUnit(
+  userId: string,
+  clinicId: string,
+  unitId: string,
+): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('clinic_users')
+    .select('id, unit_id')
+    .eq('user_id', userId)
+    .eq('clinic_id', clinicId)
+    .eq('status', 'active');
+  if (error || !data?.length) return false;
+  return data.some((row: { unit_id: string | null }) => !row.unit_id || row.unit_id === unitId);
+}
+
 export async function issueAuthCode(opts: {
   userId: string;
   clinicId: string;
@@ -160,10 +175,14 @@ export async function exchangeAuthCode(opts: {
     return { ok: false, error: 'invalid_grant' };
   }
 
-  await supabaseAdmin
+  const { data: consumed, error: consumeErr } = await supabaseAdmin
     .from('hub_assistant_oauth_codes')
     .update({ consumed_at: new Date().toISOString() })
-    .eq('code', opts.code);
+    .eq('code', opts.code)
+    .is('consumed_at', null)
+    .select('code')
+    .maybeSingle();
+  if (consumeErr || !consumed) return { ok: false, error: 'invalid_grant' };
 
   const scopes = (data.scopes as string[]) ?? [];
   const accessToken = signAccessToken({
@@ -265,9 +284,20 @@ export async function refreshAccessToken(opts: {
 }
 
 export function parseScopes(raw: string | undefined | null): string[] {
-  if (!raw) return ['petmi.grooming.read', 'petmi.grooming.write', 'offline_access'];
-  return raw
+  const clinicalOn = String(process.env.PETMI_MCP_CLINICAL_ENABLED ?? '').toLowerCase() === 'true';
+  const allowed = new Set<string>([
+    'petmi.grooming.read',
+    'petmi.grooming.write',
+    'offline_access',
+    ...(clinicalOn ? ['petmi.clinical.read', 'petmi.clinical.write'] : []),
+  ]);
+  const source = raw?.trim()
+    ? raw
+    : clinicalOn
+      ? 'petmi.grooming.read petmi.grooming.write petmi.clinical.read petmi.clinical.write offline_access'
+      : 'petmi.grooming.read petmi.grooming.write offline_access';
+  return source
     .split(/[\s+]+/)
     .map((s) => s.trim())
-    .filter(Boolean) as McpScope[];
+    .filter((s) => allowed.has(s));
 }

@@ -3,6 +3,7 @@ import { ensureActionsRegistered } from '../../hub/actions/registerAll';
 import { listActions, getAction } from '../../hub/actions/registry';
 import { executeAction } from '../../hub/actions/executeAction';
 import type { ActionContext } from '../../hub/actions/types';
+import { isPetmiMcpClinicalEnabled } from './mcpFeatureFlags';
 
 function zodToJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
   try {
@@ -12,36 +13,52 @@ function zodToJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
   }
 }
 
-export function listMcpTools() {
-  ensureActionsRegistered();
-  return listActions().map((a) => ({
-    name: a.id,
-    description: a.description,
-    inputSchema: zodToJsonSchema(a.inputSchema),
-    annotations: {
-      readOnlyHint: a.readOnlyHint,
-      destructiveHint: !a.readOnlyHint && a.kind === 'write',
-      openWorldHint: false,
-    },
-  }));
+function clinicalToolVisible(actionId: string): boolean {
+  if (!actionId.startsWith('clinical.')) return true;
+  return isPetmiMcpClinicalEnabled();
 }
 
-function scopeAllowsAction(scopes: string[] | undefined, actionId: string): boolean {
-  if (!scopes || scopes.length === 0) return true;
+export function listMcpTools() {
+  ensureActionsRegistered();
+  return listActions()
+    .filter((a) => !a.mcpHidden && clinicalToolVisible(a.id))
+    .map((a) => ({
+      name: a.id,
+      description: a.description,
+      inputSchema: zodToJsonSchema(a.inputSchema),
+      annotations: {
+        readOnlyHint: a.readOnlyHint,
+        destructiveHint: a.destructiveHint ?? false,
+        openWorldHint: false,
+      },
+    }));
+}
+
+export function scopeAllowsAction(scopes: string[] | undefined, actionId: string): boolean {
+  if (!scopes || scopes.length === 0) return false;
   if (actionId.startsWith('grooming.')) {
-    const needWrite = !actionId.includes('list') && !actionId.includes('hint');
-    if (needWrite) return scopes.includes('petmi.grooming.write');
-    return scopes.includes('petmi.grooming.read') || scopes.includes('petmi.grooming.write');
+    const readOnly =
+      actionId === 'grooming.list_active_appointments' || actionId === 'grooming.finish_bath_hint';
+    if (readOnly) return scopes.includes('petmi.grooming.read') || scopes.includes('petmi.grooming.write');
+    return scopes.includes('petmi.grooming.write');
   }
   if (actionId.startsWith('clinical.')) {
-    const needWrite = actionId.includes('confirm_save') || actionId.includes('prepare');
-    if (actionId.includes('get_active')) {
-      return scopes.includes('petmi.clinical.read') || scopes.includes('petmi.clinical.write');
+    if (!isPetmiMcpClinicalEnabled()) return false;
+    const write =
+      actionId.includes('patch') ||
+      actionId.includes('prepare') ||
+      actionId.includes('confirm') ||
+      actionId.includes('open_context') ||
+      actionId.includes('get_active');
+    if (write) {
+      if (actionId.includes('open_context') || actionId.includes('get_active')) {
+        return scopes.includes('petmi.clinical.read') || scopes.includes('petmi.clinical.write');
+      }
+      return scopes.includes('petmi.clinical.write');
     }
-    if (needWrite) return scopes.includes('petmi.clinical.write');
     return scopes.includes('petmi.clinical.read') || scopes.includes('petmi.clinical.write');
   }
-  return true;
+  return false;
 }
 
 export async function callMcpTool(opts: {
@@ -50,12 +67,37 @@ export async function callMcpTool(opts: {
   context: ActionContext;
   scopes?: string[];
   idempotencyKey?: string | null;
+  idempotencyRequestHash?: string | null;
 }): Promise<{ content: Array<{ type: 'text'; text: string }>; isError?: boolean }> {
   ensureActionsRegistered();
   const def = getAction(opts.name);
-  if (!def) {
+  if (!def || def.mcpHidden) {
     return {
-      content: [{ type: 'text', text: JSON.stringify({ status: 'forbidden', message: 'Tool desconhecida' }) }],
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            status: 'forbidden',
+            message: def?.mcpHidden
+              ? 'Esta ferramenta foi desligada. Use o catálogo atual.'
+              : 'Tool desconhecida',
+          }),
+        },
+      ],
+      isError: true,
+    };
+  }
+  if (opts.name.startsWith('clinical.') && !isPetmiMcpClinicalEnabled()) {
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            status: 'forbidden',
+            message: 'As ferramentas clínicas do assistente estão desligadas.',
+          }),
+        },
+      ],
       isError: true,
     };
   }
@@ -76,6 +118,7 @@ export async function callMcpTool(opts: {
     params: opts.args ?? {},
     context: opts.context,
     idempotencyKey: opts.idempotencyKey,
+    idempotencyRequestHash: opts.idempotencyRequestHash,
   });
 
   return {
@@ -86,7 +129,7 @@ export async function callMcpTool(opts: {
 
 export const MCP_SERVER_INFO = {
   name: 'petmi-hub',
-  version: '0.1.0',
+  version: '0.2.0',
   instructions:
-    'PetMi Hub Action Engine. Use grooming.* for banho e tosa and clinical.* for anamnese drafts. Always confirm sensitive clinical saves with confirmation_id. Never invent clinical data. Prefer explicit pet names and unit context already bound by OAuth.',
+    'PetMi Hub. Use grooming.* for banho e tosa. Clinical drafts stay on the server until a human approves in PetMi. Always pass context_id or draft_id. Never invent clinical data. finish_bath_hint only reads the real grooming stage and never marks the pet ready.',
 };

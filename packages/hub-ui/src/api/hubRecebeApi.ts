@@ -12,6 +12,7 @@ export type HubRecebeIntent = {
   valid_until: string;
   order_nsu: string;
   created_at: string;
+  request_payload?: Record<string, unknown> | null;
 };
 
 export type HubRecebeException = {
@@ -24,6 +25,24 @@ export type HubRecebeException = {
   created_at: string;
 };
 
+export type HubRecebeTapHandoff = {
+  id: string;
+  status: string;
+  expires_at: string;
+  claimed_at?: string | null;
+  return_payload?: Record<string, string> | null;
+  created_at?: string;
+};
+
+export type HubRecebeTapTransaction = {
+  id: string;
+  transaction_nsu: string;
+  capture_method: string | null;
+  installments: number | null;
+  accounting_status: string;
+  amount_cents: number;
+};
+
 export const hubRecebeApi = {
   getStatus(clinicId: string) {
     return apiRequest(`/api/hub/recebe/status?clinic_id=${encodeURIComponent(clinicId)}`) as Promise<{
@@ -33,12 +52,16 @@ export const hubRecebeApi = {
         grant_status: string | null;
         feature_enabled: boolean;
       };
+      tap_env_enabled?: boolean;
+      tap_enabled?: boolean;
       config: {
         status: string;
         handle: string | null;
         has_api_key: boolean;
         api_key_masked: string | null;
         default_valid_hours: number;
+        infinite_tap_enabled?: boolean;
+        doc_number?: string | null;
       } | null;
     }>;
   },
@@ -46,8 +69,10 @@ export const hubRecebeApi = {
   putInfinitePayConfig(body: {
     clinic_id: string;
     handle: string;
-    api_key: string;
+    api_key?: string;
     default_valid_hours?: number;
+    infinite_tap_enabled?: boolean;
+    doc_number?: string | null;
   }) {
     return apiRequest('/api/hub/recebe/provider/infinitepay', {
       method: 'PUT',
@@ -85,6 +110,102 @@ export const hubRecebeApi = {
       method: 'POST',
       body: JSON.stringify({ clinic_id: clinicId }),
     }) as Promise<{ intent: HubRecebeIntent; already: boolean }>;
+  },
+
+  createTapIntent(body: {
+    clinic_id: string;
+    source_type: 'comanda';
+    source_id: string;
+    receivable_ids: string[];
+    payment_method: 'credit' | 'debit';
+    installments?: number;
+    amount_cents?: number;
+    guardian_id?: string | null;
+  }) {
+    return apiRequest('/api/hub/recebe/tap/intents', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }) as Promise<{
+      intent: HubRecebeIntent;
+      qr_url: string;
+      handoff_id: string;
+      handoff_expires_at: string;
+    }>;
+  },
+
+  getTapIntent(intentId: string, clinicId: string) {
+    return apiRequest(
+      `/api/hub/recebe/tap/intents/${encodeURIComponent(intentId)}?clinic_id=${encodeURIComponent(clinicId)}`,
+    ) as Promise<{
+      intent: HubRecebeIntent;
+      handoff: HubRecebeTapHandoff | null;
+      transaction: HubRecebeTapTransaction | null;
+    }>;
+  },
+
+  reissueTapHandoff(intentId: string, clinicId: string) {
+    return apiRequest(`/api/hub/recebe/tap/intents/${encodeURIComponent(intentId)}/handoff`, {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId }),
+    }) as Promise<{ qr_url: string; handoff_id: string; handoff_expires_at: string }>;
+  },
+
+  claimTapHandoff(clinicId: string, token: string) {
+    return apiRequest('/api/hub/recebe/tap/handoffs/claim', {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId, token }),
+    }) as Promise<{
+      handoff_id: string;
+      intent_id: string;
+      amount_cents: number;
+      payment_method: 'credit' | 'debit';
+      installments: number;
+      deeplink: string;
+      order_nsu: string;
+    }>;
+  },
+
+  returnTapHandoff(body: {
+    clinic_id: string;
+    handoff_id: string;
+    order_id?: string;
+    nsu?: string;
+    aut?: string;
+    card_brand?: string;
+    handle?: string;
+    merchant_document?: string;
+    warning?: string;
+  }) {
+    return apiRequest('/api/hub/recebe/tap/handoffs/return', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }) as Promise<{ allocated: false; handoff: { id: string; status: string } }>;
+  },
+
+  cancelTapIntent(intentId: string, clinicId: string) {
+    return apiRequest(`/api/hub/recebe/tap/intents/${encodeURIComponent(intentId)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId }),
+    }) as Promise<{ intent: HubRecebeIntent; already: boolean }>;
+  },
+
+  confirmTapIntent(
+    intentId: string,
+    body: {
+      clinic_id: string;
+      nsu: string;
+      aut?: string | null;
+      amount_cents?: number;
+      capture_method?: 'credit_card' | 'debit_card' | 'credit' | 'debit';
+      installments?: number;
+      handle?: string | null;
+      merchant_document?: string | null;
+    },
+  ) {
+    return apiRequest(`/api/hub/recebe/tap/intents/${encodeURIComponent(intentId)}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }) as Promise<{ already: boolean; allocated: boolean; reason?: string }>;
   },
 
   verifyManual(body: {

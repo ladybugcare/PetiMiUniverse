@@ -51,8 +51,8 @@ export async function executeVoiceCommand(input: VoiceCommandInput): Promise<Voi
     params = { pet_name: petName };
   }
 
-  const enforceRbac =
-    String(process.env.PETMI_ALEXA_ENFORCE_RBAC ?? '').toLowerCase() === 'true';
+  const { isAlexaRbacEnforced } = await import('../../integrations/mcp/mcpFeatureFlags');
+  const enforceRbac = isAlexaRbacEnforced();
 
   return executeAction({
     actionId,
@@ -62,7 +62,7 @@ export async function executeVoiceCommand(input: VoiceCommandInput): Promise<Voi
       clinicId: input.scope.clinicId,
       unitId: input.scope.unitId,
       provider: input.scope.provider ?? 'alexa',
-      // Allowlist amarra o dispositivo; com PETMI_ALEXA_ENFORCE_RBAC=true valida permissões do actor.
+      // Allowlist amarra o dispositivo; RBAC do actor fica ligado salvo PETMI_ALEXA_ENFORCE_RBAC=false.
       enforceRbac,
     },
   });

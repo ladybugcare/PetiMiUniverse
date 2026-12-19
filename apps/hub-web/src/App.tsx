@@ -39,6 +39,8 @@ import {
   HubDashboardPage,
   HubRelatoriosPage,
   HubSupportTicketsPage,
+  HubRecebeTapBridgePage,
+  HubRecebeTapReturnPage,
 } from '@petimi/hub-ui';
 import HubProtectedRoute from './routes/HubProtectedRoute';
 import HubLoginPage from './pages/HubLoginPage';
@@ -125,6 +127,26 @@ const router = createBrowserRouter(
       <Route path="/validar-exame" element={<ValidateExamOrderPage />} />
       <Route path="/encaminhamento/:token" element={<PublicSpecialistReferralPage />} />
       <Route path="/validar-encaminhamento" element={<ValidateSpecialistReferralPage />} />
+      <Route
+        path="/hub/recebe/tap/retorno"
+        element={
+          <HubProtectedRoute>
+            <HubOnboardingGuard>
+              <HubRecebeTapReturnPage />
+            </HubOnboardingGuard>
+          </HubProtectedRoute>
+        }
+      />
+      <Route
+        path="/hub/recebe/tap/:token"
+        element={
+          <HubProtectedRoute>
+            <HubOnboardingGuard>
+              <HubRecebeTapBridgePage />
+            </HubOnboardingGuard>
+          </HubProtectedRoute>
+        }
+      />
       <Route
         path="/hub/onboarding/clinica"
         element={

@@ -42,6 +42,28 @@ describe('confirmationStore', () => {
     if (!again.ok) expect(again.reason).toBe('consumed');
   });
 
+  it('não consome challenge que exige aprovação humana', async () => {
+    const payload = { draft_id: 'd1' };
+    const rec = await createConfirmation({
+      userId: 'u',
+      clinicId: 'c',
+      unitId: 'un',
+      actionId: 'clinical.confirm_save',
+      payload,
+      requiresHumanApproval: true,
+    });
+    const blocked = await consumeConfirmation({
+      confirmationId: rec.id,
+      userId: 'u',
+      clinicId: 'c',
+      unitId: 'un',
+      actionId: 'clinical.confirm_save',
+      payload,
+    });
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.reason).toBe('not_approved');
+  });
+
   it('rejeita payload alterado', async () => {
     const payload = { encounter_id: 'e1', anamnesis: { history: 'a' } };
     const rec = await createConfirmation({

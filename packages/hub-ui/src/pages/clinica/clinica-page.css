@@ -5759,6 +5759,32 @@ a.hub-cws-attach-card {
   margin-bottom: 18px;
 }
 
+.hub-public-rx-doc__clinic--with-logo {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.hub-public-rx-doc__clinic-logo {
+  display: block;
+  max-width: 120px;
+  max-height: 72px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.hub-public-rx-doc__clinic-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
 .hub-public-rx-doc__clinic strong {
   font-size: 15px;
   color: #222;
@@ -6051,6 +6077,15 @@ a.hub-cws-attach-card {
 @media (max-width: 720px) {
   .hub-public-rx-doc__sheet {
     padding: 22px 18px;
+  }
+
+  .hub-public-rx-doc__clinic--with-logo {
+    flex-wrap: wrap;
+  }
+
+  .hub-public-rx-doc__clinic-logo {
+    max-width: 96px;
+    max-height: 56px;
   }
 
   .hub-public-rx-doc__id-grid {

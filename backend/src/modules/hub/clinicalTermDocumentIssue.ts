@@ -292,7 +292,7 @@ export async function loadPetIssueParties(opts: {
       id, name, species, breed, birth_date, sex, coat_color, clinic_id,
       external_microchip, neutered, size_tier,
       deceased_at, death_type, death_cause, death_invalidated_at,
-      clinic:clinics(id, name, phone, email, address, city, state)
+      clinic:clinics(id, name, phone, email, address, city, state, photo_url)
     `,
     )
     .eq('id', opts.petId)
@@ -378,6 +378,7 @@ export async function loadPetIssueParties(opts: {
         address: clinic.address ?? null,
         city: clinic.city ?? null,
         state: clinic.state ?? null,
+        photo_url: clinic.photo_url ?? null,
       },
       pet: {
         id: String(petRow.id),

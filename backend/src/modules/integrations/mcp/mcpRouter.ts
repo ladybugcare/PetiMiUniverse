@@ -4,6 +4,21 @@ import { mcpAuthMiddleware, type McpAuthedRequest } from './mcpAuthMiddleware';
 import { callMcpTool, listMcpTools, MCP_SERVER_INFO } from './mcpServer';
 import { isPetmiMcpEnabled } from '../oauth/connectionService';
 import { publicApiBase } from '../oauth/oauthCrypto';
+import { buildMcpIdempotencyKey } from './mcpIdempotency';
+
+const connectionHits = new Map<string, { count: number; resetAt: number }>();
+
+function allowConnection(connectionId: string): boolean {
+  const max = Number(process.env.PETMI_MCP_RATE_LIMIT_MAX || 60);
+  const now = Date.now();
+  const hit = connectionHits.get(connectionId);
+  if (!hit || hit.resetAt < now) {
+    connectionHits.set(connectionId, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  hit.count += 1;
+  return hit.count <= max;
+}
 
 const mcpLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -98,16 +113,25 @@ mcpRouter.post(
       if (!req.mcpContext) {
         return rpcError(res, msg.id, -32001, 'Unauthorized');
       }
+      const connectionId = req.mcpContext.connectionId;
+      if (connectionId && !allowConnection(connectionId)) {
+        return rpcError(res, msg.id, -32029, 'rate_limited');
+      }
       const name = String(msg.params?.name || '');
       const args = (msg.params?.arguments as unknown) ?? {};
+      const idem = buildMcpIdempotencyKey({
+        headerKey: (req.headers['idempotency-key'] as string) || null,
+        connectionId: connectionId || req.mcpContext.userId,
+        tool: name,
+        args,
+      });
       const toolResult = await callMcpTool({
         name,
         args,
         context: req.mcpContext,
         scopes: req.mcpScopes,
-        idempotencyKey:
-          (req.headers['idempotency-key'] as string) ||
-          (typeof msg.id === 'string' || typeof msg.id === 'number' ? String(msg.id) : null),
+        idempotencyKey: idem.key,
+        idempotencyRequestHash: idem.requestHash,
       });
       return rpcResult(res, msg.id, toolResult);
     }

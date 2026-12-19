@@ -1,89 +1,54 @@
 import { z } from 'zod';
+import { supabaseAdmin } from '../../../../config/supabase';
 import { registerAction } from '../registry';
-import { createConfirmation, consumeConfirmation } from '../confirmationStore';
+import { createConfirmation, consumeConfirmation, getConfirmation, releaseConfirmation } from '../confirmationStore';
+import { findOpenEncounterByPetName } from './encounterClinicalPatch';
+import { isPetmiMcpClinicalEnabled, isPetmiMcpUiEnabled } from '../../../integrations/mcp/mcpFeatureFlags';
+import { confirmationApprovalUrl } from '../../../integrations/oauth/confirmUi';
 import {
-  applyEncounterClinicalPatch,
-  findOpenEncounterByPetName,
-} from './encounterClinicalPatch';
+  applyClinicalOperations,
+  diffClinicalDocuments,
+  documentFromEncounter,
+  type ClinicalOperation,
+} from '../../clinical/clinicalOperations';
+import { writeClinicalEncounter } from '../../clinical/encounterClinicalWriteService';
+import {
+  createClinicalContext,
+  getBoundDraft,
+  invalidateDraftChallenges,
+  listOpenDrafts,
+  markDraftSaved,
+  saveDraftOperations,
+  touchDraft,
+} from '../../clinical/clinicalDraftStore';
+import type { ActionContext, ActionResult } from '../types';
 
-const CLINICAL_IDS = {
+export const CLINICAL_IDS = {
   getActive: 'clinical.get_active_encounter',
-  prepare: 'clinical.prepare_anamnesis_draft',
-  confirm: 'clinical.confirm_save_anamnesis',
+  openContext: 'clinical.open_context',
+  listDrafts: 'clinical.list_drafts',
+  getDraft: 'clinical.get_draft',
+  patchDraft: 'clinical.patch_draft',
+  prepareSave: 'clinical.prepare_save',
+  confirmSave: 'clinical.confirm_save',
+  prepareLegacy: 'clinical.prepare_anamnesis_draft',
+  confirmLegacy: 'clinical.confirm_save_anamnesis',
+  listPrevious: 'clinical.list_previous_encounters',
+  weightHistory: 'clinical.get_weight_history',
+  listExams: 'clinical.list_exams',
+  listPrescriptions: 'clinical.list_prescriptions',
 } as const;
 
-const structuredFieldsSchema = z.object({
-  pet_name: z.string().min(1),
-  tutor_report: z
-    .string()
-    .optional()
-    .describe('Relato do tutor em texto livre (ex.: vômitos, diarreia, apetite)'),
-  veterinarian_notes: z.string().optional().describe('Observações do veterinário'),
-  history: z.string().optional(),
-  chief_complaint: z.string().optional(),
-  chief_complaint_detail: z.string().optional(),
-  appetite_reduced: z.boolean().optional(),
-  temperature_c: z.union([z.number(), z.string()]).optional(),
-  heart_rate: z.union([z.number(), z.string()]).optional(),
-  respiratory_rate: z.union([z.number(), z.string()]).optional(),
-  weight_kg: z.union([z.number(), z.string()]).optional(),
+const clinicalOpSchema = z.object({
+  op: z.enum(['append', 'replace', 'clear', 'add', 'remove']),
+  path: z.string().min(1),
+  value: z.unknown().optional(),
 });
 
-function buildSoapDraft(input: z.infer<typeof structuredFieldsSchema>): {
-  chief_complaint?: string;
-  anamnesis: Record<string, unknown>;
-  physical_exam: Record<string, unknown>;
-  human_summary: string;
-} {
-  const anamnesis: Record<string, unknown> = {};
-  const physical_exam: Record<string, unknown> = {};
-  const parts: string[] = [];
-
-  const historyBits: string[] = [];
-  if (input.tutor_report?.trim()) {
-    historyBits.push(`Relato do tutor: ${input.tutor_report.trim()}`);
-  }
-  if (input.history?.trim()) historyBits.push(input.history.trim());
-  if (input.veterinarian_notes?.trim()) {
-    anamnesis.behavior = input.veterinarian_notes.trim();
-    parts.push(`Obs. veterinário: ${input.veterinarian_notes.trim()}`);
-  }
-  if (historyBits.length) {
-    anamnesis.history = historyBits.join('\n');
-    parts.push(anamnesis.history as string);
-  }
-  if (input.chief_complaint_detail?.trim()) {
-    anamnesis.chief_complaint_detail = input.chief_complaint_detail.trim();
-  }
-  if (input.appetite_reduced) {
-    anamnesis.diet_types = ['inapetente'];
-    parts.push('Apetite reduzido (chip inapetente)');
-  }
-
-  if (input.temperature_c !== undefined) {
-    physical_exam.temperature_c = input.temperature_c;
-    parts.push(`Temp ${input.temperature_c}°C`);
-  }
-  if (input.heart_rate !== undefined) {
-    physical_exam.heart_rate = input.heart_rate;
-    parts.push(`FC ${input.heart_rate}`);
-  }
-  if (input.respiratory_rate !== undefined) {
-    physical_exam.respiratory_rate = input.respiratory_rate;
-    parts.push(`FR ${input.respiratory_rate}`);
-  }
-  if (input.weight_kg !== undefined) {
-    physical_exam.weight_kg = input.weight_kg;
-    parts.push(`Peso ${input.weight_kg} kg`);
-  }
-
-  return {
-    chief_complaint: input.chief_complaint?.trim() || undefined,
-    anamnesis,
-    physical_exam,
-    human_summary: parts.join(' · ') || 'Sem campos estruturados informados.',
-  };
-}
+const boundIdSchema = z.object({
+  context_id: z.string().uuid().optional(),
+  draft_id: z.string().uuid().optional(),
+});
 
 let registered = false;
 
@@ -91,204 +56,607 @@ export function resetClinicalActionsRegistrationForTests(): void {
   registered = false;
 }
 
+function clinicalOff(): ActionResult {
+  return {
+    status: 'forbidden',
+    message: 'As ferramentas clínicas do assistente estão desligadas.',
+  };
+}
+
+function requireConnection(ctx: ActionContext): string | null {
+  return ctx.connectionId ?? null;
+}
+
+async function loadEncounterChart(clinicId: string, encounterId: string) {
+  const { data, error } = await supabaseAdmin
+    .from('hub_encounters')
+    .select(
+      'id, pet_id, unit_id, status, chief_complaint, summary_notes, anamnesis, physical_exam, diagnosis, clinical_revision',
+    )
+    .eq('id', encounterId)
+    .eq('clinic_id', clinicId)
+    .is('deleted_at', null)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data as Record<string, unknown>;
+}
+
+async function openContextForPet(
+  ctx: ActionContext,
+  input: { pet_name?: string; pet_id?: string; encounter_id?: string },
+): Promise<ActionResult> {
+  if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+  const connectionId = requireConnection(ctx);
+  if (!connectionId) {
+    return { status: 'forbidden', message: 'Contexto clínico exige conexão OAuth.' };
+  }
+
+  let encounterId = input.encounter_id;
+  let petId = input.pet_id ?? null;
+  let petName = input.pet_name ?? null;
+
+  if (!encounterId) {
+    if (!input.pet_name) {
+      return { status: 'validation_error', message: 'Informe o nome do pet ou o atendimento.' };
+    }
+    const found = await findOpenEncounterByPetName({
+      clinicId: ctx.clinicId,
+      unitId: ctx.unitId,
+      petName: input.pet_name,
+    });
+    if (found.kind === 'error') return { status: 'temporarily_unavailable', message: found.message };
+    if (found.kind === 'none') {
+      return {
+        status: 'not_found',
+        message: `Não encontrei atendimento clínico aberto para ${input.pet_name} nesta unidade.`,
+        petName: input.pet_name,
+      };
+    }
+    if (found.kind === 'homonyms') {
+      return {
+        status: 'needs_disambiguation',
+        message: 'Há mais de um pet com esse nome em atendimento. Esclareça qual.',
+        data: { candidates: found.pets },
+        petName: input.pet_name,
+      };
+    }
+    encounterId = found.encounterId;
+    petId = found.petId;
+    petName = found.petName;
+  }
+
+  const chart = await loadEncounterChart(ctx.clinicId, encounterId);
+  if (!chart) return { status: 'not_found', message: 'Atendimento não encontrado.' };
+  if (chart.unit_id !== ctx.unitId) {
+    return { status: 'forbidden', message: 'Atendimento de outra unidade ou sem unidade.' };
+  }
+  if (chart.status !== 'waiting' && chart.status !== 'in_progress') {
+    return { status: 'invalid_state', message: 'Só atendimento aberto aceita rascunho.' };
+  }
+
+  const created = await createClinicalContext({
+    connectionId,
+    userId: ctx.userId,
+    clinicId: ctx.clinicId,
+    unitId: ctx.unitId,
+    encounterId,
+    petId: (chart.pet_id as string | null) ?? petId,
+    clinicalRevision: Number(chart.clinical_revision ?? 0),
+  });
+
+  return {
+    status: 'executed',
+    message: `${petName || 'Paciente'}: contexto clínico aberto. O prontuário só muda depois da revisão no PetMi.`,
+    encounterId,
+    petName: petName ?? undefined,
+    data: {
+      context_id: created.context.id,
+      draft_id: created.draft.id,
+      clinical_revision: created.context.clinicalRevision,
+      draft_revision: created.draft.draftRevision,
+    },
+  };
+}
+
+type BoundDraftOk = {
+  ok: true;
+  bound: Extract<Awaited<ReturnType<typeof getBoundDraft>>, { ok: true }>;
+  chart: Record<string, unknown>;
+};
+
+async function boundDraft(
+  ctx: ActionContext,
+  input: { context_id?: string; draft_id?: string },
+): Promise<BoundDraftOk | { ok: false; error: ActionResult }> {
+  if (!isPetmiMcpClinicalEnabled()) return { ok: false, error: clinicalOff() };
+  const connectionId = requireConnection(ctx);
+  if (!connectionId) {
+    return { ok: false, error: { status: 'forbidden', message: 'Contexto clínico exige conexão OAuth.' } };
+  }
+  const bound = await getBoundDraft({
+    connectionId,
+    userId: ctx.userId,
+    clinicId: ctx.clinicId,
+    unitId: ctx.unitId,
+    contextId: input.context_id,
+    draftId: input.draft_id,
+  });
+  if (!bound.ok) return { ok: false, error: { status: 'invalid_state', message: bound.message } };
+  const chart = await loadEncounterChart(ctx.clinicId, bound.draft.encounterId);
+  if (!chart) return { ok: false, error: { status: 'not_found', message: 'Atendimento não encontrado.' } };
+  if (chart.status !== 'waiting' && chart.status !== 'in_progress') {
+    return {
+      ok: false,
+      error: { status: 'invalid_state', message: 'O atendimento mudou de status. Identifique o paciente de novo.' },
+    };
+  }
+  await touchDraft(bound.draft, bound.context);
+  return { ok: true, bound, chart };
+}
+
 export function registerClinicalActions(): void {
   if (registered) return;
   registered = true;
 
+  const legacyUnavailable = async (): Promise<ActionResult> => ({
+    status: 'forbidden',
+    message: 'Esta ferramenta de anamnese foi desligada. Use o rascunho com context_id.',
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.prepareLegacy,
+    description: 'Desligada. Não use.',
+    kind: 'write',
+    inputSchema: z.object({ pet_name: z.string().optional() }).passthrough(),
+    permissions: ['hub.clinic.write'],
+    confirmationPolicy: 'server_challenge',
+    readOnlyHint: false,
+    mcpHidden: true,
+    handler: legacyUnavailable,
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.confirmLegacy,
+    description: 'Desligada. Não use.',
+    kind: 'write',
+    inputSchema: z.object({ confirmation_id: z.string().optional() }).passthrough(),
+    permissions: ['hub.clinic.write'],
+    confirmationPolicy: 'server_challenge',
+    readOnlyHint: false,
+    destructiveHint: true,
+    mcpHidden: true,
+    handler: legacyUnavailable,
+  });
+
   registerAction({
     id: CLINICAL_IDS.getActive,
     description:
-      'Localiza o atendimento clínico aberto (waiting/in_progress) de um pet pelo nome na unidade conectada.',
-    kind: 'read',
+      'Abre um contexto clínico para o pet e devolve context_id. Não guarda último paciente da conexão.',
+    kind: 'write',
     inputSchema: z.object({ pet_name: z.string().min(1) }),
     permissions: ['hub.clinic.read'],
     confirmationPolicy: 'none',
-    readOnlyHint: true,
+    readOnlyHint: false,
     async handler(ctx, input: { pet_name: string }) {
-      const found = await findOpenEncounterByPetName({
+      return openContextForPet(ctx, input);
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.openContext,
+    description:
+      'Resolve o atendimento aberto e cria context_id e draft_id. Toda tool seguinte exige esse id.',
+    kind: 'write',
+    inputSchema: z.object({
+      pet_name: z.string().min(1).optional(),
+      pet_id: z.string().uuid().optional(),
+      encounter_id: z.string().uuid().optional(),
+    }),
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'none',
+    readOnlyHint: false,
+    async handler(ctx, input: { pet_name?: string; pet_id?: string; encounter_id?: string }) {
+      return openContextForPet(ctx, input);
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.listDrafts,
+    description: 'Lista rascunhos clínicos ainda válidos desta conexão, usuário, clínica e unidade.',
+    kind: 'read',
+    inputSchema: z.object({}),
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'none',
+    readOnlyHint: true,
+    async handler(ctx) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      const connectionId = requireConnection(ctx);
+      if (!connectionId) return { status: 'forbidden', message: 'Contexto clínico exige conexão OAuth.' };
+      const drafts = await listOpenDrafts({
+        connectionId,
+        userId: ctx.userId,
         clinicId: ctx.clinicId,
         unitId: ctx.unitId,
-        petName: input.pet_name,
       });
-      if (found.kind === 'error') {
-        return { status: 'temporarily_unavailable', message: found.message };
-      }
-      if (found.kind === 'none') {
-        return {
-          status: 'not_found',
-          message: `Não encontrei atendimento clínico aberto para ${input.pet_name}.`,
-          petName: input.pet_name,
-        };
-      }
-      if (found.kind === 'homonyms') {
-        return {
-          status: 'needs_disambiguation',
-          message: 'Há mais de um pet com esse nome em atendimento. Esclareça qual.',
-          data: { candidates: found.pets },
-          petName: input.pet_name,
-        };
-      }
       return {
         status: 'executed',
-        message: `${found.petName}: atendimento ${found.status}.`,
-        encounterId: found.encounterId,
-        petName: found.petName,
-        data: { pet_id: found.petId, status: found.status },
+        message: drafts.length ? `${drafts.length} rascunho(s) em aberto.` : 'Nenhum rascunho em aberto.',
+        data: {
+          drafts: drafts.map((d) => ({
+            draft_id: d.id,
+            context_id: d.contextId,
+            encounter_id: d.encounterId,
+            draft_revision: d.draftRevision,
+            expires_at: d.expiresAt,
+          })),
+        },
       };
     },
   });
 
   registerAction({
-    id: CLINICAL_IDS.prepare,
+    id: CLINICAL_IDS.getDraft,
+    description: 'Mostra o prontuário atual, o rascunho e a revisão. Exige context_id ou draft_id.',
+    kind: 'read',
+    inputSchema: boundIdSchema,
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'none',
+    readOnlyHint: true,
+    async handler(ctx, input: { context_id?: string; draft_id?: string }) {
+      const loaded = await boundDraft(ctx, input);
+      if (!loaded.ok) return loaded.error;
+      const document = documentFromEncounter(loaded.chart);
+      const preview = applyClinicalOperations(document, loaded.bound.draft.operations, { source: 'chatgpt' });
+      const data: Record<string, unknown> = {
+        context_id: loaded.bound.context.id,
+        draft_id: loaded.bound.draft.id,
+        encounter_id: loaded.bound.draft.encounterId,
+        clinical_revision: Number(loaded.chart.clinical_revision ?? 0),
+        draft_revision: loaded.bound.draft.draftRevision,
+        chart: document,
+        draft_operations: loaded.bound.draft.operations,
+        preview: preview.ok ? preview.document : document,
+      };
+      if (isPetmiMcpUiEnabled()) {
+        data.ui = {
+          encounter_id: loaded.bound.draft.encounterId,
+          hub_path: `/hub/clinica/atendimentos/${loaded.bound.draft.encounterId}`,
+          preview: preview.ok ? preview.document : document,
+        };
+      }
+      return {
+        status: 'executed',
+        message: 'Prontuário atual e rascunho.',
+        encounterId: loaded.bound.draft.encounterId,
+        data,
+      };
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.patchDraft,
     description:
-      'Monta um rascunho estruturado de anamnese/sinais vitais a partir do que o profissional informou. NÃO salva. Nunca invente campos não informados. Use this before saving clinical notes.',
+      'Aplica operações no rascunho do servidor. Não grava o prontuário. Correção é replace de um campo. Hipóteses e conclusões só com texto ditado pelo veterinário. Sem CID.',
     kind: 'write',
-    inputSchema: structuredFieldsSchema,
+    inputSchema: boundIdSchema.extend({
+      draft_revision: z.number().int().nonnegative(),
+      operations: z.array(clinicalOpSchema).min(1),
+    }),
+    permissions: ['hub.clinic.write'],
+    confirmationPolicy: 'none',
+    readOnlyHint: false,
+    async handler(
+      ctx,
+      input: {
+        context_id?: string;
+        draft_id?: string;
+        draft_revision: number;
+        operations: ClinicalOperation[];
+      },
+    ) {
+      const loaded = await boundDraft(ctx, input);
+      if (!loaded.ok) return loaded.error;
+      const nextOps = [...loaded.bound.draft.operations, ...input.operations];
+      const preview = applyClinicalOperations(documentFromEncounter(loaded.chart), nextOps, {
+        source: 'chatgpt',
+      });
+      if (!preview.ok) return { status: 'validation_error', message: preview.message };
+      const saved = await saveDraftOperations({
+        draft: loaded.bound.draft,
+        context: loaded.bound.context,
+        operations: nextOps,
+        expectedDraftRevision: input.draft_revision,
+      });
+      if (!saved.ok) return { status: 'resource_conflict', message: saved.message };
+      await invalidateDraftChallenges(saved.draft.id);
+      const destructive = input.operations.some((op) => op.op === 'replace' || op.op === 'clear');
+      return {
+        status: 'executed',
+        message: 'Rascunho atualizado. O prontuário oficial ainda não mudou.',
+        encounterId: saved.draft.encounterId,
+        data: {
+          draft_id: saved.draft.id,
+          context_id: loaded.bound.context.id,
+          draft_revision: saved.draft.draftRevision,
+          preview: preview.document,
+          destructive,
+        },
+      };
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.prepareSave,
+    description:
+      'Congela o diff do rascunho e cria o pedido de aprovação no PetMi. Não grava o prontuário. Devolve o link de confirmação.',
+    kind: 'write',
+    inputSchema: boundIdSchema,
     permissions: ['hub.clinic.write'],
     confirmationPolicy: 'server_challenge',
     readOnlyHint: false,
-    async handler(ctx, input: z.infer<typeof structuredFieldsSchema>) {
-      const found = await findOpenEncounterByPetName({
-        clinicId: ctx.clinicId,
-        unitId: ctx.unitId,
-        petName: input.pet_name,
-      });
-      if (found.kind === 'error') {
-        return { status: 'temporarily_unavailable', message: found.message };
+    async handler(ctx, input: { context_id?: string; draft_id?: string }) {
+      const loaded = await boundDraft(ctx, input);
+      if (!loaded.ok) return loaded.error;
+      if (!loaded.bound.draft.operations.length) {
+        return { status: 'invalid_state', message: 'O rascunho está vazio.' };
       }
-      if (found.kind === 'none') {
-        return {
-          status: 'not_found',
-          message: `Não há atendimento clínico aberto para ${input.pet_name}. Não criarei um novo automaticamente.`,
-          petName: input.pet_name,
-        };
-      }
-      if (found.kind === 'homonyms') {
-        return {
-          status: 'needs_disambiguation',
-          message: 'Há mais de um pet com esse nome. Esclareça antes de montar o rascunho.',
-          data: { candidates: found.pets },
-        };
-      }
-
-      const draft = buildSoapDraft(input);
-      const payload = {
-        encounter_id: found.encounterId,
-        pet_id: found.petId,
-        pet_name: found.petName,
-        chief_complaint: draft.chief_complaint ?? null,
-        anamnesis: draft.anamnesis,
-        physical_exam: draft.physical_exam,
+      const before = documentFromEncounter(loaded.chart);
+      const preview = applyClinicalOperations(before, loaded.bound.draft.operations, { source: 'chatgpt' });
+      if (!preview.ok) return { status: 'validation_error', message: preview.message };
+      const frozen = {
+        draft_id: loaded.bound.draft.id,
+        encounter_id: loaded.bound.draft.encounterId,
+        clinical_revision: Number(loaded.chart.clinical_revision ?? 0),
+        draft_revision: loaded.bound.draft.draftRevision,
+        operations: loaded.bound.draft.operations,
       };
       const confirmation = await createConfirmation({
         userId: ctx.userId,
         clinicId: ctx.clinicId,
         unitId: ctx.unitId,
-        actionId: CLINICAL_IDS.confirm,
-        payload,
-        entityIds: { encounter_id: found.encounterId, pet_id: found.petId },
+        actionId: CLINICAL_IDS.confirmSave,
+        payload: frozen,
+        entityIds: {
+          encounter_id: loaded.bound.draft.encounterId,
+          draft_id: loaded.bound.draft.id,
+        },
+        connectionId: ctx.connectionId,
+        requiresHumanApproval: true,
+        draftId: loaded.bound.draft.id,
+        expectedRevision: Number(loaded.chart.clinical_revision ?? 0),
+        frozenPatch: { operations: loaded.bound.draft.operations, diff: diffClinicalDocuments(before, preview.document) },
+        ttlMs: 30 * 60 * 1000,
       });
-
       return {
         status: 'needs_confirmation',
-        message: `Rascunho para ${found.petName}: ${draft.human_summary}. Confirme com clinical.confirm_save_anamnesis usando confirmation_id.`,
-        encounterId: found.encounterId,
-        petName: found.petName,
+        message: `Revise e aprove no PetMi: ${confirmationApprovalUrl(confirmation.id)}`,
+        encounterId: loaded.bound.draft.encounterId,
         confirmationId: confirmation.id,
         data: {
-          draft: payload,
           confirmation_id: confirmation.id,
+          approval_url: confirmationApprovalUrl(confirmation.id),
+          diff: diffClinicalDocuments(before, preview.document),
           expires_at: confirmation.expiresAt,
-          human_summary: draft.human_summary,
         },
       };
     },
   });
 
   registerAction({
-    id: CLINICAL_IDS.confirm,
+    id: CLINICAL_IDS.confirmSave,
     description:
-      'Persiste o rascunho clínico previamente preparado. Exige confirmation_id e o mesmo payload confirmado. Não inventa dados.',
+      'Grava o rascunho congelado somente se o profissional já aprovou no PetMi. Não reenvie o conteúdo clínico.',
     kind: 'write',
     inputSchema: z.object({
       confirmation_id: z.string().uuid(),
-      encounter_id: z.string().uuid(),
-      pet_id: z.string().uuid(),
-      pet_name: z.string().min(1),
-      chief_complaint: z.string().nullable().optional(),
-      anamnesis: z.record(z.string(), z.unknown()),
-      physical_exam: z.record(z.string(), z.unknown()),
+      draft_id: z.string().uuid(),
     }),
     permissions: ['hub.clinic.write'],
     confirmationPolicy: 'server_challenge',
     readOnlyHint: false,
-    async handler(ctx, input: {
-      confirmation_id: string;
-      encounter_id: string;
-      pet_id: string;
-      pet_name: string;
-      chief_complaint?: string | null;
-      anamnesis: Record<string, unknown>;
-      physical_exam: Record<string, unknown>;
-    }) {
-      const payload = {
-        encounter_id: input.encounter_id,
-        pet_id: input.pet_id,
-        pet_name: input.pet_name,
-        chief_complaint: input.chief_complaint ?? null,
-        anamnesis: input.anamnesis,
-        physical_exam: input.physical_exam,
-      };
+    destructiveHint: true,
+    async handler(ctx, input: { confirmation_id: string; draft_id: string }) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      const pending = await getConfirmation(input.confirmation_id);
+      if (!pending) return { status: 'invalid_state', message: 'Confirmação não encontrada.' };
+      if (pending.draftId && pending.draftId !== input.draft_id) {
+        return { status: 'invalid_state', message: 'A confirmação não pertence a este rascunho.' };
+      }
+      if (pending.requiresHumanApproval && !pending.humanApprovedAt) {
+        return {
+          status: 'needs_confirmation',
+          message: `Ainda falta a aprovação no PetMi: ${confirmationApprovalUrl(pending.id)}`,
+          confirmationId: pending.id,
+          data: { approval_url: confirmationApprovalUrl(pending.id) },
+        };
+      }
+
+      const loaded = await boundDraft(ctx, { draft_id: input.draft_id });
+      if (!loaded.ok) return loaded.error;
+      const frozen = pending.payload;
+      if (
+        Number(frozen.draft_revision) !== loaded.bound.draft.draftRevision ||
+        Number(frozen.clinical_revision) !== Number(loaded.chart.clinical_revision ?? 0)
+      ) {
+        return {
+          status: 'resource_conflict',
+          message: 'O rascunho ou o prontuário mudou. O rascunho foi preservado. Prepare o salvamento de novo.',
+          data: { draft_id: loaded.bound.draft.id },
+        };
+      }
+
       const consumed = await consumeConfirmation({
         confirmationId: input.confirmation_id,
         userId: ctx.userId,
         clinicId: ctx.clinicId,
         unitId: ctx.unitId,
-        actionId: CLINICAL_IDS.confirm,
-        payload,
+        actionId: CLINICAL_IDS.confirmSave,
+        payload: pending.payload,
       });
       if (!consumed.ok) {
         const messages = {
           not_found: 'Confirmação não encontrada.',
-          expired: 'Confirmação expirada. Prepare o rascunho novamente.',
-          mismatch: 'O conteúdo diverge do rascunho confirmado. Prepare novamente.',
+          expired: 'Confirmação expirada. Prepare o salvamento novamente.',
+          mismatch: 'A confirmação não confere com este rascunho.',
           consumed: 'Esta confirmação já foi utilizada.',
+          not_approved: 'Ainda falta a aprovação no PetMi.',
         } as const;
-        return { status: 'invalid_state', message: messages[consumed.reason] };
-      }
-
-      const applied = await applyEncounterClinicalPatch({
-        clinicId: ctx.clinicId,
-        encounterId: input.encounter_id,
-        patch: {
-          chief_complaint: input.chief_complaint,
-          anamnesis: input.anamnesis,
-          physical_exam: input.physical_exam,
-        },
-        actorUserId: ctx.userId,
-        source: ctx.provider,
-      });
-      if (!applied.ok) {
         return {
-          status: applied.status === 'not_found' ? 'not_found' : applied.status === 'invalid_state' ? 'invalid_state' : 'temporarily_unavailable',
-          message: applied.message,
-          encounterId: input.encounter_id,
-          petName: input.pet_name,
+          status: consumed.reason === 'not_approved' ? 'needs_confirmation' : 'invalid_state',
+          message: messages[consumed.reason],
         };
       }
 
+      const operations = (frozen.operations as ClinicalOperation[]) ?? [];
+      const written = await writeClinicalEncounter({
+        encounterId: loaded.bound.draft.encounterId,
+        clinicId: ctx.clinicId,
+        expectedRevision: Number(frozen.clinical_revision ?? 0),
+        actorUserId: ctx.userId,
+        source: 'chatgpt',
+        operations,
+        requiredUnitId: ctx.unitId,
+      });
+      if (!written.ok) {
+        await releaseConfirmation(input.confirmation_id);
+        return {
+          status: written.status === 409 ? 'resource_conflict' : written.status === 404 ? 'not_found' : 'invalid_state',
+          message: written.message,
+          encounterId: loaded.bound.draft.encounterId,
+          data: {
+            draft_id: loaded.bound.draft.id,
+            current_revision: written.currentRevision,
+            current: written.current,
+          },
+        };
+      }
+      await markDraftSaved(loaded.bound.draft.id);
       return {
         status: 'executed',
-        message: `Anamnese/exame de ${input.pet_name} salvos no atendimento.`,
-        encounterId: applied.encounterId,
-        petName: input.pet_name,
-        data: {
-          anamnesis: applied.anamnesis,
-          physical_exam: applied.physical_exam,
-          chief_complaint: applied.chief_complaint,
-          source: ctx.provider,
-        },
+        message: 'Rascunho salvo no prontuário.',
+        encounterId: loaded.bound.draft.encounterId,
+        data: { clinical_revision: written.clinicalRevision, changed_paths: written.changedPaths },
       };
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.listPrevious,
+    description: 'Lista atendimentos anteriores do pet do contexto. Somente leitura.',
+    kind: 'read',
+    inputSchema: boundIdSchema,
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'none',
+    readOnlyHint: true,
+    async handler(ctx, input: { context_id?: string; draft_id?: string }) {
+      const loaded = await boundDraft(ctx, input);
+      if (!loaded.ok) return loaded.error;
+      const petId = loaded.bound.draft.petId;
+      if (!petId) return { status: 'not_found', message: 'Este atendimento ainda não tem pet identificado.' };
+      const { data, error } = await supabaseAdmin
+        .from('hub_encounters')
+        .select('id, status, started_at, completed_at, chief_complaint, summary_notes')
+        .eq('clinic_id', ctx.clinicId)
+        .eq('pet_id', petId)
+        .eq('unit_id', ctx.unitId)
+        .is('deleted_at', null)
+        .order('started_at', { ascending: false })
+        .limit(20);
+      if (error) return { status: 'temporarily_unavailable', message: error.message };
+      return {
+        status: 'executed',
+        message: 'Atendimentos anteriores.',
+        data: { encounters: data ?? [] },
+      };
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.weightHistory,
+    description: 'Lista pesos registrados em physical_exam.weight_kg dos atendimentos do pet.',
+    kind: 'read',
+    inputSchema: boundIdSchema,
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'none',
+    readOnlyHint: true,
+    async handler(ctx, input: { context_id?: string; draft_id?: string }) {
+      const loaded = await boundDraft(ctx, input);
+      if (!loaded.ok) return loaded.error;
+      const petId = loaded.bound.draft.petId;
+      if (!petId) return { status: 'not_found', message: 'Este atendimento ainda não tem pet identificado.' };
+      const { data, error } = await supabaseAdmin
+        .from('hub_encounters')
+        .select('id, started_at, physical_exam')
+        .eq('clinic_id', ctx.clinicId)
+        .eq('pet_id', petId)
+        .eq('unit_id', ctx.unitId)
+        .is('deleted_at', null)
+        .order('started_at', { ascending: false })
+        .limit(30);
+      if (error) return { status: 'temporarily_unavailable', message: error.message };
+      const weights = (data ?? [])
+        .map((row) => {
+          const exam = (row as { physical_exam?: { weight_kg?: unknown } }).physical_exam;
+          return {
+            encounter_id: (row as { id: string }).id,
+            started_at: (row as { started_at: string | null }).started_at,
+            weight_kg: exam?.weight_kg ?? null,
+          };
+        })
+        .filter((row) => row.weight_kg != null && row.weight_kg !== '');
+      return { status: 'executed', message: 'Histórico de peso.', data: { weights } };
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.listExams,
+    description: 'Lista exames já existentes do pet do contexto. Não solicita exame novo.',
+    kind: 'read',
+    inputSchema: boundIdSchema,
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'none',
+    readOnlyHint: true,
+    async handler(ctx, input: { context_id?: string; draft_id?: string }) {
+      const loaded = await boundDraft(ctx, input);
+      if (!loaded.ok) return loaded.error;
+      const petId = loaded.bound.draft.petId;
+      if (!petId) return { status: 'not_found', message: 'Este atendimento ainda não tem pet identificado.' };
+      const { data, error } = await supabaseAdmin
+        .from('hub_clinical_exams')
+        .select('id, status, exam_type, requested_at, result_text, hub_encounter_id')
+        .eq('clinic_id', ctx.clinicId)
+        .eq('pet_id', petId)
+        .is('deleted_at', null)
+        .order('requested_at', { ascending: false })
+        .limit(30);
+      if (error) return { status: 'temporarily_unavailable', message: error.message };
+      return { status: 'executed', message: 'Exames existentes.', data: { exams: data ?? [] } };
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.listPrescriptions,
+    description: 'Lista prescrições já existentes do pet. Não emite receita.',
+    kind: 'read',
+    inputSchema: boundIdSchema,
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'none',
+    readOnlyHint: true,
+    async handler(ctx, input: { context_id?: string; draft_id?: string }) {
+      const loaded = await boundDraft(ctx, input);
+      if (!loaded.ok) return loaded.error;
+      const petId = loaded.bound.draft.petId;
+      if (!petId) return { status: 'not_found', message: 'Este atendimento ainda não tem pet identificado.' };
+      const { data, error } = await supabaseAdmin
+        .from('hub_prescriptions')
+        .select('id, status, prescribed_at, hub_encounter_id')
+        .eq('clinic_id', ctx.clinicId)
+        .eq('pet_id', petId)
+        .is('deleted_at', null)
+        .order('prescribed_at', { ascending: false })
+        .limit(20);
+      if (error) return { status: 'temporarily_unavailable', message: error.message };
+      return { status: 'executed', message: 'Prescrições existentes.', data: { prescriptions: data ?? [] } };
     },
   });
 }

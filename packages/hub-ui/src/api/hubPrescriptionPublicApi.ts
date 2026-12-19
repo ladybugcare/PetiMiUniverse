@@ -32,6 +32,7 @@ export type HubPublicPrescriptionPayload = {
     phone?: string | null;
     email?: string | null;
     address_line?: string | null;
+    photo_url?: string | null;
   };
   pet: {
     name: string;

@@ -96,7 +96,7 @@ import {
   resolveEncounterCompleteBlockReason,
 } from './clinicalCompleteBlockReason';
 import { petAgeDetailedLabel } from '../pets/petAge';
-import { useDebouncedSave } from '../../hooks/useDebouncedSave';
+import { useDebouncedSave, type ClinicalConflict } from '../../hooks/useDebouncedSave';
 import './clinica-page.css';
 
 // ── Debounced auto-save ──────────────────────────────────────────────────────
@@ -167,6 +167,8 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
   const [evTitle, setEvTitle] = useState('');
   const [evBody, setEvBody] = useState('');
   const [saveHint, setSaveHint] = useState('');
+  const [clinicalConflict, setClinicalConflict] = useState<ClinicalConflict | null>(null);
+  const clinicalRevisionRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [completing, setCompleting] = useState(false);
@@ -227,12 +229,30 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     changed_by_member: { id: string; full_name: string } | null;
   }>>([]);
 
-  const onSaved = useCallback(() => {
+  const onSaved = useCallback((clinicalRevision?: number) => {
+    if (typeof clinicalRevision === 'number') {
+      clinicalRevisionRef.current = clinicalRevision;
+      setEncounter((prev) => (prev ? { ...prev, clinical_revision: clinicalRevision } : prev));
+    }
+    setClinicalConflict(null);
     setSaveHint('Salvo');
     setTimeout(() => setSaveHint(''), 2000);
   }, []);
 
-  const { queue, flush } = useDebouncedSave(encounterId, clinicId, canWrite, onSaved);
+  const onClinicalConflict = useCallback((conflict: ClinicalConflict) => {
+    setClinicalConflict(conflict);
+    setSaveHint('Conflito de revisão');
+  }, []);
+
+  const { queueOps, flush, releaseConflict, discardPending } = useDebouncedSave(
+    encounterId,
+    clinicId,
+    canWrite,
+    onSaved,
+    700,
+    () => clinicalRevisionRef.current,
+    onClinicalConflict,
+  );
 
   const load = useCallback(async () => {
     if (!clinicId || !encounterId) return;
@@ -242,6 +262,8 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     try {
       const { encounter: enc } = await hubEncountersApi.get(encounterId, clinicId);
       setEncounter(enc);
+      clinicalRevisionRef.current = enc.clinical_revision ?? 0;
+      if (!keepContent) setClinicalConflict(null);
       const [fl, ev] = await Promise.all([
         enc.pet_id ? hubClinicalApi.listPetFlags(clinicId, enc.pet_id) : Promise.resolve({ flags: [] }),
         enc.pet_id ? hubClinicalApi.listEvents(clinicId, enc.pet_id) : Promise.resolve({ events: [] }),
@@ -295,14 +317,22 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
 
   const patchField = (key: string, value: unknown) => {
     setEncounter((prev) => (prev ? { ...prev, [key]: value } : prev));
-    queue({ [key]: value });
+    queueOps([
+      value == null || value === ''
+        ? { op: 'clear', path: key }
+        : { op: 'replace', path: key, value },
+    ]);
   };
 
   const patchNested = (root: 'anamnesis' | 'physical_exam' | 'diagnosis', field: string, value: unknown) => {
     setEncounter((prev) => {
       if (!prev) return prev;
       const block = { ...(prev[root] as Record<string, unknown>), [field]: value };
-      queue({ [root]: block });
+      queueOps([
+        value == null || value === ''
+          ? { op: 'clear', path: `${root}.${field}` }
+          : { op: 'replace', path: `${root}.${field}`, value },
+      ]);
       return { ...prev, [root]: block };
     });
   };
@@ -311,7 +341,13 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     setEncounter((prev) => {
       if (!prev) return prev;
       const block = { ...(prev.anamnesis as Record<string, unknown>), ...fields };
-      queue({ anamnesis: block });
+      queueOps(
+        Object.entries(fields).map(([field, value]) =>
+          value == null || value === ''
+            ? { op: 'clear' as const, path: `anamnesis.${field}` }
+            : { op: 'replace' as const, path: `anamnesis.${field}`, value },
+        ),
+      );
       return { ...prev, anamnesis: block };
     });
   };
@@ -421,6 +457,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
         physical_exam: encounter?.physical_exam,
         diagnosis: encounter?.diagnosis,
         hub_staff_member_id: encounter?.hub_staff_member_id,
+        expected_revision: encounter?.clinical_revision ?? clinicalRevisionRef.current,
       });
       setEncounter(enc);
       setAmendOpen(false);
@@ -855,6 +892,48 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
             <p className="hub-clientes__muted" style={{ marginTop: 8, marginBottom: 0 }}>
               Comece pela seção Consulta (queixa) ou Anamnese / Exame físico / Diagnóstico.
             </p>
+          </div>
+        ) : null}
+
+        {clinicalConflict ? (
+          <div className="hub-clinic-banner hub-cws-banner" role="alert">
+            <p style={{ margin: 0 }}>
+              <strong>O prontuário mudou em outro lugar.</strong> O que você digitou continua nesta tela.
+            </p>
+            <p className="hub-clientes__muted" style={{ marginTop: 8 }}>{clinicalConflict.message}</p>
+            {clinicalConflict.current ? (
+              <pre style={{ whiteSpace: 'pre-wrap', marginTop: 8 }}>
+                {JSON.stringify(clinicalConflict.current, null, 2)}
+              </pre>
+            ) : null}
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button
+                type="button"
+                className="hub-btn"
+                onClick={() => {
+                  if (typeof clinicalConflict.currentRevision === 'number') {
+                    clinicalRevisionRef.current = clinicalConflict.currentRevision;
+                  }
+                  releaseConflict();
+                  setClinicalConflict(null);
+                  setSaveHint('Revise e salve de novo');
+                  void flush();
+                }}
+              >
+                Revisar e salvar o que digitei
+              </button>
+              <button
+                type="button"
+                className="hub-btn hub-btn--ghost"
+                onClick={() => {
+                  discardPending();
+                  setClinicalConflict(null);
+                  void load();
+                }}
+              >
+                Recarregar o prontuário
+              </button>
+            </div>
           </div>
         ) : null}
 

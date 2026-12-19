@@ -66,6 +66,26 @@ describe('publicPrescriptionResponse', () => {
       medications: [{ medication_name: 'Dipirona' }],
     });
     expect(payload?.content_hash_short).toContain('…');
+    expect(payload?.clinic.photo_url).toBeNull();
+  });
+
+  it('buildPublicPrescriptionPayload inclui photo_url quando o snapshot tem logo', () => {
+    const payload = buildPublicPrescriptionPayload({
+      id: 'doc-logo',
+      clinic_id: snapshot.clinic.id,
+      version_no: 1,
+      validation_code: 'RX-AB12-CD34',
+      content_hash: 'a'.repeat(64),
+      issued_at: snapshot.issued_at,
+      expires_at: '2099-01-01T00:00:00.000Z',
+      revoked_at: null,
+      snapshot: {
+        ...snapshot,
+        clinic: { ...snapshot.clinic, photo_url: 'https://cdn.example/clinics/logo.png' },
+      },
+    });
+
+    expect(payload?.clinic.photo_url).toBe('https://cdn.example/clinics/logo.png');
   });
 
   it('buildPublicPrescriptionPayload retorna null sem snapshot', () => {

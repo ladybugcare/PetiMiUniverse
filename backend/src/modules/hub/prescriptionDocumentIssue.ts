@@ -98,7 +98,7 @@ export async function loadPrescriptionIssueContext(
     .select(
       `
       *,
-      clinic:clinics(id, name, phone, email, address, city, state),
+      clinic:clinics(id, name, phone, email, address, city, state, photo_url),
       pet:hub_pets(id, name, species, breed, birth_date),
       guardian:hub_guardians(
         id, full_name, phone, tax_id, id_doc_number,

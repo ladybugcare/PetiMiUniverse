@@ -421,6 +421,14 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 
 219. **`219_alter_hub_clinic_settings_guardian_cpf_required.sql`** — Preferência `guardian_cpf_required` em `hub_clinic_settings` (default `true`). Permite tornar o CPF opcional no cadastro de tutor PF; CNPJ de empresa continua obrigatório na API. Executar depois de 016.
 
+220. **`220_petmi_connect_phase2_security.sql`** — PetMi Connect Fase 2: confirmação humana, idempotência por payload e índices. Executar depois de 183.
+
+221. **`221_hub_encounters_clinical_revision.sql`** — Revisão clínica de encounters independente de `updated_at`.
+
+222. **`222_hub_assistant_clinical_drafts.sql`** — Rascunhos clínicos do assistente. Executar depois de 183 e 221.
+
+223. **`223_hub_recebe_infinite_tap.sql`** — Canal InfiniteTap no Petmi Recebe: `channel` inclui `infinite_tap`, `slug` nullable, `capture_method` inclui `debit_card`, inbox `tap_return`/`tap_manual_confirm`, tabela `hub_payment_tap_handoffs`. Executar depois de 203.
+
 ### Fiscal — rascunhos aguardando aprovação (`pending_approval_fiscal/`)
 
 > **NÃO APLICAR** até GO formal de `ADR-F02` / `ADR-F03`. Numeração reservada **195–198** para não colidir com G-03 (194/199).

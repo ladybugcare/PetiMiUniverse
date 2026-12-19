@@ -43,6 +43,41 @@ describe('prescriptionValidation', () => {
     expect(hash1).toHaveLength(64);
   });
 
+  it('buildPrescriptionSnapshot congela photo_url da clínica', () => {
+    const snapshot = buildPrescriptionSnapshot({
+      prescriptionId: '11111111-1111-4111-8111-111111111111',
+      documentVersion: 1,
+      issuedAt: '2026-07-01T12:00:00.000Z',
+      notes: null,
+      clinic: {
+        id: '22222222-2222-4222-8222-222222222222',
+        name: 'Clínica Teste',
+        photo_url: 'https://cdn.example/clinics/logo.png',
+      },
+      pet: { id: '33333333-3333-4333-8333-333333333333', name: 'Rex', species: 'Canino', breed: 'SRD' },
+      guardian: { id: '44444444-4444-4444-8444-444444444444', full_name: 'Maria' },
+      veterinarian: {
+        id: '55555555-5555-4555-8555-555555555555',
+        full_name: 'Dr. João',
+        crmv: '12345',
+        crmv_uf: 'SP',
+        signature_image_url: null,
+        stamp_image_url: null,
+      },
+      items: [
+        {
+          medication_name: 'Dipirona',
+          concentration: '500mg',
+          posology: '1x ao dia',
+          order_index: 0,
+        },
+      ],
+    });
+
+    expect(snapshot.clinic.photo_url).toBe('https://cdn.example/clinics/logo.png');
+    expect(computeContentHash(snapshot)).toHaveLength(64);
+  });
+
   it('normalizeMedicationItem faz fallback de dosage/frequency legados', () => {
     const med = normalizeMedicationItem({
       medication_name: 'Amoxicilina',

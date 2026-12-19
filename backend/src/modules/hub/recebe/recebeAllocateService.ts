@@ -1,19 +1,28 @@
 import { supabaseAdmin } from '../../../config/supabase.js';
 import { recalculateReceivableFromPosted } from '../hubFinanceLedger.js';
 import { openPaymentException } from './recebeExceptions.js';
+import { mapAllocatePaymentMethod } from './recebeTapLogic.js';
 
 export async function allocateProviderTransaction(opts: {
   clinicId: string;
   providerTransactionId: string;
-  captureMethod?: 'pix' | 'credit_card' | null;
+  captureMethod?: 'pix' | 'credit_card' | 'debit_card' | null;
   actorUserId?: string | null;
+  /** Tap: método desconhecido não cai em pix. */
+  requireKnownMethod?: boolean;
 }) {
-  const method =
-    opts.captureMethod === 'credit_card'
-      ? 'credit_card'
-      : opts.captureMethod === 'pix'
-        ? 'pix'
-        : 'pix';
+  const method = mapAllocatePaymentMethod(opts.captureMethod, {
+    requireKnown: opts.requireKnownMethod === true,
+  });
+  if (!method) {
+    await openPaymentException({
+      clinicId: opts.clinicId,
+      providerTransactionId: opts.providerTransactionId,
+      kind: 'allocation_failed',
+      payload: { error: 'capture_method_required' },
+    });
+    return { ok: false as const, error: 'capture_method_required' };
+  }
 
   const { data: rpc, error } = await supabaseAdmin.rpc('hub_allocate_provider_transaction', {
     p_clinic_id: opts.clinicId,

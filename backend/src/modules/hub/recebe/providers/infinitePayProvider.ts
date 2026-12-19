@@ -1,3 +1,4 @@
+import { buildInfiniteTapDeeplink } from '../recebeTapLogic.js';
 import type {
   CreateCheckoutLinkInput,
   CreateCheckoutLinkResult,
@@ -15,6 +16,19 @@ function asRecord(v: unknown): Record<string, unknown> {
 
 export class InfinitePayProvider implements TutorPaymentProvider {
   readonly id = 'infinitepay' as const;
+  readonly capabilities = ['checkout_link', 'infinite_tap'] as const;
+
+  buildInfiniteTapDeeplink(input: {
+    amountCents: number;
+    paymentMethod: 'credit' | 'debit';
+    installments: number;
+    orderId: string;
+    resultUrl: string;
+    handle?: string | null;
+    docNumber?: string | null;
+  }): string {
+    return buildInfiniteTapDeeplink(input);
+  }
 
   async createCheckoutLink(input: CreateCheckoutLinkInput): Promise<CreateCheckoutLinkResult> {
     const requestPayload: Record<string, unknown> = {

@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import QRCode from 'react-qr-code';
 import {
   Check,
   Copy,
+  CreditCard,
   ExternalLink,
   Link2,
   MessageCircle,
@@ -12,7 +14,13 @@ import { usePermissions } from '@petimi/web-core';
 import { HubSidePanel } from '../../components/HubSidePanel';
 import { HubLoading } from '../../components/HubLoading';
 import { useAlert } from '../../components/AlertProvider';
-import { hubRecebeApi, type HubRecebeIntent } from '../../api/hubRecebeApi';
+import { hubComandaApi } from '../../api/hubComandaApi';
+import {
+  hubRecebeApi,
+  type HubRecebeIntent,
+  type HubRecebeTapHandoff,
+  type HubRecebeTapTransaction,
+} from '../../api/hubRecebeApi';
 import {
   buildWhatsAppMessageRecebeCheckout,
   formatBrlLabel,
@@ -24,6 +32,14 @@ import {
   ensureRecebeComandaLink,
   type RecebeLinkCustomer,
 } from './recebeLinkActions';
+import {
+  TAP_CANCEL_COPY,
+  isHubMobileViewport,
+  shouldShowTapCta,
+  tapPanelPhase,
+  tapStatusLabel,
+  tokenFromTapQrUrl,
+} from './recebeTapUi';
 import '../clientes/clientes.css';
 import './hub-finance-page.css';
 
@@ -66,6 +82,14 @@ function statusLabel(status: string): string {
   }
 }
 
+function ymdLocalToday(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 /**
  * Side panel — gerar, copiar, WhatsApp e cancelar cobrança Petmi Recebe.
  */
@@ -94,8 +118,20 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [tapEnabled, setTapEnabled] = useState(false);
+  const [mode, setMode] = useState<'link' | 'tap'>('link');
+  const [tapMethod, setTapMethod] = useState<'credit' | 'debit'>('credit');
+  const [tapInstallments, setTapInstallments] = useState(1);
+  const [qrUrl, setQrUrl] = useState<string | null>(null);
+  const [handoff, setHandoff] = useState<HubRecebeTapHandoff | null>(null);
+  const [transaction, setTransaction] = useState<HubRecebeTapTransaction | null>(null);
+  const [confirmNsu, setConfirmNsu] = useState('');
+  const [confirmAut, setConfirmAut] = useState('');
 
   const firstName = useMemo(() => guardianFirstName(customer?.name), [customer?.name]);
+  const showTap = shouldShowTapCta({ sourceType, tapEnabled, canCreate });
+  const isTapIntent = intent?.channel === 'infinite_tap';
+  const mobile = isHubMobileViewport();
 
   const amountLabel = useMemo(() => {
     if (intent?.amount_cents != null) return brlFromCents(Number(intent.amount_cents));
@@ -125,16 +161,57 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
     [onIntentReady, syncMessage],
   );
 
+  const pollTap = useCallback(
+    async (intentId: string) => {
+      const status = await hubRecebeApi.getTapIntent(intentId, clinicId);
+      applyIntent(status.intent);
+      setHandoff(status.handoff);
+      setTransaction(status.transaction);
+      const payload = status.handoff?.return_payload || {};
+      if (payload.nsu) setConfirmNsu((prev) => prev || String(payload.nsu));
+      if (payload.aut) setConfirmAut((prev) => prev || String(payload.aut));
+      return status;
+    },
+    [applyIntent, clinicId],
+  );
+
   const loadOpenIntent = useCallback(async () => {
     if (!clinicId || !sourceId) return;
     setLoading(true);
     try {
+      const status = await hubRecebeApi.getStatus(clinicId);
+      setTapEnabled(Boolean(status.tap_enabled));
       const { intents } = await hubRecebeApi.listIntents(clinicId, sourceType, sourceId);
+      const openTap = intents.find((i) => i.status === 'open' && i.channel === 'infinite_tap') || null;
       const openIntent =
+        openTap ||
         intents.find((i) => i.status === 'open' && i.checkout_url) ||
         intents.find((i) => i.status === 'open') ||
         null;
       applyIntent(openIntent);
+      if (openTap) {
+        setMode('tap');
+        const tapStatus = await pollTap(openTap.id);
+        const payload = (openTap.request_payload || tapStatus.intent.request_payload || {}) as Record<
+          string,
+          unknown
+        >;
+        if (payload.payment_method === 'debit') setTapMethod('debit');
+        if (payload.installments) setTapInstallments(Number(payload.installments) || 1);
+        if (tapStatus.handoff?.status === 'pending') {
+          try {
+            const reissued = await hubRecebeApi.reissueTapHandoff(openTap.id, clinicId);
+            setQrUrl(reissued.qr_url);
+          } catch {
+            setQrUrl(null);
+          }
+        }
+      } else {
+        setMode('link');
+        setQrUrl(null);
+        setHandoff(null);
+        setTransaction(null);
+      }
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Erro ao carregar cobrança online');
       setIntent(null);
@@ -142,13 +219,34 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  }, [applyIntent, clinicId, showError, sourceId, sourceType]);
+  }, [applyIntent, clinicId, pollTap, showError, sourceId, sourceType]);
 
   useEffect(() => {
     if (!open) return;
     setConfirmCancel(false);
     void loadOpenIntent();
   }, [open, loadOpenIntent]);
+
+  useEffect(() => {
+    if (!open || !isTapIntent || !intent?.id || transaction) return;
+    const timer = window.setInterval(() => {
+      void pollTap(intent.id).catch(() => undefined);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [intent?.id, isTapIntent, open, pollTap, transaction]);
+
+  const resolveReceivableIds = async (): Promise<string[]> => {
+    const current = (receivableIds ?? []).filter(Boolean);
+    if (current.length) return current;
+    if (sourceType !== 'comanda') return [];
+    const checkout = await hubComandaApi.checkout(sourceId, {
+      clinic_id: clinicId,
+      grouping: 'all',
+      action: 'leave_pending',
+      due_date: ymdLocalToday(),
+    });
+    return (checkout.receivable_ids ?? []).filter(Boolean);
+  };
 
   const onGenerate = async (forceNew = false) => {
     if (!canCreate) return;
@@ -185,6 +283,43 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
       onChanged?.();
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Não foi possível gerar o link');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onGenerateTap = async () => {
+    if (!canCreate || sourceType !== 'comanda') return;
+    setBusy(true);
+    try {
+      const ids = await resolveReceivableIds();
+      if (!ids.length) throw new Error('Não há recebível em aberto para cobrar');
+      const created = await hubRecebeApi.createTapIntent({
+        clinic_id: clinicId,
+        source_type: 'comanda',
+        source_id: sourceId,
+        receivable_ids: ids,
+        payment_method: tapMethod,
+        installments: tapMethod === 'debit' ? 1 : tapInstallments,
+        guardian_id: guardianId,
+      });
+      applyIntent(created.intent);
+      setQrUrl(created.qr_url);
+      setMode('tap');
+      setHandoff({
+        id: created.handoff_id,
+        status: 'pending',
+        expires_at: created.handoff_expires_at,
+      });
+      showSuccess('Cobrança por aproximação gerada');
+      onChanged?.();
+      const token = tokenFromTapQrUrl(created.qr_url);
+      if (mobile && token) {
+        window.location.assign(`/hub/recebe/tap/${encodeURIComponent(token)}`);
+      }
+    } catch (e: unknown) {
+      const err = e as Error & { body?: { error?: string } };
+      showError(err.body?.error || err.message || 'Não foi possível iniciar a aproximação');
     } finally {
       setBusy(false);
     }
@@ -235,11 +370,14 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
     }
     setBusy(true);
     try {
-      const res = await hubRecebeApi.cancelIntent(intent.id, clinicId);
+      const res = isTapIntent
+        ? await hubRecebeApi.cancelTapIntent(intent.id, clinicId)
+        : await hubRecebeApi.cancelIntent(intent.id, clinicId);
       setIntent(res.intent);
       setMessage('');
+      setQrUrl(null);
       setConfirmCancel(false);
-      showSuccess(res.already ? 'Cobrança já estava cancelada' : 'Cobrança online cancelada');
+      showSuccess(res.already ? 'Cobrança já estava cancelada' : 'Cobrança cancelada');
       onChanged?.();
     } catch (e: unknown) {
       const err = e as Error & { error?: string; body?: { error?: string } };
@@ -249,15 +387,64 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
     }
   };
 
+  const onConfirmTap = async () => {
+    if (!intent?.id || !confirmNsu.trim()) {
+      showError('Informe o NSU da transação InfiniteTap');
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = handoff?.return_payload || {};
+      const snap = (intent.request_payload || {}) as Record<string, unknown>;
+      const method = snap.payment_method === 'debit' || tapMethod === 'debit' ? 'debit' : 'credit';
+      const installments = method === 'debit' ? 1 : Number(snap.installments || tapInstallments) || 1;
+      const out = await hubRecebeApi.confirmTapIntent(intent.id, {
+        clinic_id: clinicId,
+        nsu: confirmNsu.trim(),
+        aut: confirmAut.trim() || null,
+        amount_cents: intent.amount_cents,
+        capture_method: method === 'debit' ? 'debit_card' : 'credit_card',
+        installments,
+        handle: payload.handle || null,
+        merchant_document: payload.merchant_document || null,
+      });
+      if (out.allocated) {
+        showSuccess('Pagamento confirmado e lançado no caixa');
+        onChanged?.();
+      } else {
+        showError(out.reason || 'Pagamento registrado para revisão, sem baixa automática');
+      }
+      await pollTap(intent.id);
+    } catch (e: unknown) {
+      const err = e as Error & { body?: { error?: string } };
+      showError(err.body?.error || err.message || 'Não foi possível confirmar');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const isActive = intent?.status === 'open' && Boolean(intent.checkout_url);
   const phoneOk = Boolean(waMeUrlWithText(customer?.phone_number, 'x'));
+  const tapPhase = tapPanelPhase({
+    intentStatus: intent?.status,
+    handoffStatus: handoff?.status,
+    allocated: transaction?.accounting_status === 'allocated',
+    hasReturnNsu: Boolean(handoff?.return_payload?.nsu),
+  });
+  const tapToken = tokenFromTapQrUrl(qrUrl);
 
   return (
     <HubSidePanel
       open={open}
       onClose={onClose}
-      title="Pagamento online"
-      titleIcon={<Link2 size={18} strokeWidth={2} aria-hidden />}
+      title={isTapIntent || mode === 'tap' ? 'Pagamento' : 'Pagamento online'}
+      titleIcon={
+        isTapIntent || mode === 'tap' ? (
+          <CreditCard size={18} strokeWidth={2} aria-hidden />
+        ) : (
+          <Link2 size={18} strokeWidth={2} aria-hidden />
+        )
+      }
       subtitle="Petmi Recebe · InfinitePay"
       size="default"
       contentKey={`${sourceType}:${sourceId}`}
@@ -266,7 +453,7 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
           <button type="button" className="hub-clientes__btn hub-clientes__btn--ghost" onClick={onClose}>
             Fechar
           </button>
-          {canCreate ? (
+          {canCreate && mode === 'link' && !isTapIntent ? (
             <button
               type="button"
               className="hub-clientes__btn hub-clientes__btn--primary"
@@ -284,101 +471,237 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
         <HubLoading variant="block" label="Carregando cobrança online…" />
       ) : (
         <div className="hub-recebe-panel" style={{ display: 'grid', gap: 16 }}>
-          <section
-            style={{
-              padding: 12,
-              borderRadius: 10,
-              border: '1px solid #f0ebe6',
-              background: '#faf8f6',
-            }}
-          >
-            <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#2d1e1c' }}>
-              {intent ? statusLabel(String(intent.status)) : 'Sem link gerado'}
-            </p>
-            <p style={{ margin: '4px 0 0', fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
-              {intent
-                ? `${amountLabel} · válido até ${new Date(intent.valid_until).toLocaleString('pt-BR')}`
-                : 'Gere o link para cobrar o tutor no checkout InfinitePay.'}
-            </p>
-          </section>
-
-          {isActive ? (
-            <section style={{ display: 'grid', gap: 8 }}>
-              <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#2d1e1c' }}>Ações do link</p>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <button
-                  type="button"
-                  className="hub-clientes__btn hub-clientes__btn--secondary"
-                  disabled={busy}
-                  onClick={() => void onCopyLink()}
-                >
-                  {copiedLink ? <Check size={16} /> : <Copy size={16} />}
-                  {copiedLink ? 'Copiado' : 'Copiar link'}
-                </button>
-                <a
-                  className="hub-clientes__btn hub-clientes__btn--secondary"
-                  href={intent!.checkout_url!}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <ExternalLink size={16} />
-                  Abrir checkout
-                </a>
-              </div>
-            </section>
-          ) : null}
-
-          <section style={{ display: 'grid', gap: 8 }}>
-            <label style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#2d1e1c' }} htmlFor="recebe-wa-msg">
-              Mensagem para o tutor
-            </label>
-            <textarea
-              id="recebe-wa-msg"
-              className="hub-clientes__input"
-              rows={8}
-              value={message}
-              disabled={!isActive || busy}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder={
-                isActive
-                  ? 'Mensagem com o link de pagamento…'
-                  : 'Gere o link para montar a mensagem automaticamente.'
-              }
-              style={{ resize: 'vertical', lineHeight: 1.45 }}
-            />
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {showTap && !isActive ? (
+            <div style={{ display: 'flex', gap: 8 }}>
               <button
                 type="button"
-                className="hub-clientes__btn hub-clientes__btn--secondary"
-                disabled={!isActive || busy || !message.trim()}
-                onClick={() => void onCopyMessage()}
+                className={`hub-clientes__btn ${mode === 'link' ? 'hub-clientes__btn--primary' : 'hub-clientes__btn--secondary'}`}
+                onClick={() => setMode('link')}
               >
-                {copiedMsg ? <Check size={16} /> : <Copy size={16} />}
-                {copiedMsg ? 'Mensagem copiada' : 'Copiar mensagem'}
+                Link ao tutor
               </button>
               <button
                 type="button"
-                className="hub-clientes__btn hub-clientes__btn--primary"
-                disabled={!isActive || busy || !message.trim() || !phoneOk}
-                title={
-                  !phoneOk
-                    ? 'Cadastre o telefone do tutor para usar o WhatsApp'
-                    : 'Abrir WhatsApp com a mensagem'
-                }
-                onClick={onWhatsApp}
+                className={`hub-clientes__btn ${mode === 'tap' ? 'hub-clientes__btn--primary' : 'hub-clientes__btn--secondary'}`}
+                onClick={() => setMode('tap')}
               >
-                <MessageCircle size={16} />
-                Enviar no WhatsApp
+                Aproximação
               </button>
             </div>
-            {!phoneOk ? (
-              <p style={{ margin: 0, fontSize: 12, color: '#7a6060' }}>
-                Sem telefone no tutor: use «Copiar mensagem» ou atualize o cadastro.
-              </p>
-            ) : null}
-          </section>
+          ) : null}
 
-          {canCreate && intent && intent.status === 'open' ? (
+          {mode === 'tap' || isTapIntent ? (
+            <>
+              <section
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  border: '1px solid #f0ebe6',
+                  background: '#faf8f6',
+                }}
+              >
+                <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#2d1e1c' }}>
+                  {tapStatusLabel(tapPhase)}
+                </p>
+                <p style={{ margin: '4px 0 0', fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
+                  {intent
+                    ? `${amountLabel} · válido até ${new Date(intent.valid_until).toLocaleString('pt-BR')}`
+                    : 'Cobre no celular da clínica. A baixa só ocorre depois da confirmação no caixa.'}
+                </p>
+              </section>
+
+              {!isTapIntent ? (
+                <section style={{ display: 'grid', gap: 8 }}>
+                  <label style={{ fontSize: 13, fontWeight: 600 }} htmlFor="tap-method">
+                    Meio
+                  </label>
+                  <select
+                    id="tap-method"
+                    className="hub-clientes__input"
+                    value={tapMethod}
+                    onChange={(e) => {
+                      const next = e.target.value === 'debit' ? 'debit' : 'credit';
+                      setTapMethod(next);
+                      if (next === 'debit') setTapInstallments(1);
+                    }}
+                  >
+                    <option value="credit">Crédito</option>
+                    <option value="debit">Débito</option>
+                  </select>
+                  {tapMethod === 'credit' ? (
+                    <>
+                      <label style={{ fontSize: 13, fontWeight: 600 }} htmlFor="tap-installments">
+                        Parcelas
+                      </label>
+                      <input
+                        id="tap-installments"
+                        className="hub-clientes__input"
+                        type="number"
+                        min={1}
+                        max={12}
+                        value={tapInstallments}
+                        onChange={(e) => setTapInstallments(Math.max(1, Number(e.target.value) || 1))}
+                      />
+                    </>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="hub-clientes__btn hub-clientes__btn--primary"
+                    disabled={busy}
+                    onClick={() => void onGenerateTap()}
+                  >
+                    {busy ? 'Aguarde…' : mobile ? 'Abrir InfinitePay' : 'Gerar QR de aproximação'}
+                  </button>
+                </section>
+              ) : null}
+
+              {isTapIntent && qrUrl && !mobile ? (
+                <section style={{ display: 'grid', gap: 8, justifyItems: 'center' }}>
+                  <QRCode value={qrUrl} size={196} />
+                  <p style={{ margin: 0, fontSize: 12, color: '#7a6060', textAlign: 'center' }}>
+                    Leia com o celular da clínica. O QR não contém chave nem o aplicativo InfinitePay.
+                  </p>
+                </section>
+              ) : null}
+
+              {isTapIntent && mobile && tapToken ? (
+                <a
+                  className="hub-clientes__btn hub-clientes__btn--primary"
+                  href={`/hub/recebe/tap/${encodeURIComponent(tapToken)}`}
+                >
+                  Abrir InfinitePay
+                </a>
+              ) : null}
+
+              {isTapIntent && intent?.status === 'open' && !transaction ? (
+                <section style={{ display: 'grid', gap: 8 }}>
+                  <p style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Confirmar pagamento</p>
+                  <p style={{ margin: 0, fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
+                    Confira NSU e comprovante no app InfinitePay. O retorno do celular não liquida
+                    sozinho.
+                  </p>
+                  <input
+                    className="hub-clientes__input"
+                    placeholder="NSU"
+                    value={confirmNsu}
+                    onChange={(e) => setConfirmNsu(e.target.value)}
+                  />
+                  <input
+                    className="hub-clientes__input"
+                    placeholder="AUT (opcional)"
+                    value={confirmAut}
+                    onChange={(e) => setConfirmAut(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="hub-clientes__btn hub-clientes__btn--primary"
+                    disabled={busy || !confirmNsu.trim()}
+                    onClick={() => void onConfirmTap()}
+                  >
+                    Confirmar e lançar
+                  </button>
+                </section>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <section
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  border: '1px solid #f0ebe6',
+                  background: '#faf8f6',
+                }}
+              >
+                <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#2d1e1c' }}>
+                  {intent ? statusLabel(String(intent.status)) : 'Sem link gerado'}
+                </p>
+                <p style={{ margin: '4px 0 0', fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
+                  {intent
+                    ? `${amountLabel} · válido até ${new Date(intent.valid_until).toLocaleString('pt-BR')}`
+                    : 'Gere o link para cobrar o tutor no checkout InfinitePay.'}
+                </p>
+              </section>
+
+              {isActive ? (
+                <section style={{ display: 'grid', gap: 8 }}>
+                  <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#2d1e1c' }}>Ações do link</p>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="hub-clientes__btn hub-clientes__btn--secondary"
+                      disabled={busy}
+                      onClick={() => void onCopyLink()}
+                    >
+                      {copiedLink ? <Check size={16} /> : <Copy size={16} />}
+                      {copiedLink ? 'Copiado' : 'Copiar link'}
+                    </button>
+                    <a
+                      className="hub-clientes__btn hub-clientes__btn--secondary"
+                      href={intent!.checkout_url!}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <ExternalLink size={16} />
+                      Abrir checkout
+                    </a>
+                  </div>
+                </section>
+              ) : null}
+
+              <section style={{ display: 'grid', gap: 8 }}>
+                <label style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#2d1e1c' }} htmlFor="recebe-wa-msg">
+                  Mensagem para o tutor
+                </label>
+                <textarea
+                  id="recebe-wa-msg"
+                  className="hub-clientes__input"
+                  rows={8}
+                  value={message}
+                  disabled={!isActive || busy}
+                  onChange={(e) => setMessage(e.target.value)}
+                  placeholder={
+                    isActive
+                      ? 'Mensagem com o link de pagamento…'
+                      : 'Gere o link para montar a mensagem automaticamente.'
+                  }
+                  style={{ resize: 'vertical', lineHeight: 1.45 }}
+                />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="hub-clientes__btn hub-clientes__btn--secondary"
+                    disabled={!isActive || busy || !message.trim()}
+                    onClick={() => void onCopyMessage()}
+                  >
+                    {copiedMsg ? <Check size={16} /> : <Copy size={16} />}
+                    {copiedMsg ? 'Mensagem copiada' : 'Copiar mensagem'}
+                  </button>
+                  <button
+                    type="button"
+                    className="hub-clientes__btn hub-clientes__btn--primary"
+                    disabled={!isActive || busy || !message.trim() || !phoneOk}
+                    title={
+                      !phoneOk
+                        ? 'Cadastre o telefone do tutor para usar o WhatsApp'
+                        : 'Abrir WhatsApp com a mensagem'
+                    }
+                    onClick={onWhatsApp}
+                  >
+                    <MessageCircle size={16} />
+                    Enviar no WhatsApp
+                  </button>
+                </div>
+                {!phoneOk ? (
+                  <p style={{ margin: 0, fontSize: 12, color: '#7a6060' }}>
+                    Sem telefone no tutor: use «Copiar mensagem» ou atualize o cadastro.
+                  </p>
+                ) : null}
+              </section>
+            </>
+          )}
+
+          {canCreate && intent && intent.status === 'open' && !transaction ? (
             <section
               style={{
                 paddingTop: 8,
@@ -393,8 +716,9 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
                     Confirmar cancelamento?
                   </p>
                   <p style={{ margin: 0, fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
-                    O link deixa de valer no Hub. O checkout na InfinitePay pode ainda abrir, mas o
-                    pagamento não será alocado automaticamente. Não estorna pagamento já confirmado.
+                    {isTapIntent
+                      ? TAP_CANCEL_COPY
+                      : 'O link deixa de valer no Hub. O checkout na InfinitePay pode ainda abrir, mas o pagamento não será alocado automaticamente. Não estorna pagamento já confirmado.'}
                   </p>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     <button
@@ -420,7 +744,9 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
               ) : (
                 <>
                   <p style={{ margin: 0, fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
-                    Cancelar invalida o link no Hub. Não estorna pagamento já confirmado.
+                    {isTapIntent
+                      ? TAP_CANCEL_COPY
+                      : 'Cancelar invalida o link no Hub. Não estorna pagamento já confirmado.'}
                   </p>
                   <button
                     type="button"
@@ -430,14 +756,14 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
                     style={{ color: '#b91c1c', justifySelf: 'start' }}
                   >
                     <Ban size={16} />
-                    Cancelar cobrança online
+                    {isTapIntent ? 'Cancelar aproximação' : 'Cancelar cobrança online'}
                   </button>
                 </>
               )}
             </section>
           ) : intent && intent.status === 'cancelled_locally' ? (
             <p style={{ margin: 0, fontSize: 12, color: '#7a6060' }}>
-              Cobrança online cancelada neste Hub.
+              Cobrança cancelada neste Hub.
             </p>
           ) : null}
         </div>

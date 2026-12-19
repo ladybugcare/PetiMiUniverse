@@ -52,6 +52,7 @@ export async function executeAction(input: ExecuteActionInput): Promise<ActionRe
       clinicId: input.context.clinicId,
       actionId: input.actionId,
       key: input.idempotencyKey,
+      requestHash: input.idempotencyRequestHash,
     });
     if (replayed) return replayed;
   }
@@ -65,6 +66,8 @@ export async function executeAction(input: ExecuteActionInput): Promise<ActionRe
         actionId: input.actionId,
         key: input.idempotencyKey,
         result,
+        requestHash: input.idempotencyRequestHash,
+        connectionId: input.context.connectionId,
       });
     }
     await auditActionExecution({

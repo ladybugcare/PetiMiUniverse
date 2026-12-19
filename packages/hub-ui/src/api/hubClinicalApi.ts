@@ -77,6 +77,7 @@ export type HubEncounter = {
   anamnesis: Record<string, unknown>;
   physical_exam: Record<string, unknown>;
   diagnosis: Record<string, unknown>;
+  clinical_revision?: number;
   started_at: string | null;
   completed_at: string | null;
   pet?: HubEncounterPet | null;
@@ -651,6 +652,12 @@ export const hubEncountersApi = {
         death_notes?: string | null;
         archive?: boolean;
       };
+      expected_revision?: number;
+      clinical_ops?: Array<{
+        op: 'append' | 'replace' | 'clear' | 'add' | 'remove';
+        path: string;
+        value?: unknown;
+      }>;
     },
   ) {
     return apiRequest(`${encBase}/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }) as Promise<{
@@ -676,6 +683,7 @@ export const hubEncountersApi = {
       physical_exam?: Record<string, unknown>;
       diagnosis?: Record<string, unknown>;
       hub_staff_member_id?: string | null;
+      expected_revision?: number;
     },
   ) {
     return apiRequest(`${encBase}/${id}/amend`, {

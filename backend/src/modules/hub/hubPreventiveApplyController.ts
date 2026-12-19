@@ -375,6 +375,7 @@ export const applyHubPreventive = async (req: Request, res: Response) => {
       body: {
         clinic_id: b.clinic_id,
         hub_staff_member_id: b.hub_staff_member_id,
+        expected_revision: 0,
         chief_complaint: chiefComplaint,
         summary_notes: b.clinical_notes ?? null,
         anamnesis,

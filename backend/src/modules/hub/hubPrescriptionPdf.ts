@@ -3,7 +3,6 @@ import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import {
   formatAgeFromBirthDate,
-  formatClinicAddress,
   formatGuardianAddress,
   formatMedicationDisplayName,
   formatMedicationInstructions,
@@ -15,6 +14,7 @@ import {
   type PrescriptionSnapshotPet,
 } from './prescriptionValidation';
 import { drawVetStampBlock, loadVetStampBuffers } from './hubVetStampPdf';
+import { drawClinicHeaderRight } from './hubClinicalValidatablePdf';
 
 type PdfDoc = InstanceType<typeof PDFDocument>;
 
@@ -133,59 +133,36 @@ function groupItemsByRoute(items: PrescriptionItem[]): Array<{ route: string | n
   }));
 }
 
-function drawPrescriptionBodyInner(
+async function drawPrescriptionBodyInner(
   doc: PdfDoc,
   prescription: PrescriptionFull,
   margin: number,
   pageW: number,
   stampBuffers?: { signature: Buffer | null; stamp: Buffer | null } | null,
-): number {
+): Promise<number> {
   const clinic = embedOne(prescription.clinic);
   const pet = embedOne(prescription.pet);
   const guardian = embedOne(prescription.guardian);
   const staff = embedOne(prescription.staff);
   const items = [...(prescription.items ?? [])].sort((a, b) => Number(a.order_index ?? 0) - Number(b.order_index ?? 0));
 
-  let y = margin;
-
-  // Cabeçalho da clínica (alinhado à direita, como no exemplo)
-  const headerX = margin;
-  doc.font('Helvetica-Bold').fontSize(12).fillColor(TEXT_DARK).text(clinic?.name || 'Clínica veterinária', headerX, y, {
-    width: pageW,
-    align: 'right',
+  let y = await drawClinicHeaderRight(doc, {
+    margin,
+    pageW,
+    clinic: clinic
+      ? {
+          id: clinic.id,
+          name: clinic.name,
+          phone: clinic.phone,
+          email: clinic.email,
+          address: clinic.address,
+          city: clinic.city,
+          state: clinic.state,
+          photo_url: clinic.photo_url,
+        }
+      : null,
+    veterinarian: staff,
   });
-  y = doc.y + 2;
-  const clinicAddress = clinic ? formatClinicAddress(clinic) : '';
-  if (clinicAddress) {
-    doc.font('Helvetica').fontSize(9).fillColor(TEXT_MUTED).text(clinicAddress, headerX, y, {
-      width: pageW,
-      align: 'right',
-    });
-    y = doc.y + 1;
-  }
-  if (clinic?.phone) {
-    doc.font('Helvetica').fontSize(9).fillColor(TEXT_MUTED).text(clinic.phone, headerX, y, {
-      width: pageW,
-      align: 'right',
-    });
-    y = doc.y + 1;
-  }
-  if (clinic?.email) {
-    doc.font('Helvetica').fontSize(9).fillColor(TEXT_MUTED).text(clinic.email, headerX, y, {
-      width: pageW,
-      align: 'right',
-    });
-    y = doc.y + 1;
-  }
-  if (staff?.full_name) {
-    doc.font('Helvetica-Bold').fontSize(10).fillColor(TEXT_DARK).text(staff.full_name, headerX, y + 2, {
-      width: pageW,
-      align: 'right',
-    });
-    y = doc.y;
-  }
-
-  y += 18;
   doc.font('Helvetica-Bold').fontSize(16).fillColor(TEXT_DARK).text('Receituário', margin, y, {
     width: pageW,
     align: 'center',
@@ -291,16 +268,6 @@ function drawPrescriptionBodyInner(
     textMuted: TEXT_MUTED,
     border: BORDER,
   });
-}
-
-function drawPrescriptionBody(
-  doc: PdfDoc,
-  prescription: PrescriptionFull,
-  margin: number,
-  pageW: number,
-  stampBuffers?: { signature: Buffer | null; stamp: Buffer | null } | null,
-): number {
-  return drawPrescriptionBodyInner(doc, prescription, margin, pageW, stampBuffers);
 }
 
 async function drawPrescriptionBodyAsync(

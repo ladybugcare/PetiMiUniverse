@@ -2,6 +2,10 @@ jest.mock('../../../config/supabase', () => ({
   supabaseAdmin: { from: jest.fn() },
 }));
 
+jest.mock('../../../middleware/authMiddleware', () => ({
+  checkPermission: jest.fn().mockResolvedValue(true),
+}));
+
 jest.mock('../groomingSessionService', () => ({
   transitionGroomingSessionStage: jest.fn(),
   logGroomingEvent: jest.fn().mockResolvedValue(undefined),
@@ -194,15 +198,16 @@ describe('abandonStaleOpenSessionsForPet', () => {
 });
 
 describe('executeVoiceCommand', () => {
-  it('FinishBath não altera dados', async () => {
+  it('FinishBath consulta o estágio e não marca pronto', async () => {
     fromMock.mockReset();
+    fromMock.mockImplementation(() => thenableChain([]));
     const result = await executeVoiceCommand({
       intent: 'grooming.finish_bath',
       petName: 'Thor',
       scope: { clinicId: 'c', unitId: 'u', actorUserId: 'a' },
     });
-    expect(result.status).toBe('executed');
-    expect(result.message).toMatch(/está pronto/i);
-    expect(fromMock).not.toHaveBeenCalled();
+    expect(result.status).toBe('not_found');
+    expect(result.message).not.toMatch(/marcado como pronto/i);
+    expect(fromMock).toHaveBeenCalled();
   });
 });

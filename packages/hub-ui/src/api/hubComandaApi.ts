@@ -266,6 +266,7 @@ export type SettlementActivePaymentLink = {
   amount_cents: number;
   valid_until: string | null;
   status: string;
+  channel?: string | null;
 };
 
 export type SettlementPreview = {

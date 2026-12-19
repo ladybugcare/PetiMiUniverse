@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import { authenticateUser } from '../../../middleware/authMiddleware';
+import { authenticateUser, checkPermission } from '../../../middleware/authMiddleware';
 import { supabaseAdmin } from '../../../config/supabase';
 import { MCP_SCOPES, publicApiBase } from './oauthCrypto';
 import {
@@ -14,12 +14,16 @@ import {
   revokeConnection,
 } from './connectionService';
 import { oauthConsentUiHandler, oauthConsentUiJsHandler } from './consentUi';
-
+import { oauthConfirmUiHandler, oauthConfirmUiJsHandler } from './confirmUi';
+import { isAllowedOAuthRedirectUri } from './redirectAllowlist';
+import { approveConfirmation, getConfirmation } from '../../hub/actions/confirmationStore';
 const oauthRouter = Router();
 
 /** Consentimento na API (Railway) — evita Vercel Authentication no Hub staging. */
 oauthRouter.get('/consent-ui', oauthConsentUiHandler);
 oauthRouter.get('/consent-ui.js', oauthConsentUiJsHandler);
+oauthRouter.get('/confirm-ui', oauthConfirmUiHandler);
+oauthRouter.get('/confirm-ui.js', oauthConfirmUiJsHandler);
 
 function resourceMetadataUrl(): string {
   return `${publicApiBase()}/.well-known/oauth-protected-resource`;
@@ -63,6 +67,9 @@ oauthRouter.post('/register', (req, res) => {
   const clientId =
     typeof req.body?.client_id === 'string' ? req.body.client_id : `petmi-${Date.now()}`;
   const redirectUris = Array.isArray(req.body?.redirect_uris) ? req.body.redirect_uris : [];
+  if (redirectUris.some((uri: unknown) => typeof uri !== 'string' || !isAllowedOAuthRedirectUri(uri))) {
+    return res.status(400).json({ error: 'invalid_redirect_uri' });
+  }
   res.status(201).json({
     client_id: clientId,
     client_id_issued_at: Math.floor(Date.now() / 1000),
@@ -97,6 +104,9 @@ oauthRouter.get('/authorize', (req, res) => {
   }
   if (!q.get('client_id') || !q.get('redirect_uri') || !q.get('code_challenge')) {
     return res.status(400).send('Parâmetros OAuth incompletos');
+  }
+  if (!isAllowedOAuthRedirectUri(q.get('redirect_uri') || '')) {
+    return res.status(400).send('redirect_uri não permitido');
   }
   // Preferir UI na API: popup do ChatGPT não passa pela proteção Vercel do Hub.
   const consentBase =
@@ -173,6 +183,10 @@ oauthRouter.post('/consent/approve', authenticateUser, async (req, res) => {
       .map(([k]) => k);
     if (missing.length) {
       return res.status(400).json({ error: `Parâmetros incompletos: ${missing.join(', ')}` });
+    }
+
+    if (!isAllowedOAuthRedirectUri(String(redirect_uri))) {
+      return res.status(400).json({ error: 'redirect_uri não permitido' });
     }
 
     const active = await assertClinicUserActive(userId, clinic_id);
@@ -253,6 +267,65 @@ oauthRouter.post('/token', async (req, res) => {
   } catch (e: unknown) {
     console.error('[oauth] token', e);
     return res.status(500).json({ error: 'server_error' });
+  }
+});
+
+function confirmationSummary(record: {
+  actionId: string;
+  payload: Record<string, unknown>;
+  frozenPatch: Record<string, unknown> | null;
+}): { summary: string; diff_text: string } {
+  if (record.actionId === 'grooming.mark_ready') {
+    const pet = String(record.payload.pet_name || 'o pet');
+    return {
+      summary: `Marcar ${pet} como pronto no banho e tosa.`,
+      diff_text: 'Esta ação altera o estágio do atendimento do salão para pronto.',
+    };
+  }
+  const diff = Array.isArray(record.frozenPatch?.diff) ? record.frozenPatch?.diff : [];
+  return {
+    summary: 'Salvar o rascunho clínico no prontuário.',
+    diff_text: JSON.stringify(diff, null, 2),
+  };
+}
+
+oauthRouter.get('/confirmations/:id', authenticateUser, async (req, res) => {
+  try {
+    const record = await getConfirmation(req.params.id);
+    if (!record) return res.status(404).json({ error: 'Confirmação não encontrada' });
+    if (record.userId !== req.user!.id) return res.status(403).json({ error: 'Confirmação de outro usuário' });
+    if (new Date(record.expiresAt).getTime() < Date.now()) {
+      return res.status(400).json({ error: 'Confirmação expirada' });
+    }
+    return res.json({
+      confirmation_id: record.id,
+      action_id: record.actionId,
+      expires_at: record.expiresAt,
+      approved: Boolean(record.humanApprovedAt),
+      ...confirmationSummary(record),
+    });
+  } catch (e: unknown) {
+    return res.status(500).json({ error: (e as Error).message });
+  }
+});
+
+oauthRouter.post('/confirmations/:id/approve', authenticateUser, async (req, res) => {
+  try {
+    const record = await getConfirmation(req.params.id);
+    if (!record) return res.status(404).json({ error: 'Confirmação não encontrada' });
+    if (record.userId !== req.user!.id) return res.status(403).json({ error: 'Confirmação de outro usuário' });
+    const perm = record.actionId.startsWith('clinical.') ? 'hub.clinic.write' : 'grooming.queue.manage';
+    const allowed = await checkPermission(req.user!.id, record.clinicId, perm);
+    if (!allowed) return res.status(403).json({ error: 'Sem permissão para aprovar esta ação' });
+    const approved = await approveConfirmation({
+      confirmationId: record.id,
+      userId: req.user!.id,
+      clinicId: record.clinicId,
+    });
+    if (!approved.ok) return res.status(400).json({ error: 'Não foi possível aprovar esta confirmação' });
+    return res.json({ ok: true, confirmation_id: record.id });
+  } catch (e: unknown) {
+    return res.status(500).json({ error: (e as Error).message });
   }
 });
 
