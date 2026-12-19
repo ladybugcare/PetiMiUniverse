@@ -62,6 +62,7 @@ import {
   assertPetInClinic,
   assertUnitInClinic,
 } from './hubTenantAsserts';
+import { parseComandaDetailScope } from './comandaCheckoutDetailScope';
 import {
   buildComandaItemsFromPackagePurchase,
   fulfillPackagePurchasesOnComandaCheckout,
@@ -3151,6 +3152,8 @@ const openComandaBodySchema = z
       .optional(),
     hub_case_id: uuidStr.optional().nullable(),
     hub_encounter_id: uuidStr.optional().nullable(),
+    /** Recorte da gaveta de checkout — omite timeline, eventos e saldos de pacote. */
+    scope: z.enum(['checkout']).optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -3203,6 +3206,9 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
     }
     const b = parsed.data;
     const { clinic_id, hub_case_id, hub_encounter_id } = b;
+    const detailScope = parseComandaDetailScope(b.scope);
+    const loadOpenDetail = (id: string) =>
+      getHubComandaDetailPayload(id, clinic_id, { scope: detailScope });
     let origin_type = b.origin_type;
     let effectiveOriginId =
       origin_type === 'manual'
@@ -3225,7 +3231,7 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
         effectiveOriginId,
       );
       if (existingApptOrLinked) {
-        const detail = await getHubComandaDetailPayload(existingApptOrLinked, clinic_id);
+        const detail = await loadOpenDetail(existingApptOrLinked);
         return res.status(200).json(detail);
       }
       const billableBoarding = await findBillableBoardingReservationForAppointment(
@@ -3261,7 +3267,7 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
     if (seriesGuardAppointmentId) {
       const seriesGuard = await isAppointmentPendingPeriodicSeriesInvoice(seriesGuardAppointmentId);
       if (seriesGuard.seriesInvoiceComandaId) {
-        const detail = await getHubComandaDetailPayload(seriesGuard.seriesInvoiceComandaId, clinic_id);
+        const detail = await loadOpenDetail(seriesGuard.seriesInvoiceComandaId);
         return res.status(200).json(detail);
       }
       if (seriesGuard.pending) {
@@ -3298,7 +3304,7 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
     ) {
       const existingId = await resolveExistingOpenComandaIdForOpen(clinic_id, origin_type, effectiveOriginId);
       if (existingId) {
-        const detail = await getHubComandaDetailPayload(existingId, clinic_id);
+        const detail = await loadOpenDetail(existingId);
         return res.status(200).json(detail);
       }
     }
@@ -3316,7 +3322,7 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
         .maybeSingle();
       if (existing?.id) {
         // Idempotente: reabrir a mesma comanda ativa (evita 409/500 no 2º «Gerar venda»).
-        const detail = await getHubComandaDetailPayload(existing.id as string, clinic_id);
+        const detail = await loadOpenDetail(existing.id as string);
         return res.status(200).json(detail);
       }
       return res.status(409).json({
@@ -3539,7 +3545,7 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
       if (isActiveOriginRace && origin_type !== 'manual') {
         const racedId = await resolveExistingOpenComandaIdForOpen(clinic_id, origin_type, effectiveOriginId);
         if (racedId) {
-          const detail = await getHubComandaDetailPayload(racedId, clinic_id);
+          const detail = await loadOpenDetail(racedId);
           return res.status(200).json(detail);
         }
       }
@@ -3575,7 +3581,7 @@ export const postHubComandaOpen = async (req: Request, res: Response) => {
       });
     }
 
-    const detail = await getHubComandaDetailPayload(comandaId, clinic_id);
+    const detail = await loadOpenDetail(comandaId);
     return res.status(201).json(detail);
   } catch (e: unknown) {
     const msg = (e as Error)?.message;
@@ -3733,35 +3739,56 @@ async function getHubComandaHandoffSnapshot(
   };
 }
 
-export async function getHubComandaDetailPayload(comandaId: string, clinicId: string) {
-  const { data: comanda, error: cErr } = await supabaseAdmin
-    .from('hub_comandas')
-    .select('*')
-    .eq('id', comandaId)
-    .eq('clinic_id', clinicId)
-    .maybeSingle();
+export async function getHubComandaDetailPayload(
+  comandaId: string,
+  clinicId: string,
+  opts?: { scope?: 'full' | 'checkout' },
+) {
+  const checkoutScope = opts?.scope === 'checkout';
+  const [
+    { data: comanda, error: cErr },
+    { data: items, error: iErr },
+    { data: lineRows },
+  ] = await Promise.all([
+    supabaseAdmin
+      .from('hub_comandas')
+      .select('*')
+      .eq('id', comandaId)
+      .eq('clinic_id', clinicId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('hub_comanda_items')
+      .select('*')
+      .eq('comanda_id', comandaId)
+      .order('sort_order', { ascending: true }),
+    supabaseAdmin
+      .from('hub_receivable_lines')
+      .select('comanda_item_id, receivable_id')
+      .eq('comanda_id', comandaId)
+      .not('comanda_item_id', 'is', null),
+  ]);
   if (cErr || !comanda) throw new Error('NOT_FOUND');
-
-  const { data: items, error: iErr } = await supabaseAdmin
-    .from('hub_comanda_items')
-    .select('*')
-    .eq('comanda_id', comandaId)
-    .order('sort_order', { ascending: true });
   if (iErr) throw new Error(iErr.message);
-
-  const { data: lineRows } = await supabaseAdmin
-    .from('hub_receivable_lines')
-    .select('comanda_item_id, receivable_id')
-    .eq('comanda_id', comandaId)
-    .not('comanda_item_id', 'is', null);
 
   const recIds = [...new Set((lineRows ?? []).map((r) => r.receivable_id as string))];
   /** Itens permanecem faturados salvo reissue (cancelamento puro que reabre cobrança). */
-  let billsItemByRecId = new Map<string, boolean>();
+  const billsItemByRecId = new Map<string, boolean>();
   /** Listáveis na ficha: paid/pending/refunded + cancelled-com-devolução. */
-  let listableRecById = new Map<string, boolean>();
-  let integrityReceivables: ReceivableHeaderDiscountSource[] = [];
-  if (recIds.length) {
+  const listableRecById = new Map<string, boolean>();
+  const comandaRow = comanda as Record<string, unknown>;
+  const guardianId = comandaRow.guardian_id as string | null;
+  const petId = comandaRow.pet_id as string | null;
+  const petIds = [
+    ...new Set(
+      [
+        ...(items ?? []).map((it) => it.pet_id as string | null),
+        petId,
+      ].filter((id): id is string => Boolean(id)),
+    ),
+  ];
+
+  const loadReceivableCoverage = async (): Promise<ReceivableHeaderDiscountSource[]> => {
+    if (!recIds.length) return [];
     const { data: recs, error: covErr } = await supabaseAdmin
       .from('hub_receivables')
       .select(
@@ -3779,70 +3806,40 @@ export async function getHubComandaDetailPayload(comandaId: string, clinicId: st
               .in('id', recIds)
           ).data
         : recs;
-    integrityReceivables = (coverageRows ?? []) as ReceivableHeaderDiscountSource[];
-    for (const r of coverageRows ?? []) {
-      const id = r.id as string;
-      billsItemByRecId.set(id, receivableBillsComandaItem(r));
-      listableRecById.set(id, receivableListableOnComanda(r));
-    }
-  }
+    return (coverageRows ?? []) as ReceivableHeaderDiscountSource[];
+  };
 
-  const invoicedItemIds = new Set<string>();
-  for (const row of lineRows ?? []) {
-    const cid = row.comanda_item_id as string;
-    const rid = row.receivable_id as string;
-    if (cid && billsItemByRecId.get(rid)) invoicedItemIds.add(cid);
-  }
-
-  const openItemIds = (items ?? []).map((it) => it.id as string).filter((id) => !invoicedItemIds.has(id));
-  const activeReceivableIds = recIds.filter((id) => listableRecById.get(id));
-
-  const comandaRow = comanda as Record<string, unknown>;
-  const [balancePayload, cardFeeTotals] = await Promise.all([
+  const [
+    integrityReceivables,
+    balancePayload,
+    cardFeeTotals,
+    operational_complete,
+    executorCheck,
+    allowedGuardians,
+    guRes,
+    petRes,
+    itemPetsRes,
+  ] = await Promise.all([
+    loadReceivableCoverage(),
     computeComandaBalancePayload(comandaId, clinicId),
-    computeComandaCardFeeTotals(comandaId, clinicId).catch((e) => {
-      // Colunas de taxa ausentes (migration 154) → zera sem quebrar o detail.
-      console.warn('[hub_comandas] card fee totals skipped', e);
-      return EMPTY_CARD_FEE_TOTALS;
-    }),
-  ]);
-  const {
-    paid_total,
-    balance_due,
-    net_total,
-    returned_amount,
-    posted_total,
-    line_refunds_total,
-  } = balancePayload;
-  const operational_complete = await isOperationalCompleteForComanda(comandaRow);
-  const edit_scopes = computeComandaEditScopes(comandaRow, operational_complete, balance_due);
-  let handoff_block_code: string | null = null;
-  const executorCheck = await assertServiceLinesHaveExecutor(
-    clinicId,
-    (items ?? []).map((it) => ({
-      origin_type: (it.origin_type as string | null) ?? null,
-      origin_id: (it.origin_id as string | null) ?? null,
-      line_kind: (it.item_kind as string | null) ?? null,
-      description: (it.description as string | null) ?? null,
-    })),
-  );
-  const executor_pending = !executorCheck.ok;
-  if (operational_complete && executor_pending) handoff_block_code = 'COMMISSION_EXECUTOR_REQUIRED';
-
-  // Enriquecer com nomes de tutor/pet
-  const guardianId = comandaRow.guardian_id as string | null;
-  const petId = comandaRow.pet_id as string | null;
-  const petIds = [
-    ...new Set(
-      [
-        ...(items ?? []).map((it) => it.pet_id as string | null),
-        petId,
-      ].filter((id): id is string => Boolean(id)),
+    checkoutScope
+      ? Promise.resolve(EMPTY_CARD_FEE_TOTALS)
+      : computeComandaCardFeeTotals(comandaId, clinicId).catch((e) => {
+          // Colunas de taxa ausentes (migration 154) → zera sem quebrar o detail.
+          console.warn('[hub_comandas] card fee totals skipped', e);
+          return EMPTY_CARD_FEE_TOTALS;
+        }),
+    isOperationalCompleteForComanda(comandaRow),
+    assertServiceLinesHaveExecutor(
+      clinicId,
+      (items ?? []).map((it) => ({
+        origin_type: (it.origin_type as string | null) ?? null,
+        origin_id: (it.origin_id as string | null) ?? null,
+        line_kind: (it.item_kind as string | null) ?? null,
+        description: (it.description as string | null) ?? null,
+      })),
     ),
-  ];
-  const allowedGuardians = await listAllowedGuardiansForPetIds(petIds);
-
-  const [guRes, petRes, itemPetsRes] = await Promise.all([
+    checkoutScope ? Promise.resolve([]) : listAllowedGuardiansForPetIds(petIds),
     guardianId
       ? supabaseAdmin.from('hub_guardians').select('id, full_name, phone, email, tax_id').eq('id', guardianId).maybeSingle()
       : Promise.resolve({ data: null }),
@@ -3860,6 +3857,35 @@ export async function getHubComandaDetailPayload(comandaId: string, clinicId: st
           .in('id', petIds)
       : Promise.resolve({ data: [] as Record<string, unknown>[] }),
   ]);
+
+  for (const r of integrityReceivables) {
+    const id = (r as { id?: string }).id;
+    if (!id) continue;
+    billsItemByRecId.set(id, receivableBillsComandaItem(r));
+    listableRecById.set(id, receivableListableOnComanda(r));
+  }
+
+  const invoicedItemIds = new Set<string>();
+  for (const row of lineRows ?? []) {
+    const cid = row.comanda_item_id as string;
+    const rid = row.receivable_id as string;
+    if (cid && billsItemByRecId.get(rid)) invoicedItemIds.add(cid);
+  }
+
+  const openItemIds = (items ?? []).map((it) => it.id as string).filter((id) => !invoicedItemIds.has(id));
+  const activeReceivableIds = recIds.filter((id) => listableRecById.get(id));
+  const {
+    paid_total,
+    balance_due,
+    net_total,
+    returned_amount,
+    posted_total,
+    line_refunds_total,
+  } = balancePayload;
+  const edit_scopes = computeComandaEditScopes(comandaRow, operational_complete, balance_due);
+  let handoff_block_code: string | null = null;
+  const executor_pending = !executorCheck.ok;
+  if (operational_complete && executor_pending) handoff_block_code = 'COMMISSION_EXECUTOR_REQUIRED';
   const guardian = guRes.data
     ? {
         id: (guRes.data as Record<string, unknown>).id,
@@ -3907,6 +3933,7 @@ export async function getHubComandaDetailPayload(comandaId: string, clinicId: st
 
   const packageBalancesByItemId: Record<string, unknown[]> = {};
   if (
+    !checkoutScope &&
     guardianId &&
     String(comandaRow.origin_type) !== 'package' &&
     String(comandaRow.origin_type) !== 'series_invoice'
@@ -3939,17 +3966,19 @@ export async function getHubComandaDetailPayload(comandaId: string, clinicId: st
     }
   }
 
-  const [events, timelinePayments] = await Promise.all([
-    listComandaEvents(comandaId, clinicId),
-    listTimelinePaymentsForComanda(comandaId, clinicId).catch((e) => {
-      console.warn('[hub_comandas] timeline payments skipped', e);
-      return [] as Awaited<ReturnType<typeof listTimelinePaymentsForComanda>>;
-    }),
-  ]);
+  const [events, timelinePayments] = checkoutScope
+    ? [[], []]
+    : await Promise.all([
+        listComandaEvents(comandaId, clinicId),
+        listTimelinePaymentsForComanda(comandaId, clinicId).catch((e) => {
+          console.warn('[hub_comandas] timeline payments skipped', e);
+          return [] as Awaited<ReturnType<typeof listTimelinePaymentsForComanda>>;
+        }),
+      ]);
 
   // Itens da comanda já devolvidos fisicamente (preserva histórico; só marca UI).
   const returnedComandaItemIds = new Set<string>();
-  if (recIds.length) {
+  if (!checkoutScope && recIds.length) {
     const { data: returnEvents, error: retErr } = await supabaseAdmin
       .from('hub_product_return_events')
       .select('receivable_line_id')
@@ -3977,12 +4006,14 @@ export async function getHubComandaDetailPayload(comandaId: string, clinicId: st
   const encounterIdForPending =
     (comandaRow.hub_encounter_id as string | null) ||
     (String(comandaRow.origin_type) === 'encounter' ? (comandaRow.origin_id as string | null) : null);
-  const pending_price_approvals = await listPendingClinicalPriceApprovals(clinicId, encounterIdForPending);
+  const pending_price_approvals = checkoutScope
+    ? []
+    : await listPendingClinicalPriceApprovals(clinicId, encounterIdForPending);
 
-  const historical_integrity_flags: HistoricalIntegrityFlag[] = [
-    ...collectReceivableNetSnapshotFlags(integrityReceivables),
-  ];
-  {
+  const historical_integrity_flags: HistoricalIntegrityFlag[] = checkoutScope
+    ? []
+    : [...collectReceivableNetSnapshotFlags(integrityReceivables)];
+  if (!checkoutScope) {
     const headerDiscount = Number(comandaRow.discount_amount ?? 0);
     const openLinesGross = round2(
       (items ?? [])
@@ -4349,7 +4380,9 @@ export const getHubComandaDetail = async (req: Request, res: Response) => {
     if (!idParsed.success || !clinicParsed.success) {
       return res.status(400).json({ error: 'id e clinic_id (UUID) obrigatórios' });
     }
-    const detail = await getHubComandaDetailPayload(idParsed.data, clinicParsed.data);
+    const detail = await getHubComandaDetailPayload(idParsed.data, clinicParsed.data, {
+      scope: parseComandaDetailScope(req.query.scope),
+    });
     return res.json(detail);
   } catch (e: unknown) {
     if ((e as Error)?.message === 'NOT_FOUND') return res.status(404).json({ error: 'Comanda não encontrada' });
@@ -7289,6 +7322,7 @@ export const getHubComandaByOrigin = async (req: Request, res: Response) => {
         clinic_id: uuidStr,
         origin_type: comandaOriginSchema,
         origin_id: uuidStr,
+        scope: z.enum(['checkout']).optional(),
       })
       .strict()
       .safeParse(req.query);
@@ -7363,7 +7397,9 @@ export const getHubComandaByOrigin = async (req: Request, res: Response) => {
     }
 
     if (!rowId) return res.status(404).json({ error: 'Comanda aberta não encontrada' });
-    const detail = await getHubComandaDetailPayload(rowId, clinic_id);
+    const detail = await getHubComandaDetailPayload(rowId, clinic_id, {
+      scope: parseComandaDetailScope(q.data.scope),
+    });
     return res.json(detail);
   } catch (e: unknown) {
     console.error('getHubComandaByOrigin', e);

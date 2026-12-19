@@ -101,6 +101,10 @@ export type ComandaCheckoutDrawerProps = {
   }) => void;
   /** Quando a venda veio de «Cobrar e agendar», exibe atalho para a agenda após o pagamento. */
   packageSaleSchedule?: PackageSaleScheduleContext | null;
+  /** Sessão e meios já carregados na tela — evita refetch ao abrir a gaveta. */
+  cashSessionId?: string | null;
+  acceptedPaymentMethods?: HubPaymentMethod[];
+  cardMachineFees?: CardMachineFees;
 } & (
   | { comandaId: string; originType?: never; originId?: never }
   | { comandaId?: never; originType: HubComandaOriginType; originId: string }
@@ -115,6 +119,9 @@ export function ComandaCheckoutDrawer({
   onDataChanged,
   onSuccess,
   packageSaleSchedule = null,
+  cashSessionId: cashSessionIdProp,
+  acceptedPaymentMethods: acceptedPaymentMethodsProp,
+  cardMachineFees: cardMachineFeesProp,
   ...rest
 }: ComandaCheckoutDrawerProps) {
   const navigate = useNavigate();
@@ -164,7 +171,7 @@ export function ComandaCheckoutDrawer({
     setError(null);
     try {
       if (comandaIdProp) {
-        const d = await hubComandaApi.getComandaDetail(comandaIdProp, clinicId);
+        const d = await hubComandaApi.getComandaDetail(comandaIdProp, clinicId, { scope: 'checkout' });
         setDetail(d);
       } else if (originType && originId) {
         try {
@@ -173,6 +180,7 @@ export function ComandaCheckoutDrawer({
             origin_type: originType,
             origin_id: originId,
             unit_id: unitId,
+            scope: 'checkout',
           });
           setDetail(d);
         } catch (openErr: unknown) {
@@ -186,6 +194,7 @@ export function ComandaCheckoutDrawer({
               clinic_id: clinicId,
               origin_type: originType,
               origin_id: originId,
+              scope: 'checkout',
             });
             setDetail(d);
           } else {
@@ -222,7 +231,7 @@ export function ComandaCheckoutDrawer({
     const cid = detail?.comanda?.id as string | undefined;
     if (!cid) return;
     try {
-      setDetail(await hubComandaApi.getComandaDetail(cid, clinicId));
+      setDetail(await hubComandaApi.getComandaDetail(cid, clinicId, { scope: 'checkout' }));
     } catch {
       // Execução já foi salva; o detalhe atualiza na próxima abertura.
     }
@@ -251,6 +260,10 @@ export function ComandaCheckoutDrawer({
 
   useEffect(() => {
     if (!open) return;
+    if (cashSessionIdProp !== undefined) {
+      setCashSessionId(cashSessionIdProp);
+      return;
+    }
     let cancelled = false;
     void (async () => {
       try {
@@ -263,10 +276,15 @@ export function ComandaCheckoutDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, clinicId, unitId]);
+  }, [open, clinicId, unitId, cashSessionIdProp]);
 
   useEffect(() => {
     if (!open || !clinicId) return;
+    if (acceptedPaymentMethodsProp && cardMachineFeesProp) {
+      setAcceptedPaymentMethods(filterEnabledPaymentMethods(acceptedPaymentMethodsProp));
+      setCardMachineFees(normalizeCardMachineFees(cardMachineFeesProp));
+      return;
+    }
     let cancelled = false;
     void (async () => {
       try {
@@ -286,10 +304,11 @@ export function ComandaCheckoutDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, clinicId]);
+  }, [open, clinicId, acceptedPaymentMethodsProp, cardMachineFeesProp]);
 
   // Preview de settle (G-04). 404/503 → cai para o fluxo legado (checkout).
-  const comandaIdForPreview = detail?.comanda?.id as string | undefined;
+  // Com comandaId já conhecido, o preview corre em paralelo com o detalhe.
+  const comandaIdForPreview = comandaIdProp ?? (detail?.comanda?.id as string | undefined);
   useEffect(() => {
     if (!open || !comandaIdForPreview) {
       return;

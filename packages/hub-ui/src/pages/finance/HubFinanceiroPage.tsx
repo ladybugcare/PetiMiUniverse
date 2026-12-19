@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { usePermissions, getStoredClinicId } from '@petimi/web-core';
 import { AlertCircle, TrendingUp } from 'lucide-react';
@@ -65,6 +65,7 @@ const HubFinanceiroPage: React.FC = () => {
   const [openComandasCount, setOpenComandasCount] = useState(0);
   const [openComandasTotal, setOpenComandasTotal] = useState(0);
   const [cashSessionOpen, setCashSessionOpen] = useState<boolean | null>(null);
+  const boardLoadedOnceRef = useRef(false);
 
   const loadSummary = useCallback(async () => {
     if (!clinicId || !unitId) return;
@@ -74,7 +75,6 @@ const HubFinanceiroPage: React.FC = () => {
       setSummary(s);
     } catch (e) {
       showError((e as Error)?.message || 'Erro ao carregar resumo financeiro');
-      setSummary(null);
     } finally {
       setSummaryLoading(false);
     }
@@ -191,18 +191,21 @@ const HubFinanceiroPage: React.FC = () => {
     void loadSummary();
     void loadCancellationCount();
     void loadOpenComandasAlert();
-    if (tab === 'cashflow') void loadCashFlow();
   }, [
     permLoading,
     hasPermission,
     clinicId,
     unitId,
-    tab,
     loadSummary,
     loadCancellationCount,
     loadOpenComandasAlert,
-    loadCashFlow,
   ]);
+
+  useEffect(() => {
+    if (permLoading || !hasPermission('hub.financial.read')) return;
+    if (!clinicId || !unitId) return;
+    if (tab === 'cashflow') void loadCashFlow();
+  }, [permLoading, hasPermission, clinicId, unitId, tab, loadCashFlow]);
 
   const switchTab = useCallback(
     (next: FinanceTab) => {
@@ -249,14 +252,14 @@ const HubFinanceiroPage: React.FC = () => {
           >
             <span className="hub-finance-page__summary-label">A receber</span>
             <span className="hub-finance-page__summary-value">
-              {summaryLoading ? '—' : formatBrl(summary?.receivables_outstanding ?? 0)}
+              {summaryLoading || !summary ? '—' : formatBrl(summary.receivables_outstanding ?? 0)}
             </span>
             <span className="hub-finance-page__summary-meta">
-              {summaryLoading
+              {summaryLoading || !summary
                 ? '…'
-                : `${summary?.receivables_pending_count ?? summary?.receivables_open_count ?? 0} em aberto`}
-              {!summaryLoading && (summary?.pending_billing_count ?? 0) > 0
-                ? ` · ${summary?.pending_billing_count} sem cobrança`
+                : `${summary.receivables_pending_count ?? summary.receivables_open_count ?? 0} em aberto`}
+              {!summaryLoading && summary && (summary.pending_billing_count ?? 0) > 0
+                ? ` · ${summary.pending_billing_count} sem cobrança`
                 : ''}
             </span>
           </button>
@@ -268,14 +271,14 @@ const HubFinanceiroPage: React.FC = () => {
           >
             <span className="hub-finance-page__summary-label">A pagar</span>
             <span className="hub-finance-page__summary-value">
-              {summaryLoading ? '—' : formatBrl(summary?.payables_outstanding ?? 0)}
+              {summaryLoading || !summary ? '—' : formatBrl(summary.payables_outstanding ?? 0)}
             </span>
             <span className="hub-finance-page__summary-meta">
-              {summaryLoading
+              {summaryLoading || !summary
                 ? '…'
-                : `${summary?.payables_pending_count ?? 0} título(s)${
-                    (summary?.payables_unconfirmed_count ?? 0) > 0
-                      ? ` · ${summary?.payables_unconfirmed_count} a confirmar`
+                : `${summary.payables_pending_count ?? 0} título(s)${
+                    (summary.payables_unconfirmed_count ?? 0) > 0
+                      ? ` · ${summary.payables_unconfirmed_count} a confirmar`
                       : ''
                   }`}
             </span>
@@ -288,33 +291,33 @@ const HubFinanceiroPage: React.FC = () => {
           >
             <span className="hub-finance-page__summary-label">Pagamentos · 30d</span>
             <span className="hub-finance-page__summary-value">
-              {summaryLoading ? '—' : formatBrl(summary?.payments_total_period ?? 0)}
+              {summaryLoading || !summary ? '—' : formatBrl(summary.payments_total_period ?? 0)}
             </span>
             <span className="hub-finance-page__summary-meta">
-              {summaryLoading
+              {summaryLoading || !summary
                 ? '…'
-                : `Despesas ${formatBrl(summary?.expenses_total_period ?? 0)}`}
+                : `Despesas ${formatBrl(summary.expenses_total_period ?? 0)}`}
             </span>
           </button>
 
           <button
             type="button"
             className={`hub-finance-page__summary-item hub-finance-page__summary-item--result${
-              !summaryLoading && summaryNet < 0 ? ' hub-finance-page__summary-item--neg' : ''
+              !summaryLoading && summary && summaryNet < 0 ? ' hub-finance-page__summary-item--neg' : ''
             }`}
             onClick={() => switchTab('cashflow')}
           >
             <span className="hub-finance-page__summary-label">Saldo · 30d</span>
             <span
               className={`hub-finance-page__summary-value${
-                summaryLoading
+                summaryLoading || !summary
                   ? ''
                   : summaryNet >= 0
                     ? ' hub-finance-page__summary-value--pos'
                     : ' hub-finance-page__summary-value--neg'
               }`}
             >
-              {summaryLoading ? '—' : formatBrl(summaryNet)}
+              {summaryLoading || !summary ? '—' : formatBrl(summaryNet)}
             </span>
             <span className="hub-finance-page__summary-meta">Pagamentos − saídas</span>
           </button>
@@ -399,7 +402,13 @@ const HubFinanceiroPage: React.FC = () => {
             unitId={unitId}
             canCreateReceivable={hasPermission('hub.receivables.create')}
             canFinancialWrite={hasPermission('hub.financial.write')}
-            onLoaded={() => void loadSummary()}
+            onLoaded={() => {
+              if (!boardLoadedOnceRef.current) {
+                boardLoadedOnceRef.current = true;
+                return;
+              }
+              void loadSummary();
+            }}
           />
         </section>
       ) : null}

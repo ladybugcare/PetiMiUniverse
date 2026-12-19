@@ -126,7 +126,14 @@ import {
   matchesPaidDayBoardScope,
   pickActiveReceivableId,
 } from './hubFinancialDayBoard';
-import { collectOpenFinanceiroOriginKeys } from './hubFinanceDayBoardOpen';
+import {
+  chunkIds,
+  collectOpenFinanceiroOriginKeys,
+  filterOpenOriginKeysByDueWindow,
+  openDayBoardKeyInWindow,
+  openDayBoardWindowKeyYmd,
+} from './hubFinanceDayBoardOpen';
+import { coalesceUnbilledCount, unbilledCountCacheKey } from './hubUnbilledCount';
 import {
   buildManualDayBoardItem,
   buildManualServicesFromReceivableLines,
@@ -3714,32 +3721,27 @@ export const getHubFinanceCashSessionStatus = async (req: Request, res: Response
     const clinic_id = clinicParsed.data;
     const unit_id = unitParsed.data;
 
-    const keys = await fetchActiveReceivableKeysExpanded(clinic_id).catch(() => new Set<string>());
-    const cashSessionRes = await supabaseAdmin
-      .from('hub_cash_sessions')
-      .select('id, status, opened_at, opening_balance, closed_at')
-      .eq('clinic_id', clinic_id)
-      .eq('unit_id', unit_id)
-      .eq('status', 'open')
-      .maybeSingle();
-
-    const pendingBillingResult = await collectUnbilledItems(clinic_id, unit_id, keys, {
-      includeAmounts: false,
-    }).catch(() => [] as unknown[]);
-
-    const openComandasAgg = await countOpenComandasPendingCaixa(clinic_id, unit_id).catch(() => ({
-      count: 0,
-      total: 0,
-      ids: [] as string[],
-    }));
-    const openComandasCount = openComandasAgg.count;
-    const openComandasTotal = openComandasAgg.total;
+    const [cashSessionRes, pendingBillingCount, openComandasAgg] = await Promise.all([
+      supabaseAdmin
+        .from('hub_cash_sessions')
+        .select('id, status, opened_at, opening_balance, closed_at')
+        .eq('clinic_id', clinic_id)
+        .eq('unit_id', unit_id)
+        .eq('status', 'open')
+        .maybeSingle(),
+      countHubUnbilledItems(clinic_id, unit_id).catch(() => 0),
+      countOpenComandasPendingCaixa(clinic_id, unit_id).catch(() => ({
+        count: 0,
+        total: 0,
+        ids: [] as string[],
+      })),
+    ]);
 
     return res.json({
       cash_session: cashSessionRes.data ?? null,
-      pending_billing_count: pendingBillingResult.length,
-      open_comandas_count: openComandasCount,
-      open_comandas_total: openComandasTotal,
+      pending_billing_count: pendingBillingCount,
+      open_comandas_count: openComandasAgg.count,
+      open_comandas_total: openComandasAgg.total,
     });
   } catch (e: unknown) {
     console.error('getHubFinanceCashSessionStatus', e);
@@ -4130,18 +4132,20 @@ async function fetchBilledOriginKeysFromComandas(clinicId: string): Promise<Set<
   if (!comandas?.length) return keys;
 
   const comandaIds = comandas.map((c) => c.id as string);
-  const { data: receivables, error: rErr } = await supabaseAdmin
-    .from('hub_receivables')
-    .select('comanda_id, status')
-    .eq('clinic_id', clinicId)
-    .in('comanda_id', comandaIds)
-    .is('deleted_at', null)
-    .neq('status', 'cancelled');
-  if (rErr) throw new Error(rErr.message);
-
-  const billedComandaIds = new Set(
-    (receivables ?? []).map((r) => r.comanda_id as string).filter(Boolean)
-  );
+  const billedComandaIds = new Set<string>();
+  for (const part of chunkIds(comandaIds)) {
+    const { data: receivables, error: rErr } = await supabaseAdmin
+      .from('hub_receivables')
+      .select('comanda_id, status')
+      .eq('clinic_id', clinicId)
+      .in('comanda_id', part)
+      .is('deleted_at', null)
+      .neq('status', 'cancelled');
+    if (rErr) throw new Error(rErr.message);
+    for (const r of receivables ?? []) {
+      if (r.comanda_id) billedComandaIds.add(r.comanda_id as string);
+    }
+  }
 
   for (const c of comandas) {
     // Fechada sem recebível = cobertura total (pacote/desconto) — também conta como cobrada.
@@ -4167,8 +4171,10 @@ async function collectUnbilledItems(
   let comandaOpenKeys: Set<string>;
   let billedViaComandaKeys: Set<string>;
   try {
-    comandaOpenKeys = await fetchOpenComandaOriginKeysExported(clinicId);
-    billedViaComandaKeys = await fetchBilledOriginKeysFromComandas(clinicId);
+    [comandaOpenKeys, billedViaComandaKeys] = await Promise.all([
+      fetchOpenComandaOriginKeysExported(clinicId),
+      fetchBilledOriginKeysFromComandas(clinicId),
+    ]);
   } catch {
     comandaOpenKeys = new Set();
     billedViaComandaKeys = new Set();
@@ -4180,14 +4186,14 @@ async function collectUnbilledItems(
     billedViaComandaKeys,
   };
 
+  const personEmbed = includeAmounts
+    ? ', pet:hub_pets(id, name), guardian:hub_guardians(id, full_name)'
+    : '';
+
   let gq = supabaseAdmin
     .from('hub_grooming_sessions')
     .select(
-      `
-      id, unit_id, closed_at, ready_at, delivered_at, guardian_id, hub_staff_member_id, grooming_stage, billing_waived_at, hub_appointment_id,
-      pet:hub_pets(id, name),
-      guardian:hub_guardians(id, full_name)
-    `
+      `id, unit_id, closed_at, ready_at, delivered_at, guardian_id, hub_staff_member_id, grooming_stage, billing_waived_at, hub_appointment_id${personEmbed}`,
     )
     .eq('clinic_id', clinicId)
     .in('grooming_stage', ['ready', 'delivered', 'closed'])
@@ -4196,7 +4202,89 @@ async function collectUnbilledItems(
     .order('closed_at', { ascending: false, nullsFirst: false })
     .limit(200);
   if (unitId) gq = gq.eq('unit_id', unitId);
-  const { data: groomRows, error: gErr } = await gq;
+
+  let eq = supabaseAdmin
+    .from('hub_encounters')
+    .select(
+      `id, unit_id, completed_at, guardian_id, hub_staff_member_id, status, billing_waived_at, hub_appointment_id${personEmbed}`,
+    )
+    .eq('clinic_id', clinicId)
+    .eq('status', 'completed')
+    .is('deleted_at', null)
+    .is('billing_waived_at', null)
+    .order('completed_at', { ascending: false })
+    .limit(200);
+  if (unitId) eq = eq.eq('unit_id', unitId);
+
+  let qq = supabaseAdmin
+    .from('hub_quotes')
+    .select(
+      includeAmounts
+        ? `
+      id, unit_id, status, converted_at, updated_at, billing_state, billing_waived_at, total_amount, guardian_id,
+      prospect:hub_prospects(id, full_name),
+      guardian:hub_guardians(id, full_name)
+    `
+        : 'id, unit_id, status, converted_at, updated_at, billing_state, billing_waived_at, total_amount, guardian_id',
+    )
+    .eq('clinic_id', clinicId)
+    .eq('status', 'accepted')
+    .is('billing_waived_at', null)
+    .in('billing_state', ['awaiting_billing', 'none'])
+    .order('converted_at', { ascending: false, nullsFirst: false })
+    .limit(200);
+  if (unitId) qq = qq.eq('unit_id', unitId);
+
+  let aq = supabaseAdmin
+    .from('hub_appointments')
+    .select(
+      `id, unit_id, starts_at, ends_at, status, guardian_id, pet_id, hub_staff_member_id, billing_waived_at${personEmbed}`,
+    )
+    .eq('clinic_id', clinicId)
+    .in('status', ['done', 'paid'])
+    .is('deleted_at', null)
+    .is('billing_waived_at', null)
+    .order('ends_at', { ascending: false })
+    .limit(200);
+  if (unitId) aq = aq.eq('unit_id', unitId);
+
+  let bq = supabaseAdmin
+    .from('hub_boarding_reservations')
+    .select(
+      `id, unit_id, checked_out_at, expected_check_out, expected_check_in, checked_in_at, guardian_id, pet_id, mode, status, daily_rate_cents, billing_waived_at, deleted_at${personEmbed}`,
+    )
+    .eq('clinic_id', clinicId)
+    .eq('status', 'checked_out')
+    .is('deleted_at', null)
+    .is('billing_waived_at', null)
+    .order('checked_out_at', { ascending: false })
+    .limit(200);
+  if (unitId) bq = bq.eq('unit_id', unitId);
+
+  let hq = supabaseAdmin
+    .from('hub_hospitalizations')
+    .select(
+      `id, unit_id, status, discharged_at, admitted_at, guardian_id, pet_id, hub_encounter_id, hub_appointment_id, daily_hub_service_type_id, daily_unit_amount, billing_waived_at, deleted_at${personEmbed}`,
+    )
+    .eq('clinic_id', clinicId)
+    .in('status', [...HOSPITALIZATION_CLOSED_STATUSES])
+    .is('deleted_at', null)
+    .is('billing_waived_at', null)
+    .not('discharged_at', 'is', null)
+    .order('discharged_at', { ascending: false })
+    .limit(200);
+  if (unitId) hq = hq.eq('unit_id', unitId);
+
+  const [groomRes, encRes, quoteRes, apptRes, boardingRes, hospRes] = await Promise.all([
+    gq,
+    eq,
+    qq,
+    aq,
+    bq,
+    hq,
+  ]);
+  const groomRows = groomRes.data as Array<Record<string, unknown>> | null;
+  const gErr = groomRes.error;
   if (gErr) throw new Error(gErr.message);
   for (const row of groomRows ?? []) {
     if (!isGroomingServiceOperationallyDone(String(row.grooming_stage ?? ''))) continue;
@@ -4230,23 +4318,8 @@ async function collectUnbilledItems(
     });
   }
 
-  let eq = supabaseAdmin
-    .from('hub_encounters')
-    .select(
-      `
-      id, unit_id, completed_at, guardian_id, hub_staff_member_id, status, billing_waived_at, hub_appointment_id,
-      pet:hub_pets(id, name),
-      guardian:hub_guardians(id, full_name)
-    `
-    )
-    .eq('clinic_id', clinicId)
-    .eq('status', 'completed')
-    .is('deleted_at', null)
-    .is('billing_waived_at', null)
-    .order('completed_at', { ascending: false })
-    .limit(200);
-  if (unitId) eq = eq.eq('unit_id', unitId);
-  const { data: encRows, error: eErr } = await eq;
+  const encRows = encRes.data as Array<Record<string, unknown>> | null;
+  const eErr = encRes.error;
   if (eErr) throw new Error(eErr.message);
   for (const row of encRows ?? []) {
     if (keys.has(`encounter:${row.id}`)) continue;
@@ -4274,23 +4347,8 @@ async function collectUnbilledItems(
     });
   }
 
-  let qq = supabaseAdmin
-    .from('hub_quotes')
-    .select(
-      `
-      id, unit_id, status, converted_at, updated_at, billing_state, billing_waived_at, total_amount, guardian_id,
-      prospect:hub_prospects(id, full_name),
-      guardian:hub_guardians(id, full_name)
-    `
-    )
-    .eq('clinic_id', clinicId)
-    .eq('status', 'accepted')
-    .is('billing_waived_at', null)
-    .in('billing_state', ['awaiting_billing', 'none'])
-    .order('converted_at', { ascending: false, nullsFirst: false })
-    .limit(200);
-  if (unitId) qq = qq.eq('unit_id', unitId);
-  const { data: quoteRows, error: qErr } = await qq;
+  const quoteRows = quoteRes.data as Array<Record<string, unknown>> | null;
+  const qErr = quoteRes.error;
   if (qErr) throw new Error(qErr.message);
   for (const row of quoteRows ?? []) {
     if (keys.has(`quote:${row.id}`)) continue;
@@ -4329,23 +4387,8 @@ async function collectUnbilledItems(
     });
   }
 
-  let aq = supabaseAdmin
-    .from('hub_appointments')
-    .select(
-      `
-      id, unit_id, starts_at, ends_at, status, guardian_id, pet_id, hub_staff_member_id, billing_waived_at,
-      pet:hub_pets(id, name),
-      guardian:hub_guardians(id, full_name)
-    `
-    )
-    .eq('clinic_id', clinicId)
-    .in('status', ['done', 'paid'])
-    .is('deleted_at', null)
-    .is('billing_waived_at', null)
-    .order('ends_at', { ascending: false })
-    .limit(200);
-  if (unitId) aq = aq.eq('unit_id', unitId);
-  const { data: apptRows, error: aErr } = await aq;
+  const apptRows = apptRes.data as Array<Record<string, unknown>> | null;
+  const aErr = apptRes.error;
   if (aErr) throw new Error(aErr.message);
   const apptIds = (apptRows ?? []).map((row) => row.id as string);
   const apptIdsWithOperation = new Set<string>();
@@ -4405,28 +4448,12 @@ async function collectUnbilledItems(
     });
   }
 
-  let bq = supabaseAdmin
-    .from('hub_boarding_reservations')
-    .select(
-      `
-      id, unit_id, checked_out_at, expected_check_out, expected_check_in, checked_in_at,
-      guardian_id, pet_id, mode, status, daily_rate_cents, billing_waived_at, deleted_at,
-      pet:hub_pets(id, name),
-      guardian:hub_guardians(id, full_name)
-    `
-    )
-    .eq('clinic_id', clinicId)
-    .eq('status', 'checked_out')
-    .is('deleted_at', null)
-    .is('billing_waived_at', null)
-    .order('checked_out_at', { ascending: false })
-    .limit(200);
-  if (unitId) bq = bq.eq('unit_id', unitId);
-  const { data: boardingRows, error: bErr } = await bq;
+  const boardingRows = boardingRes.data as Array<Record<string, unknown>> | null;
+  const bErr = boardingRes.error;
   if (bErr) throw new Error(bErr.message);
   const boardingIds = (boardingRows ?? []).map((row) => row.id as string);
   const extrasByReservation = new Map<string, BoardingExtraInput[]>();
-  if (boardingIds.length > 0) {
+  if (includeAmounts && boardingIds.length > 0) {
     const { data: extraRows } = await supabaseAdmin
       .from('hub_boarding_extras')
       .select(
@@ -4479,36 +4506,20 @@ async function collectUnbilledItems(
       guardian: g ? (Array.isArray(g) ? g[0] : g) : null,
       pet: pet ? (Array.isArray(pet) ? pet[0] : pet) : null,
       staff: null,
-      estimated_amount: estimateBoardingUnbilledAmount(
-        reservation,
-        extrasByReservation.get(row.id as string) ?? [],
-      ),
+      estimated_amount: includeAmounts
+        ? estimateBoardingUnbilledAmount(
+            reservation,
+            extrasByReservation.get(row.id as string) ?? [],
+          )
+        : 0,
       operational_status: 'checked_out',
     });
   }
 
   // C — Internações encerradas como origem explícita na fila sem cobrança.
   {
-    let hq = supabaseAdmin
-      .from('hub_hospitalizations')
-      .select(
-        `
-        id, unit_id, status, discharged_at, admitted_at, guardian_id, pet_id,
-        hub_encounter_id, hub_appointment_id, daily_hub_service_type_id, daily_unit_amount,
-        billing_waived_at, deleted_at,
-        pet:hub_pets(id, name),
-        guardian:hub_guardians(id, full_name)
-      `
-      )
-      .eq('clinic_id', clinicId)
-      .in('status', [...HOSPITALIZATION_CLOSED_STATUSES])
-      .is('deleted_at', null)
-      .is('billing_waived_at', null)
-      .not('discharged_at', 'is', null)
-      .order('discharged_at', { ascending: false })
-      .limit(200);
-    if (unitId) hq = hq.eq('unit_id', unitId);
-    const { data: hospRows, error: hErr } = await hq;
+    const hospRows = hospRes.data as Array<Record<string, unknown>> | null;
+    const hErr = hospRes.error;
     if (hErr && !String(hErr.message || '').includes('hub_hospitalizations')) throw new Error(hErr.message);
 
     const alreadyListedBillingOrigins = new Set(
@@ -4578,11 +4589,13 @@ async function collectUnbilledItems(
     }
   }
 
-  items.sort((a, b) => {
-    const ta = a.completed_at ? new Date(a.completed_at).getTime() : 0;
-    const tb = b.completed_at ? new Date(b.completed_at).getTime() : 0;
-    return tb - ta;
-  });
+  if (includeAmounts) {
+    items.sort((a, b) => {
+      const ta = a.completed_at ? new Date(a.completed_at).getTime() : 0;
+      const tb = b.completed_at ? new Date(b.completed_at).getTime() : 0;
+      return tb - ta;
+    });
+  }
   return items;
 }
 
@@ -4599,6 +4612,15 @@ async function fetchActiveReceivableKeysExpanded(clinicId: string): Promise<Set<
   const { expandGroomingAppointmentOriginKeys } = await import('./groomingOriginKeys');
   const withBoarding = await expandBoardingAppointmentOriginKeys(clinicId, keys);
   return expandGroomingAppointmentOriginKeys(clinicId, withBoarding);
+}
+
+/** Contagem compartilhada: sidebar, caixa, summary e dashboard reusam a varredura em voo. */
+async function countHubUnbilledItems(clinicId: string, unitId?: string): Promise<number> {
+  return coalesceUnbilledCount(unbilledCountCacheKey(clinicId, unitId), async () => {
+    const keys = await fetchActiveReceivableKeysExpanded(clinicId);
+    const items = await collectUnbilledItems(clinicId, unitId, keys, { includeAmounts: false });
+    return items.length;
+  });
 }
 
 export const getHubFinanceUnbilledCompleted = async (req: Request, res: Response) => {
@@ -4646,10 +4668,8 @@ export const getHubFinancePendingBillingCount = async (req: Request, res: Respon
     });
     if (!unitScope.ok) return res.status(unitScope.status).json({ error: unitScope.error });
     const unit_id = unitScope.unitId ?? undefined;
-    const keys = await fetchActiveReceivableKeysExpanded(clinic_id);
-    // Contagem só — sem buildPreview N+1 (caixa chama isto em todo load).
-    const items = await collectUnbilledItems(clinic_id, unit_id, keys, { includeAmounts: false });
-    return res.json({ pending_billing_count: items.length });
+    const pending_billing_count = await countHubUnbilledItems(clinic_id, unit_id);
+    return res.json({ pending_billing_count });
   } catch (e: unknown) {
     console.error('getHubFinancePendingBillingCount', e);
     return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
@@ -5212,7 +5232,11 @@ export const getHubFinanceDayBoard = async (req: Request, res: Response) => {
     const dayEnd = utcDayEndIso(toYmd);
     const dateYmd = parsed.data.date ?? toYmd;
 
-    const openOriginKeys = openMode ? await collectOpenFinanceiroOriginKeys(clinic_id, unit_id) : null;
+    const openOriginKeysRaw = openMode ? await collectOpenFinanceiroOriginKeys(clinic_id, unit_id) : null;
+    const openOriginKeys =
+      openOriginKeysRaw && (parsed.data.from || parsed.data.to)
+        ? filterOpenOriginKeysByDueWindow(openOriginKeysRaw, parsed.data.from ?? null, parsed.data.to ?? null)
+        : openOriginKeysRaw;
     const openIdsByType = new Map<string, string[]>();
     if (openOriginKeys) {
       for (const k of openOriginKeys) {
@@ -5992,6 +6016,23 @@ export const getHubFinanceDayBoard = async (req: Request, res: Response) => {
       if (billing) item.billing = billing;
     }
 
+    // Board aberto com janela: recorta depois do billing (due_date) e antes do enrich de pacote.
+    if (openMode && (parsed.data.from || parsed.data.to)) {
+      const fromWin = parsed.data.from ?? null;
+      const toWin = parsed.data.to ?? null;
+      const kept = items.filter((item) =>
+        openDayBoardKeyInWindow(
+          openDayBoardWindowKeyYmd({
+            dueDate: item.billing?.due_date ?? null,
+            startsAtYmd: item.starts_at ? ymdSaoPauloFromIso(item.starts_at) : null,
+          }),
+          fromWin,
+          toWin,
+        ),
+      );
+      items.splice(0, items.length, ...kept);
+    }
+
     // ── 5b. Enriquecer stubs manuais restantes (recebível avulso sem comanda carregada) ──
     {
       const stubs = items.filter(
@@ -6414,138 +6455,159 @@ export const getHubFinanceDashboardSummary = async (req: Request, res: Response)
     const fromIso = utcDayStartIso(fromYmd);
     const toIso = utcDayEndIso(toYmd);
 
-    const keys = await fetchActiveReceivableKeysExpanded(clinic_id);
-    const unbilled = await collectUnbilledItems(clinic_id, unit_id, keys);
-
-    const { data: openRecs, error: rErr } = await supabaseAdmin
-      .from('hub_receivables')
-      .select('id, final_amount')
-      .eq('clinic_id', clinic_id)
-      .eq('unit_id', unit_id)
-      .is('deleted_at', null)
-      .in('status', ['pending', 'partially_paid']);
-    if (rErr) return res.status(500).json({ error: rErr.message });
-    const openRecsWithValue = (openRecs ?? []).filter((r) => Number(r.final_amount ?? 0) > 0.009);
-    const recIds = openRecsWithValue.map((r) => r.id as string);
-    let receivables_outstanding = 0;
-    if (recIds.length > 0) {
-      const postedByRec = new Map<string, number>();
-      const lineRefundByRec = new Map<string, number>();
-      for (let i = 0; i < recIds.length; i += 200) {
-        const chunk = recIds.slice(i, i + 200);
-        const { data: payRows, error: pErr } = await supabaseAdmin
-          .from('hub_payments')
-          .select('receivable_id, amount')
-          .in('receivable_id', chunk)
-          .eq('status', 'posted');
-        if (pErr) return res.status(500).json({ error: pErr.message });
-        for (const row of payRows ?? []) {
-          const id = row.receivable_id as string;
-          postedByRec.set(id, round2((postedByRec.get(id) ?? 0) + Number(row.amount ?? 0)));
-        }
-        const { data: adjRows, error: aErr } = await supabaseAdmin
-          .from('hub_financial_adjustments')
-          .select('receivable_id, amount, payment_id')
-          .in('receivable_id', chunk)
-          .eq('adjustment_type', 'refund')
-          .is('payment_id', null);
-        if (aErr) return res.status(500).json({ error: aErr.message });
-        for (const row of adjRows ?? []) {
-          const id = row.receivable_id as string;
-          lineRefundByRec.set(id, round2((lineRefundByRec.get(id) ?? 0) + Number(row.amount ?? 0)));
-        }
-      }
-      for (const r of openRecsWithValue) {
-        receivables_outstanding = round2(
-          receivables_outstanding +
-            balanceDueFromNetPaid({
-              finalAmount: Number(r.final_amount ?? 0),
-              postedPayments: postedByRec.get(r.id as string) ?? 0,
-              lineRefundsAlreadyPaidOut: lineRefundByRec.get(r.id as string) ?? 0,
-            }),
-        );
-      }
-    }
-
-    const { data: payPeriod, error: ppErr } = await supabaseAdmin
-      .from('hub_payments')
-      .select('amount, payment_date, receivable_id')
-      .eq('clinic_id', clinic_id)
-      .eq('status', 'posted')
-      .gte('payment_date', fromIso)
-      .lte('payment_date', toIso);
-    if (ppErr) return res.status(500).json({ error: ppErr.message });
-    const recIdsPeriod = [...new Set((payPeriod ?? []).map((p) => p.receivable_id as string))];
-    const unitByRec = new Map<string, string | null>();
-    if (recIdsPeriod.length > 0) {
-      const { data: rrows, error: rrErr } = await supabaseAdmin
+    const loadReceivablesOutstanding = async () => {
+      const { data: openRecs, error: rErr } = await supabaseAdmin
         .from('hub_receivables')
-        .select('id, unit_id')
-        .in('id', recIdsPeriod);
-      if (rrErr) return res.status(500).json({ error: rrErr.message });
-      for (const row of rrows ?? []) unitByRec.set(row.id as string, (row.unit_id as string) ?? null);
-    }
-    let payments_total_period = 0;
-    for (const p of payPeriod ?? []) {
-      if (unitMatchesSelected(unitByRec.get(p.receivable_id as string), unit_id)) {
-        payments_total_period = round2(payments_total_period + Number(p.amount ?? 0));
+        .select('id, final_amount')
+        .eq('clinic_id', clinic_id)
+        .eq('unit_id', unit_id)
+        .is('deleted_at', null)
+        .in('status', ['pending', 'partially_paid']);
+      if (rErr) throw new Error(rErr.message);
+      const openRecsWithValue = (openRecs ?? []).filter((r) => Number(r.final_amount ?? 0) > 0.009);
+      const recIds = openRecsWithValue.map((r) => r.id as string);
+      let receivables_outstanding = 0;
+      if (recIds.length > 0) {
+        const postedByRec = new Map<string, number>();
+        const lineRefundByRec = new Map<string, number>();
+        for (let i = 0; i < recIds.length; i += 200) {
+          const chunk = recIds.slice(i, i + 200);
+          const { data: payRows, error: pErr } = await supabaseAdmin
+            .from('hub_payments')
+            .select('receivable_id, amount')
+            .in('receivable_id', chunk)
+            .eq('status', 'posted');
+          if (pErr) throw new Error(pErr.message);
+          for (const row of payRows ?? []) {
+            const id = row.receivable_id as string;
+            postedByRec.set(id, round2((postedByRec.get(id) ?? 0) + Number(row.amount ?? 0)));
+          }
+          const { data: adjRows, error: aErr } = await supabaseAdmin
+            .from('hub_financial_adjustments')
+            .select('receivable_id, amount, payment_id')
+            .in('receivable_id', chunk)
+            .eq('adjustment_type', 'refund')
+            .is('payment_id', null);
+          if (aErr) throw new Error(aErr.message);
+          for (const row of adjRows ?? []) {
+            const id = row.receivable_id as string;
+            lineRefundByRec.set(id, round2((lineRefundByRec.get(id) ?? 0) + Number(row.amount ?? 0)));
+          }
+        }
+        for (const r of openRecsWithValue) {
+          receivables_outstanding = round2(
+            receivables_outstanding +
+              balanceDueFromNetPaid({
+                finalAmount: Number(r.final_amount ?? 0),
+                postedPayments: postedByRec.get(r.id as string) ?? 0,
+                lineRefundsAlreadyPaidOut: lineRefundByRec.get(r.id as string) ?? 0,
+              }),
+          );
+        }
       }
-    }
+      return { openRecsWithValue, receivables_outstanding };
+    };
 
-    const { data: expRows, error: eErr } = await supabaseAdmin
-      .from('hub_expenses')
-      .select('amount')
-      .eq('clinic_id', clinic_id)
-      .eq('unit_id', unit_id)
-      .gte('expense_date', fromYmd)
-      .lte('expense_date', toYmd);
-    if (eErr) {
-      if (String(eErr.message || '').includes('hub_expenses')) {
-        return res.status(503).json({
-          error: 'Tabela hub_expenses não encontrada. Aplique a migração 037_create_hub_expenses.sql.',
-        });
+    const loadPaymentsTotalPeriod = async () => {
+      const { data: payPeriod, error: ppErr } = await supabaseAdmin
+        .from('hub_payments')
+        .select('amount, payment_date, receivable_id')
+        .eq('clinic_id', clinic_id)
+        .eq('status', 'posted')
+        .gte('payment_date', fromIso)
+        .lte('payment_date', toIso);
+      if (ppErr) throw new Error(ppErr.message);
+      const recIdsPeriod = [...new Set((payPeriod ?? []).map((p) => p.receivable_id as string))];
+      const unitByRec = new Map<string, string | null>();
+      if (recIdsPeriod.length > 0) {
+        const { data: rrows, error: rrErr } = await supabaseAdmin
+          .from('hub_receivables')
+          .select('id, unit_id')
+          .in('id', recIdsPeriod);
+        if (rrErr) throw new Error(rrErr.message);
+        for (const row of rrows ?? []) unitByRec.set(row.id as string, (row.unit_id as string) ?? null);
       }
-      return res.status(500).json({ error: eErr.message });
-    }
-    const expensesOnly = round2(
-      (expRows ?? []).reduce((a, row) => a + Number(row.amount ?? 0), 0)
-    );
+      let payments_total_period = 0;
+      for (const p of payPeriod ?? []) {
+        if (unitMatchesSelected(unitByRec.get(p.receivable_id as string), unit_id)) {
+          payments_total_period = round2(payments_total_period + Number(p.amount ?? 0));
+        }
+      }
+      return payments_total_period;
+    };
 
-    const paidPayables = await sumPaidPayablesInPeriod({
-      clinicId: clinic_id,
-      unitId: unit_id,
-      fromYmd,
-      toYmd,
-    });
-    if (paidPayables.error) return res.status(500).json({ error: paidPayables.error });
+    const loadExpensesOnly = async () => {
+      const { data: expRows, error: eErr } = await supabaseAdmin
+        .from('hub_expenses')
+        .select('amount')
+        .eq('clinic_id', clinic_id)
+        .eq('unit_id', unit_id)
+        .gte('expense_date', fromYmd)
+        .lte('expense_date', toYmd);
+      if (eErr) {
+        if (String(eErr.message || '').includes('hub_expenses')) {
+          const err = new Error(
+            'Tabela hub_expenses não encontrada. Aplique a migração 037_create_hub_expenses.sql.',
+          ) as Error & { status?: number };
+          err.status = 503;
+          throw err;
+        }
+        throw new Error(eErr.message);
+      }
+      return round2((expRows ?? []).reduce((a, row) => a + Number(row.amount ?? 0), 0));
+    };
 
-    const pendingPayables = await sumPendingPayables({ clinicId: clinic_id, unitId: unit_id });
-    if (pendingPayables.error) return res.status(500).json({ error: pendingPayables.error });
-
-    const expenses_total_period = round2(expensesOnly + paidPayables.total);
-
-    let pets_attended_distinct = 0;
-    const { data: apptPetRows, error: apptErr } = await supabaseAdmin
-      .from('hub_appointments')
-      .select('pet_id')
-      .eq('clinic_id', clinic_id)
-      .or(`unit_id.eq.${unit_id},unit_id.is.null`)
-      .is('deleted_at', null)
-      .neq('status', 'cancelled')
-      .gte('starts_at', fromIso)
-      .lte('starts_at', toIso);
-    if (!apptErr && apptPetRows) {
+    const loadPetsAttended = async () => {
+      const { data: apptPetRows, error: apptErr } = await supabaseAdmin
+        .from('hub_appointments')
+        .select('pet_id')
+        .eq('clinic_id', clinic_id)
+        .or(`unit_id.eq.${unit_id},unit_id.is.null`)
+        .is('deleted_at', null)
+        .neq('status', 'cancelled')
+        .gte('starts_at', fromIso)
+        .lte('starts_at', toIso);
+      if (apptErr || !apptPetRows) return 0;
       const seen = new Set<string>();
       for (const row of apptPetRows) {
         const pid = row.pet_id as string | null;
         if (pid) seen.add(pid);
       }
-      pets_attended_distinct = seen.size;
-    }
+      return seen.size;
+    };
+
+    // Summary só precisa da contagem — preview item a item ficava no caminho do KPI.
+    const [
+      pending_billing_count,
+      recOutstanding,
+      payments_total_period,
+      expensesOnly,
+      paidPayables,
+      pendingPayables,
+      pets_attended_distinct,
+    ] = await Promise.all([
+      countHubUnbilledItems(clinic_id, unit_id),
+      loadReceivablesOutstanding(),
+      loadPaymentsTotalPeriod(),
+      loadExpensesOnly(),
+      sumPaidPayablesInPeriod({
+        clinicId: clinic_id,
+        unitId: unit_id,
+        fromYmd,
+        toYmd,
+      }),
+      sumPendingPayables({ clinicId: clinic_id, unitId: unit_id }),
+      loadPetsAttended(),
+    ]);
+    if (paidPayables.error) return res.status(500).json({ error: paidPayables.error });
+    if (pendingPayables.error) return res.status(500).json({ error: pendingPayables.error });
+
+    const { openRecsWithValue, receivables_outstanding } = recOutstanding;
+    const expenses_total_period = round2(expensesOnly + paidPayables.total);
 
     return res.json({
       period: { from: fromYmd, to: toYmd },
-      pending_billing_count: unbilled.length,
+      pending_billing_count,
       receivables_pending_count: openRecsWithValue.length,
       receivables_open_count: openRecsWithValue.length,
       receivables_outstanding,
@@ -6560,6 +6622,10 @@ export const getHubFinanceDashboardSummary = async (req: Request, res: Response)
     });
   } catch (e: unknown) {
     console.error('getHubFinanceDashboardSummary', e);
+    const status = (e as { status?: number })?.status;
+    if (status === 503) {
+      return res.status(503).json({ error: (e as Error).message });
+    }
     return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
   }
 };

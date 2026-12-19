@@ -87,6 +87,31 @@ describe('hubComandaApi.openComanda', () => {
     await expect(hubComandaApi.openComanda(OPEN_BODY)).rejects.toThrow('Já existe cobrança');
     expect(apiRequestMock).toHaveBeenCalledTimes(1);
   });
+
+  it('repassa scope=checkout no by-origin depois do 409', async () => {
+    apiRequestMock
+      .mockRejectedValueOnce(new Error('Já existe comanda aberta para esta origem'))
+      .mockResolvedValueOnce({ comanda: { id: 'comanda-checkout' }, items: [] });
+
+    await hubComandaApi.openComanda({ ...OPEN_BODY, scope: 'checkout' });
+    expect(JSON.stringify(apiRequestMock.mock.calls[0]?.[1] ?? {})).toContain('checkout');
+    expect(String(apiRequestMock.mock.calls[1]?.[0])).toContain('/by-origin');
+    expect(String(apiRequestMock.mock.calls[1]?.[0])).toContain('scope=checkout');
+  });
+});
+
+describe('hubComandaApi.getComandaDetail', () => {
+  beforeEach(() => {
+    apiRequestMock.mockReset();
+    apiRequestMock.mockResolvedValue({ comanda: { id: 'c1' }, items: [] });
+  });
+
+  it('pede o recorte de checkout só quando solicitado', async () => {
+    await hubComandaApi.getComandaDetail('c1', OPEN_BODY.clinic_id, { scope: 'checkout' });
+    expect(String(apiRequestMock.mock.calls[0]?.[0])).toContain('scope=checkout');
+    await hubComandaApi.getComandaDetail('c1', OPEN_BODY.clinic_id);
+    expect(String(apiRequestMock.mock.calls[1]?.[0])).not.toContain('scope=');
+  });
 });
 
 describe('hubComandaApi.applyPackage', () => {

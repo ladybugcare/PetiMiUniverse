@@ -1,6 +1,20 @@
 import { supabaseAdmin } from '../../config/supabase';
 
-export type OpenDayBoardOriginKey = { origin_type: string; origin_id: string };
+export type OpenDayBoardOriginKey = {
+  origin_type: string;
+  origin_id: string;
+  /** Vencimentos dos recebíveis da origem. `null` = sem data; a janela mantém o item. */
+  due_dates?: Array<string | null>;
+};
+
+const ID_CHUNK = 80;
+
+export function chunkIds(ids: string[], size = ID_CHUNK): string[][] {
+  const unique = [...new Set(ids.filter(Boolean))];
+  const out: string[][] = [];
+  for (let i = 0; i < unique.length; i += size) out.push(unique.slice(i, i + size));
+  return out;
+}
 
 const MIN_CHARGEABLE = 0.009;
 
@@ -58,6 +72,56 @@ export function resolveOpenOriginKeysFromParts(opts: {
   return [...keys.values()];
 }
 
+/** Data usada para recortar o board aberto: vencimento, senão o dia do atendimento. */
+export function openDayBoardWindowKeyYmd(opts: {
+  dueDate?: string | null;
+  startsAtYmd?: string | null;
+}): string | null {
+  const due = opts.dueDate?.trim() ?? '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(due)) return due.slice(0, 10);
+  const start = opts.startsAtYmd?.trim() ?? '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(start)) return start;
+  return null;
+}
+
+/** Sem data conhecida permanece na lista, para não esconder orçamento/pacote em aberto. */
+export function openDayBoardKeyInWindow(
+  keyYmd: string | null,
+  fromYmd?: string | null,
+  toYmd?: string | null,
+): boolean {
+  if (!fromYmd && !toYmd) return true;
+  if (!keyYmd) return true;
+  if (fromYmd && keyYmd < fromYmd) return false;
+  if (toYmd && keyYmd > toYmd) return false;
+  return true;
+}
+
+/**
+ * Recorte antecipado: só descarta quando todos os vencimentos são conhecidos
+ * e ficam fora da janela. Sem vencimento, o dia do atendimento ainda pode manter o item.
+ */
+export function openOriginDueDatesMayOverlapWindow(
+  dueDates: Array<string | null | undefined>,
+  fromYmd?: string | null,
+  toYmd?: string | null,
+): boolean {
+  if (!fromYmd && !toYmd) return true;
+  if (!dueDates.length) return true;
+  return dueDates.some((due) =>
+    openDayBoardKeyInWindow(openDayBoardWindowKeyYmd({ dueDate: due ?? null }), fromYmd, toYmd),
+  );
+}
+
+export function filterOpenOriginKeysByDueWindow(
+  keys: OpenDayBoardOriginKey[],
+  fromYmd?: string | null,
+  toYmd?: string | null,
+): OpenDayBoardOriginKey[] {
+  if (!fromYmd && !toYmd) return keys;
+  return keys.filter((k) => openOriginDueDatesMayOverlapWindow(k.due_dates ?? [], fromYmd, toYmd));
+}
+
 /** Origens com cobrança em aberto ou enviadas ao financeiro (handoff), sem filtro de data. */
 export async function collectOpenFinanceiroOriginKeys(
   clinicId: string,
@@ -65,7 +129,7 @@ export async function collectOpenFinanceiroOriginKeys(
 ): Promise<OpenDayBoardOriginKey[]> {
   let recQ = supabaseAdmin
     .from('hub_receivables')
-    .select('source_type, source_id, comanda_id, final_amount')
+    .select('source_type, source_id, comanda_id, final_amount, due_date')
     .eq('clinic_id', clinicId)
     .is('deleted_at', null)
     .in('status', ['pending', 'partially_paid']);
@@ -80,16 +144,18 @@ export async function collectOpenFinanceiroOriginKeys(
 
   const comandasById = new Map<string, { origin_type: string | null; origin_id: string | null }>();
   if (comandaIds.size > 0) {
-    const { data: more, error: moreErr } = await supabaseAdmin
-      .from('hub_comandas')
-      .select('id, origin_type, origin_id')
-      .in('id', [...comandaIds]);
-    if (moreErr) throw new Error(moreErr.message);
-    for (const c of more ?? []) {
-      comandasById.set(c.id as string, {
-        origin_type: (c.origin_type as string | null) ?? null,
-        origin_id: (c.origin_id as string | null) ?? null,
-      });
+    for (const part of chunkIds([...comandaIds])) {
+      const { data: more, error: moreErr } = await supabaseAdmin
+        .from('hub_comandas')
+        .select('id, origin_type, origin_id')
+        .in('id', part);
+      if (moreErr) throw new Error(moreErr.message);
+      for (const c of more ?? []) {
+        comandasById.set(c.id as string, {
+          origin_type: (c.origin_type as string | null) ?? null,
+          origin_id: (c.origin_id as string | null) ?? null,
+        });
+      }
     }
   }
 
@@ -104,7 +170,7 @@ export async function collectOpenFinanceiroOriginKeys(
   const { data: handoffs, error: handoffErr } = await handoffQ;
   if (handoffErr) throw new Error(handoffErr.message);
 
-  return resolveOpenOriginKeysFromParts({
+  const keys = resolveOpenOriginKeysFromParts({
     receivables: (recs ?? []).map((r) => ({
       source_type: (r.source_type as string | null) ?? null,
       source_id: (r.source_id as string | null) ?? null,
@@ -118,4 +184,32 @@ export async function collectOpenFinanceiroOriginKeys(
     })),
     comandasById,
   });
+
+  const dueDatesByKey = new Map<string, Array<string | null>>();
+  for (const r of recs ?? []) {
+    if (Number(r.final_amount ?? 0) <= MIN_CHARGEABLE) continue;
+    const resolved = resolveOpenOriginKeysFromParts({
+      receivables: [
+        {
+          source_type: (r.source_type as string | null) ?? null,
+          source_id: (r.source_id as string | null) ?? null,
+          comanda_id: (r.comanda_id as string | null) ?? null,
+          final_amount: r.final_amount == null ? null : Number(r.final_amount),
+        },
+      ],
+      handoffs: [],
+      comandasById,
+    })[0];
+    if (!resolved) continue;
+    const key = `${resolved.origin_type}:${resolved.origin_id}`;
+    const list = dueDatesByKey.get(key) ?? [];
+    const due = typeof r.due_date === 'string' ? r.due_date.slice(0, 10) : null;
+    list.push(due && /^\d{4}-\d{2}-\d{2}$/.test(due) ? due : null);
+    dueDatesByKey.set(key, list);
+  }
+
+  return keys.map((k) => ({
+    ...k,
+    due_dates: dueDatesByKey.get(`${k.origin_type}:${k.origin_id}`) ?? [],
+  }));
 }

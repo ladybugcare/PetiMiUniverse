@@ -24,6 +24,12 @@ import {
   itemBoardKey,
   type GroomingQuickAction,
 } from './groomingStages';
+import {
+  applyGroomingConfirmToBoardItem,
+  applyGroomingSessionToBoardItem,
+  patchGroomingBoardItemByKey,
+  patchGroomingBoardItems,
+} from './groomingBoardPatch';
 import { isGroomingFloorStaff } from './groomingAccess';
 import GroomingDayList from './GroomingDayList';
 import GroomingAppointmentDrawer from './GroomingAppointmentDrawer';
@@ -196,9 +202,28 @@ const HubGroomingQueuePage: React.FC = () => {
 
   useEffect(() => {
     if (!clinicId || !accessAllowed || isFloorStaff) return;
-    const id = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(id);
+    const tick = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
+    const id = window.setInterval(tick, POLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [clinicId, accessAllowed, isFloorStaff, load]);
+
+  const applyBoardPatch = useCallback(
+    (key: string, patch: (item: GroomingDayBoardItem) => GroomingDayBoardItem) => {
+      loadSeqRef.current += 1;
+      setItems((prev) => patchGroomingBoardItems(prev, key, patch));
+      setSelected((prev) => patchGroomingBoardItemByKey(prev, key, patch));
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!clinicId || isFloorStaff) return;
@@ -232,27 +257,35 @@ const HubGroomingQueuePage: React.FC = () => {
       if (resourceChoice === null) return;
     }
 
+    const key = itemBoardKey(item);
     setActionBusy(true);
-    setBusyItemKey(itemBoardKey(item));
+    setBusyItemKey(key);
     try {
       if (action.type === 'confirm_appointment' && item.appointment_id) {
         await hubAgendaApi.patch(item.appointment_id, { clinic_id: clinicId, status: 'confirmed' });
+        applyBoardPatch(key, applyGroomingConfirmToBoardItem);
       } else if (action.type === 'check_in' && item.appointment_id) {
-        await hubGroomingApi.openFromAppointment(
+        const opened = await hubGroomingApi.openFromAppointment(
           clinicId,
           item.appointment_id,
           groomingOpenSessionStage(item),
         );
+        if (opened.session) {
+          applyBoardPatch(key, (current) => applyGroomingSessionToBoardItem(current, opened.session));
+        }
       } else if (action.type === 'advance' && item.session_id) {
-        await hubGroomingApi.advanceSession(
+        const advanced = await hubGroomingApi.advanceSession(
           item.session_id,
           clinicId,
           resourceChoice === 'skip-gate'
             ? undefined
             : { hubResourceId: resourceChoice.hubResourceId, skipResource: resourceChoice.skipResource },
         );
+        if (advanced.session) {
+          applyBoardPatch(key, (current) => applyGroomingSessionToBoardItem(current, advanced.session));
+        }
       }
-      await load();
+      void load();
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Erro ao atualizar atendimento');
     } finally {
@@ -263,12 +296,16 @@ const HubGroomingQueuePage: React.FC = () => {
 
   const handlePauseToggle = async (item: GroomingDayBoardItem) => {
     if (!clinicId || !item.session_id || !canPauseQueue || actionBusy) return;
+    const key = itemBoardKey(item);
     setActionBusy(true);
-    setBusyItemKey(itemBoardKey(item));
+    setBusyItemKey(key);
     try {
       const nextPaused = !item.paused_at;
-      await hubGroomingApi.patchSession(item.session_id, { clinic_id: clinicId, paused: nextPaused });
-      await load();
+      const patched = await hubGroomingApi.patchSession(item.session_id, { clinic_id: clinicId, paused: nextPaused });
+      if (patched.session) {
+        applyBoardPatch(key, (current) => applyGroomingSessionToBoardItem(current, patched.session));
+      }
+      void load();
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Erro ao pausar ou retomar atendimento');
     } finally {
@@ -279,12 +316,16 @@ const HubGroomingQueuePage: React.FC = () => {
 
   const handleTogglePriority = async (item: GroomingDayBoardItem) => {
     if (!clinicId || !canWrite || !item.session_id || actionBusy) return;
+    const key = itemBoardKey(item);
     setActionBusy(true);
-    setBusyItemKey(itemBoardKey(item));
+    setBusyItemKey(key);
     try {
       const next = (item.priority ?? 0) > 0 ? 0 : 1;
-      await hubGroomingApi.patchSession(item.session_id, { clinic_id: clinicId, priority: next });
-      await load();
+      const patched = await hubGroomingApi.patchSession(item.session_id, { clinic_id: clinicId, priority: next });
+      if (patched.session) {
+        applyBoardPatch(key, (current) => applyGroomingSessionToBoardItem(current, patched.session));
+      }
+      void load();
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Erro ao alterar prioridade');
     } finally {

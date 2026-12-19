@@ -127,56 +127,93 @@ export async function buildComandaSettlementPreview(opts: {
    *  - preenche `origin_divergence` (aviso não bloqueante).
    */
   desiredOriginLines?: SettlementDesiredOriginLine[] | null;
+  /** Quando a origem ainda está sendo montada, o preview local corre em paralelo. */
+  desiredOriginLinesPromise?: Promise<SettlementDesiredOriginLine[] | null>;
 }): Promise<ComandaSettlementPreview> {
   const { clinicId, comandaId } = opts;
 
-  const { data: comanda, error: cErr } = await supabaseAdmin
-    .from('hub_comandas')
-    .select('*')
-    .eq('id', comandaId)
-    .eq('clinic_id', clinicId)
-    .maybeSingle();
+  const [
+    { data: comanda, error: cErr },
+    { data: items, error: iErr },
+    { data: lineRows },
+    { data: recsRaw },
+  ] = await Promise.all([
+    supabaseAdmin
+      .from('hub_comandas')
+      .select('*')
+      .eq('id', comandaId)
+      .eq('clinic_id', clinicId)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('hub_comanda_items')
+      .select('*')
+      .eq('comanda_id', comandaId)
+      .order('sort_order', { ascending: true }),
+    supabaseAdmin
+      .from('hub_receivable_lines')
+      .select(
+        'id, comanda_item_id, receivable_id, description, quantity, unit_sale_amount, line_total, pet_id',
+      )
+      .eq('comanda_id', comandaId),
+    supabaseAdmin
+      .from('hub_receivables')
+      .select(
+        'id, original_amount, final_amount, net_amount_at_sale, status, returned_amount, cancel_rebill, parent_receivable_id, header_discount_applied, created_at, due_date',
+      )
+      .eq('comanda_id', comandaId)
+      .eq('clinic_id', clinicId)
+      .is('deleted_at', null),
+  ]);
   if (cErr) throw new Error(cErr.message);
   if (!comanda) {
     throw Object.assign(new Error('NOT_FOUND'), { status: 404 });
   }
-
-  const { data: items, error: iErr } = await supabaseAdmin
-    .from('hub_comanda_items')
-    .select('*')
-    .eq('comanda_id', comandaId)
-    .order('sort_order', { ascending: true });
   if (iErr) throw new Error(iErr.message);
-
-  const { data: lineRows } = await supabaseAdmin
-    .from('hub_receivable_lines')
-    .select(
-      'id, comanda_item_id, receivable_id, description, quantity, unit_sale_amount, line_total, pet_id',
-    )
-    .eq('comanda_id', comandaId);
-
-  const { data: recsRaw } = await supabaseAdmin
-    .from('hub_receivables')
-    .select(
-      'id, original_amount, final_amount, net_amount_at_sale, status, returned_amount, cancel_rebill, parent_receivable_id, header_discount_applied, created_at, due_date',
-    )
-    .eq('comanda_id', comandaId)
-    .eq('clinic_id', clinicId)
-    .is('deleted_at', null);
 
   const recs = (recsRaw ?? []) as Array<Record<string, unknown>>;
   const recIds = recs.map((r) => String(r.id));
 
-  const { data: paysRaw } = recIds.length
-    ? await supabaseAdmin
-        .from('hub_payments')
-        .select('id, receivable_id, amount, status')
-        .in('receivable_id', recIds)
-    : { data: [] as Array<Record<string, unknown>> };
+  const [{ data: paysRaw }, { data: adjRows }] = await Promise.all([
+    recIds.length
+      ? supabaseAdmin
+          .from('hub_payments')
+          .select('id, receivable_id, amount, status')
+          .in('receivable_id', recIds)
+      : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+    recIds.length
+      ? supabaseAdmin
+          .from('hub_financial_adjustments')
+          .select('receivable_id, amount, payment_id, adjustment_type')
+          .in('receivable_id', recIds)
+      : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+  ]);
 
   const payments = (paysRaw ?? []) as Array<Record<string, unknown>>;
   const lines = (lineRows ?? []) as Array<Record<string, unknown>>;
   const allItems = (items ?? []) as Array<Record<string, unknown>>;
+  const adjustments = (adjRows ?? []) as Array<Record<string, unknown>>;
+  const preview_token = computeSettlementPreviewToken({
+    comanda: comanda as Record<string, unknown>,
+    items: allItems,
+    receivables: recs,
+    lines,
+    payments: payments.filter((p) => String(p.status) === 'posted'),
+  });
+  const hashPromise = (async () => {
+    try {
+      const { data: hashData, error: hashErr } = await supabaseAdmin.rpc(
+        'hub_comanda_settlement_state_hash',
+        { p_clinic_id: clinicId, p_comanda_id: comandaId },
+      );
+      if (!hashErr && typeof hashData === 'string' && hashData.length > 0) {
+        return hashData;
+      }
+    } catch {
+      // RPC ainda não aplicada — usa hash TS
+    }
+    return preview_token;
+  })();
+  const paymentLinkPromise = loadActivePaymentLink(clinicId, comandaId);
 
   const billsItemByRecId = new Map<string, boolean>();
   const listableRecById = new Map<string, boolean>();
@@ -205,27 +242,22 @@ export async function buildComandaSettlementPreview(opts: {
 
   // Ajustes manuais por recebível (para consumed header discount)
   const manualNonReturnAdjByRec = new Map<string, number>();
-  if (recIds.length) {
-    const { data: adjs } = await supabaseAdmin
-      .from('hub_financial_adjustments')
-      .select('receivable_id, amount, payment_id, adjustment_type')
-      .in('receivable_id', recIds);
-    const byRec = new Map<string, Array<Record<string, unknown>>>();
-    for (const a of adjs ?? []) {
-      const rid = String((a as { receivable_id: string }).receivable_id);
-      if (!byRec.has(rid)) byRec.set(rid, []);
-      byRec.get(rid)!.push(a as Record<string, unknown>);
-    }
-    for (const [rid, rows] of byRec) {
-      const manual = roundMoney2(
-        rows
-          .filter((row) =>
-            ['discount', 'credit', 'manual_adjustment'].includes(String(row.adjustment_type ?? '')),
-          )
-          .reduce((s, row) => s + Number(row.amount ?? 0), 0),
-      );
-      if (manual > 0) manualNonReturnAdjByRec.set(rid, manual);
-    }
+  const adjustmentsByRec = new Map<string, Array<Record<string, unknown>>>();
+  for (const a of adjustments) {
+    const rid = String(a.receivable_id ?? '');
+    if (!rid) continue;
+    if (!adjustmentsByRec.has(rid)) adjustmentsByRec.set(rid, []);
+    adjustmentsByRec.get(rid)!.push(a);
+  }
+  for (const [rid, rows] of adjustmentsByRec) {
+    const manual = roundMoney2(
+      rows
+        .filter((row) =>
+          ['discount', 'credit', 'manual_adjustment'].includes(String(row.adjustment_type ?? '')),
+        )
+        .reduce((s, row) => s + Number(row.amount ?? 0), 0),
+    );
+    if (manual > 0) manualNonReturnAdjByRec.set(rid, manual);
   }
 
   const receivablesPreview: SettlementReceivablePreview[] = [];
@@ -244,12 +276,8 @@ export async function buildComandaSettlementPreview(opts: {
     const pays = payments.filter((p) => String(p.receivable_id) === rid && String(p.status) === 'posted');
     const postedRec = roundMoney2(pays.reduce((s, p) => s + Number(p.amount ?? 0), 0));
 
-    const { data: adjs } = await supabaseAdmin
-      .from('hub_financial_adjustments')
-      .select('amount, payment_id, adjustment_type')
-      .eq('receivable_id', rid);
     const lineRefundsRec = roundMoney2(
-      (adjs ?? [])
+      (adjustmentsByRec.get(rid) ?? [])
         .filter((row) => String(row.adjustment_type ?? '') === 'refund' && row.payment_id == null)
         .reduce((s, row) => s + Number(row.amount ?? 0), 0),
     );
@@ -343,10 +371,14 @@ export async function buildComandaSettlementPreview(opts: {
     if (ot && oid && ot !== 'manual') invoicedOriginKeys.add(`${ot}:${oid}`);
   }
 
+  const desiredOriginLines =
+    opts.desiredOriginLines ??
+    (opts.desiredOriginLinesPromise ? await opts.desiredOriginLinesPromise : null);
+
   let desiredOpenOriginKeys = opts.desiredOpenOriginKeys ?? null;
-  if (!desiredOpenOriginKeys && opts.desiredOriginLines) {
+  if (!desiredOpenOriginKeys && desiredOriginLines) {
     desiredOpenOriginKeys = new Set<string>();
-    for (const row of opts.desiredOriginLines) {
+    for (const row of desiredOriginLines) {
       if (!row.origin_type || !row.origin_id || row.origin_type === 'manual') continue;
       const key = `${row.origin_type}:${row.origin_id}`;
       if (!invoicedOriginKeys.has(key)) desiredOpenOriginKeys.add(key);
@@ -378,41 +410,19 @@ export async function buildComandaSettlementPreview(opts: {
     }
   }
 
-  const originDivergence = opts.desiredOriginLines
+  const originDivergence = desiredOriginLines
     ? computeOriginDivergence({
         items: allItems,
         invoicedItemIds,
-        desiredLines: opts.desiredOriginLines,
+        desiredLines: desiredOriginLines,
       })
     : [];
 
-  const preview_token = computeSettlementPreviewToken({
-    comanda: comanda as Record<string, unknown>,
-    items: allItems,
-    receivables: recs,
-    lines,
-    payments: payments.filter((p) => String(p.status) === 'posted'),
-  });
-
-  // Prefer SQL hash when available (same as RPC will check)
-  let sqlToken = preview_token;
-  try {
-    const { data: hashData, error: hashErr } = await supabaseAdmin.rpc(
-      'hub_comanda_settlement_state_hash',
-      { p_clinic_id: clinicId, p_comanda_id: comandaId },
-    );
-    if (!hashErr && typeof hashData === 'string' && hashData.length > 0) {
-      sqlToken = hashData;
-    }
-  } catch {
-    // RPC ainda não aplicada — usa hash TS
-  }
+  const [sqlToken, active_payment_link] = await Promise.all([hashPromise, paymentLinkPromise]);
 
   const activeReceivableIds = receivablesPreview
     .filter((r) => r.balance_amount > BALANCE_EPSILON)
     .map((r) => r.receivable_id);
-
-  const active_payment_link = await loadActivePaymentLink(clinicId, comandaId);
 
   const residualOpen = receivablesPreview.some((r) => r.balance_amount > BALANCE_EPSILON);
   const allow_by_pet = !residualOpen && openItemIds.length > 0;

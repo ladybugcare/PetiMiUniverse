@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { usePermissions, getStoredClinicId } from '@petimi/web-core';
 import {
@@ -65,6 +65,10 @@ import {
   isDayBoardBatchSelectable,
   type BatchChargeItem,
 } from './batchChargeItems';
+import {
+  caixaClosedScreenReady,
+  caixaLoadWaitsForDayBoard,
+} from './caixaLoadPolicy';
 import { SellPackageDrawer } from './SellPackageDrawer';
 import { QuickSaleDrawer } from './QuickSaleDrawer';
 import { EncerrarTurnoDrawer } from './EncerrarTurnoDrawer';
@@ -77,6 +81,11 @@ import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
 import type { PackageSaleScheduleContext } from './packageSaleScheduleUtils';
 import { useSelectedUnitId } from '../../utils/useSelectedUnitId';
 import { filterEnabledPaymentMethods } from '../../utils/hubPaymentMethods';
+import {
+  emptyCardMachineFees,
+  normalizeCardMachineFees,
+  type CardMachineFees,
+} from '../../utils/hubCardMachineFees';
 import {
   formatComandaListTitle,
   formatComandaOriginLabel,
@@ -128,6 +137,8 @@ const HubCaixaPage: React.FC = () => {
   const [selectedCashItem, setSelectedCashItem] = useState<CaixaSessionHistoryItem | null>(null);
   const [openComandas, setOpenComandas] = useState<Array<Record<string, unknown>>>([]);
   const [acceptedPaymentMethods, setAcceptedPaymentMethods] = useState<HubPaymentMethod[]>([]);
+  const [cardMachineFees, setCardMachineFees] = useState<CardMachineFees>(emptyCardMachineFees);
+  const [paymentCheckoutReady, setPaymentCheckoutReady] = useState(false);
   const [showSangriaPanel, setShowSangriaPanel] = useState(false);
 
   // Day board
@@ -196,21 +207,28 @@ const HubCaixaPage: React.FC = () => {
     amountHint?: number | null;
   } | null>(null);
 
+  const loadSeqRef = useRef(0);
+  const dayBoardDateRef = useRef(dayBoardDate);
+  dayBoardDateRef.current = dayBoardDate;
+  const dayBoardDateEffectReadyRef = useRef(false);
+
   const loadDayBoard = useCallback(
     async (dateOverride?: string) => {
       if (!clinicId || !unitId) return;
-      const date = dateOverride ?? dayBoardDate;
+      const date = dateOverride ?? dayBoardDateRef.current;
+      const seq = loadSeqRef.current;
       setDayBoardBusy(true);
       try {
         const result = await hubFinancialApi.getDayBoard(clinicId, unitId, date);
+        if (seq !== loadSeqRef.current) return;
         setDayBoardItems(result);
       } catch {
         // Silencioso — o toast de erro aparece no load principal
       } finally {
-        setDayBoardBusy(false);
+        if (seq === loadSeqRef.current) setDayBoardBusy(false);
       }
     },
-    [clinicId, unitId, dayBoardDate]
+    [clinicId, unitId]
   );
 
   /** Carryover / comandas abertas — enrich leve (sem N+1 de cura/saldo). */
@@ -237,33 +255,33 @@ const HubCaixaPage: React.FC = () => {
       finish();
       return;
     }
+    const seq = ++loadSeqRef.current;
     const refreshingNow = begin();
     if (!refreshingNow) {
       setCashOpen(null);
       setCashChecked(false);
     }
+    const date = dayBoardDateRef.current;
+    // Board em paralelo só para não atrasar o turno aberto; a tela fechada não espera esse GET.
+    const dayBoardPromise = hubFinancialApi
+      .getDayBoard(clinicId, unitId, date)
+      .catch(() => [] as HubFinanceDayBoardItem[]);
     try {
-      // Sessão + day board em paralelo — a listagem não espera o open da gaveta.
-      const [cash, dayBoard] = await Promise.all([
-        hubFinancialApi.getCashSessionOpen(clinicId, unitId),
-        hubFinancialApi
-          .getDayBoard(clinicId, unitId, dayBoardDate)
-          .catch(() => [] as HubFinanceDayBoardItem[]),
-      ]);
+      const cash = await hubFinancialApi.getCashSessionOpen(clinicId, unitId);
+      if (seq !== loadSeqRef.current) return;
       const open = cash.cash_session ?? null;
       setCashChecked(true);
-      setDayBoardItems(dayBoard);
       succeed();
       void loadOpenComandas();
       void hubFinancialApi
-        .getPendingBillingCount(clinicId, unitId)
-        .then((c) => setPending(c))
+        .getCashSessionStatus(clinicId, unitId)
+        .then((s) => setPending(s.pending_billing_count ?? 0))
         .catch(() => setPending(0));
       void hubFinancialApi
         .listClosedCashSessions(clinicId, unitId, 10)
         .then((closedRes) => setClosedSessions(closedRes.sessions ?? []))
         .catch(() => setClosedSessions([]));
-      if (!open?.id) {
+      if (!open?.id || !caixaLoadWaitsForDayBoard(open.id)) {
         setCashOpen(null);
         setCashSummary(null);
         setAcceptedPaymentMethods([]);
@@ -274,12 +292,19 @@ const HubCaixaPage: React.FC = () => {
         .getCashSessionSummary(open.id, clinicId)
         .then((summary) => setCashSummary(summary))
         .catch(() => undefined);
+      setDayBoardBusy(true);
+      const dayBoard = await dayBoardPromise;
+      if (seq !== loadSeqRef.current) return;
+      setDayBoardItems(dayBoard);
     } catch (e) {
       showError((e as Error)?.message || 'Erro ao carregar caixa');
     } finally {
-      finish();
+      if (seq === loadSeqRef.current) {
+        setDayBoardBusy(false);
+        finish();
+      }
     }
-  }, [clinicId, unitId, dayBoardDate, showError, begin, succeed, finish, loadOpenComandas]);
+  }, [clinicId, unitId, showError, begin, succeed, finish, loadOpenComandas]);
 
   useEffect(() => {
     if (!permLoading && hasPermission('hub.financial.read')) void load();
@@ -290,10 +315,19 @@ const HubCaixaPage: React.FC = () => {
     if (!dateParam || !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) return;
     if (dateParam === dayBoardDate) return;
     setDayBoardDate(dateParam);
-    if (clinicId && unitId && cashOpen?.id) {
-      void loadDayBoard(dateParam);
+  }, [searchParams, dayBoardDate]);
+
+  useEffect(() => {
+    if (!cashOpen?.id) {
+      dayBoardDateEffectReadyRef.current = false;
+      return;
     }
-  }, [searchParams, clinicId, unitId, dayBoardDate, loadDayBoard, cashOpen?.id]);
+    if (!dayBoardDateEffectReadyRef.current) {
+      dayBoardDateEffectReadyRef.current = true;
+      return;
+    }
+    void loadDayBoard(dayBoardDate);
+  }, [cashOpen?.id, dayBoardDate, loadDayBoard]);
 
   useEffect(() => {
     const status = searchParams.get('status');
@@ -321,17 +355,25 @@ const HubCaixaPage: React.FC = () => {
   }, [dayBoardDate, atendimentosStatusFilter, dayBoardSearch]);
 
   useEffect(() => {
-    if (!clinicId || !cashOpen?.id) return;
+    if (!clinicId || !cashOpen?.id) {
+      setPaymentCheckoutReady(false);
+      return;
+    }
     let cancelled = false;
+    setPaymentCheckoutReady(false);
     void (async () => {
       try {
         const res = await hubFinancialApi.getPaymentMethodSettings(clinicId);
         if (!cancelled) {
           setAcceptedPaymentMethods(filterEnabledPaymentMethods(res.accepted_payment_methods ?? []));
+          setCardMachineFees(normalizeCardMachineFees(res.card_machine_fees));
+          setPaymentCheckoutReady(true);
         }
       } catch {
         if (!cancelled) {
           setAcceptedPaymentMethods(filterEnabledPaymentMethods([]));
+          setCardMachineFees(emptyCardMachineFees());
+          setPaymentCheckoutReady(true);
         }
       }
     })();
@@ -492,7 +534,7 @@ const HubCaixaPage: React.FC = () => {
   }
 
   if (!cashOpen) {
-    if (loading || !cashChecked) {
+    if (!caixaClosedScreenReady({ cashChecked, cashOpen: false })) {
       if (!loading && !cashChecked && !permLoading) {
         return shell(
           <div className="hub-caixa-page__closed">
@@ -1337,9 +1379,7 @@ const HubCaixaPage: React.FC = () => {
             value={dayBoardDate}
             disabled={dayBoardBusy}
             onChange={(next) => {
-              const iso = formatYmd(next);
-              setDayBoardDate(iso);
-              void loadDayBoard(iso);
+              setDayBoardDate(formatYmd(next));
             }}
           />
           {dayBoardDate !== ymdToday() && (
@@ -1945,8 +1985,8 @@ const HubCaixaPage: React.FC = () => {
           context="caixa"
           embedded
           onChanged={() => {
+            // load() já inclui o day-board.
             void load();
-            void loadDayBoard();
           }}
         />
       </HubSidePanel>
@@ -1959,11 +1999,10 @@ const HubCaixaPage: React.FC = () => {
         }
         cashSessionId={cashOpen?.id ?? null}
         onClose={() => setShowBatchCharge(false)}
-        onDone={() => {
+          onDone={() => {
           setSelectedKeys(new Set());
-          // Painel da sessão + total recebido + histórico + day-board (sem double-count: summary soma por payment id).
+          // load() já recarrega sessão, KPIs e day-board.
           void load();
-          void loadDayBoard();
         }}
         onBundleCreated={(id) => navigate(`/hub/financeiro/cobranca-lote/${id}/pronto-para-envio`)}
       />
@@ -1980,9 +2019,12 @@ const HubCaixaPage: React.FC = () => {
           unitId={unitId}
           comandaId={checkoutComandaId}
           packageSaleSchedule={checkoutScheduleContext}
+          cashSessionId={cashChecked ? (cashOpen?.id ?? null) : undefined}
+          acceptedPaymentMethods={paymentCheckoutReady ? acceptedPaymentMethods : undefined}
+          cardMachineFees={paymentCheckoutReady ? cardMachineFees : undefined}
           onDataChanged={() => {
+            // load() já inclui o day-board.
             void load();
-            void loadDayBoard();
           }}
           onSuccess={({ comandaId, kind, receivableIds }) => {
             showSuccess(
@@ -1994,8 +2036,7 @@ const HubCaixaPage: React.FC = () => {
             );
             setCheckoutComandaId(null);
             setCheckoutScheduleContext(null);
-            void load();
-            void loadDayBoard();
+            // onDataChanged já recarregou o caixa quando o checkout concluiu.
             if (kind === 'leave_pending') {
               const rid = receivableIds[0];
               navigate(

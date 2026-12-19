@@ -140,17 +140,16 @@ export async function getSettlementPreview(opts: {
   includeOriginCheck?: boolean;
 }) {
   await drainPendingRecebeForComanda(opts.clinicId, opts.comandaId);
-  let desiredOriginLines: Awaited<ReturnType<typeof import('./hubComandasController.js').loadComandaDesiredOriginLines>> =
-    null;
-  if (opts.includeOriginCheck) {
-    const { loadComandaDesiredOriginLines } = await import('./hubComandasController.js');
-    desiredOriginLines = await loadComandaDesiredOriginLines(opts.comandaId, opts.clinicId);
-  }
+  const desiredOriginLinesPromise = opts.includeOriginCheck
+    ? import('./hubComandasController.js').then(({ loadComandaDesiredOriginLines }) =>
+        loadComandaDesiredOriginLines(opts.comandaId, opts.clinicId),
+      )
+    : undefined;
   return buildComandaSettlementPreview({
     clinicId: opts.clinicId,
     comandaId: opts.comandaId,
     desiredOpenOriginKeys: opts.syncOriginKeys ?? null,
-    desiredOriginLines,
+    desiredOriginLinesPromise,
   });
 }
 

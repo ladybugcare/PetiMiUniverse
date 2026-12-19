@@ -1088,6 +1088,8 @@ export const hubFinancialApi = {
     if (unitId) q.set('unit_id', unitId);
     if (opts?.open) {
       q.set('open', '1');
+      if (opts.from) q.set('from', opts.from);
+      if (opts.to) q.set('to', opts.to);
     } else if (opts?.from && opts?.to) {
       q.set('from', opts.from);
       q.set('to', opts.to);

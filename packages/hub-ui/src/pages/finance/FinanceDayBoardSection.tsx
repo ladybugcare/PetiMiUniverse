@@ -28,6 +28,11 @@ import { useAlert } from '../../components/AlertProvider';
 import { MarkExecutionModal } from './MarkExecutionModal';
 import { isRecebeConfigured } from './recebeLinkActions';
 import { RecebePaymentSidePanel } from './RecebePaymentSidePanel';
+import { ClientesPagination } from '../clientes/ClientesPagination';
+import {
+  FINANCEIRO_OPEN_BOARD_DAYS,
+  financeiroOpenBoardFromYmd,
+} from './financeiroOpenBoardWindow';
 
 function normalizeText(s: string): string {
   return s
@@ -166,6 +171,9 @@ export function FinanceDayBoardSection({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('pendente');
   const [originFilter, setOriginFilter] = useState<OriginFilter>('all');
   const [dayBoardSearch, setDayBoardSearch] = useState('');
+  const [openAllHistory, setOpenAllHistory] = useState(false);
+  const [dayBoardPage, setDayBoardPage] = useState(1);
+  const [dayBoardPageSize, setDayBoardPageSize] = useState(25);
   const [checkoutComandaId, setCheckoutComandaId] = useState<string | null>(null);
   const [receivableDrawer, setReceivableDrawer] = useState<ReceivableDrawerState | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
@@ -191,6 +199,7 @@ export function FinanceDayBoardSection({
           const items = await hubFinancialApi.getDayBoard(clinicId, unitId, null, {
             billing_scope: 'financeiro',
             open: true,
+            from: openAllHistory ? undefined : financeiroOpenBoardFromYmd(),
           });
           setDayBoardItems(mergeDayBoardItems([items]));
         } else {
@@ -205,13 +214,14 @@ export function FinanceDayBoardSection({
           setDayBoardItems(mergeDayBoardItems([items]));
         }
         onLoadedRef.current?.();
-      } catch {
+      } catch (e) {
         setDayBoardItems([]);
+        showError((e as Error)?.message || 'Erro ao carregar contas a receber');
       } finally {
         setDayBoardBusy(false);
       }
     },
-    [clinicId, unitId, dayBoardDate, view, includePaid],
+    [clinicId, unitId, dayBoardDate, view, includePaid, openAllHistory, showError],
   );
 
   useEffect(() => {
@@ -220,7 +230,8 @@ export function FinanceDayBoardSection({
 
   useEffect(() => {
     setSelectedKeys(new Set());
-  }, [dayBoardDate, view, statusFilter, originFilter, dayBoardSearch]);
+    setDayBoardPage(1);
+  }, [dayBoardDate, view, statusFilter, originFilter, dayBoardSearch, openAllHistory]);
 
   const dayBoardFiltered = useMemo(() => {
     const searchTerm = normalizeText(dayBoardSearch.trim());
@@ -253,6 +264,13 @@ export function FinanceDayBoardSection({
 
     return result;
   }, [dayBoardItems, dayBoardSearch, statusFilter, originFilter]);
+
+  const dayBoardPageCount = Math.max(1, Math.ceil(dayBoardFiltered.length / dayBoardPageSize) || 1);
+  const dayBoardSafePage = Math.min(dayBoardPage, dayBoardPageCount);
+  const dayBoardPageItems = useMemo(() => {
+    const start = (dayBoardSafePage - 1) * dayBoardPageSize;
+    return dayBoardFiltered.slice(start, start + dayBoardPageSize);
+  }, [dayBoardFiltered, dayBoardSafePage, dayBoardPageSize]);
 
   const onEditComanda = (item: HubFinanceDayBoardItem) => {
     if (!item.billing.comanda_id) return;
@@ -409,7 +427,6 @@ export function FinanceDayBoardSection({
     setDayBoardDate(iso);
     const nextView: HubViewMode = view === 'all' || iso === todayYmd() ? 'day' : view;
     if (nextView !== view) setView(nextView);
-    void loadDayBoard(iso, nextView);
   };
 
   const handleStatusFilterChange = (next: StatusFilter) => {
@@ -419,13 +436,14 @@ export function FinanceDayBoardSection({
 
   const handleViewChange = (next: HubViewMode) => {
     setView(next);
-    void loadDayBoard(dayBoardDate, next);
   };
 
   const emptyMessage = includePaid
     ? 'Nenhuma cobrança paga neste período nesta unidade.'
     : view === 'all'
-      ? 'Nenhuma conta a receber em aberto nesta unidade.'
+      ? openAllHistory
+        ? 'Nenhuma conta a receber em aberto nesta unidade.'
+        : `Nenhuma conta a receber em aberto nos últimos ${FINANCEIRO_OPEN_BOARD_DAYS} dias nesta unidade.`
       : view === 'day'
         ? 'Nenhuma conta a receber relevante para esta data nesta unidade.'
         : view === 'week'
@@ -509,15 +527,11 @@ export function FinanceDayBoardSection({
         onDateChange={handleDateChange}
         onNavigatePrev={() => {
           if (view === 'all') return;
-          const prev = shiftCursorDate(dayBoardDate, view, -1);
-          setDayBoardDate(prev);
-          void loadDayBoard(prev);
+          setDayBoardDate(shiftCursorDate(dayBoardDate, view, -1));
         }}
         onNavigateNext={() => {
           if (view === 'all') return;
-          const next = shiftCursorDate(dayBoardDate, view, 1);
-          setDayBoardDate(next);
-          void loadDayBoard(next);
+          setDayBoardDate(shiftCursorDate(dayBoardDate, view, 1));
         }}
         dateFieldId="finance-dayboard-date"
         disabled={dayBoardBusy}
@@ -525,7 +539,30 @@ export function FinanceDayBoardSection({
         onSearchChange={setDayBoardSearch}
         searchPlaceholder="Buscar pet, tutor ou serviço…"
         allowAllView={!includePaid}
+        allHint={
+          openAllHistory
+            ? 'Todas as cobranças em aberto desta unidade'
+            : `Cobranças em aberto dos últimos ${FINANCEIRO_OPEN_BOARD_DAYS} dias`
+        }
       />
+
+      {view === 'all' && !includePaid ? (
+        <div className="hub-dayboard__filters-row">
+          <p className="hub-clientes__muted">
+            {openAllHistory
+              ? 'Mostrando todas as cobranças em aberto desta unidade.'
+              : `Mostrando cobranças em aberto dos últimos ${FINANCEIRO_OPEN_BOARD_DAYS} dias.`}
+          </p>
+          <button
+            type="button"
+            className={`hub-dayboard__toggle-btn${openAllHistory ? ' hub-dayboard__toggle-btn--active' : ''}`}
+            onClick={() => setOpenAllHistory((prev) => !prev)}
+            disabled={dayBoardBusy}
+          >
+            {openAllHistory ? `Só últimos ${FINANCEIRO_OPEN_BOARD_DAYS} dias` : 'Tudo em aberto'}
+          </button>
+        </div>
+      ) : null}
 
       <div className="hub-dayboard__filters-row">
         <div className="hub-dayboard__status-filters" role="group" aria-label="Filtrar por situação da cobrança">
@@ -587,7 +624,7 @@ export function FinanceDayBoardSection({
       ) : (
         <FinanceDayBoardTable
           mode="financeiro"
-          items={dayBoardFiltered}
+          items={dayBoardPageItems}
           canCreateReceivable={canCreateReceivable}
           canFinancialWrite={canFinancialWrite}
           onEditComanda={onEditComanda}
@@ -609,6 +646,20 @@ export function FinanceDayBoardSection({
           onToggleSelectAllSelectable={toggleSelectAllSelectable}
         />
       )}
+
+      {!dayBoardBusy && dayBoardFiltered.length > 0 ? (
+        <ClientesPagination
+          page={dayBoardSafePage}
+          pageSize={dayBoardPageSize}
+          total={dayBoardFiltered.length}
+          entityLabel="cobranças"
+          onPageChange={setDayBoardPage}
+          onPageSizeChange={(n) => {
+            setDayBoardPageSize(n);
+            setDayBoardPage(1);
+          }}
+        />
+      ) : null}
 
       {receivableDrawer ? (
         <HubComandaReceivableDrawer

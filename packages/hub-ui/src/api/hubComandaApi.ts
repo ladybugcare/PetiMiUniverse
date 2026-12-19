@@ -180,7 +180,15 @@ export type HubComandaOpenBody = {
   manual_lines?: HubComandaManualLine[];
   hub_case_id?: string | null;
   hub_encounter_id?: string | null;
+  /** Recorte da gaveta de checkout — omite timeline, eventos e saldos de pacote. */
+  scope?: 'checkout';
 };
+
+export type HubComandaDetailScope = 'full' | 'checkout';
+
+function appendComandaDetailScope(q: URLSearchParams, scope?: HubComandaDetailScope): void {
+  if (scope === 'checkout') q.set('scope', 'checkout');
+}
 
 export function isTransientComandaOpenError(error: unknown): boolean {
   const msg = String((error as Error)?.message ?? '');
@@ -318,6 +326,7 @@ export const hubComandaApi = {
           clinic_id: body.clinic_id,
           origin_type: body.origin_type,
           origin_id: body.origin_id,
+          scope: body.scope,
         });
       }
       if (!isTransientComandaOpenError(error) || !body.origin_id) throw error;
@@ -330,6 +339,7 @@ export const hubComandaApi = {
             clinic_id: body.clinic_id,
             origin_type: body.origin_type,
             origin_id: body.origin_id,
+            scope: body.scope,
           });
         }
         if (!isTransientComandaOpenError(retryError)) throw retryError;
@@ -337,6 +347,7 @@ export const hubComandaApi = {
           clinic_id: body.clinic_id,
           origin_type: body.origin_type,
           origin_id: body.origin_id,
+          scope: body.scope,
         });
       }
     }
@@ -346,13 +357,24 @@ export const hubComandaApi = {
     clinic_id: string;
     origin_type: HubComandaOriginType;
     origin_id: string;
+    scope?: HubComandaDetailScope;
   }): Promise<HubComandaDetailResponse> {
-    const q = new URLSearchParams(params as unknown as Record<string, string>);
+    const q = new URLSearchParams({
+      clinic_id: params.clinic_id,
+      origin_type: params.origin_type,
+      origin_id: params.origin_id,
+    });
+    appendComandaDetailScope(q, params.scope);
     return apiRequest(`${base}/by-origin?${q}`) as Promise<HubComandaDetailResponse>;
   },
 
-  async getComandaDetail(comandaId: string, clinicId: string): Promise<HubComandaDetailResponse> {
+  async getComandaDetail(
+    comandaId: string,
+    clinicId: string,
+    opts?: { scope?: HubComandaDetailScope },
+  ): Promise<HubComandaDetailResponse> {
     const q = new URLSearchParams({ clinic_id: clinicId });
+    appendComandaDetailScope(q, opts?.scope);
     return apiRequest(`${base}/${encodeURIComponent(comandaId)}?${q}`) as Promise<HubComandaDetailResponse>;
   },
 

@@ -35,6 +35,13 @@ import {
   syncAppointmentStatusForStage,
   transitionGroomingSessionStage,
 } from './groomingSessionService';
+import {
+  chunkIds,
+  countsAsPriorGroomingSession,
+  fetchGroomingSessionsForDayBoard,
+  fetchPriorGroomingSessionRows,
+  sessionBelongsToGroomingDayBoard,
+} from './groomingDayBoard';
 
 const uuidStr = z.string().uuid();
 const GROOMING_SERVICE_GROUP = 'banho_tosa';
@@ -234,26 +241,28 @@ export const getHubGroomingDayBoard = async (req: Request, res: Response) => {
     >();
 
     if (apptIdsAll.length > 0) {
-      const { data: lineRows, error: lineErr } = await supabaseAdmin
-        .from('hub_appointment_services')
-        .select('id, appointment_id, hub_service_type_id, order_index, executed_at')
-        .in('appointment_id', apptIdsAll)
-        .order('order_index', { ascending: true });
-      if (lineErr) return res.status(500).json({ error: lineErr.message });
-      for (const row of lineRows ?? []) {
-        const aid = (row as { appointment_id: string }).appointment_id;
-        const stid = (row as { hub_service_type_id: string }).hub_service_type_id;
-        const list = lineTypeIdsByAppt.get(aid) ?? [];
-        list.push(stid);
-        lineTypeIdsByAppt.set(aid, list);
-        const lines = lineRowsByAppt.get(aid) ?? [];
-        lines.push({
-          id: (row as { id: string }).id,
-          hub_service_type_id: stid,
-          order_index: (row as { order_index: number }).order_index,
-          executed_at: (row as { executed_at?: string | null }).executed_at ?? null,
-        });
-        lineRowsByAppt.set(aid, lines);
+      for (const part of chunkIds(apptIdsAll)) {
+        const { data: lineRows, error: lineErr } = await supabaseAdmin
+          .from('hub_appointment_services')
+          .select('id, appointment_id, hub_service_type_id, order_index, executed_at')
+          .in('appointment_id', part)
+          .order('order_index', { ascending: true });
+        if (lineErr) return res.status(500).json({ error: lineErr.message });
+        for (const row of lineRows ?? []) {
+          const aid = (row as { appointment_id: string }).appointment_id;
+          const stid = (row as { hub_service_type_id: string }).hub_service_type_id;
+          const list = lineTypeIdsByAppt.get(aid) ?? [];
+          list.push(stid);
+          lineTypeIdsByAppt.set(aid, list);
+          const lines = lineRowsByAppt.get(aid) ?? [];
+          lines.push({
+            id: (row as { id: string }).id,
+            hub_service_type_id: stid,
+            order_index: (row as { order_index: number }).order_index,
+            executed_at: (row as { executed_at?: string | null }).executed_at ?? null,
+          });
+          lineRowsByAppt.set(aid, lines);
+        }
       }
     }
 
@@ -278,17 +287,16 @@ export const getHubGroomingDayBoard = async (req: Request, res: Response) => {
       }
     }
 
-    let sessQ = supabaseAdmin
-      .from('hub_grooming_sessions')
-      .select(SESSION_SELECT)
-      .eq('clinic_id', clinic_id)
-      .is('deleted_at', null);
-
-    if (unit_id) sessQ = sessQ.eq('unit_id', unit_id);
-    if (hub_staff_member_id === '__na__') sessQ = sessQ.is('hub_staff_member_id', null);
-    else if (hub_staff_member_id) sessQ = sessQ.eq('hub_staff_member_id', hub_staff_member_id);
-
-    const { data: sessionsRaw, error: sessErr } = await sessQ;
+    const { rows: sessionsRaw, error: sessErr } = await fetchGroomingSessionsForDayBoard({
+      scope: {
+        clinicId: clinic_id,
+        unitId: unit_id,
+        staffMemberId: hub_staff_member_id,
+      },
+      from,
+      to,
+      groomingApptIds,
+    });
     if (sessErr) {
       if (sessErr.message?.includes('hub_grooming_sessions')) {
         return res.status(503).json({
@@ -299,14 +307,16 @@ export const getHubGroomingDayBoard = async (req: Request, res: Response) => {
       return res.status(500).json({ error: sessErr.message });
     }
 
-    let sessionsForDay = ((sessionsRaw ?? []) as Record<string, unknown>[]).filter((s) => {
-      const aid = s.hub_appointment_id as string | null;
-      if (aid && groomingApptIds.includes(aid)) return true;
-      const checkedIn = s.checked_in_at as string | null;
-      if (checkedIn && checkedIn >= from && checkedIn <= to) return true;
-      const created = s.created_at as string;
-      return !aid && created >= from && created <= to;
-    });
+    let sessionsForDay = sessionsRaw.filter((s) =>
+      sessionBelongsToGroomingDayBoard(
+        {
+          hub_appointment_id: (s.hub_appointment_id as string | null) ?? null,
+          checked_in_at: (s.checked_in_at as string | null) ?? null,
+          created_at: (s.created_at as string | null) ?? null,
+        },
+        { from, to, groomingApptIds },
+      ),
+    );
 
     // Sessão de hoje ligada a agendamento fora do range do board (ex.: antecipação falhou):
     // puxa o appointment para não renderizar como «Avulso» sem serviço.
@@ -363,14 +373,16 @@ export const getHubGroomingDayBoard = async (req: Request, res: Response) => {
       }
     }
 
-    sessionsForDay = ((sessionsRaw ?? []) as Record<string, unknown>[]).filter((s) => {
-      const aid = s.hub_appointment_id as string | null;
-      if (aid && groomingApptIds.includes(aid)) return true;
-      const checkedIn = s.checked_in_at as string | null;
-      if (checkedIn && checkedIn >= from && checkedIn <= to) return true;
-      const created = s.created_at as string;
-      return !aid && created >= from && created <= to;
-    });
+    sessionsForDay = sessionsRaw.filter((s) =>
+      sessionBelongsToGroomingDayBoard(
+        {
+          hub_appointment_id: (s.hub_appointment_id as string | null) ?? null,
+          checked_in_at: (s.checked_in_at as string | null) ?? null,
+          created_at: (s.created_at as string | null) ?? null,
+        },
+        { from, to, groomingApptIds },
+      ),
+    );
 
     const sessionByApptId = new Map<string, Record<string, unknown>>();
     for (const s of sessionsForDay) {
@@ -435,85 +447,94 @@ export const getHubGroomingDayBoard = async (req: Request, res: Response) => {
     const priorVisitCountsByPet = new Map<string, number>();
     if (petIds.size) {
       const todayApptIdSet = new Set(groomingApptIds);
-      const COMPLETED_STAGES = new Set(['ready', 'delivered', 'closed']);
+      const priorSessionRows = await fetchPriorGroomingSessionRows(clinic_id, [...petIds]);
 
-      const { data: priorSessionRows, error: priorSessErr } = await supabaseAdmin
-        .from('hub_grooming_sessions')
-        .select('pet_id, hub_appointment_id, grooming_stage, ready_at, delivered_at, closed_at, checked_in_at, created_at')
-        .eq('clinic_id', clinic_id)
-        .in('pet_id', [...petIds])
-        .is('deleted_at', null);
-
-      if (!priorSessErr && priorSessionRows) {
-        for (const row of priorSessionRows) {
-          const pid = row.pet_id as string | null;
-          if (!pid) continue;
-          const stage = String(row.grooming_stage || '');
-          const completed =
-            Boolean(row.closed_at) ||
-            Boolean(row.delivered_at) ||
-            Boolean(row.ready_at) ||
-            COMPLETED_STAGES.has(stage);
-          if (!completed) continue;
-
-          const aid = row.hub_appointment_id as string | null;
-          if (aid && todayApptIdSet.has(aid)) continue;
-          const checkedIn = row.checked_in_at as string | null;
-          if (!aid && checkedIn && checkedIn >= from && checkedIn <= to) continue;
-          const created = row.created_at as string | null;
-          if (!aid && !checkedIn && created && created >= from && created <= to) continue;
-
-          priorVisitCountsByPet.set(pid, (priorVisitCountsByPet.get(pid) ?? 0) + 1);
+      for (const row of priorSessionRows) {
+        const pid = row.pet_id as string | null;
+        if (!pid) continue;
+        if (
+          !countsAsPriorGroomingSession(
+            {
+              hub_appointment_id: (row.hub_appointment_id as string | null) ?? null,
+              grooming_stage: (row.grooming_stage as string | null) ?? null,
+              ready_at: (row.ready_at as string | null) ?? null,
+              delivered_at: (row.delivered_at as string | null) ?? null,
+              closed_at: (row.closed_at as string | null) ?? null,
+              checked_in_at: (row.checked_in_at as string | null) ?? null,
+              created_at: (row.created_at as string | null) ?? null,
+            },
+            { from, to, todayApptIds: todayApptIdSet },
+          )
+        ) {
+          continue;
         }
+        priorVisitCountsByPet.set(pid, (priorVisitCountsByPet.get(pid) ?? 0) + 1);
       }
 
-      const { data: priorApptRows, error: priorApptErr } = await supabaseAdmin
-        .from('hub_appointments')
-        .select('id, pet_id, hub_service_type_id')
-        .eq('clinic_id', clinic_id)
-        .in('pet_id', [...petIds])
-        .in('status', ['done', 'paid'])
-        .lt('starts_at', from)
-        .is('deleted_at', null);
-
-      if (!priorApptErr && priorApptRows && priorApptRows.length > 0) {
-        const priorApptIds = priorApptRows.map((a) => a.id as string);
-        const priorLineTypeIdsByAppt = new Map<string, string[]>();
-        const { data: priorLines } = await supabaseAdmin
-          .from('hub_appointment_services')
-          .select('appointment_id, hub_service_type_id')
-          .in('appointment_id', priorApptIds);
-        for (const row of priorLines ?? []) {
-          const aid = (row as { appointment_id: string }).appointment_id;
-          const list = priorLineTypeIdsByAppt.get(aid) ?? [];
-          list.push((row as { hub_service_type_id: string }).hub_service_type_id);
-          priorLineTypeIdsByAppt.set(aid, list);
+      const petsWithoutPriorVisit = [...petIds].filter((pid) => (priorVisitCountsByPet.get(pid) ?? 0) === 0);
+      if (petsWithoutPriorVisit.length > 0) {
+        const priorApptRows: Array<{ id: string; pet_id: string | null; hub_service_type_id: string | null }> = [];
+        for (const part of chunkIds(petsWithoutPriorVisit)) {
+          const { data, error: priorApptErr } = await supabaseAdmin
+            .from('hub_appointments')
+            .select('id, pet_id, hub_service_type_id')
+            .eq('clinic_id', clinic_id)
+            .in('pet_id', part)
+            .in('status', ['done', 'paid'])
+            .lt('starts_at', from)
+            .is('deleted_at', null);
+          if (priorApptErr) break;
+          priorApptRows.push(
+            ...((data ?? []) as Array<{ id: string; pet_id: string | null; hub_service_type_id: string | null }>),
+          );
         }
 
-        const countedSessionApptIds = new Set(
-          (priorSessionRows ?? [])
-            .filter((r) => {
-              const stage = String(r.grooming_stage || '');
-              return (
-                Boolean(r.closed_at) ||
-                Boolean(r.delivered_at) ||
-                Boolean(r.ready_at) ||
-                COMPLETED_STAGES.has(stage)
-              );
-            })
-            .map((r) => r.hub_appointment_id as string | null)
-            .filter((id): id is string => Boolean(id)),
-        );
-
-        for (const a of priorApptRows) {
-          if (!appointmentMatchesGroomingTypes(a as Record<string, unknown>, groomingTypeSet, priorLineTypeIdsByAppt)) {
-            continue;
+        if (priorApptRows.length > 0) {
+          const priorApptIds = priorApptRows.map((a) => a.id);
+          const priorLineTypeIdsByAppt = new Map<string, string[]>();
+          for (const part of chunkIds(priorApptIds)) {
+            const { data: priorLines } = await supabaseAdmin
+              .from('hub_appointment_services')
+              .select('appointment_id, hub_service_type_id')
+              .in('appointment_id', part);
+            for (const row of priorLines ?? []) {
+              const aid = (row as { appointment_id: string }).appointment_id;
+              const list = priorLineTypeIdsByAppt.get(aid) ?? [];
+              list.push((row as { hub_service_type_id: string }).hub_service_type_id);
+              priorLineTypeIdsByAppt.set(aid, list);
+            }
           }
-          const aid = a.id as string;
-          if (countedSessionApptIds.has(aid)) continue;
-          const pid = a.pet_id as string | null;
-          if (!pid) continue;
-          priorVisitCountsByPet.set(pid, (priorVisitCountsByPet.get(pid) ?? 0) + 1);
+
+          const countedSessionApptIds = new Set(
+            priorSessionRows
+              .filter((r) =>
+                countsAsPriorGroomingSession(
+                  {
+                    hub_appointment_id: (r.hub_appointment_id as string | null) ?? null,
+                    grooming_stage: (r.grooming_stage as string | null) ?? null,
+                    ready_at: (r.ready_at as string | null) ?? null,
+                    delivered_at: (r.delivered_at as string | null) ?? null,
+                    closed_at: (r.closed_at as string | null) ?? null,
+                    checked_in_at: (r.checked_in_at as string | null) ?? null,
+                    created_at: (r.created_at as string | null) ?? null,
+                  },
+                  { from, to, todayApptIds: todayApptIdSet },
+                ),
+              )
+              .map((r) => r.hub_appointment_id as string | null)
+              .filter((id): id is string => Boolean(id)),
+          );
+
+          for (const a of priorApptRows) {
+            if (!appointmentMatchesGroomingTypes(a as Record<string, unknown>, groomingTypeSet, priorLineTypeIdsByAppt)) {
+              continue;
+            }
+            const aid = a.id;
+            if (countedSessionApptIds.has(aid)) continue;
+            const pid = a.pet_id;
+            if (!pid) continue;
+            priorVisitCountsByPet.set(pid, (priorVisitCountsByPet.get(pid) ?? 0) + 1);
+          }
         }
       }
     }

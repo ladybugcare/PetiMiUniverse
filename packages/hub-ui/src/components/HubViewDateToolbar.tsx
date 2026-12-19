@@ -26,6 +26,8 @@ export type HubViewDateToolbarProps = {
   searchPlaceholder?: string;
   /** Inclui a opção "Tudo" (sem filtro de período). */
   allowAllView?: boolean;
+  /** Texto da visão Tudo. O financeiro usa janela; o padrão permanece sem filtro de data. */
+  allHint?: string;
 };
 
 export function HubViewDateToolbar({
@@ -41,6 +43,7 @@ export function HubViewDateToolbar({
   onSearchChange,
   searchPlaceholder = 'Pet, tutor, serviço…',
   allowAllView = false,
+  allHint = 'Todas as cobranças em aberto, sem filtro de data',
 }: HubViewDateToolbarProps) {
   const views: HubViewMode[] = allowAllView
     ? ['all', 'day', 'week', 'month']
@@ -102,7 +105,7 @@ export function HubViewDateToolbar({
           />
         </div>
       ) : (
-        <p className="hub-view-date-toolbar__all-hint">Todas as cobranças em aberto, sem filtro de data</p>
+        <p className="hub-view-date-toolbar__all-hint">{allHint}</p>
       )}
 
       {onSearchChange != null ? (
