@@ -157,6 +157,8 @@ export type FinanceDayBoardTableProps = {
   selectedKeys?: Set<string>;
   onToggleSelect?: (item: HubFinanceDayBoardItem) => void;
   onToggleSelectAllSelectable?: () => void;
+  /** Define quais linhas podem ser marcadas. O padrão é a elegibilidade do lote já aberto. */
+  isItemSelectable?: (item: HubFinanceDayBoardItem) => boolean;
 };
 
 function itemKey(item: HubFinanceDayBoardItem): string {
@@ -261,9 +263,10 @@ export function FinanceDayBoardTable({
   selectedKeys,
   onToggleSelect,
   onToggleSelectAllSelectable,
+  isItemSelectable = isDayBoardBatchSelectable,
 }: FinanceDayBoardTableProps) {
   const isCaixa = mode === 'caixa';
-  const selectableItems = selectionEnabled ? items.filter(isDayBoardBatchSelectable) : [];
+  const selectableItems = selectionEnabled ? items.filter(isItemSelectable) : [];
   const allSelectableSelected =
     selectableItems.length > 0 && selectableItems.every((it) => selectedKeys?.has(itemKey(it)));
   const someSelectableSelected =
@@ -347,7 +350,7 @@ export function FinanceDayBoardTable({
                     className="hub-dayboard__td-check"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    {isDayBoardBatchSelectable(item) ? (
+                    {isItemSelectable(item) ? (
                       <HubCheckbox
                         checked={Boolean(selectedKeys?.has(itemKey(item)))}
                         onChange={() => onToggleSelect?.(item)}
