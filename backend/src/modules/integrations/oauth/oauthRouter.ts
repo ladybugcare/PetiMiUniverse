@@ -18,6 +18,8 @@ import { oauthConsentUiHandler, oauthConsentUiJsHandler } from './consentUi';
 import { oauthConfirmUiHandler, oauthConfirmUiJsHandler } from './confirmUi';
 import { isAllowedOAuthRedirectUri } from './redirectAllowlist';
 import { approveConfirmation, getConfirmation } from '../../hub/actions/confirmationStore';
+import { buildClinicalSavePreview } from '../../hub/clinical/clinicalSavePreview';
+import type { ClinicalOperation } from '../../hub/clinical/clinicalOperations';
 const oauthRouter = Router();
 
 /** Consentimento na API (Railway) — evita Vercel Authentication no Hub staging. */
@@ -284,10 +286,16 @@ function confirmationSummary(record: {
       diff_text: 'Esta ação altera o estágio do atendimento do salão para pronto.',
     };
   }
-  const diff = Array.isArray(record.frozenPatch?.diff) ? record.frozenPatch?.diff : [];
+  const diff = Array.isArray(record.frozenPatch?.diff)
+    ? (record.frozenPatch?.diff as Array<{ path: string; before: unknown; after: unknown }>)
+    : [];
+  const operations = Array.isArray(record.frozenPatch?.operations)
+    ? (record.frozenPatch?.operations as ClinicalOperation[])
+    : [];
+  const preview = buildClinicalSavePreview({ operations, diff });
   return {
-    summary: 'Salvar o rascunho clínico no prontuário.',
-    diff_text: JSON.stringify(diff, null, 2),
+    summary: 'Salvar o rascunho no atendimento aberto.',
+    diff_text: preview.text,
   };
 }
 

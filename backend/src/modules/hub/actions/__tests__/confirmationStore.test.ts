@@ -2,6 +2,7 @@ import {
   clearConfirmationsForTests,
   createConfirmation,
   consumeConfirmation,
+  expireConfirmation,
 } from '../confirmationStore';
 
 describe('confirmationStore', () => {
@@ -84,4 +85,50 @@ describe('confirmationStore', () => {
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.reason).toBe('mismatch');
   });
+
+  it('confirmação cancelada não pode ser consumida', async () => {
+    const payload = { draft_id: 'd1' };
+    const rec = await createConfirmation({
+      userId: 'u',
+      clinicId: 'c',
+      unitId: 'un',
+      actionId: 'clinical.confirm_save',
+      payload,
+    });
+    expect(await expireConfirmation(rec.id)).toBe(true);
+    const blocked = await consumeConfirmation({
+      confirmationId: rec.id,
+      userId: 'u',
+      clinicId: 'c',
+      unitId: 'un',
+      actionId: 'clinical.confirm_save',
+      payload,
+    });
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.reason).toBe('expired');
+  });
+
+  it('confirmação de outra conexão é recusada', async () => {
+    const payload = { draft_id: 'd1' };
+    const rec = await createConfirmation({
+      userId: 'u',
+      clinicId: 'c',
+      unitId: 'un',
+      actionId: 'clinical.confirm_save',
+      payload,
+      connectionId: 'conn-a',
+    });
+    const blocked = await consumeConfirmation({
+      confirmationId: rec.id,
+      userId: 'u',
+      clinicId: 'c',
+      unitId: 'un',
+      actionId: 'clinical.confirm_save',
+      payload,
+      connectionId: 'conn-b',
+    });
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.reason).toBe('mismatch');
+  });
 });
+

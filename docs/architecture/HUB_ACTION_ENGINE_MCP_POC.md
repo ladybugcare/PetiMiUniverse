@@ -47,7 +47,7 @@ Interfaces (Alexa, ChatGPT, futuro voice nativo) chamam a **PetMi Action Engine*
 
 - Tenant/user vêm do token OAuth, nunca dos args do modelo.
 - RBAC via `checkPermission` a cada action (MCP).
-- Confirmações clínicas: hash canônico + TTL + single-use (`hub_action_confirmations`).
+- Confirmações clínicas: hash canônico + TTL + single-use (`hub_action_confirmations`). A atualização de atendimento em andamento confirma na conversa do ChatGPT; ver `PETMI_CONNECT_PHASE2.md`.
 - Revogação: `POST /oauth/connections/:id/revoke` ou UI Hub Integrações.
 
 ## Referências

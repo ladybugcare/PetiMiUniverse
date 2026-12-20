@@ -64,6 +64,8 @@ export type ActionDefinition<TInput extends z.ZodTypeAny = z.ZodTypeAny> = {
   destructiveHint?: boolean;
   /** Fora do tools/list do MCP (tools legadas ou UI desligada). */
   mcpHidden?: boolean;
+  mcpMeta?: Record<string, unknown>;
+  mcpOutputSchema?: Record<string, unknown>;
   // Handler receives parsed input; callers validate with inputSchema first.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   handler: (ctx: ActionContext, input: any) => Promise<ActionResult>;

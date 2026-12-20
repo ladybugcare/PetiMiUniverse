@@ -46,12 +46,18 @@ describe('mcp security contracts', () => {
   it('escopo vazio nega', () => {
     expect(scopeAllowsAction([], 'grooming.list_active_appointments')).toBe(false);
     expect(scopeAllowsAction(undefined, 'grooming.start_bath')).toBe(false);
+    expect(scopeAllowsAction([], 'auth.whoami')).toBe(false);
+  });
+
+  it('whoami vale para qualquer escopo autenticado', () => {
+    expect(scopeAllowsAction(['petmi.grooming.read'], 'auth.whoami')).toBe(true);
   });
 
   it('tools clínicas ficam fora com a flag desligada', async () => {
     expect(isPetmiMcpClinicalEnabled()).toBe(false);
     const names = listMcpTools().map((t) => t.name);
     expect(names.some((n) => n.startsWith('clinical.'))).toBe(false);
+    expect(names).toContain('auth.whoami');
     const called = await callMcpTool({
       name: 'clinical.open_context',
       args: { pet_name: 'Thor' },
@@ -119,8 +125,17 @@ describe('mcp security contracts', () => {
     resetActionsRegistrationForTests();
     const names = listMcpTools().map((t) => t.name);
     expect(names).toContain('clinical.open_context');
+    expect(names).toContain('clinical.confirm_save');
+    expect(names).toContain('clinical.cancel_save');
+    expect(names).toContain('auth.whoami');
     expect(names).not.toContain('clinical.prepare_anamnesis_draft');
     expect(names).not.toContain('clinical.confirm_save_anamnesis');
+    const confirm = listMcpTools().find((t) => t.name === 'clinical.confirm_save');
+    expect(confirm?.annotations.destructiveHint).toBe(true);
+    expect(confirm?.description).toMatch(/payload congelado/);
+    const prepare = listMcpTools().find((t) => t.name === 'clinical.prepare_save');
+    expect(prepare?.description).toMatch(/nesta conversa/);
+    expect(prepare?.description).not.toMatch(/confirm-ui|oauth\/confirm/i);
     const called = await callMcpTool({
       name: 'clinical.confirm_save_anamnesis',
       args: { confirmation_id: '00000000-0000-0000-0000-000000000001' },

@@ -1,6 +1,6 @@
 # PetMi Connect — Fase 2
 
-Implementação da Fase 2. Tools clínicas nascem desligadas (`PETMI_MCP_CLINICAL_ENABLED` diferente de `true`). Não usar prontuário real no ChatGPT até parecer LGPD/OpenAI.
+Implementação da Fase 2. Tools clínicas nascem desligadas (`PETMI_MCP_CLINICAL_ENABLED` diferente de `true`). Homologação somente em staging, com pacientes fictícios. Não usar prontuário real no ChatGPT até parecer LGPD/OpenAI.
 
 ## Flags
 
@@ -9,6 +9,7 @@ Implementação da Fase 2. Tools clínicas nascem desligadas (`PETMI_MCP_CLINICA
 | `PETMI_MCP_ENABLED` | off | Kill switch do MCP |
 | `PETMI_MCP_CLINICAL_ENABLED` | off | Catálogo clínico e escopos clínicos |
 | `PETMI_CLINICAL_REVISION_ENFORCE` | on | PATCH clínico sem `expected_revision` falha fechado |
+| `PETMI_MCP_CLINICAL_HUB_APPROVAL` | off | Fallback: volta a exigir aprovação autenticada no Hub antes do `confirm_save` clínico |
 | `PETMI_MCP_UI_ENABLED` | off | Metadados de UI no `get_draft` |
 | `PETMI_ALEXA_ENFORCE_RBAC` | on | `checkPermission` no actor da Alexa. `false` só para emergência |
 | `PETMI_OAUTH_REDIRECT_ALLOWLIST` | ChatGPT + localhost | Prefixos aceitos de `redirect_uri` |
@@ -19,15 +20,50 @@ Implementação da Fase 2. Tools clínicas nascem desligadas (`PETMI_MCP_CLINICA
 - Escopo vazio nega a tool.
 - Encounter de outra clínica, outra unidade ou `unit_id` nulo não entra no assistente.
 - Idempotência: header `Idempotency-Key` ou hash de conexão + tool + argumentos + janela. O id JSON-RPC não é a chave.
-- Confirmação sensível exige aprovação autenticada em `/oauth/confirm-ui`. `confirmation_id` prova integridade, não o clique no ChatGPT.
-- `grooming.mark_ready` no MCP ignora `confirmed` do modelo. A Alexa continua no ConfirmIntent.
+- `auth.whoami` identifica a conta OAuth da credencial: e-mail, estabelecimento, unidade, permissões e ambiente. Não aceita seletor de conta.
+- `grooming.mark_ready` no MCP ignora `confirmed` do modelo e continua exigindo aprovação autenticada no Hub. A Alexa continua no ConfirmIntent.
 - `grooming.finish_bath_hint` só lê o estágio. Não marca pronto.
+
+### Mudança: aprovação externa → confirmação no ChatGPT
+
+Antes, gravar o rascunho clínico exigia link externo, novo login no Hub e revisão de JSON em `/oauth/confirm-ui`.
+
+Agora, **somente** a atualização de atendimento clínico em andamento pode ser confirmada na conversa do ChatGPT:
+
+1. `clinical.patch_draft` altera só `hub_assistant_clinical_drafts`. Não grava `hub_encounters`.
+2. `clinical.prepare_save` congela operações, revisão, hash, validade (5 min) e uso único. Devolve um resumo em português.
+3. O profissional confirma na conversa.
+4. `clinical.confirm_save` aceita só `confirmation_id` e `draft_id` e grava pelo `writeClinicalEncounter`, com `source=chatgpt`.
+
+O payload apresentado não pode ser reenviado nem alterado na confirmação. Campo omitido não apaga informação existente. `append` complementa; `replace` corrige.
+
+Essa confirmação **não** vale para finalizar, reabrir, emitir receita, solicitar exame, excluir registro nem marcar banho como pronto.
+
+### O que o cliente MCP garante de fato
+
+A documentação da OpenAI pede `destructiveHint` e diz que annotations ajudam o ChatGPT a escolher confirmação. Também diz, de forma explícita, que annotations **não substituem** autorização, validação ou confirmação no servidor.
+
+O servidor PetMi **não recebe** prova criptográfica de que o humano clicou em confirmar no ChatGPT. Uma chamada de `clinical.confirm_save` **não** é prova inequívoca de aprovação humana. O modelo pode chamar a tool se o cliente não mostrar o diálogo, ou se o usuário tiver autorizado tools automaticamente.
+
+Mitigações que o servidor aplica mesmo assim:
+
+- OAuth, membership, unidade, RBAC e atendimento aberto
+- payload congelado, hash, expiração e uso único
+- `expected_revision` e idempotência
+- auditoria com origem `chatgpt`
+- confirmação restrita a atendimento `waiting` / `in_progress`
+
+Se o cliente não oferecer confirmação adequada, ligar `PETMI_MCP_CLINICAL_HUB_APPROVAL=true`. O fallback reusa a aprovação autenticada já existente em `/oauth/confirm-ui`, agora com resumo legível. Não há tela nova no Hub.
 
 ## Persistência clínica
 
-Hub e MCP gravam pelo mesmo serviço, com `clinical_revision`. Conflito devolve 409 e preserva o texto local no Hub e o rascunho no servidor.
+`hub_encounters` é a fonte única do atendimento. Hub e MCP gravam pelo mesmo `writeClinicalEncounter`, com `clinical_revision`. `hub_assistant_clinical_drafts` é só buffer conversacional.
+
+Conflito devolve 409 e preserva o texto local no Hub e o rascunho no servidor.
 
 Operações: `append`, `replace`, `clear`, `add`, `remove`.
+
+O Hub aberto consulta a revisão a cada 4 s e ao voltar o foco. Realtime do Supabase não foi ligado: no preprod, `hub_encounters` está fora da publication `supabase_realtime`, sem RLS e sem policies. Publicar a tabela sem RLS vazaria alteração clínica. Sem alteração local pendente, o formulário atualiza sozinho e mostra “Atualizado pelo assistente”. Com digitação não salva, o conflito preserva o texto local. Finalizar envia `expected_revision` e recusa formulário desatualizado.
 
 Inventário de `veterinarian_notes` gravado em `anamnesis.behavior`: `backend/scripts/inventory-mcp-behavior-notes.sql`. Sem correção automática.
 
@@ -35,9 +71,11 @@ Inventário de `veterinarian_notes` gravado em `anamnesis.behavior`: `backend/sc
 
 Não existe último paciente da conexão. Toda tool de rascunho exige `context_id` ou `draft_id`.
 
-Fluxo: `open_context` → `patch_draft` → `prepare_save` → aprovação no PetMi → `confirm_save`.
+Fluxo: `auth.whoami` → `open_context` → `patch_draft` → `prepare_save` → confirmação na conversa → `confirm_save`. Recusa: `cancel_save`.
 
 As tools antigas `clinical.prepare_anamnesis_draft` e `clinical.confirm_save_anamnesis` ficam ocultas e recusam execução.
+
+O MCP não finaliza, não reabre, não emite receita, não solicita exame e não exclui registro.
 
 ## Migrations
 
@@ -49,4 +87,6 @@ Aplicar no ambiente antes de ligar a flag clínica. Hub e API sobem juntos no cu
 
 ## Homologação
 
-Smoke ChatGPT só com dados fictícios, depois de SHA estável em staging. Esta fatia não faz deploy.
+Smoke ChatGPT só com dados fictícios, depois de SHA estável em staging. Esta fatia não faz deploy em produção.
+
+Cenários obrigatórios: atualizar atendimento aberto; complementar anamnese em várias interações; corrigir informação; edição simultânea Hub/ChatGPT; formulário aberto sem alteração local; finalizar com revisão velha; repetir confirmação; rascunho expirado; atendimento finalizado; outra clínica/unidade; duas conversas com pacientes diferentes; payload alterado depois da preparação; conexão OAuth revogada; cancelar confirmação; gravar sem confirmação.

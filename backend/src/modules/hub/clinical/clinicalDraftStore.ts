@@ -345,12 +345,8 @@ export async function purgeDraft(draftId: string): Promise<void> {
 }
 
 export async function invalidateDraftChallenges(draftId: string): Promise<void> {
-  if (!useDb()) return;
-  await supabaseAdmin
-    .from('hub_action_confirmations')
-    .update({ status: 'expired' })
-    .eq('draft_id', draftId)
-    .eq('status', 'pending');
+  const { expirePendingConfirmationsForDraft } = await import('../actions/confirmationStore');
+  await expirePendingConfirmationsForDraft(draftId);
 }
 
 export function clearClinicalDraftsForTests(): void {

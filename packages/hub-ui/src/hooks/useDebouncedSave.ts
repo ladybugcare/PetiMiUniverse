@@ -105,6 +105,10 @@ export function useDebouncedSave(
     conflictHold.current = false;
   }, []);
 
+  const hasPending = useCallback(() => {
+    return Object.keys(pending.current).length > 0 || pendingOps.current.length > 0 || Boolean(timer.current);
+  }, []);
+
   const discardPending = useCallback(() => {
     pending.current = {};
     pendingOps.current = [];
@@ -128,5 +132,5 @@ export function useDebouncedSave(
     };
   }, [flush]);
 
-  return { queue, queueOps, flush, releaseConflict, discardPending };
+  return { queue, queueOps, flush, releaseConflict, discardPending, hasPending };
 }

@@ -197,6 +197,7 @@ export async function consumeConfirmation(opts: {
   unitId: string;
   actionId: string;
   payload: Record<string, unknown>;
+  connectionId?: string | null;
 }): Promise<
   | { ok: true; record: ConfirmationRecord }
   | { ok: false; reason: 'not_found' | 'expired' | 'mismatch' | 'consumed' | 'not_approved' }
@@ -206,7 +207,7 @@ export async function consumeConfirmation(opts: {
 
   if (!record) return { ok: false, reason: 'not_found' };
   if (record.status === 'consumed') return { ok: false, reason: 'consumed' };
-  if (new Date(record.expiresAt).getTime() < Date.now()) {
+  if (record.status === 'expired' || new Date(record.expiresAt).getTime() < Date.now()) {
     return { ok: false, reason: 'expired' };
   }
   if (
@@ -214,7 +215,8 @@ export async function consumeConfirmation(opts: {
     record.clinicId !== opts.clinicId ||
     record.unitId !== opts.unitId ||
     record.actionId !== opts.actionId ||
-    record.payloadHash !== expectedHash
+    record.payloadHash !== expectedHash ||
+    (opts.connectionId != null && record.connectionId && record.connectionId !== opts.connectionId)
   ) {
     return { ok: false, reason: 'mismatch' };
   }
@@ -247,6 +249,38 @@ export async function consumeConfirmation(opts: {
   }
 
   return { ok: true, record };
+}
+
+/** Expira um challenge pendente sem gravar nada. */
+export async function expireConfirmation(confirmationId: string): Promise<boolean> {
+  const record = await loadConfirmation(confirmationId);
+  if (!record || record.status !== 'pending') return false;
+  record.status = 'expired';
+  MEMORY.set(record.id, record);
+  if (useDb()) {
+    await supabaseAdmin
+      .from('hub_action_confirmations')
+      .update({ status: 'expired' })
+      .eq('id', confirmationId)
+      .eq('status', 'pending');
+  }
+  return true;
+}
+
+export async function expirePendingConfirmationsForDraft(draftId: string): Promise<void> {
+  for (const record of MEMORY.values()) {
+    if (record.draftId === draftId && record.status === 'pending') {
+      record.status = 'expired';
+      MEMORY.set(record.id, record);
+    }
+  }
+  if (useDb()) {
+    await supabaseAdmin
+      .from('hub_action_confirmations')
+      .update({ status: 'expired' })
+      .eq('draft_id', draftId)
+      .eq('status', 'pending');
+  }
 }
 
 /** Devolve o challenge a pending se a escrita falhou depois do consumo. */

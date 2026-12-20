@@ -26,6 +26,8 @@ export function listMcpTools() {
       name: a.id,
       description: a.description,
       inputSchema: zodToJsonSchema(a.inputSchema),
+      ...(a.mcpOutputSchema ? { outputSchema: a.mcpOutputSchema } : {}),
+      ...(a.mcpMeta ? { _meta: a.mcpMeta } : {}),
       annotations: {
         readOnlyHint: a.readOnlyHint,
         destructiveHint: a.destructiveHint ?? false,
@@ -36,6 +38,7 @@ export function listMcpTools() {
 
 export function scopeAllowsAction(scopes: string[] | undefined, actionId: string): boolean {
   if (!scopes || scopes.length === 0) return false;
+  if (actionId === 'auth.whoami') return true;
   if (actionId.startsWith('grooming.')) {
     const readOnly =
       actionId === 'grooming.list_active_appointments' || actionId === 'grooming.finish_bath_hint';
@@ -68,7 +71,11 @@ export async function callMcpTool(opts: {
   scopes?: string[];
   idempotencyKey?: string | null;
   idempotencyRequestHash?: string | null;
-}): Promise<{ content: Array<{ type: 'text'; text: string }>; isError?: boolean }> {
+}): Promise<{
+  content: Array<{ type: 'text'; text: string }>;
+  structuredContent?: Record<string, unknown>;
+  isError?: boolean;
+}> {
   ensureActionsRegistered();
   const def = getAction(opts.name);
   if (!def || def.mcpHidden) {
@@ -121,15 +128,21 @@ export async function callMcpTool(opts: {
     idempotencyRequestHash: opts.idempotencyRequestHash,
   });
 
+  const profile =
+    opts.name === 'auth.whoami' && result.status === 'executed' && result.data?.profile
+      ? (result.data.profile as Record<string, unknown>)
+      : undefined;
+
   return {
     content: [{ type: 'text', text: JSON.stringify(result) }],
+    ...(profile ? { structuredContent: profile } : {}),
     isError: result.status === 'forbidden' || result.status === 'unauthorized',
   };
 }
 
 export const MCP_SERVER_INFO = {
   name: 'petmi-hub',
-  version: '0.2.0',
+  version: '0.3.0',
   instructions:
-    'PetMi Hub. Use grooming.* for banho e tosa. Clinical drafts stay on the server until a human approves in PetMi. Always pass context_id or draft_id. Never invent clinical data. finish_bath_hint only reads the real grooming stage and never marks the pet ready.',
+    'PetMi Hub. Comece com auth.whoami para confirmar a conta, a clínica, a unidade e o ambiente. Use grooming.* para banho e tosa. O atendimento aberto no Hub é a fonte única do prontuário. Rascunho clínico é só buffer: patch_draft não grava. Complementar usa append; corrigir usa replace; campos omitidos não se apagam. prepare_save congela o payload. Mostre o resumo em português e peça confirmação nesta conversa. Só chame confirm_save depois dessa confirmação, com confirmation_id e draft_id. Não envie link, login nem JSON. Uma chamada de ferramenta não prova aprovação humana. Sempre passe context_id ou draft_id. Nunca invente dado clínico. Não finalize, reabra, emita receita, solicite exame nem exclua registro. finish_bath_hint só lê o estágio real e nunca marca o pet como pronto.',
 };

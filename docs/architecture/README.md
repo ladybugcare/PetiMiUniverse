@@ -39,6 +39,7 @@ Este diretório documenta a estratégia oficial para evoluir o monorepo **PetiMi
 | [HUB_FASE0_GATE_CHECKLIST.md](./HUB_FASE0_GATE_CHECKLIST.md) | Checklist de aceite da Fase 0 (segurança e estabilidade) |
 | [HUB_SPECIAL_PRICES.md](./HUB_SPECIAL_PRICES.md) | Preços especiais (pet/tutor/plano) e aprovação financeira |
 | [HUB_CLINICAL_BILLABLE_SERVICES.md](./HUB_CLINICAL_BILLABLE_SERVICES.md) | Serviços cobráveis em cirurgia/internação + preço variável na comanda do atendimento |
+| [PETMI_CONNECT_PHASE2.md](./PETMI_CONNECT_PHASE2.md) | PetMi Connect Fase 2: MCP clínico, confirmação no ChatGPT e Hub como fonte única |
 
 ## Princípios
 

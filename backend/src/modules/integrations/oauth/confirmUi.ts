@@ -75,7 +75,7 @@ export function oauthConfirmUiHandler(_req: Request, res: Response): void {
 </head>
 <body data-api="${api.replace(/"/g, '&quot;')}">
   <h1>Confirmar no PetMi</h1>
-  <p class="muted">A aprovação do ChatGPT não grava sozinha. Entre com a conta do Hub e revise o que será salvo.</p>
+  <p class="muted">Fallback autenticado. Entre com a conta do Hub e revise o que será gravado no atendimento aberto.</p>
   <div id="err" class="err"></div>
   <section id="login">
     <label>E-mail<input id="email" type="email" autocomplete="username" /></label>
@@ -88,7 +88,7 @@ export function oauthConfirmUiHandler(_req: Request, res: Response): void {
     <button type="button" id="btnApprove">Aprovar e autorizar a gravação</button>
   </section>
   <section id="done" hidden>
-    <p>Aprovado. Volte ao ChatGPT e peça para concluir. O prontuário só muda depois dessa aprovação.</p>
+    <p>Aprovado. Volte ao ChatGPT e peça para concluir. O atendimento só muda depois dessa aprovação.</p>
   </section>
   <script src="/oauth/confirm-ui.js"></script>
 </body>

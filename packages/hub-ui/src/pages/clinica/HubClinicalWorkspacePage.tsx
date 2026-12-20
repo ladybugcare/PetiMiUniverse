@@ -244,7 +244,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     setSaveHint('Conflito de revisão');
   }, []);
 
-  const { queueOps, flush, releaseConflict, discardPending } = useDebouncedSave(
+  const { queueOps, flush, releaseConflict, discardPending, hasPending } = useDebouncedSave(
     encounterId,
     clinicId,
     canWrite,
@@ -315,6 +315,75 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     void load();
   }, [load]);
 
+  const applyRemoteEncounter = useCallback((enc: HubEncounter) => {
+    setEncounter((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: enc.status,
+            chief_complaint: enc.chief_complaint,
+            summary_notes: enc.summary_notes,
+            anamnesis: enc.anamnesis,
+            physical_exam: enc.physical_exam,
+            diagnosis: enc.diagnosis,
+            clinical_revision: enc.clinical_revision,
+            clinical_updated_source: enc.clinical_updated_source,
+            clinical_updated_by: enc.clinical_updated_by,
+          }
+        : enc,
+    );
+    clinicalRevisionRef.current = enc.clinical_revision ?? 0;
+  }, []);
+
+  useEffect(() => {
+    if (!clinicId || !encounterId) return;
+    let cancelled = false;
+    const syncRemote = async () => {
+      if (cancelled || document.hidden) return;
+      if (loadedEncounterIdRef.current !== encounterId) return;
+      try {
+        const { encounter: remote } = await hubEncountersApi.get(encounterId, clinicId);
+        if (cancelled) return;
+        const remoteRevision = remote.clinical_revision ?? 0;
+        const localRevision = clinicalRevisionRef.current;
+        if (remoteRevision === localRevision) return;
+        if (hasPending() || clinicalConflict) {
+          setClinicalConflict({
+            message: 'O atendimento foi atualizado em outro lugar. O que você digitou continua nesta tela.',
+            currentRevision: remoteRevision,
+            current: {
+              chief_complaint: remote.chief_complaint,
+              summary_notes: remote.summary_notes,
+              anamnesis: remote.anamnesis,
+              physical_exam: remote.physical_exam,
+              diagnosis: remote.diagnosis,
+            },
+          });
+          setSaveHint('Conflito de revisão');
+          return;
+        }
+        applyRemoteEncounter(remote);
+        setSaveHint(
+          remote.clinical_updated_source === 'chatgpt' ? 'Atualizado pelo assistente' : 'Atendimento atualizado',
+        );
+      } catch {
+        /* polling silencioso: o próximo ciclo tenta de novo */
+      }
+    };
+    const onVisible = () => {
+      if (!document.hidden) void syncRemote();
+    };
+    const timer = window.setInterval(() => void syncRemote(), 4000);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [applyRemoteEncounter, clinicId, clinicalConflict, encounterId, hasPending]);
+
   const patchField = (key: string, value: unknown) => {
     setEncounter((prev) => (prev ? { ...prev, [key]: value } : prev));
     queueOps([
@@ -361,7 +430,21 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     }
     setCompleting(true);
     try {
-      const { encounter: enc } = await hubEncountersApi.complete(encounterId, clinicId);
+      const flushed = await flush();
+      if (flushed === 'conflict') {
+        showError('O prontuário mudou. Revise antes de finalizar.');
+        return;
+      }
+      if (flushed === 'error') {
+        showError('Não foi possível salvar as alterações locais antes de finalizar.');
+        return;
+      }
+      const { encounter: enc } = await hubEncountersApi.complete(
+        encounterId,
+        clinicId,
+        null,
+        clinicalRevisionRef.current,
+      );
       setEncounter(enc);
       showSuccess('Atendimento finalizado');
 
@@ -402,6 +485,15 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
       if (mode === 'drawer') onCompleted?.();
       else navigate(backTo);
     } catch (e: unknown) {
+      const err = e as Error & { status?: number; body?: { current_revision?: number; error?: string } };
+      if (err.status === 409 && typeof err.body?.current_revision === 'number') {
+        setClinicalConflict({
+          message: err.body.error || 'O prontuário mudou. Recarregue o atendimento antes de finalizar.',
+          currentRevision: err.body.current_revision,
+        });
+        showError('O atendimento está desatualizado. Revise antes de finalizar.');
+        return;
+      }
       showError((e as Error)?.message || 'Erro ao finalizar');
     } finally {
       setCompleting(false);

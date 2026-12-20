@@ -1,10 +1,21 @@
 import { z } from 'zod';
 import { supabaseAdmin } from '../../../../config/supabase';
 import { registerAction } from '../registry';
-import { createConfirmation, consumeConfirmation, getConfirmation, releaseConfirmation } from '../confirmationStore';
+import {
+  createConfirmation,
+  consumeConfirmation,
+  expireConfirmation,
+  getConfirmation,
+  releaseConfirmation,
+} from '../confirmationStore';
 import { findOpenEncounterByPetName } from './encounterClinicalPatch';
-import { isPetmiMcpClinicalEnabled, isPetmiMcpUiEnabled } from '../../../integrations/mcp/mcpFeatureFlags';
+import {
+  isPetmiMcpClinicalEnabled,
+  isPetmiMcpClinicalHubApprovalRequired,
+  isPetmiMcpUiEnabled,
+} from '../../../integrations/mcp/mcpFeatureFlags';
 import { confirmationApprovalUrl } from '../../../integrations/oauth/confirmUi';
+import { buildClinicalSavePreview } from '../../clinical/clinicalSavePreview';
 import {
   applyClinicalOperations,
   diffClinicalDocuments,
@@ -31,6 +42,7 @@ export const CLINICAL_IDS = {
   patchDraft: 'clinical.patch_draft',
   prepareSave: 'clinical.prepare_save',
   confirmSave: 'clinical.confirm_save',
+  cancelSave: 'clinical.cancel_save',
   prepareLegacy: 'clinical.prepare_anamnesis_draft',
   confirmLegacy: 'clinical.confirm_save_anamnesis',
   listPrevious: 'clinical.list_previous_encounters',
@@ -146,7 +158,7 @@ async function openContextForPet(
 
   return {
     status: 'executed',
-    message: `${petName || 'Paciente'}: contexto clínico aberto. O prontuário só muda depois da revisão no PetMi.`,
+    message: `${petName || 'Paciente'}: contexto clínico aberto. O prontuário só muda depois da confirmação nesta conversa.`,
     encounterId,
     petName: petName ?? undefined,
     data: {
@@ -336,7 +348,7 @@ export function registerClinicalActions(): void {
   registerAction({
     id: CLINICAL_IDS.patchDraft,
     description:
-      'Aplica operações no rascunho do servidor. Não grava o prontuário. Correção é replace de um campo. Hipóteses e conclusões só com texto ditado pelo veterinário. Sem CID.',
+      'Aplica operações no rascunho do servidor. Não grava o prontuário. Complementar informação existente usa append. Corrigir conteúdo usa replace. Campos omitidos não são apagados. Hipóteses e conclusões só com texto ditado pelo veterinário. Sem CID.',
     kind: 'write',
     inputSchema: boundIdSchema.extend({
       draft_revision: z.number().int().nonnegative(),
@@ -372,7 +384,7 @@ export function registerClinicalActions(): void {
       const destructive = input.operations.some((op) => op.op === 'replace' || op.op === 'clear');
       return {
         status: 'executed',
-        message: 'Rascunho atualizado. O prontuário oficial ainda não mudou.',
+        message: 'Rascunho atualizado. O atendimento aberto ainda não mudou. Prepare o salvamento e peça confirmação ao profissional.',
         encounterId: saved.draft.encounterId,
         data: {
           draft_id: saved.draft.id,
@@ -388,7 +400,7 @@ export function registerClinicalActions(): void {
   registerAction({
     id: CLINICAL_IDS.prepareSave,
     description:
-      'Congela o diff do rascunho e cria o pedido de aprovação no PetMi. Não grava o prontuário. Devolve o link de confirmação.',
+      'Congela o rascunho com hash, validade e uso único. Não grava o prontuário. Mostre o resumo ao profissional e peça confirmação nesta conversa. Não envie link, login nem JSON.',
     kind: 'write',
     inputSchema: boundIdSchema,
     permissions: ['hub.clinic.write'],
@@ -410,6 +422,9 @@ export function registerClinicalActions(): void {
         draft_revision: loaded.bound.draft.draftRevision,
         operations: loaded.bound.draft.operations,
       };
+      const diff = diffClinicalDocuments(before, preview.document);
+      const readable = buildClinicalSavePreview({ operations: loaded.bound.draft.operations, diff });
+      const hubApproval = isPetmiMcpClinicalHubApprovalRequired();
       const confirmation = await createConfirmation({
         userId: ctx.userId,
         clinicId: ctx.clinicId,
@@ -421,21 +436,37 @@ export function registerClinicalActions(): void {
           draft_id: loaded.bound.draft.id,
         },
         connectionId: ctx.connectionId,
-        requiresHumanApproval: true,
+        requiresHumanApproval: hubApproval,
         draftId: loaded.bound.draft.id,
         expectedRevision: Number(loaded.chart.clinical_revision ?? 0),
-        frozenPatch: { operations: loaded.bound.draft.operations, diff: diffClinicalDocuments(before, preview.document) },
-        ttlMs: 30 * 60 * 1000,
+        frozenPatch: { operations: loaded.bound.draft.operations, diff },
+        ttlMs: 5 * 60 * 1000,
       });
+      if (hubApproval) {
+        return {
+          status: 'needs_confirmation',
+          message: `Revise e aprove no PetMi: ${confirmationApprovalUrl(confirmation.id)}\n${readable.text}`,
+          encounterId: loaded.bound.draft.encounterId,
+          confirmationId: confirmation.id,
+          data: {
+            confirmation_id: confirmation.id,
+            approval_url: confirmationApprovalUrl(confirmation.id),
+            preview: readable.text,
+            payload_hash: confirmation.payloadHash,
+            expires_at: confirmation.expiresAt,
+          },
+        };
+      }
       return {
         status: 'needs_confirmation',
-        message: `Revise e aprove no PetMi: ${confirmationApprovalUrl(confirmation.id)}`,
+        message: `${readable.text}\nPeça ao profissional para confirmar nesta conversa. Só então chame clinical.confirm_save com confirmation_id e draft_id. Uma chamada de ferramenta sozinha não prova a aprovação.`,
         encounterId: loaded.bound.draft.encounterId,
         confirmationId: confirmation.id,
         data: {
           confirmation_id: confirmation.id,
-          approval_url: confirmationApprovalUrl(confirmation.id),
-          diff: diffClinicalDocuments(before, preview.document),
+          draft_id: loaded.bound.draft.id,
+          preview: readable.text,
+          payload_hash: confirmation.payloadHash,
           expires_at: confirmation.expiresAt,
         },
       };
@@ -445,7 +476,7 @@ export function registerClinicalActions(): void {
   registerAction({
     id: CLINICAL_IDS.confirmSave,
     description:
-      'Grava o rascunho congelado somente se o profissional já aprovou no PetMi. Não reenvie o conteúdo clínico.',
+      'Grava no atendimento aberto somente o payload congelado. Chame depois que o profissional confirmar nesta conversa. Envie só confirmation_id e draft_id. Não reenvie o conteúdo clínico.',
     kind: 'write',
     inputSchema: z.object({
       confirmation_id: z.string().uuid(),
@@ -461,6 +492,9 @@ export function registerClinicalActions(): void {
       if (!pending) return { status: 'invalid_state', message: 'Confirmação não encontrada.' };
       if (pending.draftId && pending.draftId !== input.draft_id) {
         return { status: 'invalid_state', message: 'A confirmação não pertence a este rascunho.' };
+      }
+      if (pending.connectionId && ctx.connectionId && pending.connectionId !== ctx.connectionId) {
+        return { status: 'forbidden', message: 'A confirmação pertence a outra conexão.' };
       }
       if (pending.requiresHumanApproval && !pending.humanApprovedAt) {
         return {
@@ -492,6 +526,7 @@ export function registerClinicalActions(): void {
         unitId: ctx.unitId,
         actionId: CLINICAL_IDS.confirmSave,
         payload: pending.payload,
+        connectionId: ctx.connectionId,
       });
       if (!consumed.ok) {
         const messages = {
@@ -533,9 +568,47 @@ export function registerClinicalActions(): void {
       await markDraftSaved(loaded.bound.draft.id);
       return {
         status: 'executed',
-        message: 'Rascunho salvo no prontuário.',
+        message: 'Atendimento aberto atualizado.',
         encounterId: loaded.bound.draft.encounterId,
         data: { clinical_revision: written.clinicalRevision, changed_paths: written.changedPaths },
+      };
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.cancelSave,
+    description:
+      'Cancela a confirmação pendente sem gravar o atendimento. Use quando o profissional recusar o salvamento.',
+    kind: 'write',
+    inputSchema: z.object({
+      confirmation_id: z.string().uuid(),
+      draft_id: z.string().uuid(),
+    }),
+    permissions: ['hub.clinic.write'],
+    confirmationPolicy: 'none',
+    readOnlyHint: false,
+    async handler(ctx, input: { confirmation_id: string; draft_id: string }) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      const pending = await getConfirmation(input.confirmation_id);
+      if (!pending) return { status: 'invalid_state', message: 'Confirmação não encontrada.' };
+      if (pending.draftId && pending.draftId !== input.draft_id) {
+        return { status: 'invalid_state', message: 'A confirmação não pertence a este rascunho.' };
+      }
+      if (pending.userId !== ctx.userId || pending.clinicId !== ctx.clinicId || pending.unitId !== ctx.unitId) {
+        return { status: 'forbidden', message: 'A confirmação não pertence a esta conta.' };
+      }
+      if (pending.connectionId && ctx.connectionId && pending.connectionId !== ctx.connectionId) {
+        return { status: 'forbidden', message: 'A confirmação pertence a outra conexão.' };
+      }
+      if (pending.status === 'consumed') {
+        return { status: 'invalid_state', message: 'Esta confirmação já foi utilizada.' };
+      }
+      await expireConfirmation(pending.id);
+      return {
+        status: 'executed',
+        message: 'Confirmação cancelada. Nada foi gravado no atendimento.',
+        encounterId: pending.entityIds.encounter_id ?? undefined,
+        data: { confirmation_id: pending.id, draft_id: input.draft_id },
       };
     },
   });

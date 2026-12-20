@@ -2088,7 +2088,7 @@ export const completeHubEncounter = async (req: Request, res: Response) => {
     const { data: beforeComplete, error: bfErr } = await supabaseAdmin
       .from('hub_encounters')
       .select(
-        'guardian_id, pet_id, hub_appointment_id, hub_case_id, chief_complaint, summary_notes, anamnesis, physical_exam, diagnosis, status',
+        'guardian_id, pet_id, hub_appointment_id, hub_case_id, chief_complaint, summary_notes, anamnesis, physical_exam, diagnosis, status, clinical_revision',
       )
       .eq('id', id.data)
       .eq('clinic_id', clinic_id.data)
@@ -2108,12 +2108,29 @@ export const completeHubEncounter = async (req: Request, res: Response) => {
       physical_exam: unknown;
       diagnosis: unknown;
       status: string;
+      clinical_revision: number | null;
     };
 
     if (bf.status === 'cancelled') {
       return res.status(409).json({
         error: 'Não é possível finalizar um atendimento cancelado.',
       });
+    }
+
+    const expectedRevisionRaw = req.body?.expected_revision;
+    if (expectedRevisionRaw !== undefined && expectedRevisionRaw !== null && expectedRevisionRaw !== '') {
+      const expectedRevision = Number(expectedRevisionRaw);
+      const currentRevision = Number(bf.clinical_revision ?? 0);
+      if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
+        return res.status(400).json({ error: 'expected_revision inválido' });
+      }
+      if (expectedRevision !== currentRevision) {
+        return res.status(409).json({
+          error: 'O prontuário mudou. Recarregue o atendimento antes de finalizar.',
+          code: 'CLINICAL_REVISION_CONFLICT',
+          current_revision: currentRevision,
+        });
+      }
     }
 
     if (bf.hub_appointment_id) {
@@ -2169,17 +2186,36 @@ export const completeHubEncounter = async (req: Request, res: Response) => {
         .eq('clinic_id', clinic_id.data);
     }
 
-    const { data, error } = await supabaseAdmin
+    let completeQuery = supabaseAdmin
       .from('hub_encounters')
       .update({ status: 'completed', completed_at: now })
       .eq('id', id.data)
       .eq('clinic_id', clinic_id.data)
       .in('status', ['waiting', 'in_progress'])
-      .is('deleted_at', null)
-      .select(ENCOUNTER_SELECT)
-      .maybeSingle();
+      .is('deleted_at', null);
+    if (expectedRevisionRaw !== undefined && expectedRevisionRaw !== null && expectedRevisionRaw !== '') {
+      completeQuery = completeQuery.eq('clinical_revision', Number(expectedRevisionRaw));
+    }
+    const { data, error } = await completeQuery.select(ENCOUNTER_SELECT).maybeSingle();
     if (error) return res.status(500).json({ error: error.message });
     if (!data) {
+      if (expectedRevisionRaw !== undefined && expectedRevisionRaw !== null && expectedRevisionRaw !== '') {
+        const { data: latest } = await supabaseAdmin
+          .from('hub_encounters')
+          .select('status, clinical_revision')
+          .eq('id', id.data)
+          .eq('clinic_id', clinic_id.data)
+          .is('deleted_at', null)
+          .maybeSingle();
+        const latestRevision = Number((latest as { clinical_revision?: number } | null)?.clinical_revision ?? 0);
+        if (latest && latestRevision !== Number(expectedRevisionRaw)) {
+          return res.status(409).json({
+            error: 'O prontuário mudou. Recarregue o atendimento antes de finalizar.',
+            code: 'CLINICAL_REVISION_CONFLICT',
+            current_revision: latestRevision,
+          });
+        }
+      }
       // Race: cancel∥complete — encounter já não está waiting/in_progress.
       return res.status(409).json({
         error: 'Não é possível finalizar este atendimento (cancelado ou já concluído).',

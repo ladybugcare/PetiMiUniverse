@@ -78,6 +78,8 @@ export type HubEncounter = {
   physical_exam: Record<string, unknown>;
   diagnosis: Record<string, unknown>;
   clinical_revision?: number;
+  clinical_updated_source?: string | null;
+  clinical_updated_by?: string | null;
   started_at: string | null;
   completed_at: string | null;
   pet?: HubEncounterPet | null;
@@ -665,10 +667,14 @@ export const hubEncountersApi = {
       pet_death_pending?: HubPetDeathPending;
     }>;
   },
-  complete(id: string, clinicId: string, changedBy?: string | null) {
+  complete(id: string, clinicId: string, changedBy?: string | null, expectedRevision?: number) {
     return apiRequest(`${encBase}/${id}/complete`, {
       method: 'POST',
-      body: JSON.stringify({ clinic_id: clinicId, changed_by: changedBy ?? undefined }),
+      body: JSON.stringify({
+        clinic_id: clinicId,
+        changed_by: changedBy ?? undefined,
+        expected_revision: expectedRevision,
+      }),
     }) as Promise<{ encounter: HubEncounter }>;
   },
   amend(
