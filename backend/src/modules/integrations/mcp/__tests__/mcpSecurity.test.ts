@@ -205,6 +205,15 @@ describe('mcp security contracts', () => {
     expect(scopeAllowsAction(['petmi.clinical.write'], 'clinical.complete_hospitalization_dose')).toBe(true);
     expect(scopeAllowsAction(['petmi.clinical.read'], 'clinical.cancel_hospitalization_event')).toBe(false);
     expect(scopeAllowsAction(['petmi.clinical.write'], 'clinical.cancel_hospitalization_dose')).toBe(true);
+    expect(names).toContain('clinical.list_solicitations');
+    expect(names).toContain('clinical.add_prescription_items');
+    expect(names).toContain('clinical.add_exam_requests');
+    expect(names).toContain('clinical.add_referral');
+    expect(scopeAllowsAction(['petmi.clinical.read'], 'clinical.list_solicitations')).toBe(true);
+    expect(scopeAllowsAction(['petmi.clinical.read'], 'clinical.add_prescription_items')).toBe(false);
+    expect(scopeAllowsAction(['petmi.clinical.write'], 'clinical.add_prescription_items')).toBe(true);
+    expect(scopeAllowsAction(['petmi.clinical.write'], 'clinical.add_exam_requests')).toBe(true);
+    expect(scopeAllowsAction(['petmi.clinical.write'], 'clinical.add_referral')).toBe(true);
     expect(names).toContain('clinical.confirm_save');
     expect(names).toContain('clinical.cancel_save');
     expect(names).toContain('auth.whoami');

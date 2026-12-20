@@ -38,7 +38,9 @@ Agora, **somente** a atualização de atendimento clínico em andamento pode ser
 
 O payload apresentado não pode ser reenviado nem alterado na confirmação. Campo omitido não apaga informação existente. `append` complementa; `replace` corrige.
 
-A confirmação no ChatGPT vale para atualizar atendimento clínico em andamento, marcar banho/tosa como pronto, lançar adicional ou pedir serviço à recepção e, na internação já ativa, registrar evento ou dose do plano. **Não** vale para internar, dar alta, prescrever, finalizar, reabrir, emitir receita, solicitar exame nem excluir registro.
+A confirmação no ChatGPT vale para atualizar atendimento clínico em andamento, incluir itens pendentes de receita, solicitação de exame ou encaminhamento nesse atendimento, marcar banho/tosa como pronto, lançar adicional ou pedir serviço à recepção e, na internação já ativa, registrar evento ou dose do plano. **Não** vale para internar, dar alta, finalizar, reabrir, emitir PDF ou link validável, enviar documento ao tutor nem excluir registro.
+
+`clinical.list_solicitations` lê a receita, os exames e os encaminhamentos do atendimento aberto. `clinical.add_prescription_items`, `clinical.add_exam_requests` e `clinical.add_referral` congelam o conteúdo e só gravam depois da confirmação na conversa. Os itens usam as mesmas tabelas do Hub e ficam pendentes de emissão. O assistente não altera receita já emitida. Solicitação de exame não gera cobrança; `lab_kind: external` é a guia para laboratório externo. A emissão do PDF e do link continua com o veterinário no Hub. Recusa: `clinical.cancel_prescription_items`, `clinical.cancel_exam_requests` ou `clinical.cancel_referral`. O atendimento aberto no Hub consulta essas solicitações a cada 4 s e atualiza as listas sem apagar o que estiver sendo digitado nos formulários.
 
 A fila de banho e tosa devolve pet, estágio, horário e serviço. `grooming.get_attendance` mostra checklist e, conforme a permissão, adicionais para lançar ou serviços para pedir à recepção. `grooming.set_checklist_item` só marca item existente. `grooming.add_extra` congela pet, sessão, serviço, tipo e modo; a gravação espera a confirmação na conversa. Quem tem `hub.appointments.write` lança na comanda. Quem só opera a fila pede o serviço à recepção, como no Hub. Recusa: `grooming.cancel_add_extra`.
 
@@ -84,7 +86,7 @@ Fluxo: `auth.whoami` → `open_context` → `patch_draft` → `prepare_save` →
 
 As tools antigas `clinical.prepare_anamnesis_draft` e `clinical.confirm_save_anamnesis` ficam ocultas e recusam execução.
 
-O MCP não finaliza, não reabre, não emite receita, não solicita exame e não exclui registro.
+O MCP não finaliza, não reabre, não emite PDF ou link validável e não exclui registro. Pode incluir itens pendentes de receita, solicitação de exame e encaminhamento no atendimento aberto, depois da confirmação na conversa.
 
 ## Migrations
 

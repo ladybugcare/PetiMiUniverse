@@ -42,6 +42,7 @@ import {
   hubClinicalApi,
   hubEncountersApi,
   hubClinicalExamsApi,
+  hubSpecialistReferralsApi,
   type HubEncounter,
   type HubEncounterEvent,
   type HubPrescription,
@@ -198,6 +199,8 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
   );
   const [aplicadoRegistryKey, setAplicadoRegistryKey] = useState(0);
   const [solicitacoesRegistryKey, setSolicitacoesRegistryKey] = useState(0);
+  const solicitacoesFingerprintRef = useRef<string | null>(null);
+  const solicitacoesEncounterRef = useRef<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const petPhotoInputRef = useRef<HTMLInputElement>(null);
 
@@ -384,6 +387,100 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [applyRemoteEncounter, clinicId, clinicalConflict, encounterId, hasPending]);
+
+  const encounterStatus = encounter?.status;
+  const encounterPetId = encounter?.pet_id ?? null;
+  useEffect(() => {
+    if (!clinicId || !encounterId) return;
+    if (encounterStatus !== 'waiting' && encounterStatus !== 'in_progress') return;
+    if (solicitacoesEncounterRef.current !== encounterId) {
+      solicitacoesEncounterRef.current = encounterId;
+      solicitacoesFingerprintRef.current = null;
+    }
+    let cancelled = false;
+    const syncSolicitacoes = async () => {
+      if (cancelled || document.hidden) return;
+      try {
+        const [rxRes, examRes, refRes] = await Promise.all([
+          encounterPetId
+            ? hubClinicalApi.listPrescriptions(clinicId, encounterPetId)
+            : Promise.resolve({ prescriptions: [] as HubPrescription[] }),
+          hubClinicalExamsApi.list(clinicId, { encounterId }),
+          hubSpecialistReferralsApi.list(clinicId, { encounterId }),
+        ]);
+        if (cancelled) return;
+        const prescriptions = (rxRes.prescriptions ?? []).filter((p) => p.hub_encounter_id === encounterId);
+        const exams = examRes.exams ?? [];
+        const referrals = refRes.referrals ?? [];
+        const fingerprint = JSON.stringify({
+          prescriptions: prescriptions
+            .map((p) => [
+              p.id,
+              p.status,
+              (p as HubPrescription & { updated_at?: string }).updated_at ?? null,
+              p.notes ?? null,
+              (p.items ?? []).map((item) => [
+                item.id,
+                item.medication_name,
+                item.posology,
+                item.frequency,
+                item.concentration,
+                item.dosage,
+                item.duration,
+                item.instructions,
+                item.use_route,
+                item.quantity,
+              ]),
+            ])
+            .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+          exams: exams
+            .map((ex) => [
+              ex.id,
+              ex.status,
+              ex.document_status,
+              ex.exam_type,
+              ex.lab_kind,
+              (ex as HubClinicalExam & { updated_at?: string }).updated_at ?? null,
+            ])
+            .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+          referrals: referrals
+            .map((ref) => [
+              ref.id,
+              ref.status,
+              ref.specialty,
+              ref.referral_reason,
+              (ref as { updated_at?: string }).updated_at ?? null,
+            ])
+            .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+        });
+        const previous = solicitacoesFingerprintRef.current;
+        solicitacoesFingerprintRef.current = fingerprint;
+        if (previous === null || previous === fingerprint) return;
+        setSolicitacoesRegistryKey((k) => k + 1);
+        setEncounterExams(exams);
+        const canonical = canonicalEncounterPrescription(
+          { id: encounterId } as HubEncounter,
+          rxRes.prescriptions ?? [],
+        );
+        setRxItemsCount(canonical?.items?.length ?? 0);
+      } catch {
+        /* polling silencioso: o próximo ciclo tenta de novo */
+      }
+    };
+    const onVisible = () => {
+      if (!document.hidden) void syncSolicitacoes();
+    };
+    void syncSolicitacoes();
+    const timer = window.setInterval(() => void syncSolicitacoes(), 4000);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [clinicId, encounterId, encounterStatus, encounterPetId]);
 
   const patchField = (key: string, value: unknown) => {
     setEncounter((prev) => (prev ? { ...prev, [key]: value } : prev));
@@ -1336,6 +1433,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                   encounter={encounter}
                   clinicId={clinicId!}
                   readOnly={readOnly}
+                  refreshKey={solicitacoesRegistryKey}
                   onClinicalRefresh={() => {
                     setSolicitacoesRegistryKey((k) => k + 1);
                     void load();
@@ -1354,6 +1452,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                   encounter={encounter}
                   clinicId={clinicId!}
                   readOnly={readOnly}
+                  refreshKey={solicitacoesRegistryKey}
                   onClinicalRefresh={() => {
                     setSolicitacoesRegistryKey((k) => k + 1);
                     void load();
@@ -1369,6 +1468,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                   encounter={encounter}
                   clinicId={clinicId!}
                   readOnly={readOnly}
+                  refreshKey={solicitacoesRegistryKey}
                   onClinicalRefresh={() => {
                     setSolicitacoesRegistryKey((k) => k + 1);
                     void load();

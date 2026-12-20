@@ -46,6 +46,19 @@ import {
   previewHospitalizationEvent,
   stableHospitalizationPayload,
 } from './hospitalizationWrites';
+import {
+  applyExamRequests,
+  applyPrescriptionItems,
+  applyReferral,
+  listEncounterSolicitations,
+  previewExamRequests,
+  previewPrescriptionItems,
+  previewReferral,
+  type ExamRequestInput,
+  type PrescriptionItemInput,
+  type ReferralInput,
+  type SolicitationTargetInput,
+} from './clinicalSolicitacoes';
 import type { ActionContext, ActionResult } from '../types';
 
 export const CLINICAL_IDS = {
@@ -69,7 +82,49 @@ export const CLINICAL_IDS = {
   cancelHospitalizationEvent: 'clinical.cancel_hospitalization_event',
   completeHospitalizationDose: 'clinical.complete_hospitalization_dose',
   cancelHospitalizationDose: 'clinical.cancel_hospitalization_dose',
+  listSolicitations: 'clinical.list_solicitations',
+  addPrescriptionItems: 'clinical.add_prescription_items',
+  cancelPrescriptionItems: 'clinical.cancel_prescription_items',
+  addExamRequests: 'clinical.add_exam_requests',
+  cancelExamRequests: 'clinical.cancel_exam_requests',
+  addReferral: 'clinical.add_referral',
+  cancelReferral: 'clinical.cancel_referral',
 } as const;
+
+const solicitationTargetSchema = z.object({
+  pet_name: z.string().min(1).optional(),
+  encounter_id: z.string().uuid().optional(),
+  context_id: z.string().uuid().optional(),
+  draft_id: z.string().uuid().optional(),
+});
+
+const prescriptionItemSchema = z.object({
+  medication_name: z.string().trim().min(1).max(200),
+  presentation: z.string().trim().max(200).optional(),
+  concentration: z.string().trim().max(200).optional(),
+  quantity: z.string().trim().max(200).optional(),
+  posology: z.string().trim().max(2000).optional(),
+  dosage: z.string().trim().max(200).optional(),
+  frequency: z.string().trim().max(2000).optional(),
+  duration: z.string().trim().max(200).optional(),
+  instructions: z.string().trim().max(2000).optional(),
+  use_route: z.string().trim().max(200).optional(),
+});
+
+const examRequestSchema = z.object({
+  exam_type: z.string().trim().min(1).max(300),
+  lab_kind: z.string().trim().max(40).optional().describe('internal ou external. Externo é só a guia de solicitação.'),
+  lab_name: z.string().trim().max(300).optional(),
+  urgency: z.enum(['routine', 'urgent']).optional(),
+  clinical_indication: z.string().trim().max(4000).optional(),
+  fasting_required: z.boolean().optional(),
+  collection_instructions: z.string().trim().max(4000).optional(),
+  notes: z.string().trim().max(4000).optional(),
+});
+
+function sameStable(a: unknown, b: unknown): boolean {
+  return stableHospitalizationPayload(a ?? null) === stableHospitalizationPayload(b ?? null);
+}
 
 const clinicalOpSchema = z.object({
   op: z.enum(['append', 'replace', 'clear', 'add', 'remove']),
@@ -928,13 +983,19 @@ export function registerClinicalActions(): void {
     },
   });
 
-  const cancelHospitalizationWrite = (actionId: string, targetActionId: string, message: string) => {
+  const cancelHospitalizationWrite = (
+    actionId: string,
+    targetActionId: string,
+    message: string,
+    cancelledMessage = 'Confirmação cancelada. Nada foi gravado na ficha.',
+    permission = 'hub.clinic.read',
+  ) => {
     registerAction({
       id: actionId,
       description: message,
       kind: 'write',
       inputSchema: z.object({ confirmation_id: z.string().uuid() }),
-      permissions: ['hub.clinic.read'],
+      permissions: [permission],
       confirmationPolicy: 'none',
       readOnlyHint: false,
       async handler(ctx, input: { confirmation_id: string }) {
@@ -955,7 +1016,7 @@ export function registerClinicalActions(): void {
         await expireConfirmation(input.confirmation_id);
         return {
           status: 'executed',
-          message: 'Confirmação cancelada. Nada foi gravado na ficha.',
+          message: cancelledMessage,
           data: { confirmation_id: pending.id },
         };
       },
@@ -971,5 +1032,189 @@ export function registerClinicalActions(): void {
     CLINICAL_IDS.cancelHospitalizationDose,
     CLINICAL_IDS.completeHospitalizationDose,
     'Cancela a confirmação pendente de administração de dose, sem gravar.',
+  );
+
+  registerAction({
+    id: CLINICAL_IDS.listSolicitations,
+    description:
+      'Lista a receita, as solicitações de exame e os encaminhamentos do atendimento aberto. Somente leitura. Informe context_id, draft_id, encounter_id ou pet_name. Indica se o documento já foi emitido.',
+    kind: 'read',
+    inputSchema: solicitationTargetSchema,
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'none',
+    readOnlyHint: true,
+    async handler(ctx, input: SolicitationTargetInput) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      return listEncounterSolicitations(ctx, input);
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.addPrescriptionItems,
+    description:
+      'Prepara a inclusão de medicamentos na receita do atendimento aberto, como itens pendentes. Não grava na primeira chamada. Não emite PDF nem link validável e não envia ao tutor. Não altera receita já emitida. Informe a posologia quando o veterinário a tiver dito. Mostre o resumo com medicamento, dose, via, posologia e duração, e peça confirmação nesta conversa. Só chame de novo com os mesmos dados e confirmation_id depois da confirmação. Recusa: cancel_prescription_items.',
+    kind: 'write',
+    inputSchema: solicitationTargetSchema.extend({
+      items: z.array(prescriptionItemSchema).min(1).max(20),
+      confirmation_id: z.string().uuid().optional(),
+    }),
+    permissions: ['hub.clinic.write'],
+    confirmationPolicy: 'server_challenge',
+    readOnlyHint: false,
+    destructiveHint: true,
+    async handler(
+      ctx,
+      input: SolicitationTargetInput & { items: PrescriptionItemInput[]; confirmation_id?: string },
+    ) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      const preview = await previewPrescriptionItems(ctx, input);
+      if (!preview.ok) return preview.result;
+      return confirmHospitalizationWrite(ctx, {
+        actionId: CLINICAL_IDS.addPrescriptionItems,
+        confirmationId: input.confirmation_id,
+        preview: preview.preview,
+        petName: preview.target.petName,
+        payload: {
+          pet_name: preview.target.petName,
+          encounter_id: preview.target.encounterId,
+          items: preview.items,
+          prescription_id: preview.prescriptionId,
+          prescription_state: preview.prescriptionState,
+          preview: preview.preview,
+        },
+        entityIds: { encounter_id: preview.target.encounterId },
+        samePayload: (pending) =>
+          String(pending.encounter_id || '') === preview.target.encounterId && sameStable(pending.items, preview.items),
+        changedMessage: 'Os itens da receita mudaram depois da preparação. Peça a confirmação de novo.',
+        apply: (frozen) =>
+          applyPrescriptionItems(ctx, {
+            encounterId: String(frozen.encounter_id || preview.target.encounterId),
+            petName: String(frozen.pet_name || preview.target.petName),
+            items: (frozen.items as PrescriptionItemInput[]) || preview.items,
+            prescriptionId: (frozen.prescription_id as string | null) ?? null,
+            prescriptionState: String(frozen.prescription_state ?? ''),
+          }),
+      });
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.addExamRequests,
+    description:
+      'Prepara solicitações de exame no atendimento aberto. Não grava na primeira chamada. lab_kind external significa guia de solicitação para laboratório externo; internal é o padrão do Hub. A solicitação não gera cobrança. Não emite PDF nem link validável. Mostre o resumo com o exame e se o laboratório é interno ou externo, e peça confirmação nesta conversa. Só chame de novo com os mesmos dados e confirmation_id depois da confirmação. Recusa: cancel_exam_requests.',
+    kind: 'write',
+    inputSchema: solicitationTargetSchema.extend({
+      exams: z.array(examRequestSchema).min(1).max(20),
+      confirmation_id: z.string().uuid().optional(),
+    }),
+    permissions: ['hub.clinic.write'],
+    confirmationPolicy: 'server_challenge',
+    readOnlyHint: false,
+    destructiveHint: true,
+    async handler(ctx, input: SolicitationTargetInput & { exams: ExamRequestInput[]; confirmation_id?: string }) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      const preview = await previewExamRequests(ctx, input);
+      if (!preview.ok) return preview.result;
+      return confirmHospitalizationWrite(ctx, {
+        actionId: CLINICAL_IDS.addExamRequests,
+        confirmationId: input.confirmation_id,
+        preview: preview.preview,
+        petName: preview.target.petName,
+        payload: {
+          pet_name: preview.target.petName,
+          encounter_id: preview.target.encounterId,
+          exams: preview.exams,
+          exam_state: preview.examState,
+          preview: preview.preview,
+        },
+        entityIds: { encounter_id: preview.target.encounterId },
+        samePayload: (pending) =>
+          String(pending.encounter_id || '') === preview.target.encounterId && sameStable(pending.exams, preview.exams),
+        changedMessage: 'As solicitações de exame mudaram depois da preparação. Peça a confirmação de novo.',
+        apply: (frozen) =>
+          applyExamRequests(ctx, {
+            encounterId: String(frozen.encounter_id || preview.target.encounterId),
+            petName: String(frozen.pet_name || preview.target.petName),
+            exams: (frozen.exams as ExamRequestInput[]) || preview.exams,
+            examState: String(frozen.exam_state ?? ''),
+          }),
+      });
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.addReferral,
+    description:
+      'Prepara um encaminhamento para especialista no atendimento aberto. Exige specialty e referral_reason. Não grava na primeira chamada. Não emite PDF nem link validável e não altera encaminhamento emitido. Mostre o resumo com especialidade e motivo, e peça confirmação nesta conversa. Só chame de novo com os mesmos dados e confirmation_id depois da confirmação. Recusa: cancel_referral.',
+    kind: 'write',
+    inputSchema: solicitationTargetSchema.extend({
+      specialty: z.string().trim().min(1).max(200),
+      referral_reason: z.string().trim().min(1).max(4000),
+      specialist_name: z.string().trim().max(300).optional(),
+      specialist_contact: z.string().trim().max(500).optional(),
+      clinical_summary: z.string().trim().max(8000).optional(),
+      priority: z.enum(['routine', 'urgent']).optional(),
+      notes: z.string().trim().max(4000).optional(),
+      confirmation_id: z.string().uuid().optional(),
+    }),
+    permissions: ['hub.clinic.write'],
+    confirmationPolicy: 'server_challenge',
+    readOnlyHint: false,
+    destructiveHint: true,
+    async handler(
+      ctx,
+      input: SolicitationTargetInput & ReferralInput & { confirmation_id?: string },
+    ) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      const preview = await previewReferral(ctx, input);
+      if (!preview.ok) return preview.result;
+      return confirmHospitalizationWrite(ctx, {
+        actionId: CLINICAL_IDS.addReferral,
+        confirmationId: input.confirmation_id,
+        preview: preview.preview,
+        petName: preview.target.petName,
+        payload: {
+          pet_name: preview.target.petName,
+          encounter_id: preview.target.encounterId,
+          referral: preview.referral,
+          referral_state: preview.referralState,
+          preview: preview.preview,
+        },
+        entityIds: { encounter_id: preview.target.encounterId },
+        samePayload: (pending) =>
+          String(pending.encounter_id || '') === preview.target.encounterId &&
+          sameStable(pending.referral, preview.referral),
+        changedMessage: 'O encaminhamento mudou depois da preparação. Peça a confirmação de novo.',
+        apply: (frozen) =>
+          applyReferral(ctx, {
+            encounterId: String(frozen.encounter_id || preview.target.encounterId),
+            petName: String(frozen.pet_name || preview.target.petName),
+            referral: (frozen.referral as ReferralInput) || preview.referral,
+            referralState: String(frozen.referral_state ?? ''),
+          }),
+      });
+    },
+  });
+
+  cancelHospitalizationWrite(
+    CLINICAL_IDS.cancelPrescriptionItems,
+    CLINICAL_IDS.addPrescriptionItems,
+    'Cancela a confirmação pendente de itens da receita, sem gravar.',
+    'Confirmação cancelada. Nada foi incluído na receita.',
+    'hub.clinic.write',
+  );
+  cancelHospitalizationWrite(
+    CLINICAL_IDS.cancelExamRequests,
+    CLINICAL_IDS.addExamRequests,
+    'Cancela a confirmação pendente de solicitação de exame, sem gravar.',
+    'Confirmação cancelada. Nenhuma solicitação de exame foi incluída.',
+    'hub.clinic.write',
+  );
+  cancelHospitalizationWrite(
+    CLINICAL_IDS.cancelReferral,
+    CLINICAL_IDS.addReferral,
+    'Cancela a confirmação pendente de encaminhamento, sem gravar.',
+    'Confirmação cancelada. Nenhum encaminhamento foi incluído.',
+    'hub.clinic.write',
   );
 }

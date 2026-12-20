@@ -300,6 +300,25 @@ function confirmationSummary(record: {
       diff_text: 'Esta ação marca uma dose que já existe no plano de hoje.',
     };
   }
+  if (
+    record.actionId === 'clinical.add_prescription_items' ||
+    record.actionId === 'clinical.add_exam_requests' ||
+    record.actionId === 'clinical.add_referral'
+  ) {
+    const titles: Record<string, string> = {
+      'clinical.add_prescription_items': 'Incluir itens na receita',
+      'clinical.add_exam_requests': 'Incluir solicitação de exame',
+      'clinical.add_referral': 'Incluir encaminhamento',
+    };
+    const pet = String(record.payload.pet_name || 'o pet');
+    return {
+      summary: `${titles[record.actionId]} de ${pet}.`,
+      diff_text: String(
+        record.payload.preview ||
+          'Os itens ficam pendentes no atendimento. O PDF e o link validável continuam sendo emitidos no Hub.',
+      ),
+    };
+  }
   if (record.actionId === 'grooming.add_extra') {
     const pet = String(record.payload.pet_name || 'o pet');
     const addon = String(record.payload.addon_name || 'o adicional');
