@@ -194,6 +194,12 @@ async function boundDraft(
     draftId: input.draft_id,
   });
   if (!bound.ok) return { ok: false, error: { status: 'invalid_state', message: bound.message } };
+  if (bound.draft.status === 'saved' || bound.draft.status === 'purged') {
+    return {
+      ok: false,
+      error: { status: 'invalid_state', message: 'Este rascunho já foi salvo. Abra o atendimento de novo.' },
+    };
+  }
   const chart = await loadEncounterChart(ctx.clinicId, bound.draft.encounterId);
   if (!chart) return { ok: false, error: { status: 'not_found', message: 'Atendimento não encontrado.' } };
   if (chart.status !== 'waiting' && chart.status !== 'in_progress') {

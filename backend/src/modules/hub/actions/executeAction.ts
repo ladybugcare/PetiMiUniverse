@@ -46,7 +46,9 @@ export async function executeAction(input: ExecuteActionInput): Promise<ActionRe
     }
   }
 
-  if (input.idempotencyKey && def.kind === 'write') {
+  const skipIdempotency =
+    input.actionId === 'clinical.open_context' || input.actionId === 'clinical.get_active_encounter';
+  if (input.idempotencyKey && def.kind === 'write' && !skipIdempotency) {
     const replayed = await lookupIdempotency({
       userId: input.context.userId,
       clinicId: input.context.clinicId,
@@ -59,7 +61,7 @@ export async function executeAction(input: ExecuteActionInput): Promise<ActionRe
 
   try {
     const result = await def.handler(input.context, parsed.data);
-    if (input.idempotencyKey && def.kind === 'write' && result.status === 'executed') {
+    if (input.idempotencyKey && def.kind === 'write' && !skipIdempotency && result.status === 'executed') {
       await storeIdempotency({
         userId: input.context.userId,
         clinicId: input.context.clinicId,

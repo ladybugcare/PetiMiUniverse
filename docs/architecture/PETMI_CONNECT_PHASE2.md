@@ -69,7 +69,7 @@ Inventário de `veterinarian_notes` gravado em `anamnesis.behavior`: `backend/sc
 
 ## Clínica conversacional
 
-Não existe último paciente da conexão. Toda tool de rascunho exige `context_id` ou `draft_id`.
+Não existe último paciente da conexão. Toda tool de rascunho exige `context_id` ou `draft_id`. `open_context` e `get_active_encounter` não entram no replay de idempotência: reabrir o mesmo atendimento precisa gerar contexto novo, com a revisão atual.
 
 Fluxo: `auth.whoami` → `open_context` → `patch_draft` → `prepare_save` → confirmação na conversa → `confirm_save`. Recusa: `cancel_save`.
 

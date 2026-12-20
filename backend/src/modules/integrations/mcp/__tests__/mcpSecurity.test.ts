@@ -86,6 +86,62 @@ describe('mcp security contracts', () => {
     expect(ready?.annotations.openWorldHint).toBe(false);
   });
 
+  it('reabrir contexto clínico não reusa replay de idempotência', async () => {
+    process.env.PETMI_MCP_CLINICAL_ENABLED = 'true';
+    process.env.PETMI_CLINICAL_DRAFTS_DB = 'false';
+    resetActionsRegistrationForTests();
+    const { supabaseAdmin } = require('../../../../config/supabase');
+    const encounter = {
+      id: '11111111-1111-4111-8111-111111111111',
+      pet_id: 'pet-1',
+      unit_id: 'un',
+      status: 'in_progress',
+      chief_complaint: 'QA',
+      summary_notes: null,
+      anamnesis: {},
+      physical_exam: {},
+      diagnosis: {},
+      clinical_revision: 1,
+    };
+    (supabaseAdmin.from as jest.Mock).mockImplementation(() => {
+      const api: Record<string, unknown> = {};
+      const self = () => api;
+      api.select = jest.fn(self);
+      api.eq = jest.fn(self);
+      api.is = jest.fn(self);
+      api.maybeSingle = jest.fn().mockResolvedValue({ data: encounter, error: null });
+      return api;
+    });
+    const ctx = {
+      userId: 'u',
+      clinicId: 'c',
+      unitId: 'un',
+      provider: 'chatgpt' as const,
+      connectionId: 'conn',
+    };
+    const first = await callMcpTool({
+      name: 'clinical.open_context',
+      args: { encounter_id: encounter.id },
+      context: ctx,
+      scopes: ['petmi.clinical.write'],
+      idempotencyKey: 'same-open',
+      idempotencyRequestHash: 'hash-open',
+    });
+    const second = await callMcpTool({
+      name: 'clinical.open_context',
+      args: { encounter_id: encounter.id },
+      context: ctx,
+      scopes: ['petmi.clinical.write'],
+      idempotencyKey: 'same-open',
+      idempotencyRequestHash: 'hash-open',
+    });
+    const a = JSON.parse(first.content[0]?.text || '{}');
+    const b = JSON.parse(second.content[0]?.text || '{}');
+    expect(a.status).toBe('executed');
+    expect(b.status).toBe('executed');
+    expect(a.data.draft_id).not.toBe(b.data.draft_id);
+  });
+
   it('idempotência não usa o id JSON-RPC', () => {
     const a = buildMcpIdempotencyKey({
       connectionId: 'conn',
