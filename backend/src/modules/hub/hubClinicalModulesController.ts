@@ -783,7 +783,7 @@ export const getHubPrescriptionPdf = async (req: Request, res: Response) => {
     .select(
       `
       *,
-      clinic:clinics(name, phone, email, address, city, state),
+      clinic:clinics(name, phone, email, address, city, state, photo_url),
       pet:hub_pets(name, species, breed, birth_date),
       staff:hub_staff_members(full_name, crmv, crmv_uf, signature_image_url, stamp_image_url)
     `

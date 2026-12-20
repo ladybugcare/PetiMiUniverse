@@ -1409,25 +1409,46 @@ export function ComandaCheckoutDrawer({
                     className="hub-checkout-drawer__section hub-checkout-drawer__prior-balance"
                     role="alert"
                   >
-                    <h3 className="hub-checkout-drawer__section-title">Link de pagamento ativo</h3>
+                    <h3 className="hub-checkout-drawer__section-title">
+                      {preview.active_payment_link.channel === 'infinite_tap'
+                        ? 'Cobrança por aproximação em andamento'
+                        : 'Link de pagamento ativo'}
+                    </h3>
                     <p className="hub-clientes__muted">
-                      Há um link de pagamento ativo ({preview.active_payment_link.status}) no valor de{' '}
-                      <strong>{formatBrl((preview.active_payment_link.amount_cents ?? 0) / 100)}</strong>
-                      {preview.active_payment_link.checkout_url ? (
+                      {preview.active_payment_link.channel === 'infinite_tap' ? (
                         <>
-                          {' '}
-                          —{' '}
-                          <a
-                            href={preview.active_payment_link.checkout_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            abrir checkout
-                          </a>
+                          Há uma cobrança InfiniteTap em andamento ({preview.active_payment_link.status})
+                          no valor de{' '}
+                          <strong>
+                            {formatBrl((preview.active_payment_link.amount_cents ?? 0) / 100)}
+                          </strong>
+                          . Confirme no painel de aproximação se o pagamento já ocorreu antes de
+                          registrar aqui, para não duplicar a cobrança.
                         </>
-                      ) : null}
-                      . Confirme que o tutor não está pagando pelo link antes de registrar aqui, para
-                      não duplicar a cobrança.
+                      ) : (
+                        <>
+                          Há um link de pagamento ativo ({preview.active_payment_link.status}) no valor
+                          de{' '}
+                          <strong>
+                            {formatBrl((preview.active_payment_link.amount_cents ?? 0) / 100)}
+                          </strong>
+                          {preview.active_payment_link.checkout_url ? (
+                            <>
+                              {' '}
+                              —{' '}
+                              <a
+                                href={preview.active_payment_link.checkout_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                abrir checkout
+                              </a>
+                            </>
+                          ) : null}
+                          . Confirme que o tutor não está pagando pelo link antes de registrar aqui,
+                          para não duplicar a cobrança.
+                        </>
+                      )}
                     </p>
                     <label className="hub-checkout-drawer__choice">
                       <input
@@ -1436,7 +1457,9 @@ export function ComandaCheckoutDrawer({
                         onChange={(e) => setAckPaymentLink(e.target.checked)}
                       />
                       <span className="hub-checkout-drawer__choice-label">
-                        Reconheço o link ativo e quero prosseguir com a liquidação.
+                        {preview.active_payment_link.channel === 'infinite_tap'
+                          ? 'Reconheço a cobrança por aproximação e quero prosseguir com a liquidação.'
+                          : 'Reconheço o link ativo e quero prosseguir com a liquidação.'}
                       </span>
                     </label>
                   </section>

@@ -75,6 +75,7 @@ export function HubWorkspaceSpecialistReferrals({
   onClinicalRefresh,
   messageTemplateOverrides,
   hideEmptyState = false,
+  refreshKey = 0,
 }: {
   encounter: HubEncounter;
   clinicId: string;
@@ -82,6 +83,8 @@ export function HubWorkspaceSpecialistReferrals({
   onClinicalRefresh?: () => void;
   messageTemplateOverrides?: Record<string, string>;
   hideEmptyState?: boolean;
+  /** Recarrega a lista quando solicitações mudam fora desta tela. */
+  refreshKey?: number;
 }) {
   const { showError, showSuccess } = useAlert();
   const { staffList } = useMyStaffMember();
@@ -129,7 +132,7 @@ export function HubWorkspaceSpecialistReferrals({
   useEffect(() => {
     void reloadReferrals().catch(() => setReferrals([]));
     void reloadDocuments().catch(() => setDocuments([]));
-  }, [reloadReferrals, reloadDocuments]);
+  }, [reloadReferrals, reloadDocuments, refreshKey]);
 
   useEffect(() => {
     if (!encounter.guardian_id) {

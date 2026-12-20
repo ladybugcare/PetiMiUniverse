@@ -76,6 +76,7 @@ export function HubWorkspacePrescriptions({
   readOnly,
   onClinicalRefresh,
   hideEmptyState = false,
+  refreshKey = 0,
 }: {
   encounter: HubEncounter;
   clinicId: string;
@@ -83,6 +84,8 @@ export function HubWorkspacePrescriptions({
   onClinicalRefresh?: () => void;
   /** Esconde o aviso de “nenhuma receita” quando a listagem unificada fica fora da aba. */
   hideEmptyState?: boolean;
+  /** Recarrega a lista quando solicitações mudam fora desta tela. */
+  refreshKey?: number;
 }) {
   const { showError, showSuccess } = useAlert();
   const { staffList } = useMyStaffMember();
@@ -173,8 +176,8 @@ export function HubWorkspacePrescriptions({
   }, [items, encounter.hub_case_id, encounter.id, canonicalRx?.id]);
 
   useEffect(() => {
-    void reloadList();
-  }, [clinicId, encounter.pet_id, reloadList]);
+    void reloadList().catch(() => undefined);
+  }, [clinicId, encounter.pet_id, reloadList, refreshKey]);
 
   useEffect(() => {
     setNotesDraft(canonicalRx?.notes?.trim() ? String(canonicalRx.notes) : '');
@@ -186,7 +189,7 @@ export function HubWorkspacePrescriptions({
       return;
     }
     void reloadDocuments(canonicalRx.id).catch(() => setDocuments([]));
-  }, [canonicalRx?.id, reloadDocuments]);
+  }, [canonicalRx?.id, reloadDocuments, refreshKey]);
 
   const cancelEdit = () => {
     setEditingIndex(null);

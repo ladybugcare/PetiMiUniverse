@@ -25,8 +25,8 @@ export async function auditActionExecution(opts: {
         status: result.status,
         correlation_id: context.correlationId ?? null,
         duration_ms: opts.durationMs ?? null,
-        pet_name: result.petName ?? null,
         confirmation_id: result.confirmationId ?? null,
+        connection_id: context.connectionId ?? null,
       },
     });
   } catch (e) {

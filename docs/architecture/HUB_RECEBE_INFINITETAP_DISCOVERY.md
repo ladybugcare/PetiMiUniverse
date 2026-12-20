@@ -1,0 +1,306 @@
+# Discovery — InfiniteTap no Petmi Recebe
+
+**Status:** discovery concluído; MVP assistido implementado no código. Baixa automática segue bloqueada até prova S2S.  
+**Data da revalidação:** 19/12/2026.  
+**Escopo:** canal presencial InfiniteTap como capability adicional do provider InfinitePay, dentro do add-on Petmi Recebe. Distinto da assinatura SaaS Mercado Pago.  
+**Fontes oficiais:** [Checkout Tap](https://www.infinitepay.io/checkout-tap), [Desenvolvedores](https://www.infinitepay.io/desenvolvedores), [Checkout Integrado](https://www.infinitepay.io/checkout-documentacao).
+
+Este documento não altera código de produto. Serve de base para spikes e, depois, para o ADR de implementação.
+
+Plano de fases: [HUB_RECEBE_INFINITETAP_IMPLEMENTATION_PLAN.md](./HUB_RECEBE_INFINITETAP_IMPLEMENTATION_PLAN.md).
+
+## Veredito
+
+O fluxo **desktop → QR HTTPS do PetMi → celular do estabelecimento → InfiniteTap** é viável para **iniciar** a cobrança presencial sem app nativo PetMi, PWA obrigatória ou wrapper.
+
+A **baixa automática** do recebível **não** está sustentada pela documentação pública: o Tap só descreve retorno no cliente via `result_url`. O `payment_check` do Checkout Integrado **não** pode ser assumido como válido para Tap.
+
+Se os spikes de confirmação falharem, o MVP responsável é **assistido**: o retorno do navegador atualiza o status visual, e o recebível só liquida após confirmação manual auditada. InfiniteTap entra no mesmo add-on e no mesmo pipeline financeiro (`intent → provider transaction → allocate`). Sem novo domínio financeiro.
+
+```text
+Caixa desktop → Payment Intent (infinite_tap) → QR HTTPS PetMi
+  → celular do estabelecimento → InfiniteTap
+  → result_url (sinal de UI)
+  → confirmação segura OU confirmação manual auditada
+  → hub_payment_provider_transactions → hub_post_payment
+```
+
+## Estado atual do Hub
+
+O Recebe hoje é somente Checkout Integrado por link.
+
+| Área | Evidência | Implicação para o Tap |
+|------|-----------|------------------------|
+| Canal único | `hub_payment_intents.channel` CHECK só `checkout_link` em `203_create_hub_recebe_payment_core.sql` | Novo canal exige migration |
+| Provider | `backend/src/modules/hub/recebe/providers/types.ts` só cria link e faz `paymentCheck` | Interface precisa de capabilities |
+| Confirmação | `recebeInbox.ts` exige `order_nsu` + `transaction_nsu` + `slug`; sempre chama `payment_check` | Verify atual do checkout não serve para Tap |
+| Transação | `slug NOT NULL`; `capture_method` só `pix \| credit_card` | Tap não devolve `slug` documentado; débito não cabe no CHECK |
+| Allocate | `recebeAllocateService.ts` cai em `pix` se o método vier vazio | Débito não pode usar esse fallback |
+| Verify manual | `POST /api/hub/recebe/verify` pede `slug` e dispara `payment_check` | Confirmação assistida Tap precisa de caminho próprio |
+| Concorrência | índice `uniq_hub_payment_intents_open_source` | Link e Tap não podem ficar abertos na mesma origem |
+| Cancelamento | `cancelLocalRecebeIntent` não revoga o checkout no provedor | Cancelar QR/handoff não cancela venda já iniciada no app |
+| UX Caixa | CTA Recebe em `RecebePaymentSidePanel`; o drawer de checkout só alerta link ativo | Aproximação deve entrar no painel Recebe, não criar tela nova |
+| Realtime | Caixa não faz polling de pagamento Recebe; financeiro sem SSE/WebSocket | Desktop precisará de polling curto no MVP |
+| Sessão | JWT Supabase no `localStorage` daquele browser | Celular que escaneia o QR não herda a sessão do desktop |
+| Config | handle, API Key, validade do link; sem toggle de canal | Habilitação independente do canal presencial |
+
+Crédito, débito e parcelas existem só no pagamento manual do caixa. No Recebe atual o tutor escolhe o meio no checkout InfinitePay.
+
+## 1. Viabilidade técnica
+
+| Pergunta | Resposta |
+|----------|----------|
+| Iniciar Tap a partir do Hub web? | **Viável.** Hub gera intent, mostra QR com URL HTTPS PetMi e token opaco; a página do celular monta `infinitepaydash://infinitetap-app?...` e abre o app. No Hub já aberto no celular, o mesmo deeplink pode abrir direto, sem QR. |
+| Cross-device com o celular do estabelecimento? | **Viável.** O celular do caixa é a maquininha; o tutor aproxima cartão ou carteira. O tutor **não** escaneia esse QR. |
+| Sem app nativo PetMi? | **Viável para iniciação**, desde o spike S4. Universal Link do domínio PetMi **não** abre o app InfinitePay, porque o PetMi não controla o associated domain da InfinitePay. |
+| `result_url` HTTPS? | **Não documentado.** A doc exemplifica deeplink de app parceiro (`mypocapp://...`) e pede que o app de terceiros trate o retorno. |
+| Webhook, consulta ou assinatura Tap? | **Não documentados.** |
+| Reusar `payment_check` do Checkout? | **Não assumir.** A consulta oficial exige `slug` de fatura, ausente no retorno Tap documentado. |
+| Atualizar o desktop? | **Viável com polling curto** no intent/handoff. SSE ou Realtime são melhoria, não pré-requisito. |
+| Baixa automática? | **Inviável hoje** pela regra do próprio Recebe: webhook sem assinatura sempre passa por checagem independente; callback de navegador não é prova financeira. |
+
+Deeplink documentado (exemplo oficial):
+
+```text
+infinitepaydash://infinitetap-app?amount=100&payment_method=credit&installments=1&order_id=3262&result_url=...&app_client_referrer=POCApp&handle=merchant_dev_4&doc_number=27346981000144&af_force_deeplink=true
+```
+
+`amount` é em centavos. `handle` e `doc_number` são opcionais e servem para checar se o app está na conta esperada.
+
+## 2. Limitações documentadas
+
+- Integrações públicas InfinitePay: Checkout Integrado e InfiniteTap. Sem SDK de maquininha física.
+- Tap: débito ou crédito até 12x; valor mínimo R$ 1,00; parcela mínima R$ 1,00.
+- FAQ: integração Tap não precisa de API Key; o modelo é “deeplink de um app para o outro”.
+- Sucesso e falha chamam `result_url` com `order_id`, `nsu`, `aut`, `card_brand`, `handle`, `merchant_document`. Falha pode trazer `warning`.
+- Checkout Integrado tem webhook, `redirect_url` HTTPS e `payment_check`. Esses mecanismos **não** aparecem na página do Tap.
+- Pré-requisitos: app InfinitePay instalado, NFC, Android 11+, iOS com aceite Apple Tap to Pay na primeira venda.
+- Expirar ou cancelar o QR no PetMi **não** cancela uma transação já iniciada no app, no mesmo espírito do cancelamento local do link.
+
+## 3. Spikes reais
+
+Fazer com conta InfinitePay real. Não há sandbox oficial (mesmo limite do runbook do Checkout). Contatos: `parcerias@cloudwalk.io` e `ajuda@infinitepay.io`.
+
+**Gate:** se S2 e S3 não entregarem prova independente, o MVP não promete liquidação automática. Callback de navegador continua sendo só sinal de UI.
+
+**Dono sugerido:** engenharia Hub, com evidência gravada (vídeo curto + payload redigido, sem secrets).
+
+### Protocolo comum
+
+1. Conta InfinitePay da clínica de piloto, app instalado e logado, NFC ligado.
+2. Valor de teste: R$ 1,00 (mínimo documentado). Estornar no app depois, se a InfinitePay permitir.
+3. Página de spike mínima em HTTPS (pode ser staging Hub ou página temporária). Não colocar API Key, JWT nem handle secreto no QR.
+4. Registrar: aparelho, SO, browser/câmera, URL de ida, URL de volta, query params, horário, resultado do pagamento no app.
+5. Não liquidar recebível nesses spikes.
+
+### S1 — `result_url` HTTPS
+
+- **Procedimento:** abrir o deeplink Tap com `result_url=https://<host>/spike/tap-return?handoff=<id>`. Pagar R$ 1,00. Repetir com falha simulada (cancelar no app, se possível).
+- **Passa:** o app abre o navegador na URL HTTPS e devolve os query params documentados.
+- **Falha:** o app só chama custom scheme, ignora HTTPS ou volta sem params.
+- **Impacto:** se falhar, a bridge precisa de `result_url` próprio (custom scheme ou página intermediária) e o retorno visual fica mais frágil no Hub web.
+
+### S2 — `payment_check` com NSU do Tap
+
+- **Procedimento:** após um Tap pago, chamar `POST https://api.checkout.infinitepay.io/payment_check` com handle + API Key da clínica e combinações: `order_nsu`+`transaction_nsu=nsu` sem `slug`; `slug` vazio; `slug` sintético.
+- **Passa:** alguma combinação oficialmente aceita devolve `paid: true` e valor conferível.
+- **Falha / hipótese padrão:** API recusa ou `paid: false` sem `slug` de fatura.
+- **Impacto:** se falhar, o caminho atual de inbox/verify do Checkout **não** confirma Tap.
+
+### S3 — confirmação independente junto à InfinitePay
+
+- **Procedimento:** enviar a pergunta do anexo deste documento e guardar a resposta escrita.
+- **Passa:** existe consulta, webhook ou assinatura documentada para Tap, com contrato utilizável pelo backend.
+- **Falha:** a InfinitePay confirma que só há retorno no cliente.
+- **Impacto:** passa → P1 de baixa automática; falha → MVP assistido obrigatório.
+
+### S4 — matriz de abertura QR → HTTPS → deeplink
+
+Aparelhos mínimos:
+
+| ID | Aparelho | Leitor do QR | Browser da bridge |
+|----|----------|--------------|-------------------|
+| A | iPhone, iOS atual do piloto | Câmera nativa | Safari |
+| B | Android 11+, NFC | Câmera nativa | Chrome |
+| C | iPhone | Hub aberto no Safari | Safari |
+| D | Android | Hub aberto no Chrome | Chrome |
+
+- **Passa:** em A e B o QR HTTPS abre a página PetMi e, com toque ou redirect permitido, o app InfinitePay com valor/meio/parcelas. Em C e D o botão direto abre o app sem QR.
+- **Falha:** câmera do iOS recusa, o scheme não dispara a partir da página HTTPS, ou o app não recebe os params.
+- **Nota:** QR com `infinitepaydash://` puro tende a falhar na câmera do iOS. O QR do produto deve ser HTTPS PetMi.
+- **Impacto:** se S4 falhar na matriz do piloto, reavaliar PWA, wrapper nativo ou fluxo só no celular já logado no Hub.
+
+### S5 — retorno ao Hub depois do pagamento
+
+- **Procedimento:** depois do Tap, observar se o operador volta sozinho ao Hub/browser e se o desktop (outra sessão) consegue ver mudança de estado só com polling do handoff.
+- **Passa:** o celular volta a uma URL PetMi utilizável; o desktop atualiza em até alguns segundos com polling.
+- **Falha:** o operador fica preso no app/comprovante; o celular precisa de fallback manual “Voltar ao Hub”.
+- **Impacto:** UX do celular e necessidade de o desktop não depender do retorno.
+
+### S6 — `handle` e `doc_number`
+
+- **Procedimento:** iniciar Tap com handle/documento da clínica; repetir com o app logado em outra conta InfinitePay.
+- **Passa:** o app bloqueia ou avisa de forma clara quando a conta não bate.
+- **Falha / incerto:** params ignorados.
+- **Impacto:** se ignorados, a UI precisa de aviso operacional e a confirmação assistida deve conferir `handle`/`merchant_document` do retorno, sem tratar isso como prova de pagamento.
+
+### S7 — débito
+
+- **Procedimento:** Tap débito de R$ 1,00. Registrar retorno e extrato/app.
+- **Passa:** pagamento aprovado, `nsu` presente, valor conferível, sem parcelas indevidas.
+- **Falha:** débito não inicia, retorno incompleto, ou valor divergente.
+- **Impacto:** ledger precisa mapear `debit_card`; o allocate atual não pode cair em `pix`.
+
+### S8 — celular sem sessão Hub
+
+- **Procedimento:** desktop logado gera handoff; celular sem login abre o QR; depois repetir com login do mesmo operador e de outro usuário da mesma clínica.
+- **Passa (recomendado):** sem sessão, o celular pede login; com sessão autorizada, claim único funciona; segundo aparelho no mesmo token é recusado.
+- **Falha:** token sozinho inicia Tap sem autorização, ou o login no celular quebra o fluxo de forma inaceitável no piloto.
+- **Impacto:** define se o MVP exige login no aparelho da maquininha.
+
+### Pergunta formal à InfinitePay (S3)
+
+Texto sugerido:
+
+> Somos o PetMi Hub, sistema web de gestão para clínicas e pet shops. Já integramos o Checkout Integrado InfinitePay. Queremos integrar o InfiniteTap em fluxo web cross-device: o operador usa o computador, o celular do estabelecimento abre o deeplink InfiniteTap e o tutor paga por aproximação.
+>
+> Precisamos confirmar, por escrito:
+> 1. `result_url` aceita URL HTTPS de aplicação web, ou só custom URL scheme de app nativo?
+> 2. Existe webhook, consulta server-to-server ou assinatura do retorno do InfiniteTap?
+> 3. O endpoint `POST /payment_check` do Checkout Integrado confirma transação InfiniteTap? Quais campos são obrigatórios (`slug` de fatura é necessário)?
+> 4. Existe identificador de fatura/`slug` no Tap equivalente ao Checkout?
+> 5. `handle` e `doc_number` bloqueiam a venda se o app estiver em outra conta?
+> 6. Há sandbox ou conta de teste para InfiniteTap?
+>
+> Sem um mecanismo independente de confirmação, não faremos baixa automática no nosso financeiro.
+
+## 4. Impactos na arquitetura atual
+
+Manter o pipeline do ADR: intent → provider transaction → allocate. Sem novo add-on.
+
+- Migration: `channel` incluir `infinite_tap`; `slug` da txn deixar de ser obrigatório para Tap, ou gravar identificador sintético só se o spike provar que isso não finge fatura de checkout; `capture_method` incluir `debit_card`; allocate mapear débito para `debit_card`, nunca para o fallback `pix`.
+- Intent Tap **não** chama `POST /links`. Persiste snapshot de valor, meio, parcelas, `order_nsu`, handle e documento.
+- Handoff: token opaco, hash, TTL curto, `claimed_at`, clínica, unidade, intent e operador criador. QR nunca carrega JWT, API Key nem o deeplink InfinitePay como prova.
+- A UI Tap observa txn/allocate e o estado do handoff. O intent de checkout hoje permanece `open` mesmo depois de pago.
+- `TutorPaymentProvider` ganha capabilities (`checkout_link`, `infinite_tap`) e factory de deeplink. `paymentCheck` continua exclusivo do Checkout até spike positivo.
+- Config: `infinite_tap_enabled` independente do link; `doc_number` quando a clínica informar. API Key continua necessária só para o canal link.
+- Confirmação assistida **não** reutiliza `POST /recebe/verify` como está.
+- Inbox pode ganhar source `tap_return` como sinal fraco. Allocate só depois de confirmação segura ou manual auditada.
+- Settle manual já exige reconhecer intent ativo; o mesmo aviso deve cobrir Tap em andamento.
+- Realtime: polling de 2–3 s enquanto o painel Tap estiver aberto. Sem SSE no MVP.
+
+Auth no segundo aparelho:
+
+- Desktop autenticado cria o handoff.
+- QR leva só o token opaco.
+- Celular precisa de sessão Hub do operador autorizado, ou de login antes do claim. O token sozinho não substitui autorização.
+- Claim único, curto, amarrado a clínica, unidade e intent.
+- Token roubado pode no máximo tentar iniciar a cobrança; não liquida recebível.
+
+## 5. Riscos financeiros
+
+| Risco | Mitigação |
+|-------|-----------|
+| Query string do retorno é forjável | Não liquidar só com `nsu`/`aut` do navegador |
+| Confirmação manual falsa | Operador com `hub.recebe.create` ou `resolve`; evidência NSU/AUT/comprovante; valor conferido; auditoria |
+| Dupla baixa (Tap + caixa, Tap + link, dois celulares) | Claim único, um intent aberto por origem, aviso no settle manual, exception se houver pagamento posterior |
+| Pagamento no app depois do QR expirar ou cancelar | Handoff PetMi expira; venda no provedor pode seguir; tratar como `needs_review` |
+| Divergência de valor, meio ou parcelas | Snapshot no intent; exception, sem settle silencioso |
+| Débito lançado como Pix | Remover fallback `pix` para Tap; mapear `debit_card` |
+| Conta InfinitePay errada no celular | Enviar `handle`/`doc_number`; conferir retorno; aviso na UI |
+| `result_url` HTTPS falhar e o cartão ter sido cobrado | Estado “aguardando confirmação”; nunca baixa silenciosa |
+| Reusar verify do checkout no Tap | Caminho assistido próprio; não chamar `payment_check` sem spike positivo |
+
+## 6. Proposta de UX
+
+Não criar tela nova. Estender o fluxo Recebe já usado no Caixa (`RecebePaymentSidePanel` no day board, ficha e pronto-para-envio). O drawer de checkout continua sendo baixa manual e deve avisar Tap em andamento, como já faz com link ativo.
+
+1. CTA **Aproximação** só com add-on ativo, InfinitePay pronta e canal Tap ligado.
+2. Operador define valor até o saldo, débito ou crédito, e parcelas no crédito. Valor mínimo R$ 1,00.
+3. Desktop: QR temporário, valor, meio, status e cancelamento **somente do handoff PetMi**, com aviso de que isso não desfaz cobrança já aberta no app.
+4. Mobile com Hub aberto: botão **Abrir InfinitePay**, sem QR.
+5. Estados: aguardando leitura, app aberto, aguardando aproximação, retorno recebido, aguardando confirmação, pago, falhou, expirou.
+6. MVP assistido: CTA **Confirmar pagamento** com NSU/AUT pré-preenchidos quando existirem. Sem confirmação, a tela não marca o recebível como pago.
+7. Configurações em Petmi Recebe: toggle independente do canal presencial e pré-requisitos (app, NFC, conta da clínica).
+
+## 7. Escopo de MVP
+
+**Dentro**
+
+- Canal `infinite_tap` no mesmo add-on e provider.
+- Intent, snapshot, handoff, QR desktop e abertura direta no mobile.
+- Bridge HTTPS que valida o claim e abre o deeplink.
+- Polling do desktop.
+- Confirmação assistida auditada antes de criar txn e alocar, se S2/S3 falharem.
+- Toggle de canal, isolamento de clínica/unidade, timeout, reuso, concorrência e divergência.
+
+**Fora**
+
+- Baixa automática só com callback do navegador.
+- Assumir `payment_check` para Tap.
+- App nativo, PWA obrigatória ou wrapper, salvo se S4/S5 falharem na matriz do piloto.
+- Maquininha física InfinitePay, Mercado Pago, split ou novo add-on.
+- Cancelamento remoto da venda no app InfinitePay.
+- SSE/Realtime no MVP.
+
+**P1**, só com S2 ou S3 positivos: confirmação S2S e allocate automático no mesmo inbox do Recebe.
+
+## 8. Critérios de aceite
+
+**Discovery aceito quando**
+
+- As seções deste documento estiverem respondidas com evidência de código e da doc oficial.
+- Spikes S1–S8 tiverem dono, procedimento e critério de passa/falha.
+- Estiver explícito que ausência de S2S implica MVP assistido.
+
+**MVP futuro aceito quando**
+
+- QR contiver só HTTPS PetMi com token opaco; nenhum secret.
+- Token tiver TTL, claim único e escopo de clínica/unidade/intent; leitura concorrente falhar.
+- Bridge exigir operador autorizado e abrir Tap com o snapshot.
+- Hub no celular abrir Tap sem QR.
+- Desktop atualizar status por polling, sem refresh manual.
+- Nenhuma baixa ocorrer só com query string do retorno.
+- Confirmação assistida gravar auditoria e só então criar txn e alocar.
+- Divergência, intent cancelado/expirado com pagamento tardio, e baixa manual concorrente gerarem exception, sem settle silencioso.
+- Débito não cair no fallback `pix`.
+- Desligar o canal Tap não quebrar o Checkout Integrado.
+- Resultado dos spikes ficar no runbook.
+
+## 9. Complexidade relativa ao Checkout Integrado
+
+| Fatia | Relativo ao Checkout já entregue |
+|-------|----------------------------------|
+| Iniciação (intent, QR, bridge, deeplink) | 0,4–0,6x — não chama `/links`, mas adiciona handoff cross-device e auth no segundo aparelho |
+| UX Caixa e settings | ~0,3x |
+| Confirmação assistida e auditoria | ~0,4x — não reutilizar o verify que depende de `slug` + `payment_check` |
+| Auto-confirmação segura | Bloqueada até S2/S3; se existir S2S, 0,5–0,8x extra |
+| MVP assistido completo | 0,8–1,1x |
+
+A incerteza maior é a prova financeira, não o QR.
+
+## Sequência recomendada
+
+1. Spike pack S1–S8 com pagamento real de valor baixo e pergunta formal à InfinitePay.
+2. Se não houver S2S: implementar MVP assistido, em fatia de produto, sem misturar deploy e regressão completa.
+3. Se houver S2S: desenhar P1 de baixa automática no inbox atual.
+4. Só depois, E2E filtrado e piloto.
+
+## Registro dos spikes
+
+Preencher depois da execução. Não marcar passa/falha sem evidência.
+
+| Spike | Data | Aparelho / conta | Resultado | Evidência |
+|-------|------|------------------|-----------|-----------|
+| S1 result_url HTTPS | | | pendente | |
+| S2 payment_check Tap | | | pendente | |
+| S3 resposta InfinitePay | | | pendente | |
+| S4 matriz QR/deeplink | | | pendente | |
+| S5 retorno ao Hub | | | pendente | |
+| S6 handle/doc_number | | | pendente | |
+| S7 débito | | | pendente | |
+| S8 sessão no celular | | | pendente | |
+
+**Decisão após spikes:** MVP assistido · ou P1 com baixa automática.  
+**Responsável:**  
+**Observações:**

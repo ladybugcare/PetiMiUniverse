@@ -315,6 +315,7 @@ export function hospEventFacts(ev: HubHospitalizationEvent): { facts: HospEventF
   const skip = new Set([
     'note',
     'notes',
+    'source',
     ...(ev.kind === 'note' ? ['text'] : []),
     ...(payload.food_type != null ? ['food_types'] : []),
     ...(payload.procedure != null ? ['procedures'] : []),

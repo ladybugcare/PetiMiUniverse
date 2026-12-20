@@ -68,6 +68,7 @@ export function HubWorkspaceExamOrders({
   onClinicalRefresh,
   messageTemplateOverrides,
   hideEmptyState = false,
+  refreshKey = 0,
 }: {
   encounter: HubEncounter;
   clinicId: string;
@@ -75,6 +76,8 @@ export function HubWorkspaceExamOrders({
   onClinicalRefresh?: () => void;
   messageTemplateOverrides?: Record<string, string>;
   hideEmptyState?: boolean;
+  /** Recarrega a lista quando solicitações mudam fora desta tela. */
+  refreshKey?: number;
 }) {
   const { showError, showSuccess } = useAlert();
   const { staffList } = useMyStaffMember();
@@ -123,7 +126,7 @@ export function HubWorkspaceExamOrders({
   useEffect(() => {
     void reloadExams().catch(() => setExams([]));
     void reloadDocuments().catch(() => setDocuments([]));
-  }, [reloadExams, reloadDocuments]);
+  }, [reloadExams, reloadDocuments, refreshKey]);
 
   useEffect(() => {
     if (!encounter.guardian_id) {

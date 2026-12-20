@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { defaultMcpScopes } from './connectionService';
 import { publicApiBase } from './oauthCrypto';
 
 /** JS externo — Helmet CSP só permite script-src 'self' (sem inline). */
@@ -6,6 +7,7 @@ export function oauthConsentUiJsHandler(_req: Request, res: Response): void {
   const js = `(() => {
   const API = document.body.getAttribute('data-api') || '';
   const oauth = Object.fromEntries(new URLSearchParams(window.location.search));
+  const defaultScope = document.body.getAttribute('data-default-scope') || '';
   let token = null;
   let memberships = [];
   let units = [];
@@ -25,7 +27,7 @@ export function oauthConsentUiJsHandler(_req: Request, res: Response): void {
   const scopesEl = document.getElementById('scopes');
   if (scopesEl) {
     scopesEl.textContent =
-      'Escopos: ' + (oauth.scope || 'petmi.grooming.read petmi.grooming.write offline_access');
+      'Escopos: ' + (oauth.scope || defaultScope);
   }
 
   async function api(path, opts) {
@@ -107,7 +109,7 @@ export function oauthConsentUiJsHandler(_req: Request, res: Response): void {
           unit_id: unitId,
           client_id: oauth.client_id,
           redirect_uri: oauth.redirect_uri,
-          scope: oauth.scope,
+          scope: oauth.scope || defaultScope,
           state: oauth.state,
           code_challenge: oauth.code_challenge,
           code_challenge_method: oauth.code_challenge_method || 'S256',
@@ -138,6 +140,7 @@ export function oauthConsentUiJsHandler(_req: Request, res: Response): void {
 /** Página de consentimento servida pela API (evita Vercel Deployment Protection no Hub staging). */
 export function oauthConsentUiHandler(_req: Request, res: Response): void {
   const api = publicApiBase();
+  const defaultScope = defaultMcpScopes().join(' ');
 
   const html = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -158,7 +161,7 @@ export function oauthConsentUiHandler(_req: Request, res: Response): void {
     .row button { flex: 1; }
   </style>
 </head>
-<body data-api="${api.replace(/"/g, '&quot;')}">
+<body data-api="${api.replace(/"/g, '&quot;')}" data-default-scope="${defaultScope.replace(/"/g, '&quot;')}">
   <h1>Conectar ChatGPT ao PetMi</h1>
   <p class="muted">Use a conta do <strong>PetMi Hub</strong> (não precisa ser o mesmo e-mail do ChatGPT ou da Vercel).</p>
   <div id="err" class="err"></div>

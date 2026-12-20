@@ -39,6 +39,8 @@ import { hasMinimumClinicalContent } from './hubEncounterClinicalContent';
 import { findEncounterCancelBlockReason, describeOpenClinicalPresence } from './hubClinicalOpenPresence';
 import { dayBoardAssignedOrUnclaimedStaffOrFilter } from './hubDayBoardStaffFilter';
 import { resolveStaffIdForUser } from './hubStaffResolve';
+import { writeClinicalEncounter } from './clinical/encounterClinicalWriteService';
+import type { ClinicalOperation } from './clinical/clinicalOperations';
 
 /** Grava um snapshot versionado do documento clínico em hub_clinical_document_versions. */
 async function saveEncounterSnapshot(opts: {
@@ -258,6 +260,16 @@ const patchEncounterSchema = z
         archive: z.boolean().optional().default(false),
       })
       .optional(),
+    expected_revision: z.number().int().nonnegative().optional(),
+    clinical_ops: z
+      .array(
+        z.object({
+          op: z.enum(['append', 'replace', 'clear', 'add', 'remove']),
+          path: z.string().min(1),
+          value: z.unknown().optional(),
+        }),
+      )
+      .optional(),
   })
   .strict();
 
@@ -272,6 +284,16 @@ const amendEncounterSchema = z
     physical_exam: physicalExamSchema,
     diagnosis: diagnosisSchema,
     hub_staff_member_id: uuidStr.optional().nullable(),
+    expected_revision: z.number().int().nonnegative().optional(),
+    clinical_ops: z
+      .array(
+        z.object({
+          op: z.enum(['append', 'replace', 'clear', 'add', 'remove']),
+          path: z.string().min(1),
+          value: z.unknown().optional(),
+        }),
+      )
+      .optional(),
   })
   .strict();
 
@@ -279,6 +301,7 @@ const ENCOUNTER_SELECT = `
   id, clinic_id, unit_id, pet_id, guardian_id, hub_appointment_id, hub_staff_member_id,
   hub_case_id, encounter_type, care_location_kind, hub_partner_clinic_id,
   status, operational_phase, clinical_outcome, chief_complaint, summary_notes, anamnesis, physical_exam, diagnosis,
+  clinical_revision, clinical_updated_by, clinical_updated_source,
   started_at, completed_at, created_at, updated_at
 `;
 
@@ -1878,6 +1901,42 @@ export const patchHubEncounter = async (req: Request, res: Response) => {
       }
     }
 
+    const hasClinicalWrite =
+      Boolean(b.clinical_ops?.length) ||
+      b.chief_complaint !== undefined ||
+      b.summary_notes !== undefined ||
+      b.anamnesis !== undefined ||
+      b.physical_exam !== undefined ||
+      b.diagnosis !== undefined;
+
+    if (hasClinicalWrite) {
+      const written = await writeClinicalEncounter({
+        encounterId: id.data,
+        clinicId: b.clinic_id,
+        expectedRevision: b.expected_revision,
+        actorUserId: req.user?.id ?? null,
+        source: 'hub_ui',
+        operations: b.clinical_ops as ClinicalOperation[] | undefined,
+        legacyPatch: b.clinical_ops?.length
+          ? undefined
+          : {
+              chief_complaint: b.chief_complaint,
+              summary_notes: b.summary_notes,
+              anamnesis: b.anamnesis ?? undefined,
+              physical_exam: b.physical_exam ?? undefined,
+              diagnosis: b.diagnosis ?? undefined,
+            },
+      });
+      if (!written.ok) {
+        return res.status(written.status).json({
+          error: written.message,
+          code: written.code,
+          current_revision: written.currentRevision,
+          current: written.current,
+        });
+      }
+    }
+
     const patch: Record<string, unknown> = {};
     if (b.status !== undefined) {
       // Finalização com efeitos colaterais deve usar POST /complete — mas se o status
@@ -1892,12 +1951,7 @@ export const patchHubEncounter = async (req: Request, res: Response) => {
         patch.completed_at = new Date().toISOString();
       }
     }
-    if (b.chief_complaint !== undefined) patch.chief_complaint = b.chief_complaint;
-    if (b.summary_notes !== undefined) patch.summary_notes = b.summary_notes;
     if (b.hub_staff_member_id !== undefined) patch.hub_staff_member_id = b.hub_staff_member_id;
-    if (b.anamnesis !== undefined) patch.anamnesis = b.anamnesis;
-    if (b.physical_exam !== undefined) patch.physical_exam = b.physical_exam;
-    if (b.diagnosis !== undefined) patch.diagnosis = b.diagnosis;
     if (b.guardian_id !== undefined) patch.guardian_id = b.guardian_id;
     if (b.pet_id !== undefined) patch.pet_id = b.pet_id;
     if (b.hub_case_id !== undefined) patch.hub_case_id = b.hub_case_id;
@@ -2034,7 +2088,7 @@ export const completeHubEncounter = async (req: Request, res: Response) => {
     const { data: beforeComplete, error: bfErr } = await supabaseAdmin
       .from('hub_encounters')
       .select(
-        'guardian_id, pet_id, hub_appointment_id, hub_case_id, chief_complaint, summary_notes, anamnesis, physical_exam, diagnosis, status',
+        'guardian_id, pet_id, hub_appointment_id, hub_case_id, chief_complaint, summary_notes, anamnesis, physical_exam, diagnosis, status, clinical_revision',
       )
       .eq('id', id.data)
       .eq('clinic_id', clinic_id.data)
@@ -2054,12 +2108,29 @@ export const completeHubEncounter = async (req: Request, res: Response) => {
       physical_exam: unknown;
       diagnosis: unknown;
       status: string;
+      clinical_revision: number | null;
     };
 
     if (bf.status === 'cancelled') {
       return res.status(409).json({
         error: 'Não é possível finalizar um atendimento cancelado.',
       });
+    }
+
+    const expectedRevisionRaw = req.body?.expected_revision;
+    if (expectedRevisionRaw !== undefined && expectedRevisionRaw !== null && expectedRevisionRaw !== '') {
+      const expectedRevision = Number(expectedRevisionRaw);
+      const currentRevision = Number(bf.clinical_revision ?? 0);
+      if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
+        return res.status(400).json({ error: 'expected_revision inválido' });
+      }
+      if (expectedRevision !== currentRevision) {
+        return res.status(409).json({
+          error: 'O prontuário mudou. Recarregue o atendimento antes de finalizar.',
+          code: 'CLINICAL_REVISION_CONFLICT',
+          current_revision: currentRevision,
+        });
+      }
     }
 
     if (bf.hub_appointment_id) {
@@ -2115,17 +2186,36 @@ export const completeHubEncounter = async (req: Request, res: Response) => {
         .eq('clinic_id', clinic_id.data);
     }
 
-    const { data, error } = await supabaseAdmin
+    let completeQuery = supabaseAdmin
       .from('hub_encounters')
       .update({ status: 'completed', completed_at: now })
       .eq('id', id.data)
       .eq('clinic_id', clinic_id.data)
       .in('status', ['waiting', 'in_progress'])
-      .is('deleted_at', null)
-      .select(ENCOUNTER_SELECT)
-      .maybeSingle();
+      .is('deleted_at', null);
+    if (expectedRevisionRaw !== undefined && expectedRevisionRaw !== null && expectedRevisionRaw !== '') {
+      completeQuery = completeQuery.eq('clinical_revision', Number(expectedRevisionRaw));
+    }
+    const { data, error } = await completeQuery.select(ENCOUNTER_SELECT).maybeSingle();
     if (error) return res.status(500).json({ error: error.message });
     if (!data) {
+      if (expectedRevisionRaw !== undefined && expectedRevisionRaw !== null && expectedRevisionRaw !== '') {
+        const { data: latest } = await supabaseAdmin
+          .from('hub_encounters')
+          .select('status, clinical_revision')
+          .eq('id', id.data)
+          .eq('clinic_id', clinic_id.data)
+          .is('deleted_at', null)
+          .maybeSingle();
+        const latestRevision = Number((latest as { clinical_revision?: number } | null)?.clinical_revision ?? 0);
+        if (latest && latestRevision !== Number(expectedRevisionRaw)) {
+          return res.status(409).json({
+            error: 'O prontuário mudou. Recarregue o atendimento antes de finalizar.',
+            code: 'CLINICAL_REVISION_CONFLICT',
+            current_revision: latestRevision,
+          });
+        }
+      }
       // Race: cancel∥complete — encounter já não está waiting/in_progress.
       return res.status(409).json({
         error: 'Não é possível finalizar este atendimento (cancelado ou já concluído).',
@@ -2222,28 +2312,74 @@ export const amendHubEncounter = async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Emenda só é permitida em atendimentos finalizados' });
     }
 
-    const patch: Record<string, unknown> = {};
-    if (b.chief_complaint !== undefined) patch.chief_complaint = b.chief_complaint;
-    if (b.summary_notes !== undefined) patch.summary_notes = b.summary_notes;
-    if (b.hub_staff_member_id !== undefined) patch.hub_staff_member_id = b.hub_staff_member_id;
-    if (b.anamnesis !== undefined) patch.anamnesis = b.anamnesis;
-    if (b.physical_exam !== undefined) patch.physical_exam = b.physical_exam;
-    if (b.diagnosis !== undefined) patch.diagnosis = b.diagnosis;
+    const hasClinicalWrite =
+      Boolean(b.clinical_ops?.length) ||
+      b.chief_complaint !== undefined ||
+      b.summary_notes !== undefined ||
+      b.anamnesis !== undefined ||
+      b.physical_exam !== undefined ||
+      b.diagnosis !== undefined;
 
-    if (Object.keys(patch).length === 0) {
+    if (hasClinicalWrite) {
+      const written = await writeClinicalEncounter({
+        encounterId: id.data,
+        clinicId: b.clinic_id,
+        expectedRevision: b.expected_revision,
+        actorUserId: req.user?.id ?? b.changed_by ?? null,
+        source: 'hub_ui',
+        allowCompleted: true,
+        operations: b.clinical_ops as ClinicalOperation[] | undefined,
+        legacyPatch: b.clinical_ops?.length
+          ? undefined
+          : {
+              chief_complaint: b.chief_complaint,
+              summary_notes: b.summary_notes,
+              anamnesis: b.anamnesis ?? undefined,
+              physical_exam: b.physical_exam ?? undefined,
+              diagnosis: b.diagnosis ?? undefined,
+            },
+      });
+      if (!written.ok) {
+        return res.status(written.status).json({
+          error: written.message,
+          code: written.code,
+          current_revision: written.currentRevision,
+          current: written.current,
+        });
+      }
+    }
+
+    const patch: Record<string, unknown> = {};
+    if (b.hub_staff_member_id !== undefined) patch.hub_staff_member_id = b.hub_staff_member_id;
+
+    if (!hasClinicalWrite && Object.keys(patch).length === 0) {
       return res.status(400).json({ error: 'Nenhum campo para atualizar' });
     }
 
-    const { data, error } = await supabaseAdmin
-      .from('hub_encounters')
-      .update(patch)
-      .eq('id', id.data)
-      .eq('clinic_id', b.clinic_id)
-      .is('deleted_at', null)
-      .select(ENCOUNTER_SELECT)
-      .maybeSingle();
+    let data: Record<string, unknown> | null = null;
+    if (Object.keys(patch).length > 0) {
+      const updated = await supabaseAdmin
+        .from('hub_encounters')
+        .update(patch)
+        .eq('id', id.data)
+        .eq('clinic_id', b.clinic_id)
+        .is('deleted_at', null)
+        .select(ENCOUNTER_SELECT)
+        .maybeSingle();
+      if (updated.error) return res.status(500).json({ error: updated.error.message });
+      data = updated.data as Record<string, unknown> | null;
+    } else {
+      const reloaded = await supabaseAdmin
+        .from('hub_encounters')
+        .select(ENCOUNTER_SELECT)
+        .eq('id', id.data)
+        .eq('clinic_id', b.clinic_id)
+        .is('deleted_at', null)
+        .maybeSingle();
+      if (reloaded.error) return res.status(500).json({ error: reloaded.error.message });
+      data = reloaded.data as Record<string, unknown> | null;
+    }
 
-    if (error) return res.status(500).json({ error: error.message });
     if (!data) return res.status(404).json({ error: 'Atendimento não encontrado' });
 
     const enc = data as Record<string, unknown>;

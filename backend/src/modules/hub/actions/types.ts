@@ -33,8 +33,10 @@ export type ActionContext = {
   unitId: string;
   provider: ActionProvider;
   correlationId?: string | null;
-  /** Quando false, pula checkPermission (ex.: Alexa allowlist POC legado). Default true. */
+  /** Quando false, pula checkPermission. Default true. */
   enforceRbac?: boolean;
+  /** Conexão OAuth do ChatGPT. Ausente na Alexa. */
+  connectionId?: string | null;
 };
 
 export type ActionResult = {
@@ -58,6 +60,12 @@ export type ActionDefinition<TInput extends z.ZodTypeAny = z.ZodTypeAny> = {
   confirmationPolicy: ConfirmationPolicy;
   /** Annotation MCP readOnlyHint */
   readOnlyHint: boolean;
+  /** Annotation MCP destructiveHint. Writes que sobrescrevem dado clínico são destrutivas. */
+  destructiveHint?: boolean;
+  /** Fora do tools/list do MCP (tools legadas ou UI desligada). */
+  mcpHidden?: boolean;
+  mcpMeta?: Record<string, unknown>;
+  mcpOutputSchema?: Record<string, unknown>;
   // Handler receives parsed input; callers validate with inputSchema first.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   handler: (ctx: ActionContext, input: any) => Promise<ActionResult>;
@@ -67,6 +75,8 @@ export type ExecuteActionInput = {
   actionId: string;
   context: ActionContext;
   params: unknown;
-  /** Chave de idempotência opcional (tool call id / header). */
+  /** Chave de idempotência opcional (header ou hash de conexão + tool + args). */
   idempotencyKey?: string | null;
+  /** Hash do payload. Replay da mesma chave com outro conteúdo é conflito. */
+  idempotencyRequestHash?: string | null;
 };

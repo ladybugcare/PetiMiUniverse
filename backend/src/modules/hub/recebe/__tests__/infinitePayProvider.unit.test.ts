@@ -86,6 +86,19 @@ describe('InfinitePayProvider', () => {
     expect(body).toEqual(exact);
   });
 
+  it('expõe capabilities de checkout e InfiniteTap', () => {
+    const p = new InfinitePayProvider();
+    expect(p.capabilities).toEqual(['checkout_link', 'infinite_tap']);
+    const deeplink = p.buildInfiniteTapDeeplink({
+      amountCents: 100,
+      paymentMethod: 'credit',
+      installments: 1,
+      orderId: 'o1',
+      resultUrl: 'https://hub/retorno',
+    });
+    expect(deeplink).toContain('infinitepaydash://infinitetap-app');
+  });
+
   it('payment_check interpreta paid', async () => {
     global.fetch = jest.fn(async () => ({
       ok: true,

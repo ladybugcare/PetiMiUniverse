@@ -13,6 +13,7 @@ export type PublicClinicalPartiesPayload = {
     phone: string | null;
     email: string | null;
     address_line: string | null;
+    photo_url: string | null;
   };
   pet: {
     name: string;
@@ -46,6 +47,7 @@ export function mapClinicalPartiesForPublic(
       phone: parties.clinic.phone ?? null,
       email: parties.clinic.email ?? null,
       address_line: addressLine || null,
+      photo_url: parties.clinic.photo_url?.trim() || null,
     },
     pet: {
       name: parties.pet.name,

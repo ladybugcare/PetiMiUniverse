@@ -295,6 +295,8 @@ export { hubRecebeApi } from './api/hubRecebeApi';
 export type { HubRecebeIntent, HubRecebeException } from './api/hubRecebeApi';
 export { default as HubRecebeSettingsCard } from './pages/configuracoes/HubRecebeSettingsCard';
 export { default as HubRecebeSettingsPage } from './pages/configuracoes/HubRecebeSettingsPage';
+export { default as HubRecebeTapBridgePage } from './pages/finance/HubRecebeTapBridgePage';
+export { default as HubRecebeTapReturnPage } from './pages/finance/HubRecebeTapReturnPage';
 export { default as RecebePaymentLinkPanel } from './pages/finance/RecebePaymentLinkPanel';
 export { default as RecebeExceptionsSection } from './pages/finance/RecebeExceptionsSection';
 export type {

@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Coins,
+  FilePlus2,
   Lock,
   Unlock,
   Package,
@@ -57,10 +58,18 @@ import { BatchChargeDrawer } from './BatchChargeDrawer';
 import {
   applyVisitKeysToBatchItems,
   assertSameGuardian,
-  dayBoardItemToBatchChargeItem,
-  isDayBoardBatchSelectable,
   type BatchChargeItem,
 } from './batchChargeItems';
+import {
+  dayBoardItemLabel,
+  dedupeBatchChargeItems,
+  existingBatchItemsFromSelection,
+  isCaixaDayBoardBatchSelectable,
+  isCaixaUnopenedComandaSelectable,
+  openUnopenedDayBoardComandas,
+  resolveDayBoardComandaOrigin,
+  withOpenedComandaIds,
+} from './caixaBatchOpenComandas';
 import {
   caixaClosedScreenReady,
   caixaLoadWaitsForDayBoard,
@@ -194,6 +203,8 @@ const HubCaixaPage: React.FC = () => {
   const [showQuickSale, setShowQuickSale] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [showBatchCharge, setShowBatchCharge] = useState(false);
+  const [batchOpenBusy, setBatchOpenBusy] = useState(false);
+  const [batchOpenAction, setBatchOpenAction] = useState<'open' | 'charge' | null>(null);
   const [batchItems, setBatchItems] = useState<BatchChargeItem[]>([]);
   const [showEncerrarTurno, setShowEncerrarTurno] = useState(false);
   const [cancelReceivableId, setCancelReceivableId] = useState<string | null>(null);
@@ -236,11 +247,12 @@ const HubCaixaPage: React.FC = () => {
   const dayBoardDateEffectReadyRef = useRef(false);
 
   const loadDayBoard = useCallback(
-    async (dateOverride?: string) => {
+    async (dateOverride?: string, opts?: { silent?: boolean }) => {
       if (!clinicId || !unitId) return;
       const date = dateOverride ?? dayBoardDateRef.current;
       const seq = loadSeqRef.current;
-      setDayBoardBusy(true);
+      const silent = opts?.silent === true;
+      if (!silent) setDayBoardBusy(true);
       try {
         const result = await hubFinancialApi.getDayBoard(clinicId, unitId, date);
         if (seq !== loadSeqRef.current) return;
@@ -248,7 +260,7 @@ const HubCaixaPage: React.FC = () => {
       } catch {
         // Silencioso — o toast de erro aparece no load principal
       } finally {
-        if (seq === loadSeqRef.current) setDayBoardBusy(false);
+        if (!silent && seq === loadSeqRef.current) setDayBoardBusy(false);
       }
     },
     [clinicId, unitId]
@@ -803,30 +815,6 @@ const HubCaixaPage: React.FC = () => {
 
   // ── Day board handlers ───────────────────────────────────────────────────
 
-  const resolveDayBoardComandaOrigin = (
-    item: HubFinanceDayBoardItem,
-  ): { origin_type: 'appointment' | 'grooming_session' | 'encounter' | 'boarding_reservation' | 'quote'; origin_id: string } | null => {
-    if (item.origin_type === 'hospitalization') {
-      if (item.billing_origin_type && item.billing_origin_id) {
-        return { origin_type: item.billing_origin_type, origin_id: item.billing_origin_id };
-      }
-      return null;
-    }
-    if (
-      item.origin_type === 'appointment' ||
-      item.origin_type === 'grooming_session' ||
-      item.origin_type === 'encounter' ||
-      item.origin_type === 'boarding_reservation' ||
-      item.origin_type === 'quote'
-    ) {
-      return {
-        origin_type: item.origin_type,
-        origin_id: item.origin_id,
-      };
-    }
-    return null;
-  };
-
   const onOpenComanda = async (item: HubFinanceDayBoardItem) => {
     if (!canCreateReceivable) { showError('Sem permissão para abrir comanda.'); return; }
     if (item.coverage_kind === 'series_invoice' && item.series_invoice_comanda_id) {
@@ -1019,7 +1007,7 @@ const HubCaixaPage: React.FC = () => {
   };
 
   const toggleSelectAllSelectable = () => {
-    const selectable = dayBoardFiltered.filter(isDayBoardBatchSelectable);
+    const selectable = dayBoardFiltered.filter(isCaixaDayBoardBatchSelectable);
     const allOn = selectable.length > 0 && selectable.every((it) => selectedKeys.has(dayBoardItemKey(it)));
     if (allOn) {
       setSelectedKeys(new Set());
@@ -1028,15 +1016,127 @@ const HubCaixaPage: React.FC = () => {
     setSelectedKeys(new Set(selectable.map(dayBoardItemKey)));
   };
 
-  const openBatchFromSelection = () => {
+  const refreshAfterOpeningComandas = () => {
+    void loadDayBoard(undefined, { silent: true });
+    void loadOpenComandas();
+  };
+
+  const openMissingComandas = (items: HubFinanceDayBoardItem[]) =>
+    openUnopenedDayBoardComandas(items, (origin) =>
+      hubComandaApi.openComanda({
+        clinic_id: clinicId,
+        origin_type: origin.origin_type,
+        origin_id: origin.origin_id,
+        unit_id: unitId,
+        scope: 'checkout',
+      }),
+    );
+
+  const reportOpenFailures = (failures: Array<{ item: HubFinanceDayBoardItem; message: string }>) => {
+    const lines = failures
+      .slice(0, 3)
+      .map((failure) => `${dayBoardItemLabel(failure.item)}: ${failure.message}`);
+    const extra = failures.length > 3 ? `\nE mais ${failures.length - 3}.` : '';
+    showError(`Não foi possível abrir ${failures.length} comanda(s).\n${lines.join('\n')}${extra}`);
+  };
+
+  const selectionHasUnopenedComanda = selectedDayBoardItems.some(isCaixaUnopenedComandaSelectable);
+
+  const openSelectedComandasOnly = async () => {
+    if (!canCreateReceivable) {
+      showError('Sem permissão para abrir comanda.');
+      return;
+    }
+    if (!clinicId || !unitId || batchOpenBusy) return;
+    const missing = selectedDayBoardItems.filter(isCaixaUnopenedComandaSelectable);
+    if (missing.length === 0) {
+      showError('Selecione ao menos um atendimento sem comanda.');
+      return;
+    }
+    setBatchOpenBusy(true);
+    setBatchOpenAction('open');
+    try {
+      const { opened, failures } = await openMissingComandas(missing);
+      refreshAfterOpeningComandas();
+      if (failures.length > 0) {
+        reportOpenFailures(failures);
+        const failedKeys = new Set(failures.map((failure) => dayBoardItemKey(failure.item)));
+        setSelectedKeys((prev) => new Set([...prev].filter((key) => failedKeys.has(key))));
+        if (opened.length > 0) {
+          showSuccess(`${opened.length} comanda(s) aberta(s).`);
+        }
+        return;
+      }
+      setSelectedKeys(new Set());
+      showSuccess(
+        opened.length === 1 ? 'Comanda aberta.' : `${opened.length} comandas abertas.`,
+      );
+    } finally {
+      setBatchOpenBusy(false);
+      setBatchOpenAction(null);
+    }
+  };
+
+  const openBatchFromSelection = async () => {
     if (!canCreateReceivable) {
       showError('Sem permissão para cobrar.');
       return;
     }
-    const mapped = selectedDayBoardItems
-      .map(dayBoardItemToBatchChargeItem)
-      .filter((x): x is BatchChargeItem => Boolean(x));
-    const items = applyVisitKeysToBatchItems(mapped, selectedDayBoardItems);
+    if (batchOpenBusy) return;
+
+    const unopened = selectedDayBoardItems.filter(isCaixaUnopenedComandaSelectable);
+    const guardianCheck = selectedDayBoardItems
+      .filter((item) => isCaixaDayBoardBatchSelectable(item))
+      .map((item) => ({
+        kind: 'comanda' as const,
+        id: dayBoardItemKey(item),
+        comandaId: item.billing.comanda_id,
+        receivableId: null,
+        title: dayBoardItemLabel(item),
+        amount: 0,
+        dueDate: null,
+        tone: 'none' as const,
+        petLabel: item.pet?.name ?? 'Tutor',
+        guardianId: item.guardian_id ?? item.guardian?.id ?? null,
+      }));
+    try {
+      assertSameGuardian(guardianCheck);
+    } catch (e) {
+      showError((e as Error).message);
+      return;
+    }
+
+    if (selectedDayBoardItems.length === 1 && unopened.length === 1) {
+      await onOpenComanda(unopened[0]);
+      return;
+    }
+
+    let openedBatch: BatchChargeItem[] = [];
+    let visitSources = selectedDayBoardItems;
+    if (unopened.length > 0) {
+      if (!clinicId || !unitId) return;
+      setBatchOpenBusy(true);
+      setBatchOpenAction('charge');
+      try {
+        const { opened, failures } = await openMissingComandas(unopened);
+        refreshAfterOpeningComandas();
+        if (failures.length > 0) {
+          reportOpenFailures(failures);
+          return;
+        }
+        openedBatch = opened.map((row) => row.batch);
+        visitSources = withOpenedComandaIds(selectedDayBoardItems, opened);
+      } finally {
+        setBatchOpenBusy(false);
+        setBatchOpenAction(null);
+      }
+    }
+
+    const mapped = dedupeBatchChargeItems([
+      ...existingBatchItemsFromSelection(selectedDayBoardItems),
+      ...openedBatch,
+    ]);
+    const items = applyVisitKeysToBatchItems(mapped, visitSources);
     if (items.length === 0) {
       showError('Selecione ao menos uma cobrança elegível.');
       return;
@@ -1473,17 +1573,30 @@ const HubCaixaPage: React.FC = () => {
               <button
                 type="button"
                 className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+                disabled={batchOpenBusy}
                 onClick={() => setSelectedKeys(new Set())}
               >
                 Limpar
               </button>
+              {selectionHasUnopenedComanda ? (
+                <button
+                  type="button"
+                  className="hub-clientes__btn hub-clientes__btn--ghost hub-clientes__btn--sm"
+                  disabled={batchOpenBusy}
+                  onClick={() => void openSelectedComandasOnly()}
+                >
+                  <FilePlus2 size={14} strokeWidth={2} aria-hidden />
+                  {batchOpenAction === 'open' ? 'Abrindo…' : 'Abrir selecionadas'}
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="hub-clientes__btn hub-clientes__btn--primary hub-clientes__btn--sm"
-                onClick={openBatchFromSelection}
+                disabled={batchOpenBusy}
+                onClick={() => void openBatchFromSelection()}
               >
                 <Coins size={14} strokeWidth={2} aria-hidden />
-                Cobrar {selectedKeys.size}
+                {batchOpenAction === 'charge' ? 'Abrindo comandas…' : `Cobrar ${selectedKeys.size}`}
               </button>
             </div>
           </div>
@@ -1523,6 +1636,7 @@ const HubCaixaPage: React.FC = () => {
                   selectedKeys={selectedKeys}
                   onToggleSelect={toggleSelect}
                   onToggleSelectAllSelectable={toggleSelectAllSelectable}
+                  isItemSelectable={isCaixaDayBoardBatchSelectable}
                 />
                 {dayBoardFiltered.length > dayBoardPageSize ? (
                   <ClientesPagination
@@ -1939,7 +2053,8 @@ const HubCaixaPage: React.FC = () => {
             setCheckoutComandaId(null);
             setCheckoutOrigin(null);
             setCheckoutScheduleContext(null);
-            void loadDayBoard();
+            void loadDayBoard(undefined, { silent: true });
+            void loadOpenComandas();
           }}
           clinicId={clinicId}
           unitId={unitId}

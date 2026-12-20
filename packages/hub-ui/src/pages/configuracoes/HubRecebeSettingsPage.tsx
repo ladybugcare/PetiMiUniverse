@@ -21,6 +21,7 @@ const SETUP_STEPS = [
   'Crie uma API Key (começa com inchk_) e copie na hora — ela só aparece uma vez.',
   'Desligue descontos gerais na dashboard InfinitePay (o Hub controla o valor).',
   'Cole InfiniteTag e a chave ao lado e salve.',
+  'Para aproximação: ative InfiniteTap no App InfinitePay, NFC no celular da clínica e o toggle abaixo.',
 ] as const;
 
 function statusMeta(opts: {
@@ -126,8 +127,13 @@ const HubRecebeSettingsPage: React.FC = () => {
   const [apiKey, setApiKey] = useState('');
   const [masked, setMasked] = useState<string | null>(null);
   const [validHours, setValidHours] = useState(72);
+  const [tapEnabled, setTapEnabled] = useState(false);
+  const [docNumber, setDocNumber] = useState('');
+  const [tapEnvEnabled, setTapEnvEnabled] = useState(false);
   const [savedHandle, setSavedHandle] = useState('');
   const [savedValidHours, setSavedValidHours] = useState(72);
+  const [savedTapEnabled, setSavedTapEnabled] = useState(false);
+  const [savedDocNumber, setSavedDocNumber] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -147,6 +153,13 @@ const HubRecebeSettingsPage: React.FC = () => {
       setMasked(res.config?.api_key_masked || null);
       setValidHours(nextHours);
       setSavedValidHours(nextHours);
+      const nextTap = Boolean(res.config?.infinite_tap_enabled);
+      const nextDoc = String(res.config?.doc_number || '');
+      setTapEnabled(nextTap);
+      setSavedTapEnabled(nextTap);
+      setDocNumber(nextDoc);
+      setSavedDocNumber(nextDoc);
+      setTapEnvEnabled(Boolean(res.tap_env_enabled));
       setApiKey('');
     } catch (e: unknown) {
       setLoadError((e as Error)?.message || 'Erro ao carregar Petmi Recebe');
@@ -175,6 +188,8 @@ const HubRecebeSettingsPage: React.FC = () => {
   const dirty =
     handle.trim() !== savedHandle.trim() ||
     validHours !== savedValidHours ||
+    tapEnabled !== savedTapEnabled ||
+    docNumber.replace(/\D/g, '') !== savedDocNumber.replace(/\D/g, '') ||
     apiKey.trim().length > 0;
 
   const canSave =
@@ -182,8 +197,7 @@ const HubRecebeSettingsPage: React.FC = () => {
     canConfigure &&
     handle.trim().length > 0 &&
     (apiKey.trim().length > 0 || hasKeySaved) &&
-    dirty &&
-    apiKey.trim().length > 0;
+    dirty;
 
   const onSave = async () => {
     if (!clinicId || !canSave) return;
@@ -192,8 +206,10 @@ const HubRecebeSettingsPage: React.FC = () => {
       await hubRecebeApi.putInfinitePayConfig({
         clinic_id: clinicId,
         handle: handle.trim().replace(/^\$/, ''),
-        api_key: apiKey.trim(),
+        api_key: apiKey.trim() || undefined,
         default_valid_hours: validHours,
+        infinite_tap_enabled: tapEnabled,
+        doc_number: docNumber.replace(/\D/g, '') || null,
       });
       showSuccess('Configuração salva');
       await load();
@@ -319,9 +335,54 @@ const HubRecebeSettingsPage: React.FC = () => {
                   </div>
                 </div>
 
+                <div className="hub-recebe__field">
+                  <label className="hub-recebe__label" htmlFor="hub-recebe-tap">
+                    Cobrança por aproximação (InfiniteTap)
+                  </label>
+                  <p className="hub-recebe__hint">
+                    Canal presencial no caixa. O link ao tutor continua independente. Sem sandbox:
+                    o teste é com pagamento real.
+                  </p>
+                  {!tapEnvEnabled ? (
+                    <p className="hub-recebe__hint">
+                      O kill switch do ambiente está desligado (`HUB_RECEBE_TAP_ENABLED`).
+                    </p>
+                  ) : null}
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14 }}>
+                    <input
+                      id="hub-recebe-tap"
+                      type="checkbox"
+                      checked={tapEnabled}
+                      disabled={!canManage || loading || saving || !tapEnvEnabled}
+                      onChange={(e) => setTapEnabled(e.target.checked)}
+                    />
+                    Ativar aproximação nesta clínica
+                  </label>
+                </div>
+
+                <div className="hub-recebe__field">
+                  <label className="hub-recebe__label" htmlFor="hub-recebe-doc">
+                    CPF/CNPJ da conta InfinitePay (opcional)
+                  </label>
+                  <p className="hub-recebe__hint">
+                    Enviado no deeplink para o app conferir a conta. Não substitui a confirmação no
+                    caixa.
+                  </p>
+                  <input
+                    id="hub-recebe-doc"
+                    className="hub-clientes__input"
+                    value={docNumber}
+                    disabled={!canManage || loading || saving}
+                    onChange={(e) => setDocNumber(e.target.value)}
+                    placeholder="Somente números"
+                    inputMode="numeric"
+                    autoComplete="off"
+                  />
+                </div>
+
                 <p className="hub-recebe__callout">
-                  Para alterar InfiniteTag ou validade, cole a API Key de novo — cada salvamento cria
-                  uma versão segura da credencial.
+                  A API Key continua obrigatória na primeira configuração. Depois disso, toggle de
+                  aproximação e documento podem ser salvos sem colar a chave de novo.
                 </p>
               </div>
             </div>
@@ -341,8 +402,8 @@ const HubRecebeSettingsPage: React.FC = () => {
                   </button>
                 </div>
                 <p className="hub-pm__hint">
-                  {dirty && !apiKey.trim()
-                    ? 'Cole a API Key para salvar (mesmo se só mudou InfiniteTag ou validade).'
+                  {dirty && !hasKeySaved && !apiKey.trim()
+                    ? 'Cole a API Key para salvar a primeira configuração.'
                     : dirty
                       ? 'Há alterações prontas para salvar.'
                       : 'Preencha InfiniteTag e API Key para ativar os links.'}

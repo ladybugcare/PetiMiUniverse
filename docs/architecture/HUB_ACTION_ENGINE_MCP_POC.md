@@ -13,7 +13,8 @@ Interfaces (Alexa, ChatGPT, futuro voice nativo) chamam a **PetMi Action Engine*
 | `PETMI_OAUTH_JWT_SECRET` | Assinatura dos access tokens MCP |
 | `PETMI_PUBLIC_API_URL` | Base HTTPS da API (metadata OAuth/MCP) |
 | `PETMI_HUB_WEB_URL` | URL do Hub (consentimento OAuth) |
-| `PETMI_ALEXA_ENFORCE_RBAC=true` | Valida `checkPermission` no actor da allowlist Alexa |
+| `PETMI_ALEXA_ENFORCE_RBAC` | Default ligado. `false` só desliga o RBAC em emergência |
+| `PETMI_MCP_CLINICAL_ENABLED=true` | Liga o catálogo clínico. Default desligado |
 | `PETMI_MCP_RATE_LIMIT_MAX` | Req/min no `/mcp` (default 60) |
 
 ## Endpoints
@@ -46,7 +47,7 @@ Interfaces (Alexa, ChatGPT, futuro voice nativo) chamam a **PetMi Action Engine*
 
 - Tenant/user vêm do token OAuth, nunca dos args do modelo.
 - RBAC via `checkPermission` a cada action (MCP).
-- Confirmações clínicas: hash canônico + TTL + single-use (`hub_action_confirmations`).
+- Confirmações: hash canônico + TTL + single-use (`hub_action_confirmations`). Atualizar atendimento em andamento e marcar banho/tosa como pronto confirmam na conversa do ChatGPT; ver `PETMI_CONNECT_PHASE2.md`.
 - Revogação: `POST /oauth/connections/:id/revoke` ou UI Hub Integrações.
 
 ## Referências

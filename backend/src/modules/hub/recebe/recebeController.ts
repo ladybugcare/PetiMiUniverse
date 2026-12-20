@@ -22,7 +22,16 @@ import {
 import { enqueueRecebeInbox, pollRecebeInbox, processInboxItem } from './recebeInbox.js';
 import { listOpenExceptions, resolvePaymentException } from './recebeExceptions.js';
 import { isRecebeFeatureEnabled } from './recebeFeatureFlag.js';
+import { isRecebeTapFeatureEnabled } from './recebeTapFeatureFlag.js';
 import { maskApiKeyLast4 } from './recebeSecrets.js';
+import { createTapIntent, cancelTapIntent } from './recebeTapIntentService.js';
+import {
+  claimTapHandoff,
+  getTapIntentStatus,
+  recordTapReturn,
+  reissueTapHandoff,
+} from './recebeTapHandoffService.js';
+import { confirmTapPayment } from './recebeTapConfirmService.js';
 
 function clinicIdFrom(req: Request): string {
   const raw = req.body?.clinic_id || req.query?.clinic_id || req.params?.clinicId;
@@ -44,9 +53,14 @@ export const getRecebeStatus = asyncHandler(async (req: Request, res: Response) 
       .maybeSingle();
     last4 = secret?.api_key_last4 ?? null;
   }
+  const publicConfig = serializeConfigPublic(config, last4);
+  const tapEnvEnabled = isRecebeTapFeatureEnabled();
+  const tapClinicEnabled = publicConfig?.infinite_tap_enabled === true;
   res.json({
     addon,
-    config: serializeConfigPublic(config, last4),
+    config: publicConfig,
+    tap_env_enabled: tapEnvEnabled,
+    tap_enabled: tapEnvEnabled && tapClinicEnabled && publicConfig?.status === 'ready',
   });
 });
 
@@ -55,9 +69,11 @@ export const putInfinitePayConfig = asyncHandler(async (req: Request, res: Respo
   const schema = z.object({
     clinic_id: z.string().uuid(),
     handle: z.string().min(1),
-    api_key: z.string().min(10),
+    api_key: z.string().min(10).optional(),
     default_valid_hours: z.number().int().min(1).max(24 * 30).optional(),
     unit_id: z.string().uuid().nullable().optional(),
+    infinite_tap_enabled: z.boolean().optional(),
+    doc_number: z.string().max(20).nullable().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) throw new ValidationError(parsed.error.message);
@@ -77,6 +93,8 @@ export const putInfinitePayConfig = asyncHandler(async (req: Request, res: Respo
     handle: parsed.data.handle,
     apiKey: parsed.data.api_key,
     defaultValidHours: parsed.data.default_valid_hours,
+    infiniteTapEnabled: parsed.data.infinite_tap_enabled,
+    docNumber: parsed.data.doc_number,
     actorUserId: req.user?.id ?? null,
   });
   res.json({
@@ -362,6 +380,217 @@ export const adminGetRecebeGrant = asyncHandler(async (req: Request, res: Respon
     grant,
     feature_enabled: isRecebeFeatureEnabled(),
   });
+});
+
+function sendRecebeError(res: Response, e: unknown) {
+  const err = e as Error & { status?: number; code?: string; intent_id?: string };
+  return res.status(err.status || 500).json({
+    error: err.message,
+    code: err.code,
+    intent_id: err.intent_id,
+  });
+}
+
+function publicTapIntent(intent: Record<string, unknown>) {
+  return {
+    ...publicIntent(intent),
+    request_payload: intent.request_payload ?? null,
+  };
+}
+
+/** POST /api/hub/recebe/tap/intents */
+export const postRecebeTapIntent = asyncHandler(async (req: Request, res: Response) => {
+  const schema = z.object({
+    clinic_id: z.string().uuid(),
+    source_type: z.literal('comanda'),
+    source_id: z.string().uuid(),
+    receivable_ids: z.array(z.string().uuid()).min(1),
+    payment_method: z.enum(['credit', 'debit']),
+    installments: z.number().int().min(1).max(12).optional(),
+    amount_cents: z.number().int().positive().optional(),
+    unit_id: z.string().uuid().nullable().optional(),
+    guardian_id: z.string().uuid().nullable().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) throw new ValidationError(parsed.error.message);
+  try {
+    const out = await createTapIntent({
+      clinicId: parsed.data.clinic_id,
+      sourceId: parsed.data.source_id,
+      receivableIds: parsed.data.receivable_ids,
+      paymentMethod: parsed.data.payment_method,
+      installments: parsed.data.installments ?? 1,
+      amountCents: parsed.data.amount_cents,
+      unitId: parsed.data.unit_id,
+      guardianId: parsed.data.guardian_id,
+      actorUserId: req.user?.id ?? null,
+    });
+    res.status(201).json({
+      intent: publicTapIntent(out.intent as Record<string, unknown>),
+      qr_url: out.handoff.qrUrl,
+      handoff_id: out.handoff.handoffId,
+      handoff_expires_at: out.handoff.expiresAt,
+    });
+  } catch (e: unknown) {
+    return sendRecebeError(res, e);
+  }
+});
+
+/** GET /api/hub/recebe/tap/intents/:id */
+export const getRecebeTapIntent = asyncHandler(async (req: Request, res: Response) => {
+  const clinicId = clinicIdFrom(req);
+  const intentId = String(req.params.id || '');
+  if (!intentId) throw new ValidationError('id do intent é obrigatório');
+  try {
+    const out = await getTapIntentStatus({ clinicId, intentId });
+    if (String(out.intent.channel) !== 'infinite_tap') {
+      return res.status(409).json({ error: 'Intent não é InfiniteTap' });
+    }
+    res.json({
+      intent: publicTapIntent(out.intent as Record<string, unknown>),
+      handoff: out.handoff,
+      transaction: out.transaction,
+    });
+  } catch (e: unknown) {
+    return sendRecebeError(res, e);
+  }
+});
+
+/** POST /api/hub/recebe/tap/intents/:id/handoff — regenera QR invalidando pending */
+export const postRecebeTapHandoffReissue = asyncHandler(async (req: Request, res: Response) => {
+  const schema = z.object({ clinic_id: z.string().uuid() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) throw new ValidationError(parsed.error.message);
+  const intentId = String(req.params.id || '');
+  if (!intentId) throw new ValidationError('id do intent é obrigatório');
+  try {
+    const handoff = await reissueTapHandoff({
+      clinicId: parsed.data.clinic_id,
+      intentId,
+      actorUserId: req.user?.id ?? null,
+    });
+    res.json({
+      qr_url: handoff.qrUrl,
+      handoff_id: handoff.handoffId,
+      handoff_expires_at: handoff.expiresAt,
+    });
+  } catch (e: unknown) {
+    return sendRecebeError(res, e);
+  }
+});
+
+/** POST /api/hub/recebe/tap/handoffs/claim */
+export const postRecebeTapClaim = asyncHandler(async (req: Request, res: Response) => {
+  const schema = z.object({
+    clinic_id: z.string().uuid(),
+    token: z.string().min(16),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) throw new ValidationError(parsed.error.message);
+  if (!req.user?.id) throw new ValidationError('usuário autenticado é obrigatório');
+  try {
+    const claimed = await claimTapHandoff({
+      clinicId: parsed.data.clinic_id,
+      token: parsed.data.token,
+      actorUserId: req.user.id,
+    });
+    res.json(claimed);
+  } catch (e: unknown) {
+    return sendRecebeError(res, e);
+  }
+});
+
+/** POST /api/hub/recebe/tap/handoffs/return — sinal fraco, não liquida */
+export const postRecebeTapReturn = asyncHandler(async (req: Request, res: Response) => {
+  const schema = z.object({
+    clinic_id: z.string().uuid(),
+    handoff_id: z.string().uuid(),
+    order_id: z.string().optional(),
+    nsu: z.string().optional(),
+    aut: z.string().optional(),
+    card_brand: z.string().optional(),
+    handle: z.string().optional(),
+    merchant_document: z.string().optional(),
+    warning: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) throw new ValidationError(parsed.error.message);
+  if (!req.user?.id) throw new ValidationError('usuário autenticado é obrigatório');
+  try {
+    const out = await recordTapReturn({
+      clinicId: parsed.data.clinic_id,
+      handoffId: parsed.data.handoff_id,
+      actorUserId: req.user.id,
+      payload: parsed.data,
+    });
+    res.json({
+      allocated: false,
+      handoff: {
+        id: out.handoff.id,
+        status: out.handoff.status,
+        return_payload: out.handoff.return_payload,
+      },
+    });
+  } catch (e: unknown) {
+    return sendRecebeError(res, e);
+  }
+});
+
+/** POST /api/hub/recebe/tap/intents/:id/cancel */
+export const postCancelRecebeTapIntent = asyncHandler(async (req: Request, res: Response) => {
+  const schema = z.object({ clinic_id: z.string().uuid() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) throw new ValidationError(parsed.error.message);
+  const intentId = String(req.params.id || '');
+  if (!intentId) throw new ValidationError('id do intent é obrigatório');
+  try {
+    const out = await cancelTapIntent({
+      clinicId: parsed.data.clinic_id,
+      intentId,
+      actorUserId: req.user?.id ?? null,
+    });
+    res.json({
+      intent: publicIntent(out.intent as Record<string, unknown>),
+      already: out.already,
+    });
+  } catch (e: unknown) {
+    return sendRecebeError(res, e);
+  }
+});
+
+/** POST /api/hub/recebe/tap/intents/:id/confirm — única baixa do MVP */
+export const postConfirmRecebeTapIntent = asyncHandler(async (req: Request, res: Response) => {
+  const schema = z.object({
+    clinic_id: z.string().uuid(),
+    nsu: z.string().min(1),
+    aut: z.string().optional().nullable(),
+    amount_cents: z.number().int().positive().optional(),
+    capture_method: z.enum(['credit_card', 'debit_card', 'credit', 'debit']).optional(),
+    installments: z.number().int().min(1).max(12).optional(),
+    handle: z.string().optional().nullable(),
+    merchant_document: z.string().optional().nullable(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) throw new ValidationError(parsed.error.message);
+  const intentId = String(req.params.id || '');
+  if (!intentId) throw new ValidationError('id do intent é obrigatório');
+  try {
+    const out = await confirmTapPayment({
+      clinicId: parsed.data.clinic_id,
+      intentId,
+      nsu: parsed.data.nsu,
+      aut: parsed.data.aut,
+      amountCents: parsed.data.amount_cents,
+      captureMethod: parsed.data.capture_method,
+      installments: parsed.data.installments,
+      handle: parsed.data.handle,
+      merchantDocument: parsed.data.merchant_document,
+      actorUserId: req.user?.id ?? null,
+    });
+    res.json(out);
+  } catch (e: unknown) {
+    return sendRecebeError(res, e);
+  }
 });
 
 function publicIntent(intent: Record<string, unknown>) {

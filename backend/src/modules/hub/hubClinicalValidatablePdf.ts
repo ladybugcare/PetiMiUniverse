@@ -1,6 +1,6 @@
 /**
  * Layout compartilhado dos PDFs clínicos validáveis (receituário, exames, encaminhamento).
- * Padrão visual: cabeçalho da clínica à direita, título central, identificação em 2 colunas,
+ * Padrão visual: logo à esquerda (quando houver) e dados da clínica à direita, título central, identificação em 2 colunas,
  * bloco de assinatura/carimbo e rodapé de validação com QR.
  */
 import type PDFDocument from 'pdfkit';
@@ -15,6 +15,7 @@ import {
   type PrescriptionSnapshotPet,
 } from './prescriptionValidation';
 import { drawVetStampBlock, loadVetStampBuffers, type VetStampPdfParty } from './hubVetStampPdf';
+import { loadImageBufferFromUrl } from './hubPublicDocumentPdf';
 
 export type PdfDoc = InstanceType<typeof PDFDocument>;
 
@@ -25,7 +26,12 @@ export const CLINICAL_PDF = {
   margin: 48,
 } as const;
 
-export type ClinicalPdfClinic = PrescriptionSnapshotClinic & { id: string; name: string };
+/** Caixa máxima do logo em A4 (proporção original, sem máscara circular). */
+export const CLINICAL_LOGO_MAX_W = 120;
+export const CLINICAL_LOGO_MAX_H = 72;
+const CLINICAL_LOGO_GAP = 16;
+
+export type ClinicalPdfClinic = PrescriptionSnapshotClinic & { id?: string; name: string };
 export type ClinicalPdfPet = PrescriptionSnapshotPet;
 export type ClinicalPdfGuardian = PrescriptionSnapshotGuardian;
 
@@ -59,8 +65,28 @@ export function drawLabelValue(
   return doc.y;
 }
 
-/** Cabeçalho da clínica alinhado à direita + nome do veterinário. */
-export function drawClinicHeaderRight(
+type PdfOpenedImage = { width: number; height: number };
+
+function measureClinicalLogoSize(
+  doc: PdfDoc,
+  logoBuf: Buffer,
+): { width: number; height: number } | null {
+  try {
+    const openImage = (doc as unknown as { openImage?: (src: Buffer) => PdfOpenedImage }).openImage;
+    if (typeof openImage !== 'function') return { width: CLINICAL_LOGO_MAX_W, height: CLINICAL_LOGO_MAX_H };
+    const img = openImage.call(doc, logoBuf);
+    const srcW = Number(img.width) || 0;
+    const srcH = Number(img.height) || 0;
+    if (srcW <= 0 || srcH <= 0) return null;
+    const scale = Math.min(CLINICAL_LOGO_MAX_W / srcW, CLINICAL_LOGO_MAX_H / srcH, 1);
+    return { width: srcW * scale, height: srcH * scale };
+  } catch {
+    return null;
+  }
+}
+
+/** Cabeçalho da clínica: logo à esquerda (se houver) + texto à direita + nome do veterinário. */
+export async function drawClinicHeaderRight(
   doc: PdfDoc,
   opts: {
     margin: number;
@@ -68,25 +94,51 @@ export function drawClinicHeaderRight(
     clinic: ClinicalPdfClinic | null | undefined;
     veterinarian?: VetStampPdfParty | null;
   },
-): number {
+): Promise<number> {
   const { margin, pageW, clinic, veterinarian } = opts;
   let y = margin;
-  const headerX = margin;
+  let headerX = margin;
+  let textW = pageW;
+  let logoBottom = margin;
+
+  const logoUrl = clinic?.photo_url?.trim() || '';
+  if (logoUrl) {
+    const logoBuf = await loadImageBufferFromUrl(logoUrl);
+    const size = logoBuf ? measureClinicalLogoSize(doc, logoBuf) : null;
+    if (logoBuf && size) {
+      try {
+        doc.image(logoBuf, margin, margin, { width: size.width, height: size.height });
+        headerX = margin + CLINICAL_LOGO_MAX_W + CLINICAL_LOGO_GAP;
+        textW = Math.max(80, pageW - CLINICAL_LOGO_MAX_W - CLINICAL_LOGO_GAP);
+        logoBottom = margin + size.height;
+      } catch {
+        // PNG/JPEG inválido ou WEBP: mantém cabeçalho textual.
+      }
+    }
+  }
 
   doc
     .font('Helvetica-Bold')
     .fontSize(12)
     .fillColor(CLINICAL_PDF.textDark)
-    .text(clinic?.name || 'Clínica veterinária', headerX, y, { width: pageW, align: 'right' });
+    .text(clinic?.name || 'Clínica veterinária', headerX, y, { width: textW, align: 'right' });
   y = doc.y + 2;
 
-  const clinicAddress = clinic ? formatClinicAddress(clinic) : '';
+  const clinicAddress = clinic
+    ? formatClinicAddress({
+        id: clinic.id ?? '',
+        name: clinic.name,
+        address: clinic.address,
+        city: clinic.city,
+        state: clinic.state,
+      })
+    : '';
   if (clinicAddress) {
     doc
       .font('Helvetica')
       .fontSize(9)
       .fillColor(CLINICAL_PDF.textMuted)
-      .text(clinicAddress, headerX, y, { width: pageW, align: 'right' });
+      .text(clinicAddress, headerX, y, { width: textW, align: 'right' });
     y = doc.y + 1;
   }
   if (clinic?.phone) {
@@ -94,7 +146,7 @@ export function drawClinicHeaderRight(
       .font('Helvetica')
       .fontSize(9)
       .fillColor(CLINICAL_PDF.textMuted)
-      .text(clinic.phone, headerX, y, { width: pageW, align: 'right' });
+      .text(clinic.phone, headerX, y, { width: textW, align: 'right' });
     y = doc.y + 1;
   }
   if (clinic?.email) {
@@ -102,7 +154,7 @@ export function drawClinicHeaderRight(
       .font('Helvetica')
       .fontSize(9)
       .fillColor(CLINICAL_PDF.textMuted)
-      .text(clinic.email, headerX, y, { width: pageW, align: 'right' });
+      .text(clinic.email, headerX, y, { width: textW, align: 'right' });
     y = doc.y + 1;
   }
   if (veterinarian?.full_name) {
@@ -110,11 +162,11 @@ export function drawClinicHeaderRight(
       .font('Helvetica-Bold')
       .fontSize(10)
       .fillColor(CLINICAL_PDF.textDark)
-      .text(veterinarian.full_name, headerX, y + 2, { width: pageW, align: 'right' });
+      .text(veterinarian.full_name, headerX, y + 2, { width: textW, align: 'right' });
     y = doc.y;
   }
 
-  return y + 18;
+  return Math.max(y, logoBottom) + 18;
 }
 
 /** Título central + linha divisória. */

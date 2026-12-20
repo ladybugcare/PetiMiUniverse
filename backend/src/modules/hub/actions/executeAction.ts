@@ -46,25 +46,30 @@ export async function executeAction(input: ExecuteActionInput): Promise<ActionRe
     }
   }
 
-  if (input.idempotencyKey && def.kind === 'write') {
+  const skipIdempotency =
+    input.actionId === 'clinical.open_context' || input.actionId === 'clinical.get_active_encounter';
+  if (input.idempotencyKey && def.kind === 'write' && !skipIdempotency) {
     const replayed = await lookupIdempotency({
       userId: input.context.userId,
       clinicId: input.context.clinicId,
       actionId: input.actionId,
       key: input.idempotencyKey,
+      requestHash: input.idempotencyRequestHash,
     });
     if (replayed) return replayed;
   }
 
   try {
     const result = await def.handler(input.context, parsed.data);
-    if (input.idempotencyKey && def.kind === 'write' && result.status === 'executed') {
+    if (input.idempotencyKey && def.kind === 'write' && !skipIdempotency && result.status === 'executed') {
       await storeIdempotency({
         userId: input.context.userId,
         clinicId: input.context.clinicId,
         actionId: input.actionId,
         key: input.idempotencyKey,
         result,
+        requestHash: input.idempotencyRequestHash,
+        connectionId: input.context.connectionId,
       });
     }
     await auditActionExecution({

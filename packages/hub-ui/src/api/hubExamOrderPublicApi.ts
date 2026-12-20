@@ -30,6 +30,7 @@ export type HubPublicExamOrderPayload = {
     phone?: string | null;
     email?: string | null;
     address_line?: string | null;
+    photo_url?: string | null;
   };
   pet: {
     id?: string;

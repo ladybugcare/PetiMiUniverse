@@ -24,6 +24,8 @@ Este diretório documenta a estratégia oficial para evoluir o monorepo **PetiMi
 | [HUB_PLATFORM_BILLING_PHASE1B_INVARIANTS.md](./HUB_PLATFORM_BILLING_PHASE1B_INVARIANTS.md) | Invariantes billing platform (vigência, graça, trial, continuidade) |
 | [HUB_FINANCIAL_MODEL.md](./HUB_FINANCIAL_MODEL.md) | Modelo financeiro Hub: recebíveis, fluxo «Gerar cobrança», sem cobrança, orçamentos, caixa; `payment_link` = baixa manual; Petmi Recebe / Payment Intent (add-on); comissões |
 | [ADR_HUB_RECEBE_INFINITEPAY.md](./ADR_HUB_RECEBE_INFINITEPAY.md) | ADR Petmi Recebe + InfinitePay |
+| [HUB_RECEBE_INFINITETAP_DISCOVERY.md](./HUB_RECEBE_INFINITETAP_DISCOVERY.md) | Discovery InfiniteTap no Petmi Recebe (canal presencial; MVP assistido) |
+| [HUB_RECEBE_INFINITETAP_IMPLEMENTATION_PLAN.md](./HUB_RECEBE_INFINITETAP_IMPLEMENTATION_PLAN.md) | Plano InfiniteTap: MVP assistido implementado; P1 S2S fora |
 | [HUB_RECEBE_FOUNDER_RUNBOOK.md](./HUB_RECEBE_FOUNDER_RUNBOOK.md) | Runbook fundador Recebe (sem sandbox) |
 | [HUB_FINANCIAL_IMPLEMENTATION_PLAN.md](./HUB_FINANCIAL_IMPLEMENTATION_PLAN.md) | Plano por fases (Fase 1–4) e checklist de entrega do módulo Financeiro e Caixa |
 | [HUB_MANAGERIAL_FINANCE_SKETCH.md](./HUB_MANAGERIAL_FINANCE_SKETCH.md) | **Esboço:** gestão financeira gerencial (previsão orçamentária, DRE, conciliação bancária) fora do Caixa/Financeiro operacional |
@@ -37,6 +39,7 @@ Este diretório documenta a estratégia oficial para evoluir o monorepo **PetiMi
 | [HUB_FASE0_GATE_CHECKLIST.md](./HUB_FASE0_GATE_CHECKLIST.md) | Checklist de aceite da Fase 0 (segurança e estabilidade) |
 | [HUB_SPECIAL_PRICES.md](./HUB_SPECIAL_PRICES.md) | Preços especiais (pet/tutor/plano) e aprovação financeira |
 | [HUB_CLINICAL_BILLABLE_SERVICES.md](./HUB_CLINICAL_BILLABLE_SERVICES.md) | Serviços cobráveis em cirurgia/internação + preço variável na comanda do atendimento |
+| [PETMI_CONNECT_PHASE2.md](./PETMI_CONNECT_PHASE2.md) | PetMi Connect Fase 2: MCP clínico, confirmação no ChatGPT e Hub como fonte única |
 
 ## Princípios
 

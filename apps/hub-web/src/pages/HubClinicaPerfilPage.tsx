@@ -159,7 +159,13 @@ const HubClinicaPerfilPage: React.FC = () => {
           { icon: Phone, label: formatBrPhoneDisplay(clinic?.phone) },
           { icon: Store, label: unitCountLabel },
         ]}
-        meta={[{ label: 'Na PetMi desde', value: formatProfileDate(clinic?.created_at) }]}
+        meta={[
+          { label: 'Na PetMi desde', value: formatProfileDate(clinic?.created_at) },
+          {
+            label: 'Logo oficial',
+            value: 'Aparece em receitas, solicitações de exames, encaminhamentos e termos',
+          },
+        ]}
       />
 
       <HubAccountProfileCard

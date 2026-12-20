@@ -31,7 +31,13 @@ export function buildInboxDedupeKey(opts: {
 /** Persiste na inbox ANTES do ACK. Dedup por UNIQUE(provider, dedupe_key). */
 export async function enqueueRecebeInbox(opts: {
   provider?: 'infinitepay';
-  source: 'webhook' | 'redirect' | 'manual_verify' | 'admin_reprocess';
+  source:
+    | 'webhook'
+    | 'redirect'
+    | 'manual_verify'
+    | 'admin_reprocess'
+    | 'tap_return'
+    | 'tap_manual_confirm';
   payload: Record<string, unknown>;
   eventType?: string | null;
   clinicId?: string | null;
@@ -125,6 +131,10 @@ export async function processInboxItem(inboxId: string, leaseOwner = 'worker') {
   const eventType = String(row.event_type || payload.event || '').toLowerCase();
 
   try {
+    if (String(row.source) === 'tap_return' || String(row.source) === 'tap_manual_confirm') {
+      await markInboxProcessed(inboxId, row.clinic_id ? String(row.clinic_id) : null);
+      return { ok: true, kind: 'tap_signal_ignored' };
+    }
     if (eventType === 'settled') {
       await handleSettledEvent(payload);
       await markInboxProcessed(inboxId);

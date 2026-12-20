@@ -45,7 +45,7 @@ function transitionSource(scope: VoiceScope): GroomingTransitionSource {
   return groomingSourceFromProvider(scope.provider ?? 'alexa');
 }
 
-type DayTarget = {
+export type DayTarget = {
   sessionId: string | null;
   appointmentId: string | null;
   petId: string;
@@ -171,7 +171,7 @@ export async function abandonStaleOpenSessionsForPet(opts: {
 }
 
 /** Alvos do board de hoje: sessões do dia + agendamentos B&T do dia sem sessão do dia. */
-async function loadDayTargets(scope: VoiceScope): Promise<DayTarget[]> {
+export async function loadDayTargets(scope: VoiceScope): Promise<DayTarget[]> {
   const { from, to } = dayBoundsSaoPaulo();
   const groomingTypeIds = await getGroomingServiceTypeIds(scope.clinicId);
 
@@ -443,7 +443,7 @@ async function petHasActiveBoarding(clinicId: string, petId: string): Promise<bo
   return (data?.length ?? 0) > 0;
 }
 
-function disambiguationResult(matches: DayTarget[]): VoiceCommandResult {
+export function disambiguationResult(matches: DayTarget[]): VoiceCommandResult {
   return {
     status: 'needs_disambiguation',
     message:
@@ -742,6 +742,53 @@ export async function handleMarkReady(
   };
 }
 
+function formatGroomingTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+async function serviceNamesByAppointment(
+  clinicId: string,
+  appointmentIds: string[],
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (!appointmentIds.length) return out;
+  const { data: lines, error } = await supabaseAdmin
+    .from('hub_appointment_services')
+    .select('appointment_id, hub_service_type_id')
+    .in('appointment_id', appointmentIds);
+  if (error) throw new Error(error.message);
+  const typeIds = [...new Set((lines ?? []).map((row) => String((row as { hub_service_type_id: string }).hub_service_type_id)))];
+  const nameById = new Map<string, string>();
+  if (typeIds.length) {
+    const { data: types, error: typeErr } = await supabaseAdmin
+      .from('hub_service_types')
+      .select('id, name, service_group')
+      .eq('clinic_id', clinicId)
+      .in('id', typeIds);
+    if (typeErr) throw new Error(typeErr.message);
+    for (const row of types ?? []) {
+      if (String((row as { service_group?: string }).service_group) !== GROOMING_SERVICE_GROUP) continue;
+      nameById.set(String((row as { id: string }).id), String((row as { name: string }).name));
+    }
+  }
+  for (const row of lines ?? []) {
+    const appointmentId = String((row as { appointment_id: string }).appointment_id);
+    const name = nameById.get(String((row as { hub_service_type_id: string }).hub_service_type_id));
+    if (!name) continue;
+    const list = out.get(appointmentId) ?? [];
+    if (!list.includes(name)) list.push(name);
+    out.set(appointmentId, list);
+  }
+  return out;
+}
+
 export async function handleListPending(scope: VoiceScope): Promise<VoiceCommandResult> {
   const targets = await loadDayTargets(scope);
   const pending = targets.filter((s) => PENDING_LIST_STAGES.includes(s.stage));
@@ -749,6 +796,7 @@ export async function handleListPending(scope: VoiceScope): Promise<VoiceCommand
     return {
       status: 'executed',
       message: 'Nenhum pet aguardando ou em atendimento agora.',
+      data: { pets: [] },
     };
   }
 
@@ -765,24 +813,87 @@ export async function handleListPending(scope: VoiceScope): Promise<VoiceCommand
     if (nextRank > prevRank) byPet.set(t.petId, t);
   }
   const unique = [...byPet.values()];
+  const services = await serviceNamesByAppointment(
+    scope.clinicId,
+    unique.map((row) => row.appointmentId).filter((id): id is string => Boolean(id)),
+  );
+  const pets = unique.map((row) => ({
+    pet_name: row.petName,
+    stage: row.stage,
+    stage_label: GROOMING_STAGE_LABELS[row.stage] ?? row.stage,
+    starts_at: row.startsAt,
+    time: formatGroomingTime(row.startsAt),
+    services: row.appointmentId ? services.get(row.appointmentId) ?? [] : [],
+    session_id: row.sessionId,
+  }));
   const names = unique.map((s) => s.petName);
   let list: string;
   if (names.length === 1) list = names[0]!;
   else if (names.length === 2) list = `${names[0]} e ${names[1]}`;
   else list = `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`;
 
+  const detail = pets
+    .map((pet) => {
+      const bits = [pet.pet_name, pet.stage_label];
+      if (pet.time) bits.push(pet.time);
+      if (pet.services.length) bits.push(pet.services.join(', '));
+      return bits.join(' · ');
+    })
+    .join('; ');
+
   return {
     status: 'executed',
-    message: `Faltam ${unique.length}: ${list}.`,
+    message: `Faltam ${unique.length}: ${list}. ${detail}`,
+    data: { pets },
   };
 }
 
-export function handleFinishBath(petName: string | null | undefined): VoiceCommandResult {
-  const name = (petName ?? '').trim() || 'o pet';
+export async function handleFinishBath(
+  scope: VoiceScope,
+  petName: string | null | undefined,
+): Promise<VoiceCommandResult> {
+  const name = (petName ?? '').trim();
+  if (!name) {
+    return {
+      status: 'not_found',
+      message: 'Qual pet você quer consultar? O fim do banho não marca o atendimento como pronto.',
+    };
+  }
+  const targets = await loadDayTargets(scope);
+  const { matches } = resolveGroomingTargets(targets, name);
+  const picked = pickVoiceTarget(matches as DayTarget[]);
+  if (picked.kind === 'none') {
+    return {
+      status: 'not_found',
+      message: `Não encontrei ${name} na fila de banho e tosa de hoje. Confira no Hub.`,
+      petName: name,
+    };
+  }
+  if (picked.kind === 'homonyms') return disambiguationResult(picked.matches);
+
+  const target = picked.target;
+  const stageLabel = GROOMING_STAGE_LABELS[target.stage] ?? target.stage;
+  if (target.stage === 'ready' || target.stage === 'delivered' || target.stage === 'closed') {
+    return {
+      status: 'executed',
+      message: `${target.petName} já está ${stageLabel.toLowerCase()}. O fim do banho não altera o estágio.`,
+      sessionId: target.sessionId ?? undefined,
+      petName: target.petName,
+    };
+  }
+  if (target.stage === 'in_service' || target.stage === 'finishing') {
+    return {
+      status: 'executed',
+      message: `${target.petName} ainda está em atendimento (${stageLabel}). Para registrar o fim, marque como pronta. O banho terminado não muda o estágio sozinho.`,
+      sessionId: target.sessionId ?? undefined,
+      petName: target.petName,
+    };
+  }
   return {
     status: 'executed',
-    message: `Para registrar o fim do atendimento, diga que ${name} está pronto.`,
-    petName: petName ?? undefined,
+    message: `${target.petName} está em ${stageLabel}. O atendimento do salão ainda não está pronto, e o fim do banho não marca pronto sozinho.`,
+    sessionId: target.sessionId ?? undefined,
+    petName: target.petName,
   };
 }
 
@@ -791,6 +902,11 @@ export const GROOMING_ACTION_IDS = {
   list: 'grooming.list_active_appointments',
   start: 'grooming.start_bath',
   markReady: 'grooming.mark_ready',
+  cancelReady: 'grooming.cancel_mark_ready',
+  getAttendance: 'grooming.get_attendance',
+  setChecklistItem: 'grooming.set_checklist_item',
+  addExtra: 'grooming.add_extra',
+  cancelExtra: 'grooming.cancel_add_extra',
   finishBathHint: 'grooming.finish_bath_hint',
 } as const;
 

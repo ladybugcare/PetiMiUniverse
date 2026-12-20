@@ -22,6 +22,29 @@ describe('oauthCrypto', () => {
     expect(claims?.unit_id).toBe('unit-1');
   });
 
+  it('rejeita token com aud ou iss diferente', () => {
+    const prevAud = process.env.PETMI_MCP_RESOURCE;
+    const prevIss = process.env.PETMI_OAUTH_ISSUER;
+    process.env.PETMI_MCP_RESOURCE = 'https://api.petmi.test/mcp';
+    process.env.PETMI_OAUTH_ISSUER = 'https://api.petmi.test';
+    const token = signAccessToken({
+      sub: 'user-1',
+      clinic_id: 'clinic-1',
+      unit_id: 'unit-1',
+      scopes: ['petmi.grooming.read'],
+      connection_id: 'conn-1',
+    });
+    process.env.PETMI_MCP_RESOURCE = 'https://other.petmi.test/mcp';
+    expect(verifyAccessToken(token)).toBeNull();
+    process.env.PETMI_MCP_RESOURCE = 'https://api.petmi.test/mcp';
+    process.env.PETMI_OAUTH_ISSUER = 'https://other.petmi.test';
+    expect(verifyAccessToken(token)).toBeNull();
+    if (prevAud === undefined) delete process.env.PETMI_MCP_RESOURCE;
+    else process.env.PETMI_MCP_RESOURCE = prevAud;
+    if (prevIss === undefined) delete process.env.PETMI_OAUTH_ISSUER;
+    else process.env.PETMI_OAUTH_ISSUER = prevIss;
+  });
+
   it('rejeita token adulterado', () => {
     const token = signAccessToken({
       sub: 'user-1',

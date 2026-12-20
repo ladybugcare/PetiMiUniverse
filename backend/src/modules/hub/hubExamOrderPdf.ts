@@ -84,7 +84,7 @@ export async function streamValidatableExamOrderPdf(
   const margin = CLINICAL_PDF.margin;
   const pageW = doc.page.width - margin * 2;
 
-  let y = drawClinicHeaderRight(doc, {
+  let y = await drawClinicHeaderRight(doc, {
     margin,
     pageW,
     clinic: snapshot.clinic,

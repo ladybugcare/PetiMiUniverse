@@ -72,6 +72,9 @@ export function verifyAccessToken(token: string): AccessTokenClaims | null {
     const payload = JSON.parse(fromB64url(body!).toString()) as AccessTokenClaims;
     if (!payload.exp || payload.exp < Math.floor(Date.now() / 1000)) return null;
     if (!payload.sub || !payload.clinic_id || !payload.unit_id || !payload.connection_id) return null;
+    const expectedIss = process.env.PETMI_OAUTH_ISSUER || publicApiBase();
+    const expectedAud = process.env.PETMI_MCP_RESOURCE || `${publicApiBase()}/mcp`;
+    if (payload.iss !== expectedIss || payload.aud !== expectedAud) return null;
     return payload;
   } catch {
     return null;

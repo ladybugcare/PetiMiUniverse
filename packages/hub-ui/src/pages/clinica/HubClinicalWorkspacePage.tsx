@@ -42,6 +42,7 @@ import {
   hubClinicalApi,
   hubEncountersApi,
   hubClinicalExamsApi,
+  hubSpecialistReferralsApi,
   type HubEncounter,
   type HubEncounterEvent,
   type HubPrescription,
@@ -62,6 +63,7 @@ import {
   consumePendingClinicalStartForPet,
   pendingStartResumePath,
 } from './pendingClinicalStart';
+import { unknownClinicalChartKeys } from './clinicalChartKeys';
 import { HubWorkspacePrescriptions } from './HubWorkspacePrescriptions';
 import { HubWorkspaceExamOrders } from './HubWorkspaceExamOrders';
 import { HubWorkspaceSpecialistReferrals } from './HubWorkspaceSpecialistReferrals';
@@ -96,7 +98,7 @@ import {
   resolveEncounterCompleteBlockReason,
 } from './clinicalCompleteBlockReason';
 import { petAgeDetailedLabel } from '../pets/petAge';
-import { useDebouncedSave } from '../../hooks/useDebouncedSave';
+import { useDebouncedSave, type ClinicalConflict } from '../../hooks/useDebouncedSave';
 import './clinica-page.css';
 
 // ── Debounced auto-save ──────────────────────────────────────────────────────
@@ -167,6 +169,8 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
   const [evTitle, setEvTitle] = useState('');
   const [evBody, setEvBody] = useState('');
   const [saveHint, setSaveHint] = useState('');
+  const [clinicalConflict, setClinicalConflict] = useState<ClinicalConflict | null>(null);
+  const clinicalRevisionRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [completing, setCompleting] = useState(false);
@@ -195,6 +199,8 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
   );
   const [aplicadoRegistryKey, setAplicadoRegistryKey] = useState(0);
   const [solicitacoesRegistryKey, setSolicitacoesRegistryKey] = useState(0);
+  const solicitacoesFingerprintRef = useRef<string | null>(null);
+  const solicitacoesEncounterRef = useRef<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const petPhotoInputRef = useRef<HTMLInputElement>(null);
 
@@ -227,12 +233,30 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     changed_by_member: { id: string; full_name: string } | null;
   }>>([]);
 
-  const onSaved = useCallback(() => {
+  const onSaved = useCallback((clinicalRevision?: number) => {
+    if (typeof clinicalRevision === 'number') {
+      clinicalRevisionRef.current = clinicalRevision;
+      setEncounter((prev) => (prev ? { ...prev, clinical_revision: clinicalRevision } : prev));
+    }
+    setClinicalConflict(null);
     setSaveHint('Salvo');
     setTimeout(() => setSaveHint(''), 2000);
   }, []);
 
-  const { queue, flush } = useDebouncedSave(encounterId, clinicId, canWrite, onSaved);
+  const onClinicalConflict = useCallback((conflict: ClinicalConflict) => {
+    setClinicalConflict(conflict);
+    setSaveHint('Conflito de revisão');
+  }, []);
+
+  const { queueOps, flush, releaseConflict, discardPending, hasPending } = useDebouncedSave(
+    encounterId,
+    clinicId,
+    canWrite,
+    onSaved,
+    700,
+    () => clinicalRevisionRef.current,
+    onClinicalConflict,
+  );
 
   const load = useCallback(async () => {
     if (!clinicId || !encounterId) return;
@@ -242,6 +266,8 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     try {
       const { encounter: enc } = await hubEncountersApi.get(encounterId, clinicId);
       setEncounter(enc);
+      clinicalRevisionRef.current = enc.clinical_revision ?? 0;
+      if (!keepContent) setClinicalConflict(null);
       const [fl, ev] = await Promise.all([
         enc.pet_id ? hubClinicalApi.listPetFlags(clinicId, enc.pet_id) : Promise.resolve({ flags: [] }),
         enc.pet_id ? hubClinicalApi.listEvents(clinicId, enc.pet_id) : Promise.resolve({ events: [] }),
@@ -293,16 +319,187 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     void load();
   }, [load]);
 
+  const applyRemoteEncounter = useCallback((enc: HubEncounter) => {
+    setEncounter((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: enc.status,
+            chief_complaint: enc.chief_complaint,
+            summary_notes: enc.summary_notes,
+            anamnesis: enc.anamnesis,
+            physical_exam: enc.physical_exam,
+            diagnosis: enc.diagnosis,
+            clinical_revision: enc.clinical_revision,
+            clinical_updated_source: enc.clinical_updated_source,
+            clinical_updated_by: enc.clinical_updated_by,
+          }
+        : enc,
+    );
+    clinicalRevisionRef.current = enc.clinical_revision ?? 0;
+  }, []);
+
+  useEffect(() => {
+    if (!clinicId || !encounterId) return;
+    let cancelled = false;
+    const syncRemote = async () => {
+      if (cancelled || document.hidden) return;
+      if (loadedEncounterIdRef.current !== encounterId) return;
+      try {
+        const { encounter: remote } = await hubEncountersApi.get(encounterId, clinicId);
+        if (cancelled) return;
+        const remoteRevision = remote.clinical_revision ?? 0;
+        const localRevision = clinicalRevisionRef.current;
+        if (remoteRevision === localRevision) return;
+        if (hasPending() || clinicalConflict) {
+          setClinicalConflict({
+            message: 'O atendimento foi atualizado em outro lugar. O que você digitou continua nesta tela.',
+            currentRevision: remoteRevision,
+            current: {
+              chief_complaint: remote.chief_complaint,
+              summary_notes: remote.summary_notes,
+              anamnesis: remote.anamnesis,
+              physical_exam: remote.physical_exam,
+              diagnosis: remote.diagnosis,
+            },
+          });
+          setSaveHint('Conflito de revisão');
+          return;
+        }
+        applyRemoteEncounter(remote);
+        setSaveHint(
+          remote.clinical_updated_source === 'chatgpt' ? 'Atualizado pelo assistente' : 'Atendimento atualizado',
+        );
+      } catch {
+        /* polling silencioso: o próximo ciclo tenta de novo */
+      }
+    };
+    const onVisible = () => {
+      if (!document.hidden) void syncRemote();
+    };
+    const timer = window.setInterval(() => void syncRemote(), 4000);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [applyRemoteEncounter, clinicId, clinicalConflict, encounterId, hasPending]);
+
+  const encounterStatus = encounter?.status;
+  const encounterPetId = encounter?.pet_id ?? null;
+  useEffect(() => {
+    if (!clinicId || !encounterId) return;
+    if (encounterStatus !== 'waiting' && encounterStatus !== 'in_progress') return;
+    if (solicitacoesEncounterRef.current !== encounterId) {
+      solicitacoesEncounterRef.current = encounterId;
+      solicitacoesFingerprintRef.current = null;
+    }
+    let cancelled = false;
+    const syncSolicitacoes = async () => {
+      if (cancelled || document.hidden) return;
+      try {
+        const [rxRes, examRes, refRes] = await Promise.all([
+          encounterPetId
+            ? hubClinicalApi.listPrescriptions(clinicId, encounterPetId)
+            : Promise.resolve({ prescriptions: [] as HubPrescription[] }),
+          hubClinicalExamsApi.list(clinicId, { encounterId }),
+          hubSpecialistReferralsApi.list(clinicId, { encounterId }),
+        ]);
+        if (cancelled) return;
+        const prescriptions = (rxRes.prescriptions ?? []).filter((p) => p.hub_encounter_id === encounterId);
+        const exams = examRes.exams ?? [];
+        const referrals = refRes.referrals ?? [];
+        const fingerprint = JSON.stringify({
+          prescriptions: prescriptions
+            .map((p) => [
+              p.id,
+              p.status,
+              (p as HubPrescription & { updated_at?: string }).updated_at ?? null,
+              p.notes ?? null,
+              (p.items ?? []).map((item) => [
+                item.id,
+                item.medication_name,
+                item.posology,
+                item.frequency,
+                item.concentration,
+                item.dosage,
+                item.duration,
+                item.instructions,
+                item.use_route,
+                item.quantity,
+              ]),
+            ])
+            .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+          exams: exams
+            .map((ex) => [
+              ex.id,
+              ex.status,
+              ex.document_status,
+              ex.exam_type,
+              ex.lab_kind,
+              (ex as HubClinicalExam & { updated_at?: string }).updated_at ?? null,
+            ])
+            .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+          referrals: referrals
+            .map((ref) => [
+              ref.id,
+              ref.status,
+              ref.specialty,
+              ref.referral_reason,
+              (ref as { updated_at?: string }).updated_at ?? null,
+            ])
+            .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+        });
+        const previous = solicitacoesFingerprintRef.current;
+        solicitacoesFingerprintRef.current = fingerprint;
+        if (previous === null || previous === fingerprint) return;
+        setSolicitacoesRegistryKey((k) => k + 1);
+        setEncounterExams(exams);
+        const canonical = canonicalEncounterPrescription(
+          { id: encounterId } as HubEncounter,
+          rxRes.prescriptions ?? [],
+        );
+        setRxItemsCount(canonical?.items?.length ?? 0);
+      } catch {
+        /* polling silencioso: o próximo ciclo tenta de novo */
+      }
+    };
+    const onVisible = () => {
+      if (!document.hidden) void syncSolicitacoes();
+    };
+    void syncSolicitacoes();
+    const timer = window.setInterval(() => void syncSolicitacoes(), 4000);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [clinicId, encounterId, encounterStatus, encounterPetId]);
+
   const patchField = (key: string, value: unknown) => {
     setEncounter((prev) => (prev ? { ...prev, [key]: value } : prev));
-    queue({ [key]: value });
+    queueOps([
+      value == null || value === ''
+        ? { op: 'clear', path: key }
+        : { op: 'replace', path: key, value },
+    ]);
   };
 
   const patchNested = (root: 'anamnesis' | 'physical_exam' | 'diagnosis', field: string, value: unknown) => {
     setEncounter((prev) => {
       if (!prev) return prev;
       const block = { ...(prev[root] as Record<string, unknown>), [field]: value };
-      queue({ [root]: block });
+      queueOps([
+        value == null || value === ''
+          ? { op: 'clear', path: `${root}.${field}` }
+          : { op: 'replace', path: `${root}.${field}`, value },
+      ]);
       return { ...prev, [root]: block };
     });
   };
@@ -311,7 +508,13 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     setEncounter((prev) => {
       if (!prev) return prev;
       const block = { ...(prev.anamnesis as Record<string, unknown>), ...fields };
-      queue({ anamnesis: block });
+      queueOps(
+        Object.entries(fields).map(([field, value]) =>
+          value == null || value === ''
+            ? { op: 'clear' as const, path: `anamnesis.${field}` }
+            : { op: 'replace' as const, path: `anamnesis.${field}`, value },
+        ),
+      );
       return { ...prev, anamnesis: block };
     });
   };
@@ -325,7 +528,21 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     }
     setCompleting(true);
     try {
-      const { encounter: enc } = await hubEncountersApi.complete(encounterId, clinicId);
+      const flushed = await flush();
+      if (flushed === 'conflict') {
+        showError('O prontuário mudou. Revise antes de finalizar.');
+        return;
+      }
+      if (flushed === 'error') {
+        showError('Não foi possível salvar as alterações locais antes de finalizar.');
+        return;
+      }
+      const { encounter: enc } = await hubEncountersApi.complete(
+        encounterId,
+        clinicId,
+        null,
+        clinicalRevisionRef.current,
+      );
       setEncounter(enc);
       showSuccess('Atendimento finalizado');
 
@@ -366,6 +583,15 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
       if (mode === 'drawer') onCompleted?.();
       else navigate(backTo);
     } catch (e: unknown) {
+      const err = e as Error & { status?: number; body?: { current_revision?: number; error?: string } };
+      if (err.status === 409 && typeof err.body?.current_revision === 'number') {
+        setClinicalConflict({
+          message: err.body.error || 'O prontuário mudou. Recarregue o atendimento antes de finalizar.',
+          currentRevision: err.body.current_revision,
+        });
+        showError('O atendimento está desatualizado. Revise antes de finalizar.');
+        return;
+      }
       showError((e as Error)?.message || 'Erro ao finalizar');
     } finally {
       setCompleting(false);
@@ -421,6 +647,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
         physical_exam: encounter?.physical_exam,
         diagnosis: encounter?.diagnosis,
         hub_staff_member_id: encounter?.hub_staff_member_id,
+        expected_revision: encounter?.clinical_revision ?? clinicalRevisionRef.current,
       });
       setEncounter(enc);
       setAmendOpen(false);
@@ -591,6 +818,11 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
   const an = (encounter.anamnesis || {}) as Record<string, unknown>;
   const dx = (encounter.diagnosis || {}) as Record<string, unknown>;
   const suspicionsText = String(dx.suspicions ?? '').trim();
+  const unknownChartKeys = unknownClinicalChartKeys({
+    anamnesis: an,
+    physical_exam: pe,
+    diagnosis: dx,
+  });
   const weight = pe.weight_kg != null && pe.weight_kg !== '' ? `${pe.weight_kg} kg` : '—';
   const readOnly = !canWrite || encounter.status === 'completed';
   const completeBlockReason =
@@ -855,6 +1087,66 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
             <p className="hub-clientes__muted" style={{ marginTop: 8, marginBottom: 0 }}>
               Comece pela seção Consulta (queixa) ou Anamnese / Exame físico / Diagnóstico.
             </p>
+          </div>
+        ) : null}
+
+        {unknownChartKeys.length > 0 ? (
+          <div className="hub-clinic-banner hub-cws-banner hub-clinic-banner--warning" role="status">
+            <div>
+              <p style={{ margin: 0 }}>
+                <strong>Há dados gravados que esta tela não mostra.</strong> Eles ficaram em campos que o
+                formulário não lê. Copie o conteúdo para o campo certo se ainda for válido.
+              </p>
+              <ul className="hub-cws-unknown-keys">
+                {unknownChartKeys.map((item) => (
+                  <li key={item.path}>
+                    <code>{item.path}</code>: {item.value}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        ) : null}
+
+        {clinicalConflict ? (
+          <div className="hub-clinic-banner hub-cws-banner" role="alert">
+            <p style={{ margin: 0 }}>
+              <strong>O prontuário mudou em outro lugar.</strong> O que você digitou continua nesta tela.
+            </p>
+            <p className="hub-clientes__muted" style={{ marginTop: 8 }}>{clinicalConflict.message}</p>
+            {clinicalConflict.current ? (
+              <pre style={{ whiteSpace: 'pre-wrap', marginTop: 8 }}>
+                {JSON.stringify(clinicalConflict.current, null, 2)}
+              </pre>
+            ) : null}
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button
+                type="button"
+                className="hub-btn"
+                onClick={() => {
+                  if (typeof clinicalConflict.currentRevision === 'number') {
+                    clinicalRevisionRef.current = clinicalConflict.currentRevision;
+                  }
+                  releaseConflict();
+                  setClinicalConflict(null);
+                  setSaveHint('Revise e salve de novo');
+                  void flush();
+                }}
+              >
+                Revisar e salvar o que digitei
+              </button>
+              <button
+                type="button"
+                className="hub-btn hub-btn--ghost"
+                onClick={() => {
+                  discardPending();
+                  setClinicalConflict(null);
+                  void load();
+                }}
+              >
+                Recarregar o prontuário
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -1141,6 +1433,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                   encounter={encounter}
                   clinicId={clinicId!}
                   readOnly={readOnly}
+                  refreshKey={solicitacoesRegistryKey}
                   onClinicalRefresh={() => {
                     setSolicitacoesRegistryKey((k) => k + 1);
                     void load();
@@ -1159,6 +1452,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                   encounter={encounter}
                   clinicId={clinicId!}
                   readOnly={readOnly}
+                  refreshKey={solicitacoesRegistryKey}
                   onClinicalRefresh={() => {
                     setSolicitacoesRegistryKey((k) => k + 1);
                     void load();
@@ -1174,6 +1468,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                   encounter={encounter}
                   clinicId={clinicId!}
                   readOnly={readOnly}
+                  refreshKey={solicitacoesRegistryKey}
                   onClinicalRefresh={() => {
                     setSolicitacoesRegistryKey((k) => k + 1);
                     void load();

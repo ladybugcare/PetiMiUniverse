@@ -50,6 +50,7 @@ export type SettlementActivePaymentLink = {
   amount_cents: number;
   valid_until: string | null;
   status: string;
+  channel?: string | null;
 };
 
 /** Aviso não bloqueante: item já faturado cuja origem ainda existe com qtd/valor diferente. */

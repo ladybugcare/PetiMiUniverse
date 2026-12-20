@@ -184,11 +184,18 @@ import {
   getRecebeExceptions,
   getRecebeIntents,
   getRecebeStatus,
+  getRecebeTapIntent,
   postCancelRecebeIntent,
+  postCancelRecebeTapIntent,
+  postConfirmRecebeTapIntent,
   postRecebeInboxPoll,
   postRecebeInboxReprocess,
   postRecebeIntent,
   postRecebeManualVerify,
+  postRecebeTapClaim,
+  postRecebeTapHandoffReissue,
+  postRecebeTapIntent,
+  postRecebeTapReturn,
   postResolveRecebeException,
   putInfinitePayConfig,
 } from '../recebe/recebeController.js';
@@ -694,6 +701,43 @@ router.post(
   authenticateUser,
   requirePermission('hub.recebe.create'),
   postRecebeManualVerify,
+);
+router.post('/recebe/tap/intents', authenticateUser, requirePermission('hub.recebe.create'), postRecebeTapIntent);
+router.get(
+  '/recebe/tap/intents/:id',
+  authenticateUser,
+  requirePermission('hub.recebe.read'),
+  getRecebeTapIntent,
+);
+router.post(
+  '/recebe/tap/intents/:id/handoff',
+  authenticateUser,
+  requirePermission('hub.recebe.create'),
+  postRecebeTapHandoffReissue,
+);
+router.post(
+  '/recebe/tap/handoffs/claim',
+  authenticateUser,
+  requirePermission('hub.recebe.create'),
+  postRecebeTapClaim,
+);
+router.post(
+  '/recebe/tap/handoffs/return',
+  authenticateUser,
+  requirePermission('hub.recebe.create'),
+  postRecebeTapReturn,
+);
+router.post(
+  '/recebe/tap/intents/:id/cancel',
+  authenticateUser,
+  requirePermission('hub.recebe.create'),
+  postCancelRecebeTapIntent,
+);
+router.post(
+  '/recebe/tap/intents/:id/confirm',
+  authenticateUser,
+  requirePermission('hub.recebe.create'),
+  postConfirmRecebeTapIntent,
 );
 router.get(
   '/recebe/exceptions',

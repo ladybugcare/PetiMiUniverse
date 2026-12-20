@@ -94,7 +94,7 @@ async function loadActivePaymentLink(
 ): Promise<SettlementActivePaymentLink | null> {
   const { data } = await supabaseAdmin
     .from('hub_payment_intents')
-    .select('id, checkout_url, amount_cents, valid_until, status')
+    .select('id, channel, checkout_url, amount_cents, valid_until, status')
     .eq('clinic_id', clinicId)
     .eq('source_type', 'comanda')
     .eq('source_id', comandaId)
@@ -109,6 +109,7 @@ async function loadActivePaymentLink(
     amount_cents: Number(data.amount_cents ?? 0),
     valid_until: (data.valid_until as string | null) ?? null,
     status: String(data.status),
+    channel: String(data.channel || 'checkout_link'),
   };
 }
 

@@ -217,4 +217,32 @@ describe('POST /api/hub/encounters/:id/complete — agenda cancelada', () => {
     expect(res.status).toBe(409);
     expect(String(res.body.error ?? '')).toMatch(/atendimento cancelado/i);
   });
+
+  it('retorna 409 quando expected_revision está desatualizado', async () => {
+    configureSupabaseMock({
+      tables: baseTables({
+        hub_encounters: [
+          openEncounter({
+            status: 'in_progress',
+            chief_complaint: 'Tosse',
+            clinical_revision: 3,
+            hub_appointment_id: null,
+          }),
+        ],
+      }),
+    });
+
+    const res = await request(app)
+      .post(`/api/hub/encounters/${TEST_ENCOUNTER_ID}/complete`)
+      .send({ clinic_id: TEST_CLINIC_ID, expected_revision: 2 });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('CLINICAL_REVISION_CONFLICT');
+    expect(res.body.current_revision).toBe(3);
+
+    const enc = getMockSupabaseClient()._state.tables.hub_encounters?.find(
+      (e) => e.id === TEST_ENCOUNTER_ID,
+    );
+    expect(enc?.status).toBe('in_progress');
+  });
 });

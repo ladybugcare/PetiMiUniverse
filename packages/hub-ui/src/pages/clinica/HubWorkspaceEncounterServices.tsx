@@ -11,6 +11,12 @@ import {
   type HubEncounterService,
 } from '../../api/hubClinicalApi';
 import { usePermissions } from '@petimi/web-core';
+import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
+
+const BILLING_MODE_OPTIONS = [
+  { value: 'charge', label: 'Cobrar' },
+  { value: 'included', label: 'Incluso (sem cobrança)' },
+];
 
 function formatMoneyBrl(n: number): string {
   return Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -201,15 +207,19 @@ export function HubWorkspaceEncounterServices({
           </div>
           <div className="hub-clinic-field hub-cws-field-tight">
             <label htmlFor="encounter-svc-mode">Cobrança</label>
-            <select
+            <HubSearchableCombobox
               id="encounter-svc-mode"
+              options={BILLING_MODE_OPTIONS}
               value={billingMode}
               disabled={submitting}
-              onChange={(e) => setBillingMode(e.target.value as HubClinicalBillingMode)}
-            >
-              <option value="charge">Cobrar</option>
-              <option value="included">Incluso (sem cobrança)</option>
-            </select>
+              clearable={false}
+              placeholder="Selecionar cobrança"
+              searchPlaceholder="Buscar…"
+              ariaLabel="Cobrança"
+              onChange={(next) => {
+                if (next === 'charge' || next === 'included') setBillingMode(next);
+              }}
+            />
           </div>
           <button
             type="button"

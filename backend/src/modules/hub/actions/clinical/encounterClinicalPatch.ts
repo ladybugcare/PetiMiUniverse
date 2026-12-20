@@ -154,9 +154,7 @@ export async function findOpenEncounterByPetName(opts: {
       .order('updated_at', { ascending: false })
       .limit(5);
     if (error) return { kind: 'error', message: error.message };
-    const inUnit = (enc ?? []).filter(
-      (e) => !e.unit_id || e.unit_id === opts.unitId,
-    );
+    const inUnit = (enc ?? []).filter((e) => e.unit_id === opts.unitId);
     if (inUnit[0]) {
       results.push({
         petId,

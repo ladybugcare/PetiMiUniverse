@@ -27,6 +27,16 @@ describe('hospEventFacts', () => {
     expect(note).toBe('estável');
   });
 
+  it('não mostra a origem do assistente no histórico', () => {
+    const { facts } = hospEventFacts(
+      ev({
+        kind: 'note',
+        payload: { text: 'Dormiu bem', source: 'chatgpt' },
+      }),
+    );
+    expect(facts).toEqual([]);
+  });
+
   it('usa o texto da nota como observação', () => {
     const { facts, note } = hospEventFacts(ev({ kind: 'note', payload: { text: 'Dormiu bem' } }));
     expect(facts).toEqual([]);

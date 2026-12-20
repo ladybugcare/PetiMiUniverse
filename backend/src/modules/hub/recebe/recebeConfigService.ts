@@ -4,6 +4,8 @@ import { decryptApiKey, encryptApiKey, maskApiKeyLast4 } from './recebeSecrets.j
 export type ProviderPublicConfig = {
   handle: string;
   default_valid_hours?: number;
+  infinite_tap_enabled?: boolean;
+  doc_number?: string | null;
 };
 
 export async function getClinicInfinitePayConfig(clinicId: string, unitId?: string | null) {
@@ -63,15 +65,15 @@ export async function upsertInfinitePayConfig(opts: {
   clinicId: string;
   unitId?: string | null;
   handle: string;
-  apiKey: string;
+  apiKey?: string | null;
   defaultValidHours?: number;
+  infiniteTapEnabled?: boolean;
+  docNumber?: string | null;
   actorUserId?: string | null;
 }) {
   const handle = opts.handle.replace(/^\$/, '').trim();
   if (!handle) throw new Error('InfiniteTag (handle) é obrigatória');
-  if (!opts.apiKey.trim().startsWith('inchk_')) {
-    throw new Error('API Key inválida');
-  }
+  const incomingKey = String(opts.apiKey || '').trim();
 
   let config = await getClinicInfinitePayConfig(opts.clinicId, opts.unitId ?? null);
   if (!config) {
@@ -96,10 +98,17 @@ export async function upsertInfinitePayConfig(opts: {
     .select('id', { count: 'exact', head: true })
     .eq('config_id', config.id);
 
+  const previous = (config.public_config || {}) as ProviderPublicConfig;
   const versionNumber = (count || 0) + 1;
   const publicConfig: ProviderPublicConfig = {
     handle,
-    default_valid_hours: opts.defaultValidHours ?? 72,
+    default_valid_hours: opts.defaultValidHours ?? previous.default_valid_hours ?? 72,
+    infinite_tap_enabled:
+      opts.infiniteTapEnabled ?? previous.infinite_tap_enabled ?? false,
+    doc_number:
+      opts.docNumber !== undefined
+        ? String(opts.docNumber || '').replace(/\D/g, '') || null
+        : previous.doc_number ?? null,
   };
 
   const { data: version, error: vErr } = await supabaseAdmin
@@ -116,26 +125,60 @@ export async function upsertInfinitePayConfig(opts: {
     .single();
   if (vErr) throw vErr;
 
-  const blob = encryptApiKey({
-    apiKey: opts.apiKey.trim(),
-    clinicId: opts.clinicId,
-    configVersionId: version.id,
-    provider: 'infinitepay',
-  });
-
-  const { error: sErr } = await supabaseAdmin.from('hub_tutor_payment_provider_secrets').insert({
-    config_version_id: version.id,
-    clinic_id: opts.clinicId,
-    purpose: 'api_key',
-    crypto_version: blob.crypto_version,
-    kek_key_id: blob.kek_key_id,
-    nonce_b64: blob.nonce_b64,
-    auth_tag_b64: blob.auth_tag_b64,
-    ciphertext_b64: blob.ciphertext_b64,
-    aad: blob.aad,
-    api_key_last4: blob.api_key_last4,
-  });
-  if (sErr) throw sErr;
+  let apiKeyLast4: string | null = null;
+  if (incomingKey) {
+    if (!incomingKey.startsWith('inchk_')) {
+      throw new Error('API Key inválida');
+    }
+    const blob = encryptApiKey({
+      apiKey: incomingKey,
+      clinicId: opts.clinicId,
+      configVersionId: version.id,
+      provider: 'infinitepay',
+    });
+    const { error: sErr } = await supabaseAdmin.from('hub_tutor_payment_provider_secrets').insert({
+      config_version_id: version.id,
+      clinic_id: opts.clinicId,
+      purpose: 'api_key',
+      crypto_version: blob.crypto_version,
+      kek_key_id: blob.kek_key_id,
+      nonce_b64: blob.nonce_b64,
+      auth_tag_b64: blob.auth_tag_b64,
+      ciphertext_b64: blob.ciphertext_b64,
+      aad: blob.aad,
+      api_key_last4: blob.api_key_last4,
+    });
+    if (sErr) throw sErr;
+    apiKeyLast4 = blob.api_key_last4;
+  } else {
+    if (!config.current_version_id) {
+      throw new Error('API Key inválida');
+    }
+    const previousCreds = await loadApiKeyForVersion({
+      clinicId: opts.clinicId,
+      configVersionId: String(config.current_version_id),
+    });
+    const blob = encryptApiKey({
+      apiKey: previousCreds.apiKey,
+      clinicId: opts.clinicId,
+      configVersionId: version.id,
+      provider: 'infinitepay',
+    });
+    const { error: sErr } = await supabaseAdmin.from('hub_tutor_payment_provider_secrets').insert({
+      config_version_id: version.id,
+      clinic_id: opts.clinicId,
+      purpose: 'api_key',
+      crypto_version: blob.crypto_version,
+      kek_key_id: blob.kek_key_id,
+      nonce_b64: blob.nonce_b64,
+      auth_tag_b64: blob.auth_tag_b64,
+      ciphertext_b64: blob.ciphertext_b64,
+      aad: blob.aad,
+      api_key_last4: blob.api_key_last4,
+    });
+    if (sErr) throw sErr;
+    apiKeyLast4 = blob.api_key_last4;
+  }
 
   const { data: updated, error: uErr } = await supabaseAdmin
     .from('hub_tutor_payment_provider_configs')
@@ -154,7 +197,7 @@ export async function upsertInfinitePayConfig(opts: {
   return {
     config: updated,
     version,
-    api_key_masked: maskApiKeyLast4(blob.api_key_last4),
+    api_key_masked: maskApiKeyLast4(apiKeyLast4),
   };
 }
 
@@ -169,6 +212,8 @@ export function serializeConfigPublic(config: Record<string, unknown> | null, la
     status: config.status,
     handle: pc.handle ?? null,
     default_valid_hours: pc.default_valid_hours ?? 72,
+    infinite_tap_enabled: pc.infinite_tap_enabled === true,
+    doc_number: pc.doc_number ?? null,
     current_version_id: config.current_version_id ?? null,
     has_api_key: Boolean(config.current_version_id),
     api_key_masked: maskApiKeyLast4(last4),

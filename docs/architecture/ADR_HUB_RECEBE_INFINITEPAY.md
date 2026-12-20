@@ -23,3 +23,5 @@ Cobrança online ao tutor é add-on **Petmi Recebe**, não nativo de todos os pl
 - Runbook fundador sem sandbox oficial.
 - Bundle multi-allocation em P1 (mesmo allocate RPC).
 - P2 adiado: UI override por unidade (schema `unit_id` pronto), `plan_included`, billing automático do add-on, allowlist avançada.
+- Canal presencial InfiniteTap: MVP assistido no mesmo add-on (`channel=infinite_tap`). QR HTTPS + claim autenticado; `result_url` não liquida; baixa só em `POST /recebe/tap/intents/:id/confirm`. Discovery: [HUB_RECEBE_INFINITETAP_DISCOVERY.md](./HUB_RECEBE_INFINITETAP_DISCOVERY.md).
+- Plano de implementação (fases e gates): [HUB_RECEBE_INFINITETAP_IMPLEMENTATION_PLAN.md](./HUB_RECEBE_INFINITETAP_IMPLEMENTATION_PLAN.md).

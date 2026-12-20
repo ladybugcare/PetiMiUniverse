@@ -14,6 +14,7 @@ export type HubClinicalPublicDocParties = {
     phone?: string | null;
     email?: string | null;
     address_line?: string | null;
+    photo_url?: string | null;
   };
   pet: {
     name: string;
@@ -94,12 +95,27 @@ export const HubClinicalPublicDocShell: React.FC<HubClinicalPublicDocShellProps>
   return (
     <div className="hub-public-rx-doc">
       <article className="hub-public-rx-doc__sheet">
-        <header className="hub-public-rx-doc__clinic">
-          <strong>{parties.clinic.name || 'Clínica'}</strong>
-          {parties.clinic.address_line ? <span>{parties.clinic.address_line}</span> : null}
-          {parties.clinic.phone ? <span>{parties.clinic.phone}</span> : null}
-          {parties.clinic.email ? <span>{parties.clinic.email}</span> : null}
-          <span className="hub-public-rx-doc__vet-name">{parties.veterinarian.full_name}</span>
+        <header
+          className={
+            parties.clinic.photo_url?.trim()
+              ? 'hub-public-rx-doc__clinic hub-public-rx-doc__clinic--with-logo'
+              : 'hub-public-rx-doc__clinic'
+          }
+        >
+          {parties.clinic.photo_url?.trim() ? (
+            <img
+              className="hub-public-rx-doc__clinic-logo"
+              src={parties.clinic.photo_url.trim()}
+              alt={parties.clinic.name?.trim() ? `Logo de ${parties.clinic.name.trim()}` : 'Logo da clínica'}
+            />
+          ) : null}
+          <div className="hub-public-rx-doc__clinic-text">
+            <strong>{parties.clinic.name || 'Clínica'}</strong>
+            {parties.clinic.address_line ? <span>{parties.clinic.address_line}</span> : null}
+            {parties.clinic.phone ? <span>{parties.clinic.phone}</span> : null}
+            {parties.clinic.email ? <span>{parties.clinic.email}</span> : null}
+            <span className="hub-public-rx-doc__vet-name">{parties.veterinarian.full_name}</span>
+          </div>
         </header>
 
         <h1 className="hub-public-rx-doc__title">{documentTitle}</h1>

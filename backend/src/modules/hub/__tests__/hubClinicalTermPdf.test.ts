@@ -280,4 +280,39 @@ describe('termos clínicos — snapshot e PDF', () => {
     expect(pdfBuffer.slice(0, 5).toString('utf8')).toBe('%PDF-');
     expect(pdfBuffer.length).toBeGreaterThan(500);
   });
+
+  it('streamValidatableClinicalTermPdf gera PDF com logo da clínica', async () => {
+    const png1x1 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAPyklBQ==',
+      'base64',
+    );
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      arrayBuffer: async () => png1x1,
+    } as unknown as globalThis.Response);
+
+    const snapshot = buildClinicalTermSnapshot({
+      templateId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      title: 'Atestado de óbito',
+      category: 'outro',
+      bodyTemplate: 'Atesto para os devidos fins que o {pet} veio a óbito na localidade informada.',
+      documentVersion: 2,
+      hubEncounterId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      petId: parties.pet.id,
+      issuedAt: '2026-12-01T12:00:00.000Z',
+      parties: {
+        ...parties,
+        clinic: { ...parties.clinic, photo_url: 'https://cdn.example/clinics/logo.png' },
+      },
+    });
+
+    try {
+      const { pdfBuffer } = await collectPdf((res) => streamValidatableClinicalTermPdf(res, snapshot));
+      expect(pdfBuffer.slice(0, 5).toString('utf8')).toBe('%PDF-');
+      expect(pdfBuffer.length).toBeGreaterThan(500);
+      expect(fetchSpy).toHaveBeenCalledWith('https://cdn.example/clinics/logo.png');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });
