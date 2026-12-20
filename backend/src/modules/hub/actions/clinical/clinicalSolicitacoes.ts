@@ -228,12 +228,16 @@ function prescriptionLine(item: PrescriptionItemInput): string {
   return bits.filter(Boolean).join(', ');
 }
 
+function withoutUndefined<T extends Record<string, unknown>>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, current]) => current !== undefined)) as T;
+}
+
 function normalizePrescriptionItem(item: PrescriptionItemInput): PrescriptionItemInput {
   const clean = (value?: string) => {
     const next = value?.trim();
     return next || undefined;
   };
-  return {
+  return withoutUndefined({
     medication_name: item.medication_name.trim(),
     presentation: clean(item.presentation),
     concentration: clean(item.concentration),
@@ -244,7 +248,7 @@ function normalizePrescriptionItem(item: PrescriptionItemInput): PrescriptionIte
     duration: clean(item.duration),
     instructions: clean(item.instructions),
     use_route: clean(item.use_route),
-  };
+  });
 }
 
 type PrescriptionRow = {
@@ -487,7 +491,7 @@ export async function applyPrescriptionItems(
 
 function normalizeExam(exam: ExamRequestInput): ExamRequestInput {
   const clean = (value?: string) => value?.trim() || undefined;
-  return {
+  return withoutUndefined({
     exam_type: exam.exam_type.trim(),
     lab_kind: ['external', 'externo', 'laboratorio externo', 'laboratorio_externo'].includes(fold(exam.lab_kind ?? ''))
       ? 'external'
@@ -498,7 +502,7 @@ function normalizeExam(exam: ExamRequestInput): ExamRequestInput {
     fasting_required: exam.fasting_required === true,
     collection_instructions: clean(exam.collection_instructions),
     notes: clean(exam.notes),
-  };
+  });
 }
 
 async function loadEncounterExams(ctx: ActionContext, target: EncounterTarget) {
@@ -666,7 +670,7 @@ export async function applyExamRequests(
 
 function normalizeReferral(input: ReferralInput): ReferralInput {
   const clean = (value?: string) => value?.trim() || undefined;
-  return {
+  return withoutUndefined({
     specialty: input.specialty.trim(),
     referral_reason: input.referral_reason.trim(),
     specialist_name: clean(input.specialist_name),
@@ -674,7 +678,7 @@ function normalizeReferral(input: ReferralInput): ReferralInput {
     clinical_summary: clean(input.clinical_summary),
     priority: input.priority === 'urgent' ? 'urgent' : 'routine',
     notes: clean(input.notes),
-  };
+  });
 }
 
 async function loadEncounterReferrals(ctx: ActionContext, target: EncounterTarget) {

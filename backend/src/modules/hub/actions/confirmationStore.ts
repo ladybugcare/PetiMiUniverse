@@ -24,7 +24,13 @@ export type ConfirmationRecord = {
 const MEMORY = new Map<string, ConfirmationRecord>();
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 
+/**
+ * A forma canônica segue a serialização JSON gravada no banco.
+ * JSON descarta propriedades com valor undefined e grava undefined dentro de array como null.
+ * Se o hash contasse essas propriedades, a confirmação lida de volta do banco não conferiria.
+ */
 function stableStringify(value: unknown): string {
+  if (value === undefined) return 'null';
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);
   }
@@ -32,7 +38,9 @@ function stableStringify(value: unknown): string {
     return `[${value.map((v) => stableStringify(v)).join(',')}]`;
   }
   const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj).sort();
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`;
 }
 
