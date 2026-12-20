@@ -19,6 +19,14 @@ export function isPetmiMcpClinicalHubApprovalRequired(env: NodeJS.ProcessEnv = p
   return String(env.PETMI_MCP_CLINICAL_HUB_APPROVAL ?? '').toLowerCase() === 'true';
 }
 
+/**
+ * Fallback: exige aprovação autenticada no Hub antes de marcar banho/tosa como pronto.
+ * Default desligado — a confirmação acontece na conversa do ChatGPT.
+ */
+export function isPetmiMcpGroomingHubApprovalRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+  return String(env.PETMI_MCP_GROOMING_HUB_APPROVAL ?? '').toLowerCase() === 'true';
+}
+
 /** RBAC da Alexa é obrigatório, salvo desligamento explícito de emergência. */
 export function isAlexaRbacEnforced(env: NodeJS.ProcessEnv = process.env): boolean {
   return String(env.PETMI_ALEXA_ENFORCE_RBAC ?? 'true').toLowerCase() !== 'false';

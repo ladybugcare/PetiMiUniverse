@@ -62,6 +62,7 @@ import {
   consumePendingClinicalStartForPet,
   pendingStartResumePath,
 } from './pendingClinicalStart';
+import { unknownClinicalChartKeys } from './clinicalChartKeys';
 import { HubWorkspacePrescriptions } from './HubWorkspacePrescriptions';
 import { HubWorkspaceExamOrders } from './HubWorkspaceExamOrders';
 import { HubWorkspaceSpecialistReferrals } from './HubWorkspaceSpecialistReferrals';
@@ -720,6 +721,11 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
   const an = (encounter.anamnesis || {}) as Record<string, unknown>;
   const dx = (encounter.diagnosis || {}) as Record<string, unknown>;
   const suspicionsText = String(dx.suspicions ?? '').trim();
+  const unknownChartKeys = unknownClinicalChartKeys({
+    anamnesis: an,
+    physical_exam: pe,
+    diagnosis: dx,
+  });
   const weight = pe.weight_kg != null && pe.weight_kg !== '' ? `${pe.weight_kg} kg` : '—';
   const readOnly = !canWrite || encounter.status === 'completed';
   const completeBlockReason =
@@ -984,6 +990,24 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
             <p className="hub-clientes__muted" style={{ marginTop: 8, marginBottom: 0 }}>
               Comece pela seção Consulta (queixa) ou Anamnese / Exame físico / Diagnóstico.
             </p>
+          </div>
+        ) : null}
+
+        {unknownChartKeys.length > 0 ? (
+          <div className="hub-clinic-banner hub-cws-banner hub-clinic-banner--warning" role="status">
+            <div>
+              <p style={{ margin: 0 }}>
+                <strong>Há dados gravados que esta tela não mostra.</strong> Eles ficaram em campos que o
+                formulário não lê. Copie o conteúdo para o campo certo se ainda for válido.
+              </p>
+              <ul className="hub-cws-unknown-keys">
+                {unknownChartKeys.map((item) => (
+                  <li key={item.path}>
+                    <code>{item.path}</code>: {item.value}
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
         ) : null}
 

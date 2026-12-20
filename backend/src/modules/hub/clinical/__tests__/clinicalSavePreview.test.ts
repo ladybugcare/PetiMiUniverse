@@ -17,4 +17,14 @@ describe('buildClinicalSavePreview', () => {
     expect(preview.text).toMatch(/Campos que não aparecem aqui permanecem como estão/);
     expect(preview.text).not.toMatch(/\{/);
   });
+
+  it('mostra o chip de comportamento com o rótulo do Hub', () => {
+    const preview = buildClinicalSavePreview({
+      operations: [{ op: 'replace', path: 'anamnesis.behavior', value: 'Sociável / tranquilo' }],
+      diff: [{ path: 'anamnesis.behavior_today', before: [], after: ['sociavel'] }],
+    });
+    expect(preview.text).toMatch(/Comportamento nesta consulta/);
+    expect(preview.text).toMatch(/Sociável \/ tranquilo/);
+    expect(preview.text).not.toMatch(/sociavel_tranquilo/);
+  });
 });

@@ -36,6 +36,14 @@ const HubClinicHospitalizationPage: React.FC = () => {
   const [eventSubmitting, setEventSubmitting] = useState(false);
   const [assignBedOpen, setAssignBedOpen] = useState(false);
   const [dischargeOpen, setDischargeOpen] = useState(false);
+  const [syncHint, setSyncHint] = useState('');
+  const [planRefresh, setPlanRefresh] = useState(0);
+  const eventsFingerprintRef = React.useRef('');
+  const dosesFingerprintRef = React.useRef('');
+  const syncReadyRef = React.useRef(false);
+
+  const doseFingerprint = (doses: Array<{ id: string; status: string }>) =>
+    doses.map((item) => `${item.id}:${item.status}`).join('|');
 
   const reload = async () => {
     if (!clinicId || !hospitalizationId) return;
@@ -47,10 +55,19 @@ const HubClinicHospitalizationPage: React.FC = () => {
     setBeds(bedRes.beds ?? []);
     try {
       const ev = await hubClinicalApi.listHospEvents(hospitalizationId, undefined, clinicId);
-      setEvents(ev.events ?? []);
+      const nextEvents = ev.events ?? [];
+      setEvents(nextEvents);
+      eventsFingerprintRef.current = nextEvents.map((item) => item.id).join('|');
     } catch {
       setEvents([]);
     }
+    try {
+      const doses = await hubClinicalApi.listHospMedDoses(hospitalizationId, clinicId);
+      dosesFingerprintRef.current = doseFingerprint(doses.doses ?? []);
+    } catch {
+      dosesFingerprintRef.current = '';
+    }
+    syncReadyRef.current = true;
   };
 
   useEffect(() => {
@@ -59,6 +76,7 @@ const HubClinicHospitalizationPage: React.FC = () => {
       return;
     }
     setLoading(true);
+    syncReadyRef.current = false;
     void reload()
       .catch((e: unknown) => {
         showError((e as Error)?.message || 'Erro ao carregar internação');
@@ -66,6 +84,56 @@ const HubClinicHospitalizationPage: React.FC = () => {
       })
       .finally(() => setLoading(false));
   }, [clinicId, hospitalizationId, canRead]);
+
+  useEffect(() => {
+    if (!canRead || !clinicId || !hospitalizationId) return;
+    let cancelled = false;
+    const syncRemote = async () => {
+      if (cancelled || document.hidden || eventSubmitting || !syncReadyRef.current) return;
+      try {
+        const [ev, doses] = await Promise.all([
+          hubClinicalApi.listHospEvents(hospitalizationId, undefined, clinicId),
+          hubClinicalApi.listHospMedDoses(hospitalizationId, clinicId).catch(() => ({ doses: [] })),
+        ]);
+        if (cancelled) return;
+        const nextEvents = ev.events ?? [];
+        const nextDoses = doses.doses ?? [];
+        const eventFingerprint = nextEvents.map((item) => item.id).join('|');
+        const nextDoseFingerprint = doseFingerprint(nextDoses);
+        if (
+          eventFingerprint === eventsFingerprintRef.current &&
+          nextDoseFingerprint === dosesFingerprintRef.current
+        ) {
+          return;
+        }
+        const previous = new Set(eventsFingerprintRef.current.split('|').filter(Boolean));
+        const added = nextEvents.filter((item) => !previous.has(item.id));
+        eventsFingerprintRef.current = eventFingerprint;
+        dosesFingerprintRef.current = nextDoseFingerprint;
+        setEvents(nextEvents);
+        setPlanRefresh((n) => n + 1);
+        setSyncHint(
+          added.some((item) => item.payload?.source === 'chatgpt')
+            ? 'Atualizado pelo assistente'
+            : 'Ficha atualizada',
+        );
+      } catch {
+        /* polling silencioso: o próximo ciclo tenta de novo */
+      }
+    };
+    const onVisible = () => {
+      if (!document.hidden) void syncRemote();
+    };
+    const timer = window.setInterval(() => void syncRemote(), 4000);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [canRead, clinicId, eventSubmitting, hospitalizationId]);
 
   const addEvent = async (
     kind: HubHospitalizationEventKind,
@@ -96,7 +164,10 @@ const HubClinicHospitalizationPage: React.FC = () => {
         });
       }
       const r = await hubClinicalApi.listHospEvents(hospitalizationId, undefined, clinicId);
-      setEvents(r.events ?? []);
+      const nextEvents = r.events ?? [];
+      setEvents(nextEvents);
+      eventsFingerprintRef.current = nextEvents.map((item) => item.id).join('|');
+      if (kind === 'medication') setPlanRefresh((n) => n + 1);
       showSuccess('Evento registrado');
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Erro ao registrar evento');
@@ -135,6 +206,7 @@ const HubClinicHospitalizationPage: React.FC = () => {
       <button type="button" className="hub-clientes__link-btn hub-hosp-detail__back" onClick={() => navigate(-1)}>
         <ArrowLeft size={16} aria-hidden /> Voltar
       </button>
+      {syncHint ? <p className="hub-hosp-detail__sync">{syncHint}</p> : null}
 
       <header className="hub-hosp-detail__hero">
         <div className="hub-hosp-detail__hero-top">
@@ -196,6 +268,7 @@ const HubClinicHospitalizationPage: React.FC = () => {
           isActive={isActive}
           defaultIncludesMedication={Boolean(hosp.daily_includes_medication)}
           canCreateLookups={canWrite}
+          refreshToken={planRefresh}
         />
       ) : null}
 

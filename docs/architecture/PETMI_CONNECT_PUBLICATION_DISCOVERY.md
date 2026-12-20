@@ -26,7 +26,7 @@ O conector atual usa DCR mínimo, PKCE, refresh e revogação. Gaps para publica
 
 ## Planos, mobile e voz
 
-Writes de MCP customizado dependem de plano ChatGPT elegível e, na prática, do web. Aprovação de escrita sensível acontece na página autenticada do PetMi, não no ditado.
+Writes de MCP customizado dependem de plano ChatGPT elegível e, na prática, do web. Atualizar atendimento aberto e marcar banho/tosa como pronto confirmam na conversa. O fallback autenticado no PetMi fica nas flags `PETMI_MCP_CLINICAL_HUB_APPROVAL` e `PETMI_MCP_GROOMING_HUB_APPROVAL`.
 
 ## Alexa
 

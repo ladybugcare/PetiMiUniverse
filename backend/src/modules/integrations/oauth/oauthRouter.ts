@@ -286,6 +286,34 @@ function confirmationSummary(record: {
       diff_text: 'Esta ação altera o estágio do atendimento do salão para pronto.',
     };
   }
+  if (record.actionId === 'clinical.record_hospitalization_event') {
+    const pet = String(record.payload.pet_name || 'o pet');
+    return {
+      summary: `Registrar na ficha de internação de ${pet}.`,
+      diff_text: 'Esta ação acrescenta um evento na ficha. Não dá alta e não lança cobrança.',
+    };
+  }
+  if (record.actionId === 'clinical.complete_hospitalization_dose') {
+    const pet = String(record.payload.pet_name || 'o pet');
+    return {
+      summary: `Registrar dose do plano de ${pet}.`,
+      diff_text: 'Esta ação marca uma dose que já existe no plano de hoje.',
+    };
+  }
+  if (record.actionId === 'grooming.add_extra') {
+    const pet = String(record.payload.pet_name || 'o pet');
+    const addon = String(record.payload.addon_name || 'o adicional');
+    return {
+      summary:
+        record.payload.mode === 'request'
+          ? `Pedir ${addon} para ${pet}.`
+          : `Lançar ${addon} em ${pet}.`,
+      diff_text:
+        record.payload.mode === 'request'
+          ? 'Esta ação pede o serviço à recepção. Ela autoriza com o tutor e inclui na comanda.'
+          : 'Esta ação inclui o adicional na comanda do banho e tosa.',
+    };
+  }
   const diff = Array.isArray(record.frozenPatch?.diff)
     ? (record.frozenPatch?.diff as Array<{ path: string; before: unknown; after: unknown }>)
     : [];

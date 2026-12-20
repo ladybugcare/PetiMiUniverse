@@ -23,6 +23,8 @@ import {
   type ClinicalOperation,
 } from '../../clinical/clinicalOperations';
 import { writeClinicalEncounter } from '../../clinical/encounterClinicalWriteService';
+import { clinicalFieldCatalogForMcp } from '../../clinical/clinicalFieldCatalog';
+import { normalizeChatgptOperations } from '../../clinical/clinicalNormalize';
 import {
   createClinicalContext,
   getBoundDraft,
@@ -32,6 +34,18 @@ import {
   saveDraftOperations,
   touchDraft,
 } from '../../clinical/clinicalDraftStore';
+import { listActiveHospitalizationCensus } from './hospitalizationCensus';
+import { loadHospitalizationChart } from './hospitalizationChart';
+import {
+  applyHospitalizationDose,
+  applyHospitalizationEvent,
+  confirmHospitalizationWrite,
+  HOSPITALIZATION_EVENT_KINDS,
+  hospitalizationWriteCatalog,
+  previewHospitalizationDose,
+  previewHospitalizationEvent,
+  stableHospitalizationPayload,
+} from './hospitalizationWrites';
 import type { ActionContext, ActionResult } from '../types';
 
 export const CLINICAL_IDS = {
@@ -49,6 +63,12 @@ export const CLINICAL_IDS = {
   weightHistory: 'clinical.get_weight_history',
   listExams: 'clinical.list_exams',
   listPrescriptions: 'clinical.list_prescriptions',
+  listHospitalizations: 'clinical.list_hospitalizations',
+  getHospitalization: 'clinical.get_hospitalization',
+  recordHospitalizationEvent: 'clinical.record_hospitalization_event',
+  cancelHospitalizationEvent: 'clinical.cancel_hospitalization_event',
+  completeHospitalizationDose: 'clinical.complete_hospitalization_dose',
+  cancelHospitalizationDose: 'clinical.cancel_hospitalization_dose',
 } as const;
 
 const clinicalOpSchema = z.object({
@@ -166,6 +186,7 @@ async function openContextForPet(
       draft_id: created.draft.id,
       clinical_revision: created.context.clinicalRevision,
       draft_revision: created.draft.draftRevision,
+      field_catalog: clinicalFieldCatalogForMcp(),
     },
   };
 }
@@ -334,6 +355,7 @@ export function registerClinicalActions(): void {
         chart: document,
         draft_operations: loaded.bound.draft.operations,
         preview: preview.ok ? preview.document : document,
+        field_catalog: clinicalFieldCatalogForMcp(),
       };
       if (isPetmiMcpUiEnabled()) {
         data.ui = {
@@ -354,7 +376,7 @@ export function registerClinicalActions(): void {
   registerAction({
     id: CLINICAL_IDS.patchDraft,
     description:
-      'Aplica operações no rascunho do servidor. Não grava o prontuário. Complementar informação existente usa append. Corrigir conteúdo usa replace. Campos omitidos não são apagados. Hipóteses e conclusões só com texto ditado pelo veterinário. Sem CID.',
+      'Aplica operações no rascunho do servidor. Não grava o prontuário. Use somente os paths de field_catalog. Texto: append complementa, replace corrige. Chips diet_types e behavior_today: add marca e remove desmarca; um rótulo como “Sociável / tranquilo” vira a chave sociavel. Chip único usa a chave canônica: dor leve é mild, TPC < 2 s é lt2. Não invente campo. Campos omitidos não são apagados. Hipóteses e conclusões só com texto ditado pelo veterinário. Sem CID.',
     kind: 'write',
     inputSchema: boundIdSchema.extend({
       draft_revision: z.number().int().nonnegative(),
@@ -374,7 +396,11 @@ export function registerClinicalActions(): void {
     ) {
       const loaded = await boundDraft(ctx, input);
       if (!loaded.ok) return loaded.error;
-      const nextOps = [...loaded.bound.draft.operations, ...input.operations];
+      const incoming = normalizeChatgptOperations(input.operations);
+      if (!incoming.ok) return { status: 'validation_error', message: incoming.message };
+      const combined = normalizeChatgptOperations([...loaded.bound.draft.operations, ...incoming.operations]);
+      if (!combined.ok) return { status: 'validation_error', message: combined.message };
+      const nextOps = combined.operations;
       const preview = applyClinicalOperations(documentFromEncounter(loaded.chart), nextOps, {
         source: 'chatgpt',
       });
@@ -738,4 +764,212 @@ export function registerClinicalActions(): void {
       return { status: 'executed', message: 'Prescrições existentes.', data: { prescriptions: data ?? [] } };
     },
   });
+
+  registerAction({
+    id: CLINICAL_IDS.listHospitalizations,
+    description:
+      'Lista os pets já internados nesta unidade: nome, leito, motivo e desde quando. Somente leitura. Não interna, não dá alta e não abre ficha de quem ainda não está internado. Se informar pet_name, filtra esse pet e pede desambiguação se houver homônimo.',
+    kind: 'read',
+    inputSchema: z.object({ pet_name: z.string().min(1).optional() }),
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'none',
+    readOnlyHint: true,
+    async handler(ctx, input: { pet_name?: string }) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      return listActiveHospitalizationCensus(ctx, input.pet_name);
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.getHospitalization,
+    description:
+      'Mostra a ficha de um pet já internado nesta unidade: leito, motivo, últimos eventos, plano de medicação vigente e doses de hoje, inclusive as atrasadas. Somente leitura. Não interna, não dá alta, não registra evento e não administra dose. Informe pet_name. Se houver homônimo, use hospitalization_id devolvido pelo censo.',
+    kind: 'read',
+    inputSchema: z.object({
+      pet_name: z.string().min(1).optional(),
+      hospitalization_id: z.string().uuid().optional(),
+    }),
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'none',
+    readOnlyHint: true,
+    async handler(ctx, input: { pet_name?: string; hospitalization_id?: string }) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      const chart = await loadHospitalizationChart(ctx, input);
+      if (chart.status !== 'executed' || !chart.data) return chart;
+      return { ...chart, data: { ...chart.data, record_catalog: hospitalizationWriteCatalog() } };
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.recordHospitalizationEvent,
+    description:
+      'Prepara um registro na ficha de pet já internado: vitais, alimentação, fluido, enfermagem, nota ou medicação avulsa. Não grava na primeira chamada. Use as chaves do Hub. Medicação do plano não entra aqui: use complete_hospitalization_dose. Mostre o resumo e peça confirmação nesta conversa. Só chame de novo com os mesmos dados e confirmation_id depois da confirmação. Não interna, não dá alta e não lança cobrança.',
+    kind: 'write',
+    inputSchema: z.object({
+      pet_name: z.string().min(1).optional(),
+      hospitalization_id: z.string().uuid().optional(),
+      kind: z.enum(HOSPITALIZATION_EVENT_KINDS),
+      payload: z.record(z.string(), z.unknown()),
+      confirmation_id: z.string().uuid().optional(),
+    }),
+    permissions: ['hub.clinic.write'],
+    confirmationPolicy: 'server_challenge',
+    readOnlyHint: false,
+    destructiveHint: true,
+    async handler(
+      ctx,
+      input: {
+        pet_name?: string;
+        hospitalization_id?: string;
+        kind: (typeof HOSPITALIZATION_EVENT_KINDS)[number];
+        payload: Record<string, unknown>;
+        confirmation_id?: string;
+      },
+    ) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      const preview = await previewHospitalizationEvent(ctx, input);
+      if (!preview.ok) return preview.result;
+      return confirmHospitalizationWrite(ctx, {
+        actionId: CLINICAL_IDS.recordHospitalizationEvent,
+        confirmationId: input.confirmation_id,
+        preview: preview.preview,
+        petName: preview.petName,
+        payload: {
+          pet_name: preview.petName,
+          hospitalization_id: preview.hospitalizationId,
+          kind: preview.kind,
+          event_payload: preview.payload,
+        },
+        entityIds: { hospitalization_id: preview.hospitalizationId },
+        samePayload: (pending) =>
+          String(pending.hospitalization_id || '') === preview.hospitalizationId &&
+          String(pending.kind || '') === preview.kind &&
+          stableHospitalizationPayload(pending.event_payload ?? {}) === stableHospitalizationPayload(preview.payload),
+        changedMessage: 'O registro mudou depois da preparação. Peça a confirmação de novo.',
+        apply: (frozen) =>
+          applyHospitalizationEvent(ctx, {
+            hospitalizationId: String(frozen.hospitalization_id || preview.hospitalizationId),
+            petName: preview.petName,
+            kind: (frozen.kind as typeof preview.kind) || preview.kind,
+            payload: (frozen.event_payload as Record<string, unknown>) || preview.payload,
+          }),
+      });
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.completeHospitalizationDose,
+    description:
+      'Prepara a administração de uma dose que já existe no plano de hoje. Não grava na primeira chamada. outcome: administered ou not_administered. Não administrada exige reason_code. Mostre o resumo e peça confirmação nesta conversa. Só chame de novo com os mesmos dados e confirmation_id. Não cria ordem nova e não usa medicação avulsa.',
+    kind: 'write',
+    inputSchema: z.object({
+      pet_name: z.string().min(1).optional(),
+      hospitalization_id: z.string().uuid().optional(),
+      dose_id: z.string().uuid().optional(),
+      medication_name: z.string().min(1).optional(),
+      time: z.string().min(1).optional(),
+      outcome: z.enum(['administered', 'not_administered']),
+      reason_code: z.string().min(1).optional(),
+      notes: z.string().min(1).optional(),
+      confirmation_id: z.string().uuid().optional(),
+    }),
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'server_challenge',
+    readOnlyHint: false,
+    destructiveHint: true,
+    async handler(
+      ctx,
+      input: {
+        pet_name?: string;
+        hospitalization_id?: string;
+        dose_id?: string;
+        medication_name?: string;
+        time?: string;
+        outcome: 'administered' | 'not_administered';
+        reason_code?: string;
+        notes?: string;
+        confirmation_id?: string;
+      },
+    ) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      const preview = await previewHospitalizationDose(ctx, input);
+      if (!preview.ok) return preview.result;
+      return confirmHospitalizationWrite(ctx, {
+        actionId: CLINICAL_IDS.completeHospitalizationDose,
+        confirmationId: input.confirmation_id,
+        preview: preview.preview,
+        petName: preview.petName,
+        payload: {
+          pet_name: preview.petName,
+          hospitalization_id: preview.hospitalizationId,
+          dose_id: preview.doseId,
+          outcome: preview.outcome,
+          reason_code: preview.reasonCode,
+          notes: preview.notes,
+        },
+        entityIds: { hospitalization_id: preview.hospitalizationId },
+        samePayload: (pending) =>
+          String(pending.dose_id || '') === preview.doseId &&
+          String(pending.outcome || '') === preview.outcome &&
+          String(pending.reason_code || '') === String(preview.reasonCode || '') &&
+          String(pending.notes || '') === String(preview.notes || ''),
+        changedMessage: 'A dose mudou depois da preparação. Peça a confirmação de novo.',
+        apply: (frozen) =>
+          applyHospitalizationDose(ctx, {
+            hospitalizationId: String(frozen.hospitalization_id || preview.hospitalizationId),
+            petName: preview.petName,
+            doseId: String(frozen.dose_id || preview.doseId),
+            outcome: (frozen.outcome as typeof preview.outcome) || preview.outcome,
+            reasonCode: frozen.reason_code == null ? preview.reasonCode : String(frozen.reason_code),
+            notes: frozen.notes == null ? preview.notes : String(frozen.notes),
+            confirmationId: input.confirmation_id || preview.doseId,
+          }),
+      });
+    },
+  });
+
+  const cancelHospitalizationWrite = (actionId: string, targetActionId: string, message: string) => {
+    registerAction({
+      id: actionId,
+      description: message,
+      kind: 'write',
+      inputSchema: z.object({ confirmation_id: z.string().uuid() }),
+      permissions: ['hub.clinic.read'],
+      confirmationPolicy: 'none',
+      readOnlyHint: false,
+      async handler(ctx, input: { confirmation_id: string }) {
+        if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+        const pending = await getConfirmation(input.confirmation_id);
+        if (!pending || pending.actionId !== targetActionId) {
+          return { status: 'invalid_state', message: 'Confirmação não encontrada.' };
+        }
+        if (pending.userId !== ctx.userId || pending.clinicId !== ctx.clinicId || pending.unitId !== ctx.unitId) {
+          return { status: 'forbidden', message: 'A confirmação não pertence a esta conta.' };
+        }
+        if (pending.connectionId && ctx.connectionId && pending.connectionId !== ctx.connectionId) {
+          return { status: 'forbidden', message: 'A confirmação pertence a outra conexão.' };
+        }
+        if (pending.status === 'consumed') {
+          return { status: 'invalid_state', message: 'Esta confirmação já foi utilizada.' };
+        }
+        await expireConfirmation(input.confirmation_id);
+        return {
+          status: 'executed',
+          message: 'Confirmação cancelada. Nada foi gravado na ficha.',
+          data: { confirmation_id: pending.id },
+        };
+      },
+    });
+  };
+
+  cancelHospitalizationWrite(
+    CLINICAL_IDS.cancelHospitalizationEvent,
+    CLINICAL_IDS.recordHospitalizationEvent,
+    'Cancela a confirmação pendente de registro na ficha de internação, sem gravar.',
+  );
+  cancelHospitalizationWrite(
+    CLINICAL_IDS.cancelHospitalizationDose,
+    CLINICAL_IDS.completeHospitalizationDose,
+    'Cancela a confirmação pendente de administração de dose, sem gravar.',
+  );
 }

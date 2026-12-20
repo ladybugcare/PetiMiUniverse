@@ -1,16 +1,11 @@
+import {
+  ARRAY_ENUM_PATHS,
+  CHIP_LABELS,
+  CLINICAL_FIELD_LABELS,
+  ENUM_PATHS,
+} from './clinicalFieldCatalog';
+import { normalizeChatgptOperations } from './clinicalNormalize';
 import type { ClinicalOperation } from './clinicalOperations';
-
-const PATH_LABELS: Record<string, string> = {
-  chief_complaint: 'Queixa principal',
-  summary_notes: 'Notas',
-  'anamnesis.history': 'História',
-  'anamnesis.diet': 'Alimentação',
-  'physical_exam.temperature_c': 'Temperatura',
-  'physical_exam.weight_kg': 'Peso',
-  'physical_exam.heart_rate': 'Frequência cardíaca',
-  'diagnosis.suspicions': 'Hipóteses',
-  'diagnosis.notes': 'Diagnóstico',
-};
 
 const OP_LABELS: Record<ClinicalOperation['op'], string> = {
   append: 'Complementar',
@@ -21,14 +16,22 @@ const OP_LABELS: Record<ClinicalOperation['op'], string> = {
 };
 
 function pathLabel(path: string): string {
-  return PATH_LABELS[path] ?? path;
+  return CLINICAL_FIELD_LABELS[path] ?? path;
 }
 
-function formatValue(value: unknown): string {
+function chipLabel(path: string, key: string): string {
+  if (path === 'physical_exam.hydration' && key === 'leve') return 'Desidratação leve';
+  if (path === 'physical_exam.general_state' && key === 'apatico') return 'Apático';
+  if ((path === 'anamnesis.pain' || path === 'physical_exam.pain') && CHIP_LABELS[key]) return CHIP_LABELS[key];
+  if ((ENUM_PATHS[path] || ARRAY_ENUM_PATHS[path]) && CHIP_LABELS[key]) return CHIP_LABELS[key];
+  return key;
+}
+
+function formatValue(path: string, value: unknown): string {
   if (value == null || value === '') return '(vazio)';
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return chipLabel(path, value);
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (Array.isArray(value)) return value.map((item) => String(item)).join(', ');
+  if (Array.isArray(value)) return value.map((item) => chipLabel(path, String(item))).join(', ');
   try {
     return JSON.stringify(value);
   } catch {
@@ -37,11 +40,13 @@ function formatValue(value: unknown): string {
 }
 
 export function describeClinicalOperations(operations: ClinicalOperation[]): string[] {
-  return operations.map((operation) => {
+  const normalized = normalizeChatgptOperations(operations);
+  const rows = normalized.ok ? normalized.operations : operations;
+  return rows.map((operation) => {
     const label = pathLabel(operation.path);
     const verb = OP_LABELS[operation.op] ?? operation.op;
     if (operation.op === 'clear') return `${verb} ${label}.`;
-    return `${verb} ${label}: ${formatValue(operation.value)}`;
+    return `${verb} ${label}: ${formatValue(operation.path, operation.value)}`;
   });
 }
 
@@ -50,7 +55,7 @@ export function formatClinicalDiff(
 ): string[] {
   return diff.map((item) => {
     const label = pathLabel(item.path);
-    return `${label}: ${formatValue(item.before)} → ${formatValue(item.after)}`;
+    return `${label}: ${formatValue(item.path, item.before)} → ${formatValue(item.path, item.after)}`;
   });
 }
 

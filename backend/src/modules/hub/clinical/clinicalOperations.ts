@@ -3,8 +3,10 @@ import {
   ARRAY_PATHS,
   ENUM_PATHS,
   isClinicalPath,
+  isKnownClinicalPath,
   MCP_FORBIDDEN_PATHS,
 } from './clinicalFieldCatalog';
+import { normalizeChatgptOperations } from './clinicalNormalize';
 
 export type ClinicalOpName = 'append' | 'replace' | 'clear' | 'add' | 'remove';
 
@@ -99,12 +101,21 @@ export function applyClinicalOperations(
   opts?: { source?: 'hub_ui' | 'chatgpt' | 'system' },
 ): ApplyOpsResult {
   if (!operations.length) return { ok: false, message: 'Nenhuma operação clínica informada.' };
+  let ops = operations;
+  if (opts?.source === 'chatgpt') {
+    const normalized = normalizeChatgptOperations(operations);
+    if (!normalized.ok) return normalized;
+    ops = normalized.operations;
+  }
   const doc = cloneDoc(current);
   const changedPaths: string[] = [];
 
-  for (const operation of operations) {
+  for (const operation of ops) {
     const path = String(operation.path || '').trim();
     if (!isClinicalPath(path)) return { ok: false, message: `Caminho clínico inválido: ${path}` };
+    if (opts?.source === 'chatgpt' && !isKnownClinicalPath(path)) {
+      return { ok: false, message: `Campo clínico desconhecido: ${path}. Use somente os campos do catálogo do Hub.` };
+    }
     if (opts?.source === 'chatgpt' && MCP_FORBIDDEN_PATHS.has(path)) {
       return { ok: false, message: 'CID não pode ser gravado pelo assistente.' };
     }

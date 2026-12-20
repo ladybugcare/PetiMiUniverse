@@ -57,6 +57,9 @@ describe('mcp security contracts', () => {
     expect(isPetmiMcpClinicalEnabled()).toBe(false);
     const names = listMcpTools().map((t) => t.name);
     expect(names.some((n) => n.startsWith('clinical.'))).toBe(false);
+    expect(names).not.toContain('clinical.list_hospitalizations');
+    expect(names).not.toContain('clinical.get_hospitalization');
+    expect(names).not.toContain('clinical.record_hospitalization_event');
     expect(names).toContain('auth.whoami');
     const called = await callMcpTool({
       name: 'clinical.open_context',
@@ -84,6 +87,14 @@ describe('mcp security contracts', () => {
     expect(ready?.annotations.readOnlyHint).toBe(false);
     expect(ready?.annotations.destructiveHint).toBe(true);
     expect(ready?.annotations.openWorldHint).toBe(false);
+    expect(ready?.description).toMatch(/nesta conversa/);
+    expect(ready?.description).not.toMatch(/confirm-ui|oauth\/confirm/i);
+    expect(tools.some((t) => t.name === 'grooming.cancel_mark_ready')).toBe(true);
+    expect(tools.some((t) => t.name === 'grooming.get_attendance')).toBe(true);
+    expect(tools.some((t) => t.name === 'grooming.set_checklist_item')).toBe(true);
+    expect(tools.some((t) => t.name === 'grooming.add_extra')).toBe(true);
+    expect(scopeAllowsAction(['petmi.grooming.read'], 'grooming.get_attendance')).toBe(true);
+    expect(scopeAllowsAction(['petmi.grooming.read'], 'grooming.add_extra')).toBe(false);
   });
 
   it('reabrir contexto clínico não reusa replay de idempotência', async () => {
@@ -181,6 +192,19 @@ describe('mcp security contracts', () => {
     resetActionsRegistrationForTests();
     const names = listMcpTools().map((t) => t.name);
     expect(names).toContain('clinical.open_context');
+    expect(names).toContain('clinical.list_hospitalizations');
+    expect(names).toContain('clinical.get_hospitalization');
+    expect(scopeAllowsAction(['petmi.clinical.read'], 'clinical.list_hospitalizations')).toBe(true);
+    expect(scopeAllowsAction(['petmi.clinical.read'], 'clinical.get_hospitalization')).toBe(true);
+    expect(scopeAllowsAction(['petmi.grooming.read'], 'clinical.list_hospitalizations')).toBe(false);
+    expect(scopeAllowsAction(['petmi.grooming.read'], 'clinical.get_hospitalization')).toBe(false);
+    expect(names).toContain('clinical.record_hospitalization_event');
+    expect(names).toContain('clinical.complete_hospitalization_dose');
+    expect(scopeAllowsAction(['petmi.clinical.read'], 'clinical.record_hospitalization_event')).toBe(false);
+    expect(scopeAllowsAction(['petmi.clinical.write'], 'clinical.record_hospitalization_event')).toBe(true);
+    expect(scopeAllowsAction(['petmi.clinical.write'], 'clinical.complete_hospitalization_dose')).toBe(true);
+    expect(scopeAllowsAction(['petmi.clinical.read'], 'clinical.cancel_hospitalization_event')).toBe(false);
+    expect(scopeAllowsAction(['petmi.clinical.write'], 'clinical.cancel_hospitalization_dose')).toBe(true);
     expect(names).toContain('clinical.confirm_save');
     expect(names).toContain('clinical.cancel_save');
     expect(names).toContain('auth.whoami');

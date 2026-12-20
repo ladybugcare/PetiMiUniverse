@@ -1319,6 +1319,12 @@
   gap: 6px;
 }
 
+.hub-hosp-detail__sync {
+  margin: 0;
+  color: #5e4a6a;
+  font-size: 13px;
+}
+
 .hub-hosp-detail__hero {
   background: #fff;
   border: 1px solid var(--hc-border, #e8ddd8);
@@ -1884,6 +1890,17 @@
   align-items: center;
   gap: 12px;
   font-size: 14px;
+}
+
+.hub-clinic-banner--warning {
+  background: #fef9c3;
+  border: 1px solid #fde047;
+  color: #713f12;
+}
+
+.hub-cws-unknown-keys {
+  margin: 8px 0 0;
+  padding-left: 18px;
 }
 
 .hub-clinic-queue {

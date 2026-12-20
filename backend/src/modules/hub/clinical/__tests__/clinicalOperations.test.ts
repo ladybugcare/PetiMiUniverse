@@ -64,6 +64,66 @@ describe('applyClinicalOperations', () => {
     expect(result.ok).toBe(false);
   });
 
+  it('assistente marca chip de comportamento no campo que o Hub lê', () => {
+    const result = applyClinicalOperations(
+      base,
+      [{ op: 'replace', path: 'anamnesis.behavior', value: 'sociavel_tranquilo' }],
+      { source: 'chatgpt' },
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.document.anamnesis.behavior_today).toEqual(['sociavel']);
+      expect(result.document.anamnesis.behavior).toBeUndefined();
+    }
+  });
+
+  it('assistente converte rótulo e alias para a chave do Hub', () => {
+    const result = applyClinicalOperations(
+      base,
+      [
+        { op: 'replace', path: 'anamnesis.behavior_today', value: 'Sociável / tranquilo' },
+        { op: 'replace', path: 'anamnesis.pain_level', value: 'leve' },
+        { op: 'replace', path: 'physical_exam.heart_rate_bpm', value: '120 bpm' },
+        { op: 'replace', path: 'physical_exam.capillary_refill_time', value: '< 2 s' },
+        { op: 'add', path: 'anamnesis.diet_types', value: 'Ração úmida' },
+      ],
+      { source: 'chatgpt' },
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.document.anamnesis.behavior_today).toEqual(['sociavel']);
+      expect(result.document.anamnesis.pain).toBe('mild');
+      expect(result.document.physical_exam.heart_rate).toBe(120);
+      expect(result.document.physical_exam.crt).toBe('lt2');
+      expect(result.document.anamnesis.diet_types).toEqual(['racao_seca', 'racao_umida']);
+    }
+  });
+
+  it('assistente não grava campo inventado', () => {
+    const invented = applyClinicalOperations(
+      base,
+      [{ op: 'replace', path: 'anamnesis.chief_complaint_details', value: 'desde ontem' }],
+      { source: 'chatgpt' },
+    );
+    expect(invented.ok).toBe(true);
+    if (invented.ok) expect(invented.document.anamnesis.chief_complaint_detail).toBe('desde ontem');
+
+    const unknown = applyClinicalOperations(
+      base,
+      [{ op: 'replace', path: 'anamnesis.campo_inventado', value: 'x' }],
+      { source: 'chatgpt' },
+    );
+    expect(unknown.ok).toBe(false);
+  });
+
+  it('Hub continua podendo gravar chave estrutural fora do catálogo do assistente', () => {
+    const result = applyClinicalOperations(base, [
+      { op: 'replace', path: 'anamnesis.campo_legado', value: 'fica' },
+    ]);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.document.anamnesis.campo_legado).toBe('fica');
+  });
+
   it('patch legado vira replace só das chaves presentes', () => {
     const ops = operationsFromLegacyPatch({ anamnesis: { history: 'novo' } });
     expect(ops).toEqual([{ op: 'replace', path: 'anamnesis.history', value: 'novo' }]);

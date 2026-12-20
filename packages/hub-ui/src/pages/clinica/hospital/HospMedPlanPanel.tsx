@@ -42,6 +42,7 @@ type Props = {
   isActive: boolean;
   defaultIncludesMedication?: boolean;
   canCreateLookups?: boolean;
+  refreshToken?: number;
 };
 
 type DraftForm = {
@@ -129,6 +130,7 @@ const HospMedPlanPanel: React.FC<Props> = ({
   isActive,
   defaultIncludesMedication = false,
   canCreateLookups = false,
+  refreshToken = 0,
 }) => {
   const { showError, showSuccess } = useAlert();
   const { hasPermission } = usePermissions();
@@ -174,6 +176,13 @@ const HospMedPlanPanel: React.FC<Props> = ({
       .catch((e: unknown) => showError((e as Error)?.message || 'Erro ao carregar plano de medicação'))
       .finally(() => setLoading(false));
   }, [reload, showError]);
+
+  useEffect(() => {
+    if (!refreshToken) return;
+    void reload().catch(() => {
+      /* polling silencioso: o próximo ciclo tenta de novo */
+    });
+  }, [refreshToken, reload]);
 
   useEffect(() => {
     if (!clinicId || orderPanel == null) return;

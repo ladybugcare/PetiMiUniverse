@@ -97,7 +97,7 @@ async function loadServiceTypeChecklistOverrides(
   return serviceTypeIds.map((id) => byId.get(id) ?? null);
 }
 
-async function resolveDrawerChecklistTemplate(
+export async function resolveDrawerChecklistTemplate(
   clinicId: string,
   serviceTypeIds: string[],
 ): Promise<ChecklistTemplateItem[]> {
@@ -106,7 +106,7 @@ async function resolveDrawerChecklistTemplate(
   return resolveSessionChecklistTemplate({ groupTemplate, serviceTypeOverrides: overrides });
 }
 
-async function groomingParentTypeIdsForAppointment(
+export async function groomingParentTypeIdsForAppointment(
   clinicId: string,
   appointmentId: string,
   groomingTypeSet: Set<string>,
@@ -133,7 +133,7 @@ async function groomingParentTypeIdsForAppointment(
   return [...ids];
 }
 
-async function getGroomingTypeIdSet(clinicId: string): Promise<Set<string>> {
+export async function getGroomingTypeIdSet(clinicId: string): Promise<Set<string>> {
   const { data, error } = await supabaseAdmin
     .from('hub_service_types')
     .select('id')
@@ -144,7 +144,7 @@ async function getGroomingTypeIdSet(clinicId: string): Promise<Set<string>> {
   return new Set((data ?? []).map((r: { id: string }) => r.id));
 }
 
-async function listRequestableGroomingServices(
+export async function listRequestableGroomingServices(
   clinicId: string,
   excludeTypeIds: string[],
 ): Promise<
@@ -171,7 +171,7 @@ async function listRequestableGroomingServices(
     .sort((a, b) => Number(a.is_addon) - Number(b.is_addon) || a.name.localeCompare(b.name, 'pt-BR'));
 }
 
-async function listAvailableAddonsForParents(
+export async function listAvailableAddonsForParents(
   clinicId: string,
   parentServiceTypeIds: string[],
 ): Promise<Array<{ id: string; name: string; sale_amount: number | null; pricing_matrix: unknown }>> {

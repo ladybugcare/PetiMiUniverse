@@ -10,6 +10,7 @@ Implementação da Fase 2. Tools clínicas nascem desligadas (`PETMI_MCP_CLINICA
 | `PETMI_MCP_CLINICAL_ENABLED` | off | Catálogo clínico e escopos clínicos |
 | `PETMI_CLINICAL_REVISION_ENFORCE` | on | PATCH clínico sem `expected_revision` falha fechado |
 | `PETMI_MCP_CLINICAL_HUB_APPROVAL` | off | Fallback: volta a exigir aprovação autenticada no Hub antes do `confirm_save` clínico |
+| `PETMI_MCP_GROOMING_HUB_APPROVAL` | off | Fallback: volta a exigir aprovação autenticada no Hub antes de marcar banho/tosa como pronto |
 | `PETMI_MCP_UI_ENABLED` | off | Metadados de UI no `get_draft` |
 | `PETMI_ALEXA_ENFORCE_RBAC` | on | `checkPermission` no actor da Alexa. `false` só para emergência |
 | `PETMI_OAUTH_REDIRECT_ALLOWLIST` | ChatGPT + localhost | Prefixos aceitos de `redirect_uri` |
@@ -21,7 +22,7 @@ Implementação da Fase 2. Tools clínicas nascem desligadas (`PETMI_MCP_CLINICA
 - Encounter de outra clínica, outra unidade ou `unit_id` nulo não entra no assistente.
 - Idempotência: header `Idempotency-Key` ou hash de conexão + tool + argumentos + janela. O id JSON-RPC não é a chave.
 - `auth.whoami` identifica a conta OAuth da credencial: e-mail, estabelecimento, unidade, permissões e ambiente. Não aceita seletor de conta.
-- `grooming.mark_ready` no MCP ignora `confirmed` do modelo e continua exigindo aprovação autenticada no Hub. A Alexa continua no ConfirmIntent.
+- `grooming.mark_ready` no MCP ignora `confirmed` do modelo. A primeira chamada só prepara. A gravação acontece depois da confirmação na conversa, com `confirmation_id`. Recusa: `grooming.cancel_mark_ready`. A Alexa continua no ConfirmIntent.
 - `grooming.finish_bath_hint` só lê o estágio. Não marca pronto.
 
 ### Mudança: aprovação externa → confirmação no ChatGPT
@@ -37,7 +38,13 @@ Agora, **somente** a atualização de atendimento clínico em andamento pode ser
 
 O payload apresentado não pode ser reenviado nem alterado na confirmação. Campo omitido não apaga informação existente. `append` complementa; `replace` corrige.
 
-Essa confirmação **não** vale para finalizar, reabrir, emitir receita, solicitar exame, excluir registro nem marcar banho como pronto.
+A confirmação no ChatGPT vale para atualizar atendimento clínico em andamento, marcar banho/tosa como pronto, lançar adicional ou pedir serviço à recepção e, na internação já ativa, registrar evento ou dose do plano. **Não** vale para internar, dar alta, prescrever, finalizar, reabrir, emitir receita, solicitar exame nem excluir registro.
+
+A fila de banho e tosa devolve pet, estágio, horário e serviço. `grooming.get_attendance` mostra checklist e, conforme a permissão, adicionais para lançar ou serviços para pedir à recepção. `grooming.set_checklist_item` só marca item existente. `grooming.add_extra` congela pet, sessão, serviço, tipo e modo; a gravação espera a confirmação na conversa. Quem tem `hub.appointments.write` lança na comanda. Quem só opera a fila pede o serviço à recepção, como no Hub. Recusa: `grooming.cancel_add_extra`.
+
+`clinical.list_hospitalizations` lista só internações ativas da unidade: pet, leito, motivo e desde quando. `clinical.get_hospitalization` lê a ficha desse internado: eventos recentes, plano vigente, doses de hoje e o catálogo de registro. `clinical.record_hospitalization_event` e `clinical.complete_hospitalization_dose` congelam o registro e só gravam depois da confirmação na conversa. Medicação do plano não entra como evento avulso. Administrar dose usa o mesmo fluxo do Hub, inclusive a cobrança prevista da medicação do plano. A ficha aberta no Hub consulta eventos e doses a cada 4 s e mostra “Atualizado pelo assistente” quando o registro veio do ChatGPT. Não interna, não dá alta e não prescreve. Ficam atrás da mesma flag clínica.
+
+Marcar pronto: `grooming.mark_ready` congela pet e sessão, com validade de 5 min e uso único. O profissional confirma na conversa. A segunda chamada exige o mesmo `pet_name` e o `confirmation_id`. Se o estágio ou a sessão mudou, nada é gravado.
 
 ### O que o cliente MCP garante de fato
 
@@ -53,7 +60,7 @@ Mitigações que o servidor aplica mesmo assim:
 - auditoria com origem `chatgpt`
 - confirmação restrita a atendimento `waiting` / `in_progress`
 
-Se o cliente não oferecer confirmação adequada, ligar `PETMI_MCP_CLINICAL_HUB_APPROVAL=true`. O fallback reusa a aprovação autenticada já existente em `/oauth/confirm-ui`, agora com resumo legível. Não há tela nova no Hub.
+Se o cliente não oferecer confirmação adequada, ligar `PETMI_MCP_CLINICAL_HUB_APPROVAL=true` ou `PETMI_MCP_GROOMING_HUB_APPROVAL=true`. O fallback reusa a aprovação autenticada já existente em `/oauth/confirm-ui`, agora com resumo legível. Não há tela nova no Hub.
 
 ## Persistência clínica
 
@@ -62,6 +69,8 @@ Se o cliente não oferecer confirmação adequada, ligar `PETMI_MCP_CLINICAL_HUB
 Conflito devolve 409 e preserva o texto local no Hub e o rascunho no servidor.
 
 Operações: `append`, `replace`, `clear`, `add`, `remove`.
+
+O assistente só grava campos do formulário do Hub. `open_context` e `get_draft` devolvem `field_catalog`. Rótulo e alias são convertidos para a chave canônica: “Sociável / tranquilo” vira `anamnesis.behavior_today` com `sociavel`; dor “leve” vira `mild`. Chip de lista usa `add`/`remove`. Campo inventado é recusado. Se um prontuário antigo ainda tiver chave que a tela não lê, o Hub mostra o conteúdo para o profissional copiar.
 
 O Hub aberto consulta a revisão a cada 4 s e ao voltar o foco. Realtime do Supabase não foi ligado: no preprod, `hub_encounters` está fora da publication `supabase_realtime`, sem RLS e sem policies. Publicar a tabela sem RLS vazaria alteração clínica. Sem alteração local pendente, o formulário atualiza sozinho e mostra “Atualizado pelo assistente”. Com digitação não salva, o conflito preserva o texto local. Finalizar envia `expected_revision` e recusa formulário desatualizado.
 
