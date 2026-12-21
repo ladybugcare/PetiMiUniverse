@@ -37,8 +37,8 @@ Não há sandbox InfinitePay. Link e Tap usam pagamento real.
 
 1. Ligar `HUB_RECEBE_TAP_ENABLED=true` e o toggle da clínica.
 2. No caixa, abrir Pagamento → Aproximação, escolher crédito/débito e gerar o QR HTTPS.
-3. No celular da clínica, entrar no Hub, ler o QR, abrir o InfinitePay e cobrar ≥ R$ 1,00.
-4. O retorno do app só atualiza o status. No desktop, conferir NSU/AUT e **Confirmar e lançar**.
+3. No celular da clínica, ler o QR. O login no Hub não é exigido nessa página. Tocar em **Abrir InfinitePay** e cobrar ≥ R$ 1,00.
+4. O retorno do app só atualiza o status e deve mostrar que foi registrado. No desktop, conferir NSU/AUT preenchidos a partir do retorno e usar **Confirmar e lançar**. Se o retorno não for registrado, o celular oferece nova tentativa de envio.
 5. Cancelar o QR **não** desfaz cobrança já iniciada no InfinitePay.
 6. Estornar no App InfinitePay se o teste não deve permanecer cobrado.
 

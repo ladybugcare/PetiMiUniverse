@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'react-qr-code';
 import {
   Check,
@@ -127,6 +127,8 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
   const [transaction, setTransaction] = useState<HubRecebeTapTransaction | null>(null);
   const [confirmNsu, setConfirmNsu] = useState('');
   const [confirmAut, setConfirmAut] = useState('');
+  const nsuEdited = useRef(false);
+  const autEdited = useRef(false);
 
   const firstName = useMemo(() => guardianFirstName(customer?.name), [customer?.name]);
   const showTap = shouldShowTapCta({ sourceType, tapEnabled, canCreate });
@@ -168,8 +170,8 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
       setHandoff(status.handoff);
       setTransaction(status.transaction);
       const payload = status.handoff?.return_payload || {};
-      if (payload.nsu) setConfirmNsu((prev) => prev || String(payload.nsu));
-      if (payload.aut) setConfirmAut((prev) => prev || String(payload.aut));
+      if (payload.nsu && !nsuEdited.current) setConfirmNsu(String(payload.nsu));
+      if (payload.aut && !autEdited.current) setConfirmAut(String(payload.aut));
       return status;
     },
     [applyIntent, clinicId],
@@ -226,6 +228,13 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
     setConfirmCancel(false);
     void loadOpenIntent();
   }, [open, loadOpenIntent]);
+
+  useEffect(() => {
+    nsuEdited.current = false;
+    autEdited.current = false;
+    setConfirmNsu('');
+    setConfirmAut('');
+  }, [intent?.id]);
 
   useEffect(() => {
     if (!open || !isTapIntent || !intent?.id || transaction) return;
@@ -584,13 +593,19 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
                     className="hub-clientes__input"
                     placeholder="NSU"
                     value={confirmNsu}
-                    onChange={(e) => setConfirmNsu(e.target.value)}
+                    onChange={(e) => {
+                      nsuEdited.current = true;
+                      setConfirmNsu(e.target.value);
+                    }}
                   />
                   <input
                     className="hub-clientes__input"
                     placeholder="AUT (opcional)"
                     value={confirmAut}
-                    onChange={(e) => setConfirmAut(e.target.value)}
+                    onChange={(e) => {
+                      autEdited.current = true;
+                      setConfirmAut(e.target.value);
+                    }}
                   />
                   <button
                     type="button"

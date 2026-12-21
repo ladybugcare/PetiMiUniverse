@@ -65,14 +65,19 @@ export function buildTapHandoffUrl(token: string, env: NodeJS.ProcessEnv = proce
   return `${base}/hub/recebe/tap/${encodeURIComponent(token)}`;
 }
 
-export function buildTapReturnUrl(handoffId: string, env: NodeJS.ProcessEnv = process.env): string {
+export function buildTapReturnUrl(
+  handoffId: string,
+  env: NodeJS.ProcessEnv = process.env,
+  returnCredential?: string | null,
+): string {
   const base = hubWebBaseUrl(env);
   if (!base) {
     throw Object.assign(new Error('HUB_WEB_URL é obrigatória para o retorno InfiniteTap'), {
       status: 503,
     });
   }
-  return `${base}/hub/recebe/tap/retorno?handoff=${encodeURIComponent(handoffId)}`;
+  const url = `${base}/hub/recebe/tap/retorno?handoff=${encodeURIComponent(handoffId)}`;
+  return returnCredential ? `${url}&rt=${encodeURIComponent(returnCredential)}` : url;
 }
 
 export function buildInfiniteTapDeeplink(opts: {
@@ -107,6 +112,9 @@ const RETURN_KEYS = [
   'handle',
   'merchant_document',
   'warning',
+  'amount',
+  'payment_method',
+  'installments',
 ] as const;
 
 export function sanitizeTapReturnPayload(input: Record<string, unknown>): Record<string, string> {

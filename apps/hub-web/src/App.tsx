@@ -127,26 +127,8 @@ const router = createBrowserRouter(
       <Route path="/validar-exame" element={<ValidateExamOrderPage />} />
       <Route path="/encaminhamento/:token" element={<PublicSpecialistReferralPage />} />
       <Route path="/validar-encaminhamento" element={<ValidateSpecialistReferralPage />} />
-      <Route
-        path="/hub/recebe/tap/retorno"
-        element={
-          <HubProtectedRoute>
-            <HubOnboardingGuard>
-              <HubRecebeTapReturnPage />
-            </HubOnboardingGuard>
-          </HubProtectedRoute>
-        }
-      />
-      <Route
-        path="/hub/recebe/tap/:token"
-        element={
-          <HubProtectedRoute>
-            <HubOnboardingGuard>
-              <HubRecebeTapBridgePage />
-            </HubOnboardingGuard>
-          </HubProtectedRoute>
-        }
-      />
+      <Route path="/hub/recebe/tap/retorno" element={<HubRecebeTapReturnPage />} />
+      <Route path="/hub/recebe/tap/:token" element={<HubRecebeTapBridgePage />} />
       <Route
         path="/hub/onboarding/clinica"
         element={

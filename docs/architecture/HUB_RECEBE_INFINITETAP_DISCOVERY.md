@@ -292,15 +292,82 @@ Preencher depois da execução. Não marcar passa/falha sem evidência.
 
 | Spike | Data | Aparelho / conta | Resultado | Evidência |
 |-------|------|------------------|-----------|-----------|
-| S1 result_url HTTPS | | | pendente | |
+| S1 result_url HTTPS | 20/12/2026 | Produção, estabelecimento do Giovanni | parcial | O pagamento foi aprovado e o NSU apareceu na tela de retorno do PetMi Hub. A API de produção não recebeu `POST /api/hub/recebe/tap/handoffs/return`, então o retorno exibido não foi persistido. |
 | S2 payment_check Tap | | | pendente | |
 | S3 resposta InfinitePay | | | pendente | |
-| S4 matriz QR/deeplink | | | pendente | |
-| S5 retorno ao Hub | | | pendente | |
+| S4 matriz QR/deeplink | 20/12/2026 | Produção, estabelecimento do Giovanni | parcial | O QR foi gerado (`POST /api/hub/recebe/tap/intents` 201 às 20:46) e o celular fez o claim (`POST /api/hub/recebe/tap/handoffs/claim` 200 às 20:47). A matriz completa de iOS e Android não foi registrada. |
+| S5 retorno ao Hub | 20/12/2026 | Produção, estabelecimento do Giovanni | parcial | O celular voltou à tela do Hub e mostrou o NSU. O desktop consultou o intent até 21:05, sem chamada de confirmação. O preenchimento do campo de confirmação não ocorreu, porque o retorno não chegou à API. |
 | S6 handle/doc_number | | | pendente | |
 | S7 débito | | | pendente | |
-| S8 sessão no celular | | | pendente | |
+| S8 sessão no celular | 20/12/2026 | Produção, estabelecimento do Giovanni | observado | O celular precisou estar autenticado no Hub. Houve `POST /auth/login` 200 às 20:47, dois segundos antes do claim. Antes disso, às 20:43, claim sem autenticação respondeu 401. |
 
-**Decisão após spikes:** MVP assistido · ou P1 com baixa automática.  
+**Decisão após spikes:** MVP assistido. A baixa automática continua fora, porque não há prova server-to-server do Tap.  
 **Responsável:**  
-**Observações:**
+**Observações:** teste real em produção em 20/12/2026, com o InfiniteTap habilitado somente para o estabelecimento do Giovanni. A API de produção estava no commit `ee381fa7`.
+
+## Teste real em produção — 20/12/2026
+
+O teste foi feito no estabelecimento do Giovanni. O pagamento por aproximação foi aprovado, e o NSU foi exibido na tela do PetMi Hub depois do retorno da InfinitePay.
+
+### O que o teste validou
+
+- A criação da cobrança por aproximação respondeu 201 às 20:46, no intent `94dcb6fa-8e66-4d8d-b045-84e6e2b81510`.
+- O celular entrou no Hub às 20:47 e o claim do QR respondeu 200 às 20:47.
+- O pagamento foi aprovado na InfinitePay.
+- A tela de retorno do Hub exibiu o NSU recebido na URL.
+- O retorno não lançou o pagamento. Não houve `POST /api/hub/recebe/tap/intents/:id/confirm`.
+- O desktop continuou consultando `GET /api/hub/recebe/tap/intents/94dcb6fa-8e66-4d8d-b045-84e6e2b81510` até 21:05.
+
+### O que permanece pendente
+
+- `POST /api/hub/recebe/tap/handoffs/return` não aparece nos logs da API de produção. O NSU mostrado na tela de retorno não foi gravado em `hub_payment_tap_handoffs.return_payload`.
+- Por isso o polling do desktop não tinha NSU nem AUT persistidos para preencher o formulário **Confirmar e lançar**.
+- A lista exata de parâmetros devolvidos pela InfinitePay neste pagamento não ficou registrada no servidor. A tela de retorno lê `nsu` da URL e mostra esse valor. Os demais campos previstos no código são `order_id`, `aut`, `card_brand`, `handle`, `merchant_document` e `warning`.
+- Valor, meio de pagamento e parcelas não fazem parte dos parâmetros de retorno tratados pelo código. Eles existem no snapshot da cobrança criada pelo Hub.
+- S2, S3, S6 e S7 continuam sem evidência.
+- A confirmação manual e a baixa financeira deste pagamento não foram executadas nos logs observados.
+
+### NSU e campo de confirmação
+
+A página `/hub/recebe/tap/retorno` mostra `NSU` a partir do parâmetro da URL. Ela só envia o retorno à API quando encontra a clínica da sessão e o identificador do handoff. O identificador vem de `handoff` na URL ou de `sessionStorage`.
+
+O painel do caixa preenche os campos NSU e AUT somente com `handoff.return_payload`, devolvido por `GET /api/hub/recebe/tap/intents/:id`. Como o retorno não foi persistido, o campo permaneceu vazio. Depois de atualizar a página ou reabrir o painel, o NSU exibido apenas na URL do celular continua indisponível para o formulário.
+
+A gravação do retorno também exige usuário autenticado, a mesma clínica e, quando houver, o mesmo usuário que fez o claim. O handoff precisa estar `claimed` ou `returned`.
+
+### Autenticação no celular
+
+As rotas `/hub/recebe/tap/:token` e `/hub/recebe/tap/retorno` ficam dentro de `HubProtectedRoute`. As APIs de claim e retorno exigem autenticação e `hub.recebe.create`.
+
+A arquitetura de autorização temporária pelo token opaco foi aprovada. A implementação local da Fase 1 está descrita abaixo e ainda não foi publicada.
+
+## Implementação local — Fase 1: handoff público e persistência do retorno
+
+Decisões implementadas no código local:
+
+- As páginas `/hub/recebe/tap/:token` e `/hub/recebe/tap/retorno` ficaram fora do login do Hub.
+- As APIs públicas ficam em `/api/public/recebe/tap/handoffs/preview`, `/claim` e `/return`, com o limite de requisições das rotas públicas do Recebe.
+- Abrir a página do QR apenas consulta valor, meio e parcelas. O token só é consumido quando o usuário toca em **Abrir InfinitePay**.
+- O claim continua atômico, de `pending` para `claimed`. O aparelho guarda uma chave local, e o servidor guarda somente o hash dessa chave. O mesmo aparelho recupera o link depois de recarregar. Outro aparelho recebe “QR InfiniteTap já foi usado”.
+- A clínica precisa continuar com o add-on ativo, o kill switch do ambiente ligado e a aproximação habilitada na própria clínica.
+- A URL de retorno dos novos claims inclui o identificador do handoff e uma credencial opaca `rt`, derivada para aquele handoff e válida por 24 horas. Essa credencial não abre nem consome o QR.
+- Handoffs já emitidos em produção, cuja URL de retorno contém apenas o identificador do handoff, continuam aceitos para registrar o retorno quando o handoff já foi usado.
+- O retorno grava `order_id`, `nsu`, `aut`, `card_brand`, `handle`, `merchant_document`, `warning` e, se vierem, `amount`, `payment_method` e `installments`.
+- Repetir o mesmo retorno não cria novo evento. Se um retorno posterior trouxer valor diferente, o primeiro valor permanece e a divergência fica registrada para auditoria.
+- A consulta autenticada do caixa remove os metadados internos e mascara o documento do estabelecimento.
+- A tela do celular só informa que o retorno foi registrado depois da confirmação da API. Em caso de falha, oferece **Tentar enviar novamente**.
+- O caixa preenche NSU e AUT a partir do retorno persistido e não substitui um campo alterado pelo operador. A confirmação continua manual e autenticada.
+- O retorno público não cria transação e não aloca pagamento.
+
+Compatibilidade: não há migration nova na Fase 1. As credenciais e o vínculo do aparelho ficam como metadados internos em `hub_payment_tap_handoffs.return_payload`.
+
+Ainda pendente de homologação: repetir o pagamento real no estabelecimento do Giovanni depois da publicação e conferir se o NSU persistido aparece no campo de confirmação do caixa. A publicação e qualquer alteração de flag dependem de autorização.
+
+### Gaps financeiros que continuam abertos
+
+- A confirmação trata um NSU já registrado na clínica como repetição, sem conferir se ele pertence à mesma cobrança. Se esse NSU estiver alocado em outra cobrança, a resposta pode indicar sucesso sem lançar a cobrança atual.
+- Repetir a confirmação de uma transação que ficou sem alocação ou em revisão devolve a transação existente e não tenta alocar de novo.
+- **Tentar alocar**, na resolução de pendência, chama a alocação sem o meio de pagamento. Sem meio conhecido, o mapeamento pode lançar a pendência como Pix.
+- A tela envia na confirmação o valor, o meio e as parcelas copiados da própria cobrança. Essa comparação não detecta diferença em relação ao comprovante.
+- Pagamento tardio depois de cancelamento ou expiração gera revisão no backend, mas a tela só oferece confirmação enquanto a cobrança está aberta.
+- Depois da confirmação, o intent continua aberto até expirar e pode bloquear nova cobrança na mesma comanda.

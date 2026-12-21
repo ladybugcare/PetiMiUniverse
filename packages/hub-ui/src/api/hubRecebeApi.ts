@@ -165,6 +165,57 @@ export const hubRecebeApi = {
     }>;
   },
 
+  previewPublicTapHandoff(token: string) {
+    return apiRequest('/api/public/recebe/tap/handoffs/preview', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }) as Promise<{
+      handoff_id: string;
+      status: string;
+      expires_at: string;
+      amount_cents: number;
+      payment_method: 'credit' | 'debit';
+      installments: number;
+      expired: boolean;
+      intent_open: boolean;
+    }>;
+  },
+
+  claimPublicTapHandoff(token: string, deviceKey: string) {
+    return apiRequest('/api/public/recebe/tap/handoffs/claim', {
+      method: 'POST',
+      body: JSON.stringify({ token, device_key: deviceKey }),
+    }) as Promise<{
+      handoff_id: string;
+      status: string;
+      amount_cents: number;
+      payment_method: 'credit' | 'debit';
+      installments: number;
+      deeplink: string;
+      recovered: boolean;
+    }>;
+  },
+
+  returnPublicTapHandoff(body: {
+    handoff_id: string;
+    return_credential?: string;
+    order_id?: string;
+    nsu?: string;
+    aut?: string;
+    card_brand?: string;
+    handle?: string;
+    merchant_document?: string;
+    warning?: string;
+    amount?: string;
+    payment_method?: string;
+    installments?: string;
+  }) {
+    return apiRequest('/api/public/recebe/tap/handoffs/return', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }) as Promise<{ persisted: true; allocated: false; idempotent: boolean; conflict: boolean }>;
+  },
+
   returnTapHandoff(body: {
     clinic_id: string;
     handoff_id: string;

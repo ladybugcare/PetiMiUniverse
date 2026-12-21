@@ -7,7 +7,6 @@ import {
   buildTapReturnUrl,
   generateTapToken,
   hashTapToken,
-  sanitizeTapReturnPayload,
   type TapPaymentMethod,
 } from './recebeTapLogic.js';
 import { isRecebeTapFeatureEnabled } from './recebeTapFeatureFlag.js';
@@ -17,7 +16,7 @@ export async function expireTapHandoffsLazy(clinicId: string, intentId?: string)
     .from('hub_payment_tap_handoffs')
     .update({ status: 'expired', updated_at: new Date().toISOString() })
     .eq('clinic_id', clinicId)
-    .in('status', ['pending', 'claimed'])
+    .eq('status', 'pending')
     .lt('expires_at', new Date().toISOString());
   if (intentId) q = q.eq('intent_id', intentId);
   await q;
@@ -192,48 +191,24 @@ export async function recordTapReturn(opts: {
   if (handoff.claimed_by_user_id && String(handoff.claimed_by_user_id) !== opts.actorUserId) {
     throw Object.assign(new Error('Retorno InfiniteTap de outro operador'), { status: 403 });
   }
-  const sanitized = sanitizeTapReturnPayload(opts.payload);
-  const { data: updated, error } = await supabaseAdmin
+  const { recordPublicTapReturn, publicTapReturnPayload } = await import('./recebeTapPublicService.js');
+  const recorded = await recordPublicTapReturn({
+    handoffId: String(handoff.id),
+    credential: null,
+    payload: opts.payload,
+    authenticatedClinicId: opts.clinicId,
+  });
+  const { data: updated } = await supabaseAdmin
     .from('hub_payment_tap_handoffs')
-    .update({
-      status: 'returned',
-      return_payload: sanitized,
-      updated_at: new Date().toISOString(),
-    })
+    .select('*')
     .eq('id', handoff.id)
     .eq('clinic_id', opts.clinicId)
-    .in('status', ['claimed', 'returned'])
-    .select('*')
     .maybeSingle();
-  if (error) throw error;
   if (!updated) {
     throw Object.assign(new Error('Handoff InfiniteTap não está apto para retorno'), { status: 409 });
   }
-
-  await supabaseAdmin.from('hub_payment_intent_events').insert({
-    clinic_id: opts.clinicId,
-    intent_id: handoff.intent_id,
-    event_type: 'tap_return_received',
-    details_sanitized: { ...sanitized, allocated: false },
-  });
-
-  try {
-    const { enqueueRecebeInbox } = await import('./recebeInbox.js');
-    await enqueueRecebeInbox({
-      source: 'tap_return',
-      clinicId: opts.clinicId,
-      eventType: 'tap_return',
-      payload: {
-        ...sanitized,
-        order_nsu: sanitized.order_id || null,
-        transaction_nsu: sanitized.nsu || null,
-        handoff_id: handoff.id,
-        intent_id: handoff.intent_id,
-      },
-    });
-  } catch {
-    /* inbox é auditoria; o retorno visual não depende dela */
-  }
+  updated.return_payload = publicTapReturnPayload(updated.return_payload);
+  void recorded;
 
   return { handoff: updated, allocated: false as const };
 }
@@ -311,5 +286,9 @@ export async function getTapIntentStatus(opts: { clinicId: string; intentId: str
     .limit(1)
     .maybeSingle();
 
-  return { intent, handoff: handoff ?? null, transaction: txn ?? null };
+  const { publicTapReturnPayload } = await import('./recebeTapPublicService.js');
+  const visibleHandoff = handoff
+    ? { ...handoff, return_payload: publicTapReturnPayload(handoff.return_payload) }
+    : null;
+  return { intent, handoff: visibleHandoff, transaction: txn ?? null };
 }
