@@ -399,7 +399,7 @@ test.describe('settle staging — UI ficha / estorno por TX', () => {
     await expect(page.getByRole('heading', { name: /Comanda/i }).first()).toBeVisible({
       timeout: 90_000,
     });
-    const receber = page.getByRole('button', { name: /^Receber saldo$/i }).first();
+    const receber = page.getByRole('button', { name: /^Cobrar$/i }).first();
     await expect(receber).toBeVisible({ timeout: 45_000 });
     await receber.click();
     await expect(page.getByText(/Receber agora|Saldo|Cobrança|Liquidar/i).first()).toBeVisible({
@@ -476,7 +476,7 @@ test.describe('settle staging — UI ficha / estorno por TX', () => {
       await expect(page).toHaveURL(new RegExp(`/hub/financeiro/comanda/${comandaId}`), {
         timeout: 60_000,
       });
-      await page.getByRole('button', { name: /^Receber saldo$/i }).first().click();
+      await page.getByRole('button', { name: /^Cobrar$/i }).first().click();
     }
     await expect(page.getByText(/Receber agora|Saldo|Cobrança|Liquidar|Pagamento/i).first()).toBeVisible({
       timeout: 30_000,

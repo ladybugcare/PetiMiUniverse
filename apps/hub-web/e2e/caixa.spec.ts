@@ -79,7 +79,7 @@ test.describe('caixa — cobrança multi-serviço', () => {
       await method.selectOption('cash');
     }
 
-    await page.getByRole('button', { name: 'Confirmar' }).click();
+    await page.getByRole('button', { name: 'Confirmar recebimento' }).click();
     await expect(page.getByText(/Pagamento registrado/i).first()).toBeVisible({ timeout: 20_000 });
   });
 });
