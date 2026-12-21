@@ -363,11 +363,31 @@ Compatibilidade: não há migration nova na Fase 1. As credenciais e o vínculo 
 
 Ainda pendente de homologação: repetir o pagamento real no estabelecimento do Giovanni depois da publicação e conferir se o NSU persistido aparece no campo de confirmação do caixa. A publicação e qualquer alteração de flag dependem de autorização.
 
-### Gaps financeiros que continuam abertos
+### Gaps financeiros identificados na auditoria anterior
 
-- A confirmação trata um NSU já registrado na clínica como repetição, sem conferir se ele pertence à mesma cobrança. Se esse NSU estiver alocado em outra cobrança, a resposta pode indicar sucesso sem lançar a cobrança atual.
-- Repetir a confirmação de uma transação que ficou sem alocação ou em revisão devolve a transação existente e não tenta alocar de novo.
-- **Tentar alocar**, na resolução de pendência, chama a alocação sem o meio de pagamento. Sem meio conhecido, o mapeamento pode lançar a pendência como Pix.
-- A tela envia na confirmação o valor, o meio e as parcelas copiados da própria cobrança. Essa comparação não detecta diferença em relação ao comprovante.
-- Pagamento tardio depois de cancelamento ou expiração gera revisão no backend, mas a tela só oferece confirmação enquanto a cobrança está aberta.
-- Depois da confirmação, o intent continua aberto até expirar e pode bloquear nova cobrança na mesma comanda.
+- A confirmação tratava um NSU já registrado na clínica como repetição, sem conferir se ele pertencia à mesma cobrança.
+- Repetir a confirmação de uma transação sem alocação devolvia a transação existente e não tentava alocar de novo.
+- **Tentar alocar**, na resolução de pendência, chamava a alocação sem o meio de pagamento.
+- A tela enviava na confirmação o valor, o meio e as parcelas copiados da própria cobrança.
+- Pagamento tardio depois de cancelamento ou expiração não tinha caminho na tela.
+- Depois da confirmação, o intent continuava aberto até expirar.
+- A criação não conferia se os recebíveis pertenciam à comanda.
+- O cancelamento genérico não cancelava os handoffs do Tap.
+
+## Implementação local — Fase 2: integridade financeira
+
+- NSU já registrado em outra cobrança da mesma clínica é recusado com `TAP_NSU_COLLISION` e gera pendência `nsu_collision`. A cobrança atual não é apresentada como lançada.
+- Repetir o NSU da mesma cobrança devolve o resultado já alocado. Se a transação ficou `unallocated` ou `partially_allocated`, a confirmação tenta alocar novamente com o meio gravado na transação. Transação em `needs_review` continua em revisão.
+- **Tentar alocar** usa o meio gravado na transação ou, no Tap, o meio do snapshot da cobrança. Se o meio não puder ser identificado, a pendência permanece aberta e não é lançada como Pix.
+- A criação do Tap e do checkout por link recusa recebível que não pertence à comanda. No lote, o recebível precisa constar nos itens do lote.
+- A confirmação exige valor, meio e parcelas informados a partir do comprovante. A tela mostra os dados esperados da cobrança como referência e não os envia como se fossem os dados do comprovante.
+- Divergência de valor, meio, parcelas, NSU, AUT, conta ou documento, aviso do retorno e retornos conflitantes seguem para revisão, sem alocação.
+- Cobrança cancelada, expirada ou substituída pode ser reaberta no painel para confirmação tardia, que gera revisão.
+- Depois da confirmação e da alocação concluída, o intent passa para `completed`.
+- Nova cobrança por Tap ou link é bloqueada enquanto a mesma origem tiver pagamento confirmado sem alocação, em revisão ou com estorno externo pendente.
+- O cancelamento genérico de um intent Tap também cancela seus handoffs e recusa o cancelamento quando já existe pagamento confirmado.
+- O caixa pode registrar um estorno feito no aplicativo InfinitePay. O registro marca a transação como `refund_reported` e abre a pendência `external_refund`, tratada pelas ações já existentes no Financeiro.
+
+Migration necessária antes da publicação desta fase: `backend/database_migrations/petimi_hub/224_hub_recebe_tap_intent_completed.sql`, que acrescenta o status `completed`. Ela não foi aplicada.
+
+A baixa continua dependente de **Confirmar e lançar**, por usuário autenticado. O retorno do navegador não liquida pagamento.

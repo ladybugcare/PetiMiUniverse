@@ -31,7 +31,7 @@ import {
   recordTapReturn,
   reissueTapHandoff,
 } from './recebeTapHandoffService.js';
-import { confirmTapPayment } from './recebeTapConfirmService.js';
+import { confirmTapPayment, reportTapExternalRefund } from './recebeTapConfirmService.js';
 
 function clinicIdFrom(req: Request): string {
   const raw = req.body?.clinic_id || req.query?.clinic_id || req.params?.clinicId;
@@ -585,6 +585,27 @@ export const postConfirmRecebeTapIntent = asyncHandler(async (req: Request, res:
       installments: parsed.data.installments,
       handle: parsed.data.handle,
       merchantDocument: parsed.data.merchant_document,
+      actorUserId: req.user?.id ?? null,
+    });
+    res.json(out);
+  } catch (e: unknown) {
+    return sendRecebeError(res, e);
+  }
+});
+
+/** POST /api/hub/recebe/tap/intents/:id/external-refund — estorno feito no app InfinitePay */
+export const postRecebeTapExternalRefund = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = z
+    .object({ clinic_id: z.string().uuid(), notes: z.string().min(5).max(500) })
+    .safeParse(req.body);
+  if (!parsed.success) throw new ValidationError('Informe a evidência do estorno, com pelo menos 5 caracteres');
+  const intentId = String(req.params.id || '');
+  if (!intentId) throw new ValidationError('id do intent é obrigatório');
+  try {
+    const out = await reportTapExternalRefund({
+      clinicId: parsed.data.clinic_id,
+      intentId,
+      notes: parsed.data.notes,
       actorUserId: req.user?.id ?? null,
     });
     res.json(out);

@@ -7,6 +7,10 @@ import {
 } from './recebeConfigService.js';
 import { getTutorPaymentProvider } from './providers/infinitePayProvider.js';
 import { fetchPostedAndLineRefundByReceivableIds } from '../hubFinanceLedger.js';
+import {
+  assertNoUnresolvedPaymentForSource,
+  assertReceivablesBelongToSource,
+} from './recebeSourceOwnership.js';
 
 function backendPublicUrl(): string {
   return String(process.env.BACKEND_PUBLIC_URL || process.env.API_PUBLIC_URL || '').replace(/\/$/, '');
@@ -230,6 +234,23 @@ export async function cancelLocalRecebeIntent(opts: {
     throw Object.assign(new Error(`Status ${status} não permite cancelamento`), { status: 409 });
   }
 
+  if (String(intent.channel) === 'infinite_tap') {
+    const { data: txn } = await supabaseAdmin
+      .from('hub_payment_provider_transactions')
+      .select('id')
+      .eq('intent_id', opts.intentId)
+      .eq('clinic_id', opts.clinicId)
+      .limit(1)
+      .maybeSingle();
+    if (txn) {
+      throw Object.assign(new Error('Não é possível cancelar: o pagamento já foi confirmado'), {
+        status: 409,
+      });
+    }
+    const { cancelTapHandoffsForIntent } = await import('./recebeTapHandoffService.js');
+    await cancelTapHandoffsForIntent(opts.clinicId, opts.intentId);
+  }
+
   const { data: updated, error: uErr } = await supabaseAdmin
     .from('hub_payment_intents')
     .update({ status: 'cancelled_locally', updated_at: new Date().toISOString() })
@@ -283,6 +304,18 @@ export async function createOrReusePaymentIntent(opts: {
   if (!receivables?.length) {
     throw Object.assign(new Error('Recebíveis não encontrados'), { status: 404 });
   }
+  await assertReceivablesBelongToSource({
+    clinicId: opts.clinicId,
+    sourceType: opts.sourceType,
+    sourceId: opts.sourceId,
+    receivableIds: opts.receivableIds,
+    receivables,
+  });
+  await assertNoUnresolvedPaymentForSource({
+    clinicId: opts.clinicId,
+    sourceType: opts.sourceType,
+    sourceId: opts.sourceId,
+  });
 
   const openRecs = receivables.filter((r) => !['cancelled', 'refunded', 'paid'].includes(String(r.status)));
   if (!openRecs.length) {

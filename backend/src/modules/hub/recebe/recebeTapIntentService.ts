@@ -4,6 +4,10 @@ import { fetchPostedAndLineRefundByReceivableIds } from '../hubFinanceLedger.js'
 import { getClinicInfinitePayConfig, type ProviderPublicConfig } from './recebeConfigService.js';
 import { assertRecebeCreateAccess } from './recebeEntitlements.js';
 import { expireOpenIntentsLazy } from './recebeIntentService.js';
+import {
+  assertNoUnresolvedPaymentForSource,
+  assertReceivablesBelongToSource,
+} from './recebeSourceOwnership.js';
 import { isRecebeTapFeatureEnabled } from './recebeTapFeatureFlag.js';
 import { issueTapHandoff } from './recebeTapHandoffService.js';
 import {
@@ -69,6 +73,18 @@ export async function createTapIntent(opts: {
   if (!receivables?.length) {
     throw Object.assign(new Error('Recebíveis não encontrados'), { status: 404 });
   }
+  await assertReceivablesBelongToSource({
+    clinicId: opts.clinicId,
+    sourceType: 'comanda',
+    sourceId: opts.sourceId,
+    receivableIds: opts.receivableIds,
+    receivables,
+  });
+  await assertNoUnresolvedPaymentForSource({
+    clinicId: opts.clinicId,
+    sourceType: 'comanda',
+    sourceId: opts.sourceId,
+  });
 
   const openRecs = receivables.filter(
     (r) => !['cancelled', 'refunded', 'paid'].includes(String(r.status)),

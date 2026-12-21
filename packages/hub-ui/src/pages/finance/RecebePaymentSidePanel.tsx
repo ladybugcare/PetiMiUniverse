@@ -129,6 +129,10 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
   const [confirmAut, setConfirmAut] = useState('');
   const nsuEdited = useRef(false);
   const autEdited = useRef(false);
+  const [receiptAmount, setReceiptAmount] = useState('');
+  const [receiptMethod, setReceiptMethod] = useState<'' | 'credit' | 'debit'>('');
+  const [receiptInstallments, setReceiptInstallments] = useState('');
+  const receiptEdited = useRef(false);
 
   const firstName = useMemo(() => guardianFirstName(customer?.name), [customer?.name]);
   const showTap = shouldShowTapCta({ sourceType, tapEnabled, canCreate });
@@ -171,7 +175,19 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
       setTransaction(status.transaction);
       const payload = status.handoff?.return_payload || {};
       if (payload.nsu && !nsuEdited.current) setConfirmNsu(String(payload.nsu));
+      else if (status.transaction?.transaction_nsu && !nsuEdited.current) {
+        setConfirmNsu(String(status.transaction.transaction_nsu));
+      }
       if (payload.aut && !autEdited.current) setConfirmAut(String(payload.aut));
+      if (!receiptEdited.current) {
+        if (payload.amount && Number.isFinite(Number(payload.amount))) {
+          setReceiptAmount((Number(payload.amount) / 100).toFixed(2).replace('.', ','));
+        }
+        const returnedMethod = String(payload.payment_method || '').toLowerCase();
+        if (returnedMethod === 'debit' || returnedMethod === 'debit_card') setReceiptMethod('debit');
+        if (returnedMethod === 'credit' || returnedMethod === 'credit_card') setReceiptMethod('credit');
+        if (payload.installments) setReceiptInstallments(String(payload.installments));
+      }
       return status;
     },
     [applyIntent, clinicId],
@@ -185,22 +201,46 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
       setTapEnabled(Boolean(status.tap_enabled));
       const { intents } = await hubRecebeApi.listIntents(clinicId, sourceType, sourceId);
       const openTap = intents.find((i) => i.status === 'open' && i.channel === 'infinite_tap') || null;
-      const openIntent =
+      const latestTap =
         openTap ||
+        intents.find(
+          (i) =>
+            i.channel === 'infinite_tap' &&
+            ['cancelled_locally', 'expired', 'superseded', 'completed'].includes(String(i.status)),
+        ) ||
+        null;
+      const hasOpen = intents.some((i) => i.status === 'open');
+      let recoverableTap = openTap;
+      if (!recoverableTap && !hasOpen && sourceType === 'comanda' && latestTap) {
+        const previous = await hubRecebeApi.getTapIntent(latestTap.id, clinicId);
+        const txn = previous.transaction;
+        const unresolved =
+          txn &&
+          (['unallocated', 'partially_allocated', 'needs_review'].includes(String(txn.accounting_status)) ||
+            txn.provider_status === 'refund_reported');
+        const lateCandidate =
+          !txn &&
+          ['cancelled_locally', 'expired', 'superseded'].includes(String(latestTap.status)) &&
+          ['claimed', 'returned', 'cancelled', 'expired'].includes(String(previous.handoff?.status || '')) &&
+          Boolean(previous.handoff?.claimed_at || previous.handoff?.status === 'returned');
+        if (unresolved || lateCandidate) recoverableTap = latestTap;
+      }
+      const openIntent =
+        recoverableTap ||
         intents.find((i) => i.status === 'open' && i.checkout_url) ||
         intents.find((i) => i.status === 'open') ||
         null;
       applyIntent(openIntent);
-      if (openTap) {
+      if (recoverableTap) {
         setMode('tap');
-        const tapStatus = await pollTap(openTap.id);
-        const payload = (openTap.request_payload || tapStatus.intent.request_payload || {}) as Record<
+        const tapStatus = await pollTap(recoverableTap.id);
+        const payload = (recoverableTap.request_payload || tapStatus.intent.request_payload || {}) as Record<
           string,
           unknown
         >;
         if (payload.payment_method === 'debit') setTapMethod('debit');
         if (payload.installments) setTapInstallments(Number(payload.installments) || 1);
-        if (tapStatus.handoff?.status === 'pending') {
+        if (recoverableTap.status === 'open' && tapStatus.handoff?.status === 'pending') {
           try {
             const reissued = await hubRecebeApi.reissueTapHandoff(openTap.id, clinicId);
             setQrUrl(reissued.qr_url);
@@ -232,8 +272,12 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
   useEffect(() => {
     nsuEdited.current = false;
     autEdited.current = false;
+    receiptEdited.current = false;
     setConfirmNsu('');
     setConfirmAut('');
+    setReceiptAmount('');
+    setReceiptMethod('');
+    setReceiptInstallments('');
   }, [intent?.id]);
 
   useEffect(() => {
@@ -404,16 +448,26 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
     setBusy(true);
     try {
       const payload = handoff?.return_payload || {};
-      const snap = (intent.request_payload || {}) as Record<string, unknown>;
-      const method = snap.payment_method === 'debit' || tapMethod === 'debit' ? 'debit' : 'credit';
-      const installments = method === 'debit' ? 1 : Number(snap.installments || tapInstallments) || 1;
+      const amountText = receiptAmount.trim();
+      const amountNumber = Number(
+        amountText.includes(',') ? amountText.replace(/\./g, '').replace(',', '.') : amountText,
+      );
+      const installments = receiptMethod === 'debit' ? 1 : Number(receiptInstallments);
+      if (!transaction && (!Number.isFinite(amountNumber) || amountNumber <= 0 || !receiptMethod || !Number.isInteger(installments) || installments < 1)) {
+        showError('Informe o valor, o meio e as parcelas que constam no comprovante');
+        return;
+      }
       const out = await hubRecebeApi.confirmTapIntent(intent.id, {
         clinic_id: clinicId,
         nsu: confirmNsu.trim(),
         aut: confirmAut.trim() || null,
-        amount_cents: intent.amount_cents,
-        capture_method: method === 'debit' ? 'debit_card' : 'credit_card',
-        installments,
+        ...(transaction
+          ? {}
+          : {
+              amount_cents: Math.round(amountNumber * 100),
+              capture_method: receiptMethod === 'debit' ? 'debit_card' : 'credit_card',
+              installments,
+            }),
         handle: payload.handle || null,
         merchant_document: payload.merchant_document || null,
       });
@@ -582,13 +636,43 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
                 </a>
               ) : null}
 
-              {isTapIntent && intent?.status === 'open' && !transaction ? (
+              {isTapIntent &&
+              ((!transaction &&
+                ['open', 'cancelled_locally', 'expired', 'superseded'].includes(String(intent?.status))) ||
+                (transaction &&
+                  ['unallocated', 'partially_allocated'].includes(String(transaction.accounting_status)) &&
+                  transaction.provider_status !== 'refund_reported')) ? (
                 <section style={{ display: 'grid', gap: 8 }}>
-                  <p style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Confirmar pagamento</p>
+                  <p style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>
+                    {transaction ? 'Concluir lançamento do pagamento' : 'Confirmar pagamento'}
+                  </p>
                   <p style={{ margin: 0, fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
                     Confira NSU e comprovante no app InfinitePay. O retorno do celular não liquida
                     sozinho.
                   </p>
+                  {intent && intent.status !== 'open' ? (
+                    <p style={{ margin: 0, fontSize: 12, color: '#92400e' }}>
+                      Esta cobrança está {intent.status === 'cancelled_locally' ? 'cancelada' : 'encerrada'}.
+                      Se o pagamento ocorreu mesmo assim, a confirmação será encaminhada para revisão.
+                    </p>
+                  ) : null}
+                  {intent ? (
+                    <p style={{ margin: 0, fontSize: 12, color: '#7a6060' }}>
+                      Cobrança esperada: {brlFromCents(Number(intent.amount_cents))} ·{' '}
+                      {(intent.request_payload || {}).payment_method === 'debit' ? 'Débito' : 'Crédito'} ·{' '}
+                      {Number((intent.request_payload || {}).installments || 1)}x
+                    </p>
+                  ) : null}
+                  {handoff?.return_payload?.warning ? (
+                    <p style={{ margin: 0, fontSize: 12, color: '#92400e' }}>
+                      O retorno do InfinitePay trouxe um aviso: {String(handoff.return_payload.warning)}
+                    </p>
+                  ) : null}
+                  {handoff?.return_payload?.has_return_conflict ? (
+                    <p style={{ margin: 0, fontSize: 12, color: '#92400e' }}>
+                      O celular enviou retornos com dados diferentes. Confira o comprovante.
+                    </p>
+                  ) : null}
                   <input
                     className="hub-clientes__input"
                     placeholder="NSU"
@@ -607,15 +691,101 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
                       setConfirmAut(e.target.value);
                     }}
                   />
+                  {!transaction ? (
+                    <>
+                      <input
+                        className="hub-clientes__input"
+                        placeholder="Valor do comprovante (R$)"
+                        inputMode="decimal"
+                        value={receiptAmount}
+                        onChange={(e) => {
+                          receiptEdited.current = true;
+                          setReceiptAmount(e.target.value);
+                        }}
+                      />
+                      <select
+                        className="hub-clientes__input"
+                        aria-label="Meio de pagamento do comprovante"
+                        value={receiptMethod}
+                        onChange={(e) => {
+                          receiptEdited.current = true;
+                          const next = e.target.value === 'debit' ? 'debit' : e.target.value === 'credit' ? 'credit' : '';
+                          setReceiptMethod(next);
+                          if (next === 'debit') setReceiptInstallments('1');
+                        }}
+                      >
+                        <option value="">Meio do comprovante</option>
+                        <option value="credit">Crédito</option>
+                        <option value="debit">Débito</option>
+                      </select>
+                      <input
+                        className="hub-clientes__input"
+                        placeholder="Parcelas do comprovante"
+                        type="number"
+                        min={1}
+                        max={12}
+                        value={receiptInstallments}
+                        disabled={receiptMethod === 'debit'}
+                        onChange={(e) => {
+                          receiptEdited.current = true;
+                          setReceiptInstallments(e.target.value);
+                        }}
+                      />
+                    </>
+                  ) : null}
                   <button
                     type="button"
                     className="hub-clientes__btn hub-clientes__btn--primary"
                     disabled={busy || !confirmNsu.trim()}
                     onClick={() => void onConfirmTap()}
                   >
-                    Confirmar e lançar
+                    {transaction ? 'Tentar lançar novamente' : 'Confirmar e lançar'}
                   </button>
                 </section>
+              ) : null}
+
+              {isTapIntent && transaction?.accounting_status === 'needs_review' ? (
+                <p style={{ margin: 0, fontSize: 12, color: '#92400e' }}>
+                  Pagamento registrado para revisão em Financeiro → Pendências — pagamento online. Não houve
+                  baixa automática.
+                </p>
+              ) : null}
+
+              {isTapIntent &&
+              transaction &&
+              transaction.accounting_status === 'allocated' &&
+              transaction.provider_status !== 'refund_reported' ? (
+                <button
+                  type="button"
+                  className="hub-clientes__btn hub-clientes__btn--ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    const notes = window.prompt(
+                      'Descreva a evidência do estorno realizado no aplicativo InfinitePay:',
+                    );
+                    if (!notes || notes.trim().length < 5 || !intent?.id) return;
+                    setBusy(true);
+                    void hubRecebeApi
+                      .reportTapExternalRefund(intent.id, clinicId, notes.trim())
+                      .then(async () => {
+                        showSuccess('Estorno externo registrado para regularização no Financeiro');
+                        await pollTap(intent.id);
+                      })
+                      .catch((e: unknown) => {
+                        const err = e as Error & { body?: { error?: string } };
+                        showError(err.body?.error || err.message || 'Não foi possível registrar o estorno');
+                      })
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  Registrar estorno feito na InfinitePay
+                </button>
+              ) : null}
+
+              {isTapIntent && transaction?.provider_status === 'refund_reported' ? (
+                <p style={{ margin: 0, fontSize: 12, color: '#92400e' }}>
+                  Estorno externo registrado. Regularize em Financeiro → Pendências — pagamento online.
+                </p>
               ) : null}
             </>
           ) : (

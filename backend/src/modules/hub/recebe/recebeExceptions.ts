@@ -80,10 +80,47 @@ export async function resolvePaymentException(opts: {
     if (!exc.provider_transaction_id) {
       throw Object.assign(new Error('Exception sem transação para alocar'), { status: 400 });
     }
+    const { data: txn } = await supabaseAdmin
+      .from('hub_payment_provider_transactions')
+      .select('id, capture_method, intent_id, provider_status')
+      .eq('id', exc.provider_transaction_id)
+      .eq('clinic_id', opts.clinicId)
+      .maybeSingle();
+    if (!txn) {
+      throw Object.assign(new Error('Transação da pendência não encontrada'), { status: 404 });
+    }
+    if (String(txn.provider_status) === 'refund_reported') {
+      throw Object.assign(new Error('Transação com estorno externo não pode ser alocada'), { status: 409 });
+    }
+
+    let captureMethod = txn.capture_method ? String(txn.capture_method) : '';
+    if (!['pix', 'credit_card', 'debit_card'].includes(captureMethod) && txn.intent_id) {
+      const { data: intent } = await supabaseAdmin
+        .from('hub_payment_intents')
+        .select('channel, request_payload')
+        .eq('id', txn.intent_id)
+        .eq('clinic_id', opts.clinicId)
+        .maybeSingle();
+      const payload = (intent?.request_payload || {}) as Record<string, unknown>;
+      if (intent?.channel === 'infinite_tap') {
+        captureMethod = payload.payment_method === 'debit' ? 'debit_card' : payload.payment_method === 'credit' ? 'credit_card' : '';
+      } else if (typeof payload.capture_method === 'string') {
+        captureMethod = payload.capture_method;
+      }
+    }
+    if (!['pix', 'credit_card', 'debit_card'].includes(captureMethod)) {
+      throw Object.assign(
+        new Error('Meio de pagamento original não identificado. A pendência permanece aberta e não será lançada como Pix.'),
+        { status: 409, code: 'RECEBE_METHOD_UNKNOWN' },
+      );
+    }
+
     const alloc = await allocateProviderTransaction({
       clinicId: opts.clinicId,
       providerTransactionId: String(exc.provider_transaction_id),
+      captureMethod: captureMethod as 'pix' | 'credit_card' | 'debit_card',
       actorUserId: opts.actorUserId,
+      requireKnownMethod: true,
     });
     if (!alloc.ok) {
       throw Object.assign(new Error(alloc.error || 'Falha ao alocar'), { status: 409 });

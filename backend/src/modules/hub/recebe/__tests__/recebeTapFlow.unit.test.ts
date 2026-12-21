@@ -318,6 +318,9 @@ describe('InfiniteTap MVP assistido', () => {
       clinicId: CLINIC,
       intentId: String(created.intent.id),
       nsu: 'NSU-LATE',
+      amountCents: 1000,
+      captureMethod: 'credit_card',
+      installments: 1,
       actorUserId: USER,
     });
     expect(out.allocated).toBe(false);

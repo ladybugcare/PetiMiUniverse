@@ -279,7 +279,7 @@ export async function getTapIntentStatus(opts: { clinicId: string; intentId: str
 
   const { data: txn } = await supabaseAdmin
     .from('hub_payment_provider_transactions')
-    .select('id, transaction_nsu, capture_method, installments, accounting_status, amount_cents')
+    .select('id, transaction_nsu, capture_method, installments, accounting_status, amount_cents, provider_status')
     .eq('intent_id', opts.intentId)
     .eq('clinic_id', opts.clinicId)
     .order('created_at', { ascending: false })

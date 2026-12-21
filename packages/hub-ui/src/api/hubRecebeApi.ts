@@ -41,6 +41,7 @@ export type HubRecebeTapTransaction = {
   installments: number | null;
   accounting_status: string;
   amount_cents: number;
+  provider_status?: string;
 };
 
 export const hubRecebeApi = {
@@ -257,6 +258,13 @@ export const hubRecebeApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }) as Promise<{ already: boolean; allocated: boolean; reason?: string }>;
+  },
+
+  reportTapExternalRefund(intentId: string, clinicId: string, notes: string) {
+    return apiRequest(`/api/hub/recebe/tap/intents/${encodeURIComponent(intentId)}/external-refund`, {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId, notes }),
+    });
   },
 
   verifyManual(body: {
