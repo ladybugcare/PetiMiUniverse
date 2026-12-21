@@ -3,6 +3,54 @@ import { getStoredClinicId, usePermissions } from '@petimi/web-core';
 import { useAlert } from '../../components/AlertProvider';
 import { hubRecebeApi, type HubRecebeException } from '../../api/hubRecebeApi';
 
+function exceptionCategory(ex: HubRecebeException) {
+  if (ex.category) return ex.category;
+  if (ex.kind === 'external_refund') return 'external_refund';
+  if (ex.kind === 'nsu_collision') return 'nsu_collision';
+  if (['allocation_failed', 'sync_failed', 'unallocated_funds', 'partial_allocation'].includes(ex.kind)) {
+    return 'allocation_failure';
+  }
+  if (
+    [
+      'amount_mismatch',
+      'method_mismatch',
+      'installments_mismatch',
+      'handle_mismatch',
+      'document_mismatch',
+      'nsu_mismatch',
+      'aut_mismatch',
+      'tap_warning',
+      'tap_return_conflict',
+      'stale_link_payment',
+      'intent_already_completed',
+      'needs_review',
+    ].includes(ex.kind)
+  ) {
+    return 'financial_divergence';
+  }
+  return 'other';
+}
+
+function exceptionCategoryLabel(ex: HubRecebeException) {
+  switch (exceptionCategory(ex)) {
+    case 'allocation_failure':
+      return 'Falha técnica de alocação';
+    case 'financial_divergence':
+      return 'Divergência financeira';
+    case 'nsu_collision':
+      return 'Colisão de NSU';
+    case 'external_refund':
+      return 'Estorno externo';
+    default:
+      return 'Pendência';
+  }
+}
+
+function canRetryAllocation(ex: HubRecebeException) {
+  const category = exceptionCategory(ex);
+  return category === 'allocation_failure' || category === 'other';
+}
+
 /** Fila de divergências Petmi Recebe no Financeiro (sem módulo operacional novo). */
 export const RecebeExceptionsSection: React.FC = () => {
   const clinicId = getStoredClinicId();
@@ -53,11 +101,13 @@ export const RecebeExceptionsSection: React.FC = () => {
               }}
             >
               <div>
-                <strong>{ex.kind}</strong>
+                <strong>{exceptionCategoryLabel(ex)}</strong>
+                <span className="hub-clientes__muted"> · {ex.kind}</span>
                 <span className="hub-clientes__muted"> · {new Date(ex.created_at).toLocaleString('pt-BR')}</span>
               </div>
               {canResolve && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                  {canRetryAllocation(ex) ? (
                   <button
                     type="button"
                     className="hub-btn hub-btn--secondary"
@@ -78,6 +128,7 @@ export const RecebeExceptionsSection: React.FC = () => {
                   >
                     Tentar alocar
                   </button>
+                  ) : null}
                   {(ex.kind === 'external_refund' || ex.kind === 'stale_link_payment') && (
                     <button
                       type="button"

@@ -31,7 +31,7 @@ import {
   recordTapReturn,
   reissueTapHandoff,
 } from './recebeTapHandoffService.js';
-import { confirmTapPayment, reportTapExternalRefund } from './recebeTapConfirmService.js';
+import { confirmTapNoPayment, confirmTapPayment, reportTapExternalRefund } from './recebeTapConfirmService.js';
 
 function clinicIdFrom(req: Request): string {
   const raw = req.body?.clinic_id || req.query?.clinic_id || req.params?.clinicId;
@@ -383,7 +383,13 @@ export const adminGetRecebeGrant = asyncHandler(async (req: Request, res: Respon
 });
 
 function sendRecebeError(res: Response, e: unknown) {
-  const err = e as Error & { status?: number; code?: string; intent_id?: string };
+  const err = e as Error & { status?: number; code?: string; intent_id?: string; hint?: string };
+  if (!err.status && /^(Nova cobrança|Baixa manual|Alocação) bloqueada/.test(String(err.message || ''))) {
+    return res.status(409).json({
+      error: err.message,
+      code: err.hint || 'RECEBE_PAYMENT_UNRESOLVED',
+    });
+  }
   return res.status(err.status || 500).json({
     error: err.message,
     code: err.code,
@@ -592,6 +598,28 @@ export const postConfirmRecebeTapIntent = asyncHandler(async (req: Request, res:
       actorUserId: req.user?.id ?? null,
     });
     res.json(out);
+  } catch (e: unknown) {
+    return sendRecebeError(res, e);
+  }
+});
+
+/** POST /api/hub/recebe/tap/intents/:id/no-payment — operador conferiu que não houve pagamento */
+export const postRecebeTapNoPayment = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = z
+    .object({ clinic_id: z.string().uuid(), notes: z.string().min(5).max(500) })
+    .safeParse(req.body);
+  if (!parsed.success) throw new ValidationError('Informe a conferência, com pelo menos 5 caracteres');
+  const intentId = String(req.params.id || '');
+  if (!intentId) throw new ValidationError('id do intent é obrigatório');
+  try {
+    res.json(
+      await confirmTapNoPayment({
+        clinicId: parsed.data.clinic_id,
+        intentId,
+        notes: parsed.data.notes,
+        actorUserId: req.user?.id ?? null,
+      }),
+    );
   } catch (e: unknown) {
     return sendRecebeError(res, e);
   }

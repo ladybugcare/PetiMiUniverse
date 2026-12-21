@@ -116,13 +116,26 @@ export async function claimTapHandoff(opts: {
     });
   }
 
+  const { deriveTapReturnCredential, TAP_RETURN_GRACE_MS } = await import('./recebeTapPublicService.js');
+  const returnCredential = deriveTapReturnCredential(String(handoff.id));
+  const claimedAt = new Date();
+  const previousPayload =
+    handoff.return_payload && typeof handoff.return_payload === 'object' && !Array.isArray(handoff.return_payload)
+      ? (handoff.return_payload as Record<string, unknown>)
+      : {};
+
   const { data: claimed, error } = await supabaseAdmin
     .from('hub_payment_tap_handoffs')
     .update({
       status: 'claimed',
-      claimed_at: new Date().toISOString(),
+      claimed_at: claimedAt.toISOString(),
       claimed_by_user_id: opts.actorUserId,
-      updated_at: new Date().toISOString(),
+      return_payload: {
+        ...previousPayload,
+        _return_credential_hash: hashTapToken(returnCredential),
+        _return_credential_expires_at: new Date(claimedAt.getTime() + TAP_RETURN_GRACE_MS).toISOString(),
+      },
+      updated_at: claimedAt.toISOString(),
     })
     .eq('id', handoff.id)
     .eq('clinic_id', opts.clinicId)
@@ -156,7 +169,7 @@ export async function claimTapHandoff(opts: {
     paymentMethod,
     installments: Number(payload.installments || 1),
     orderId: String(intent.order_nsu),
-    resultUrl: buildTapReturnUrl(String(claimed.id)),
+    resultUrl: buildTapReturnUrl(String(claimed.id), process.env, returnCredential),
     handle: payload.handle != null ? String(payload.handle) : null,
     docNumber: payload.doc_number != null ? String(payload.doc_number) : null,
   });

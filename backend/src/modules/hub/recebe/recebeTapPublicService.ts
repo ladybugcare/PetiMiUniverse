@@ -289,6 +289,37 @@ function authorizeReturn(handoff: HandoffRow, credential: string | null | undefi
   if (!handoff.claimed_at && !['claimed', 'returned'].includes(String(handoff.status))) {
     throw httpError('Handoff InfiniteTap não está apto para retorno', 409, 'TAP_RETURN_NOT_CLAIMED');
   }
+  const createdAt = new Date(String(handoff.created_at || '')).getTime();
+  const cutoff = legacyCompatibilityCutoff().getTime();
+  if (Number.isFinite(createdAt) && createdAt > cutoff) {
+    throw httpError('Este retorno exige a credencial de retorno', 403, 'TAP_RETURN_CREDENTIAL');
+  }
+  const base = handoff.claimed_at
+    ? new Date(String(handoff.claimed_at)).getTime()
+    : new Date(String(handoff.created_at || '')).getTime();
+  if (Number.isFinite(base) && base + TAP_LEGACY_RETURN_WINDOW_MS <= Date.now()) {
+    throw httpError(
+      'O prazo de compatibilidade deste retorno terminou. O caixa pode informar o NSU manualmente.',
+      410,
+      'TAP_RETURN_EXPIRED',
+    );
+  }
+}
+
+/** Handoffs antigos sem credencial aceitam retorno por até 24 horas após o uso, o mesmo prazo da credencial rt. */
+export const TAP_LEGACY_RETURN_WINDOW_MS = TAP_RETURN_GRACE_MS;
+
+/**
+ * Handoffs criados depois deste instante precisam da credencial rt.
+ * O valor padrão cobre os handoffs emitidos pela versão publicada antes desta mudança.
+ */
+export function legacyCompatibilityCutoff(env: NodeJS.ProcessEnv = process.env): Date {
+  const configured = String(env.HUB_RECEBE_TAP_LEGACY_RETURN_UNTIL || '').trim();
+  if (configured) {
+    const parsed = new Date(configured);
+    if (Number.isFinite(parsed.getTime())) return parsed;
+  }
+  return new Date('2026-12-31T23:59:59.000Z');
 }
 
 function receivedFields(payload: Record<string, unknown>): Record<string, string> {

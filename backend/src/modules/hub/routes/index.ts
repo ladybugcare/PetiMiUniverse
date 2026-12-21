@@ -194,6 +194,7 @@ import {
   postRecebeManualVerify,
   postRecebeTapClaim,
   postRecebeTapExternalRefund,
+  postRecebeTapNoPayment,
   postRecebeTapHandoffReissue,
   postRecebeTapIntent,
   postRecebeTapReturn,
@@ -739,6 +740,12 @@ router.post(
   authenticateUser,
   requirePermission('hub.recebe.create'),
   postConfirmRecebeTapIntent,
+);
+router.post(
+  '/recebe/tap/intents/:id/no-payment',
+  authenticateUser,
+  requirePermission('hub.recebe.create'),
+  postRecebeTapNoPayment,
 );
 router.post(
   '/recebe/tap/intents/:id/external-refund',

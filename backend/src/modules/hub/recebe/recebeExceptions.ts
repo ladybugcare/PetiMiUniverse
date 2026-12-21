@@ -50,7 +50,47 @@ export async function listOpenExceptions(clinicId: string) {
     .order('created_at', { ascending: false })
     .limit(100);
   if (error) throw error;
-  return data || [];
+  return (data || []).map((item) => ({
+    ...item,
+    category: recebeExceptionCategory(String(item.kind)),
+  }));
+}
+
+export type RecebeExceptionCategory =
+  | 'allocation_failure'
+  | 'financial_divergence'
+  | 'nsu_collision'
+  | 'external_refund'
+  | 'other';
+
+const ALLOCATION_FAILURE_KINDS = new Set([
+  'allocation_failed',
+  'sync_failed',
+  'unallocated_funds',
+  'partial_allocation',
+]);
+
+const FINANCIAL_DIVERGENCE_KINDS = new Set([
+  'amount_mismatch',
+  'method_mismatch',
+  'installments_mismatch',
+  'handle_mismatch',
+  'document_mismatch',
+  'nsu_mismatch',
+  'aut_mismatch',
+  'tap_warning',
+  'tap_return_conflict',
+  'stale_link_payment',
+  'intent_already_completed',
+  'needs_review',
+]);
+
+export function recebeExceptionCategory(kind: string): RecebeExceptionCategory {
+  if (ALLOCATION_FAILURE_KINDS.has(kind)) return 'allocation_failure';
+  if (FINANCIAL_DIVERGENCE_KINDS.has(kind)) return 'financial_divergence';
+  if (kind === 'nsu_collision') return 'nsu_collision';
+  if (kind === 'external_refund') return 'external_refund';
+  return 'other';
 }
 
 export async function resolvePaymentException(opts: {
@@ -77,8 +117,65 @@ export async function resolvePaymentException(opts: {
   let resolution_credit_movement_id: string | null = null;
 
   if (opts.action === 'allocate_now') {
+    const category = recebeExceptionCategory(String(exc.kind));
+    if (category === 'external_refund') {
+      throw Object.assign(
+        new Error('Estorno externo não pode ser resolvido com uma nova alocação de pagamento'),
+        { status: 409, code: 'RECEBE_REFUND_NOT_ALLOCATABLE' },
+      );
+    }
+    if (category === 'nsu_collision') {
+      throw Object.assign(
+        new Error('Colisão de NSU não pode ser resolvida por alocação. Confira as cobranças envolvidas.'),
+        { status: 409, code: 'RECEBE_NSU_COLLISION_NOT_ALLOCATABLE' },
+      );
+    }
+    if (category === 'financial_divergence') {
+      throw Object.assign(
+        new Error('Divergência financeira ainda não resolvida não pode ser lançada por Tentar alocar'),
+        { status: 409, code: 'RECEBE_DIVERGENCE_NOT_ALLOCATABLE' },
+      );
+    }
     if (!exc.provider_transaction_id) {
       throw Object.assign(new Error('Exception sem transação para alocar'), { status: 400 });
+    }
+    const { data: siblingDivergences, error: siblingError } = await supabaseAdmin
+      .from('hub_payment_exceptions')
+      .select('id, kind, provider_transaction_id, intent_id')
+      .eq('clinic_id', opts.clinicId)
+      .eq('status', 'open')
+      .or(
+        exc.intent_id
+          ? `provider_transaction_id.eq.${exc.provider_transaction_id},intent_id.eq.${exc.intent_id}`
+          : `provider_transaction_id.eq.${exc.provider_transaction_id}`,
+      );
+    if (siblingError) throw siblingError;
+    if (
+      (siblingDivergences || []).some(
+        (item) =>
+          item.kind === 'nsu_collision' &&
+          exc.intent_id &&
+          String(item.intent_id || '') === String(exc.intent_id),
+      )
+    ) {
+      throw Object.assign(
+        new Error('A cobrança tem colisão de NSU em aberto. A alocação permanece bloqueada.'),
+        { status: 409, code: 'RECEBE_OPEN_DIVERGENCE' },
+      );
+    }
+    if (
+      (siblingDivergences || []).some(
+        (item) =>
+          String(item.provider_transaction_id || '') === String(exc.provider_transaction_id) &&
+          ['financial_divergence', 'nsu_collision', 'external_refund'].includes(
+            recebeExceptionCategory(String(item.kind)),
+          ),
+      )
+    ) {
+      throw Object.assign(
+        new Error('A transação tem divergência, colisão de NSU ou estorno externo em aberto. A alocação permanece bloqueada.'),
+        { status: 409, code: 'RECEBE_OPEN_DIVERGENCE' },
+      );
     }
     const { data: txn } = await supabaseAdmin
       .from('hub_payment_provider_transactions')

@@ -1,6 +1,6 @@
 import { supabaseAdmin } from '../../../config/supabase.js';
 import { allocateProviderTransaction } from './recebeAllocateService.js';
-import { openPaymentException } from './recebeExceptions.js';
+import { openPaymentException, recebeExceptionCategory } from './recebeExceptions.js';
 import { assertRecebeCreateAccess } from './recebeEntitlements.js';
 import {
   tapConfirmDiverges,
@@ -82,6 +82,30 @@ async function retryAllocation(opts: {
       transaction: opts.txn,
       allocated: false,
       reason: 'external_refund',
+    };
+  }
+
+  const { data: openExceptions, error: exceptionError } = await supabaseAdmin
+    .from('hub_payment_exceptions')
+    .select('kind, provider_transaction_id, intent_id')
+    .eq('clinic_id', opts.clinicId)
+    .eq('status', 'open')
+    .or(`provider_transaction_id.eq.${String(opts.txn.id)},intent_id.eq.${opts.intentId}`);
+  if (exceptionError) throw exceptionError;
+  const blocked = (openExceptions || []).some((item) => {
+    const category = recebeExceptionCategory(String(item.kind));
+    if (category === 'nsu_collision') return String(item.intent_id || '') === opts.intentId;
+    return (
+      String(item.provider_transaction_id || '') === String(opts.txn.id) &&
+      ['financial_divergence', 'external_refund'].includes(category)
+    );
+  });
+  if (blocked) {
+    return {
+      already: true as const,
+      transaction: opts.txn,
+      allocated: false,
+      reason: 'needs_review',
     };
   }
 
@@ -379,6 +403,56 @@ export async function confirmTapPayment(opts: {
     reason: allocated ? undefined : alloc.ok ? 'allocation_incomplete' : alloc.error,
     alloc,
   };
+}
+
+/** Registra que o operador conferiu o InfinitePay e não encontrou pagamento para a cobrança iniciada. */
+export async function confirmTapNoPayment(opts: {
+  clinicId: string;
+  intentId: string;
+  notes: string;
+  actorUserId?: string | null;
+}) {
+  await assertRecebeCreateAccess(opts.clinicId);
+  const notes = String(opts.notes || '').trim();
+  if (notes.length < 5) {
+    throw Object.assign(new Error('Descreva a conferência feita no aplicativo InfinitePay'), { status: 400 });
+  }
+  const { data: intent } = await supabaseAdmin
+    .from('hub_payment_intents')
+    .select('id, channel, status')
+    .eq('id', opts.intentId)
+    .eq('clinic_id', opts.clinicId)
+    .maybeSingle();
+  if (!intent || String(intent.channel) !== 'infinite_tap') {
+    throw Object.assign(new Error('Cobrança InfiniteTap não encontrada'), { status: 404 });
+  }
+  const { data: txn } = await supabaseAdmin
+    .from('hub_payment_provider_transactions')
+    .select('id')
+    .eq('clinic_id', opts.clinicId)
+    .eq('intent_id', opts.intentId)
+    .limit(1)
+    .maybeSingle();
+  if (txn) {
+    throw Object.assign(new Error('Esta cobrança já tem pagamento confirmado'), { status: 409 });
+  }
+  if (String(intent.status) === 'open') {
+    await supabaseAdmin
+      .from('hub_payment_intents')
+      .update({ status: 'cancelled_locally', updated_at: new Date().toISOString() })
+      .eq('id', opts.intentId)
+      .eq('clinic_id', opts.clinicId)
+      .eq('status', 'open');
+    const { cancelTapHandoffsForIntent } = await import('./recebeTapHandoffService.js');
+    await cancelTapHandoffsForIntent(opts.clinicId, opts.intentId);
+  }
+  await supabaseAdmin.from('hub_payment_intent_events').insert({
+    clinic_id: opts.clinicId,
+    intent_id: opts.intentId,
+    event_type: 'tap_no_payment_confirmed',
+    details_sanitized: { notes, actor_user_id: opts.actorUserId ?? null },
+  });
+  return { intent_id: opts.intentId, released: true as const };
 }
 
 /** Registra estorno feito no app InfinitePay e abre a pendência do fluxo financeiro existente. */

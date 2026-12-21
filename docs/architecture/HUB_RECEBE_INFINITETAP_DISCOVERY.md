@@ -417,5 +417,34 @@ A baixa continua dependente de **Confirmar e lançar**, por usuário autenticado
 - Nenhuma alteração foi publicada em produção. Flags e configurações de estabelecimentos não foram alteradas.
 - A homologação com pagamento real no estabelecimento do Giovanni continua pendente.
 - S2, S3, S6 e S7 continuam sem evidência de produção.
-- A resolução manual de uma pendência por divergência continua disponível para usuário autorizado em **Tentar alocar**. Essa ação usa o meio de pagamento original.
 - O estorno externo registrado pelo caixa abre a pendência existente. A regularização do lançamento financeiro segue as ações de resolução dessa pendência.
+
+## Hardening local antes da publicação
+
+### Integridade financeira
+
+- As pendências são classificadas em falha técnica de alocação, divergência financeira, colisão de NSU e estorno externo.
+- **Tentar alocar** fica disponível somente para falha técnica de alocação. Divergência, colisão de NSU e estorno externo são recusados pelo backend com `RECEBE_DIVERGENCE_NOT_ALLOCATABLE`, `RECEBE_NSU_COLLISION_NOT_ALLOCATABLE` e `RECEBE_REFUND_NOT_ALLOCATABLE`.
+- Uma falha técnica não é alocada enquanto a mesma transação tiver divergência, colisão ou estorno em aberto (`RECEBE_OPEN_DIVERGENCE`). A repetição de **Confirmar e lançar** para o mesmo NSU segue a mesma regra.
+- Cobrança Tap cujo celular já abriu o InfinitePay e que terminou sem transação confirmada bloqueia nova cobrança Tap, novo link e baixa manual (`RECEBE_TAP_PAYMENT_UNCONFIRMED`). O operador libera a cobrança confirmando o pagamento pelo NSU ou usando **Registrar que não houve pagamento**, com descrição da conferência.
+- A migration `225_hub_recebe_tap_concurrency_guards.sql` aplica esses bloqueios no banco, com locks consultivos por origem e por recebível. Ela cobre concorrência entre Tap, link por lote que compartilha recebível e baixa manual, inclusive pelo lançamento direto no recebível. A alocação legítima da transação InfinitePay continua permitida pela chave de idempotência da alocação.
+- Link de pagamento aberto mantém o comportamento anterior na baixa manual da comanda, que substitui o link. Pagamento tardio nesse link continua indo para revisão.
+
+### Segurança
+
+- Handoffs antigos sem credencial `rt` aceitam o retorno pelo identificador do handoff somente se já tiverem sido usados no celular, se tiverem sido criados até `HUB_RECEBE_TAP_LEGACY_RETURN_UNTIL` (padrão: 31/12/2026 23:59:59 UTC) e dentro de 24 horas após o uso. Depois disso, o caixa informa o NSU manualmente.
+- O claim autenticado antigo passa a gravar a credencial de retorno e a incluí-la na URL de retorno. Novos handoffs exigem `rt`.
+- O identificador do handoff é UUID v4. A credencial `rt` é HMAC-SHA256 de 256 bits, válida por 24 horas, e não permite claim.
+- O Sentry do Hub e da API remove o token do QR, o identificador do handoff e a credencial `rt` das URLs, além de campos de token, chave do dispositivo, credencial, autorização, cookie e documento do recebedor.
+
+### Migrations e ordem de publicação
+
+1. Aplicar `224_hub_recebe_tap_intent_completed.sql`.
+2. Aplicar `225_hub_recebe_tap_concurrency_guards.sql`.
+3. Publicar a API pelo SHA do Git.
+4. Publicar o Hub.
+5. Regularizar a cobrança Tap aberta da Família Matilha antes de novas cobranças nessa comanda.
+
+Rollback: voltar o Hub e a API para o SHA anterior; remover os triggers e funções da 225 com os comandos do cabeçalho do arquivo. A restrição de status da 224 pode permanecer, porque aceita todos os status anteriores. Removê-la exige antes converter os intents `completed`.
+
+Nenhuma migration foi aplicada em ambiente remoto.

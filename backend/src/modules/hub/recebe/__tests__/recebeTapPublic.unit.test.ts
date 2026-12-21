@@ -247,4 +247,43 @@ describe('InfiniteTap handoff público', () => {
     expect(out.persisted).toBe(true);
     expect((handoffRow().return_payload as Record<string, unknown>).nsu).toBe('NSU-LEGADO');
   });
+
+  it('handoff antigo sem credencial deixa de aceitar retorno após 24 horas do uso', async () => {
+    const created = await createCharge();
+    const row = handoffRow();
+    row.status = 'expired';
+    row.claimed_at = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+    await expect(
+      recordPublicTapReturn({
+        handoffId: created.handoff.handoffId,
+        payload: { nsu: 'NSU-LEGADO' },
+      }),
+    ).rejects.toMatchObject({ status: 410, code: 'TAP_RETURN_EXPIRED' });
+    expect(JSON.stringify(handoffRow().return_payload ?? {})).not.toContain('NSU-LEGADO');
+  });
+
+  it('handoff sem credencial criado depois do limite de compatibilidade exige a credencial', async () => {
+    const created = await createCharge();
+    const row = handoffRow();
+    row.status = 'claimed';
+    row.claimed_at = new Date().toISOString();
+    row.created_at = new Date().toISOString();
+    process.env.HUB_RECEBE_TAP_LEGACY_RETURN_UNTIL = new Date(Date.now() - 60_000).toISOString();
+    await expect(
+      recordPublicTapReturn({
+        handoffId: created.handoff.handoffId,
+        payload: { nsu: 'NSU-NOVO' },
+      }),
+    ).rejects.toMatchObject({ status: 403, code: 'TAP_RETURN_CREDENTIAL' });
+  });
+
+  it('handoff antigo não usado no celular não aceita retorno público', async () => {
+    const created = await createCharge();
+    await expect(
+      recordPublicTapReturn({
+        handoffId: created.handoff.handoffId,
+        payload: { nsu: 'NSU-X' },
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'TAP_RETURN_NOT_CLAIMED' });
+  });
 });

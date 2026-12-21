@@ -281,6 +281,154 @@ describe('InfiniteTap integridade financeira', () => {
     ).rejects.toMatchObject({ code: 'RECEBE_METHOD_UNKNOWN' });
   });
 
+  it.each([
+    ['amount_mismatch', 'RECEBE_DIVERGENCE_NOT_ALLOCATABLE'],
+    ['tap_return_conflict', 'RECEBE_DIVERGENCE_NOT_ALLOCATABLE'],
+    ['stale_link_payment', 'RECEBE_DIVERGENCE_NOT_ALLOCATABLE'],
+    ['nsu_collision', 'RECEBE_NSU_COLLISION_NOT_ALLOCATABLE'],
+    ['external_refund', 'RECEBE_REFUND_NOT_ALLOCATABLE'],
+  ])('Tentar alocar não resolve a pendência %s', async (kind, code) => {
+    seed({
+      hub_payment_provider_transactions: [
+        {
+          id: 'txn-div',
+          clinic_id: CLINIC,
+          provider: 'infinitepay',
+          intent_id: OTHER_INTENT,
+          transaction_nsu: 'NSU-DIV',
+          capture_method: 'credit_card',
+          accounting_status: 'needs_review',
+          provider_status: 'paid',
+        },
+      ],
+      hub_payment_exceptions: [
+        {
+          id: 'exc-div',
+          clinic_id: CLINIC,
+          intent_id: OTHER_INTENT,
+          provider_transaction_id: kind === 'nsu_collision' ? null : 'txn-div',
+          kind,
+          status: 'open',
+        },
+      ],
+    });
+    await expect(
+      resolvePaymentException({
+        clinicId: CLINIC,
+        exceptionId: 'exc-div',
+        action: 'allocate_now',
+        actorUserId: USER,
+      }),
+    ).rejects.toMatchObject({ code });
+    expect(allocateMock).not.toHaveBeenCalled();
+    expect(getMockSupabaseClient()._state.tables.hub_payment_exceptions[0].status).toBe('open');
+  });
+
+  it('falha técnica de alocação não contorna divergência aberta na mesma transação', async () => {
+    seed({
+      hub_payment_provider_transactions: [
+        {
+          id: 'txn-sib',
+          clinic_id: CLINIC,
+          provider: 'infinitepay',
+          intent_id: OTHER_INTENT,
+          transaction_nsu: 'NSU-SIB',
+          capture_method: 'credit_card',
+          accounting_status: 'unallocated',
+          provider_status: 'paid',
+        },
+      ],
+      hub_payment_exceptions: [
+        {
+          id: 'exc-fail',
+          clinic_id: CLINIC,
+          intent_id: OTHER_INTENT,
+          provider_transaction_id: 'txn-sib',
+          kind: 'allocation_failed',
+          status: 'open',
+        },
+        {
+          id: 'exc-mismatch',
+          clinic_id: CLINIC,
+          intent_id: OTHER_INTENT,
+          provider_transaction_id: 'txn-sib',
+          kind: 'method_mismatch',
+          status: 'open',
+        },
+      ],
+    });
+    await expect(
+      resolvePaymentException({
+        clinicId: CLINIC,
+        exceptionId: 'exc-fail',
+        action: 'allocate_now',
+        actorUserId: USER,
+      }),
+    ).rejects.toMatchObject({ code: 'RECEBE_OPEN_DIVERGENCE' });
+    expect(allocateMock).not.toHaveBeenCalled();
+  });
+
+  it('nova confirmação do mesmo NSU não lança transação com divergência aberta', async () => {
+    const created = await debitCharge();
+    getMockSupabaseClient()._state.tables.hub_payment_provider_transactions.push({
+      id: 'txn-retry',
+      clinic_id: CLINIC,
+      provider: 'infinitepay',
+      intent_id: created.intent.id,
+      transaction_nsu: 'NSU-RETRY',
+      capture_method: 'debit_card',
+      accounting_status: 'unallocated',
+      provider_status: 'paid',
+    });
+    getMockSupabaseClient()._state.tables.hub_payment_exceptions.push({
+      id: 'exc-retry',
+      clinic_id: CLINIC,
+      intent_id: created.intent.id,
+      provider_transaction_id: 'txn-retry',
+      kind: 'amount_mismatch',
+      status: 'open',
+    });
+    const out = await confirmTapPayment({
+      clinicId: CLINIC,
+      intentId: String(created.intent.id),
+      nsu: 'NSU-RETRY',
+    });
+    expect(out.allocated).toBe(false);
+    expect(out.reason).toBe('needs_review');
+    expect(allocateMock).not.toHaveBeenCalled();
+  });
+
+  it('Tap usado no celular e expirado sem confirmação bloqueia nova cobrança até a conferência', async () => {
+    const created = await debitCharge();
+    const tables = getMockSupabaseClient()._state.tables;
+    const intent = tables.hub_payment_intents.find((row) => row.id === created.intent.id)!;
+    intent.status = 'expired';
+    const handoff = tables.hub_payment_tap_handoffs[0];
+    handoff.status = 'expired';
+    handoff.claimed_at = new Date().toISOString();
+
+    await expect(debitCharge()).rejects.toMatchObject({ code: 'RECEBE_TAP_PAYMENT_UNCONFIRMED' });
+    await expect(
+      createOrReusePaymentIntent({
+        clinicId: CLINIC,
+        sourceType: 'comanda',
+        sourceId: COMANDA,
+        receivableIds: [RECEIVABLE],
+        description: 'Cobrança',
+      }),
+    ).rejects.toMatchObject({ code: 'RECEBE_TAP_PAYMENT_UNCONFIRMED' });
+
+    const { confirmTapNoPayment } = await import('../recebeTapConfirmService.js');
+    await confirmTapNoPayment({
+      clinicId: CLINIC,
+      intentId: String(created.intent.id),
+      notes: 'Conferido no app InfinitePay: sem pagamento',
+      actorUserId: USER,
+    });
+    expect(tables.hub_payment_intent_events.some((row) => row.event_type === 'tap_no_payment_confirmed')).toBe(true);
+    await expect(debitCharge()).resolves.toBeDefined();
+  });
+
   it('cancelamento genérico cancela os handoffs do Tap', async () => {
     const created = await debitCharge();
     await cancelLocalRecebeIntent({ clinicId: CLINIC, intentId: String(created.intent.id), actorUserId: USER });

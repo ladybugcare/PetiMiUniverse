@@ -8,7 +8,7 @@ if (/hub\.petmi\.app|api\.petmi\.app/i.test(baseURL)) {
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: /recebe-(tap-smoke|smoke)\.spec\.ts/,
+  testMatch: /recebe-(tap-smoke|tap-cashier|smoke)\.spec\.ts/,
   fullyParallel: false,
   workers: 1,
   retries: 0,

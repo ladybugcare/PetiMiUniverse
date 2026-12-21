@@ -48,6 +48,83 @@ export async function assertReceivablesBelongToSource(opts: {
 
 const PENDING_ACCOUNTING = new Set(['unallocated', 'partially_allocated', 'needs_review']);
 
+/** Baixa manual não pode concorrer com cobrança Tap aberta ou com pagamento Tap ainda indefinido. */
+export async function assertManualPaymentAllowedForComanda(clinicId: string, comandaId: string) {
+  const { data: openTap } = await supabaseAdmin
+    .from('hub_payment_intents')
+    .select('id')
+    .eq('clinic_id', clinicId)
+    .eq('source_type', 'comanda')
+    .eq('source_id', comandaId)
+    .eq('channel', 'infinite_tap')
+    .in('status', ['open', 'creating', 'creation_unknown'])
+    .limit(1);
+  if (openTap?.length) {
+    throw Object.assign(
+      new Error('Há cobrança por aproximação em andamento nesta comanda. Cancele ou conclua essa cobrança antes da baixa manual.'),
+      { status: 409, code: 'RECEBE_TAP_OPEN' },
+    );
+  }
+  await assertNoUnresolvedPaymentForSource({ clinicId, sourceType: 'comanda', sourceId: comandaId });
+}
+
+/**
+ * Cobrança Tap cujo celular já abriu o InfinitePay, mas que terminou sem transação confirmada,
+ * pode ter sido paga. Nova cobrança fica bloqueada até a confirmação manual ou até o operador
+ * registrar que conferiu o aplicativo e não houve pagamento.
+ */
+async function assertNoUnconfirmedUsedTap(
+  opts: { clinicId: string; sourceType: 'comanda' | 'charge_bundle'; sourceId: string },
+  intentIds: string[],
+) {
+  const { data: tapIntents } = await supabaseAdmin
+    .from('hub_payment_intents')
+    .select('id, status, channel')
+    .eq('clinic_id', opts.clinicId)
+    .in('id', intentIds)
+    .eq('channel', 'infinite_tap')
+    .in('status', ['open', 'expired', 'cancelled_locally', 'superseded']);
+  const candidates = (tapIntents || []).map((intent) => String(intent.id));
+  if (!candidates.length) return;
+
+  const { data: handoffs } = await supabaseAdmin
+    .from('hub_payment_tap_handoffs')
+    .select('intent_id, status, claimed_at')
+    .eq('clinic_id', opts.clinicId)
+    .in('intent_id', candidates);
+  const used = new Set(
+    (handoffs || [])
+      .filter((handoff) => handoff.claimed_at || ['claimed', 'returned'].includes(String(handoff.status)))
+      .map((handoff) => String(handoff.intent_id)),
+  );
+  if (!used.size) return;
+
+  const { data: txns } = await supabaseAdmin
+    .from('hub_payment_provider_transactions')
+    .select('intent_id')
+    .eq('clinic_id', opts.clinicId)
+    .in('intent_id', [...used]);
+  for (const txn of txns || []) used.delete(String(txn.intent_id));
+  if (!used.size) return;
+
+  const { data: dismissed } = await supabaseAdmin
+    .from('hub_payment_intent_events')
+    .select('intent_id')
+    .eq('clinic_id', opts.clinicId)
+    .eq('event_type', 'tap_no_payment_confirmed')
+    .in('intent_id', [...used]);
+  for (const event of dismissed || []) used.delete(String(event.intent_id));
+
+  if (used.size) {
+    throw Object.assign(
+      new Error(
+        'Há cobrança por aproximação iniciada no celular sem pagamento confirmado. Confirme o pagamento ou registre que o aplicativo InfinitePay não teve pagamento antes de cobrar de novo.',
+      ),
+      { status: 409, code: 'RECEBE_TAP_PAYMENT_UNCONFIRMED', intent_id: [...used][0] },
+    );
+  }
+}
+
 /**
  * Impede nova cobrança na mesma origem enquanto houver pagamento confirmado
  * sem alocação concluída, em revisão ou com estorno externo ainda não tratado.
@@ -66,6 +143,8 @@ export async function assertNoUnresolvedPaymentForSource(opts: {
   if (error) throw error;
   const ids = (intents || []).map((intent) => String(intent.id));
   if (!ids.length) return;
+
+  await assertNoUnconfirmedUsedTap(opts, ids);
 
   const { data: txns, error: txnErr } = await supabaseAdmin
     .from('hub_payment_provider_transactions')

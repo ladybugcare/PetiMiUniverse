@@ -59,6 +59,13 @@ function mapRpcError(msg: string): SettlementError | null {
   if (m.includes('PACKAGE_BALANCE_EXHAUSTED') || m.includes('PACKAGE_BALANCE_NOT_ACTIVE')) {
     return new SettlementError('Saldo de pacote insuficiente ou inativo', 409, 'PACKAGE_BALANCE_EXHAUSTED');
   }
+  if (m.includes('Baixa manual bloqueada')) {
+    return new SettlementError(
+      'Baixa manual bloqueada: há cobrança por aproximação em andamento ou pagamento InfinitePay pendente nesta comanda. Regularize a cobrança antes de receber manualmente.',
+      409,
+      'RECEBE_PAYMENT_UNRESOLVED',
+    );
+  }
   if (m.includes('40P01') || m.toLowerCase().includes('deadlock')) {
     return new SettlementError('Conflito de concorrência. Tente novamente.', 409, 'RETRY');
   }
@@ -392,6 +399,11 @@ export async function settleComanda(input: SettleComandaInput): Promise<SettleCo
       newGroupBalances,
       settleIdempotencyKey: input.idempotencyKey,
     });
+  }
+
+  if (input.mode !== 'bill_only' && (input.payments?.length ?? 0) > 0) {
+    const { assertManualPaymentAllowedForComanda } = await import('./recebe/recebeSourceOwnership.js');
+    await assertManualPaymentAllowedForComanda(input.clinicId, input.comandaId);
   }
 
   const supersedeIds = await listOpenIntentIdsForComanda(input.clinicId, input.comandaId);

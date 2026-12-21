@@ -18,6 +18,7 @@ export type HubRecebeIntent = {
 export type HubRecebeException = {
   id: string;
   kind: string;
+  category?: 'allocation_failure' | 'financial_divergence' | 'nsu_collision' | 'external_refund' | 'other';
   status: string;
   intent_id?: string | null;
   provider_transaction_id?: string | null;
@@ -261,6 +262,13 @@ export const hubRecebeApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }) as Promise<{ already: boolean; allocated: boolean; reason?: string }>;
+  },
+
+  confirmTapNoPayment(intentId: string, clinicId: string, notes: string) {
+    return apiRequest(`/api/hub/recebe/tap/intents/${encodeURIComponent(intentId)}/no-payment`, {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId, notes }),
+    });
   },
 
   reportTapExternalRefund(intentId: string, clinicId: string, notes: string) {

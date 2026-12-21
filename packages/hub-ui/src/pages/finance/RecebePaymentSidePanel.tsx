@@ -262,6 +262,8 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
     void loadOpenIntent();
   }, [open, loadOpenIntent]);
 
+  const draftKey = intent?.id ? `hub_tap_confirm_draft:${clinicId}:${intent.id}` : null;
+
   useEffect(() => {
     nsuEdited.current = false;
     autEdited.current = false;
@@ -271,7 +273,53 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
     setReceiptAmount('');
     setReceiptMethod('');
     setReceiptInstallments('');
-  }, [intent?.id]);
+    if (!draftKey) return;
+    try {
+      const raw = window.sessionStorage.getItem(draftKey);
+      if (!raw) return;
+      const draft = JSON.parse(raw) as Record<string, unknown>;
+      if (draft.nsuEdited === true && typeof draft.nsu === 'string') {
+        nsuEdited.current = true;
+        setConfirmNsu(draft.nsu);
+      }
+      if (draft.autEdited === true && typeof draft.aut === 'string') {
+        autEdited.current = true;
+        setConfirmAut(draft.aut);
+      }
+      if (draft.receiptEdited === true) {
+        receiptEdited.current = true;
+        if (typeof draft.amount === 'string') setReceiptAmount(draft.amount);
+        if (draft.method === 'credit' || draft.method === 'debit' || draft.method === '') {
+          setReceiptMethod(draft.method);
+        }
+        if (typeof draft.installments === 'string') setReceiptInstallments(draft.installments);
+      }
+    } catch {
+      /* rascunho local indisponível: o formulário segue com o retorno salvo no servidor */
+    }
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!draftKey) return;
+    if (!nsuEdited.current && !autEdited.current && !receiptEdited.current) return;
+    try {
+      window.sessionStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          nsuEdited: nsuEdited.current,
+          nsu: confirmNsu,
+          autEdited: autEdited.current,
+          aut: confirmAut,
+          receiptEdited: receiptEdited.current,
+          amount: receiptAmount,
+          method: receiptMethod,
+          installments: receiptInstallments,
+        }),
+      );
+    } catch {
+      /* armazenamento local indisponível */
+    }
+  }, [confirmAut, confirmNsu, draftKey, receiptAmount, receiptInstallments, receiptMethod]);
 
   useEffect(() => {
     if (!open || !isTapIntent || !intent?.id || transaction) return;
@@ -466,9 +514,25 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
       });
       if (out.allocated) {
         showSuccess('Pagamento confirmado e lançado no caixa');
+        if (draftKey) {
+          try {
+            window.sessionStorage.removeItem(draftKey);
+          } catch {
+            /* armazenamento local indisponível */
+          }
+        }
         onChanged?.();
       } else {
-        showError(out.reason || 'Pagamento registrado para revisão, sem baixa automática');
+        const reasonMessages: Record<string, string> = {
+          allocation_failed: 'O pagamento foi registrado, mas o lançamento falhou. Use “Tentar lançar novamente”.',
+          allocation_incomplete: 'O pagamento foi registrado, mas o lançamento ficou incompleto. Use “Tentar lançar novamente”.',
+          needs_review: 'Pagamento registrado para revisão em Financeiro → Pendências — pagamento online.',
+          external_refund: 'Esta transação tem estorno externo. Regularize em Financeiro → Pendências — pagamento online.',
+        };
+        showError(
+          (out.reason && reasonMessages[out.reason]) ||
+            'Pagamento registrado para revisão, sem baixa automática',
+        );
       }
       await pollTap(intent.id);
     } catch (e: unknown) {
@@ -828,6 +892,38 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
                   }}
                 >
                   Registrar estorno feito na InfinitePay
+                </button>
+              ) : null}
+
+              {isTapIntent &&
+              !transaction &&
+              canCreate &&
+              (handoff?.claimed_at || ['claimed', 'returned'].includes(String(handoff?.status || ''))) ? (
+                <button
+                  type="button"
+                  className="hub-clientes__btn hub-clientes__btn--ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    const notes = window.prompt(
+                      'Confirme que conferiu o aplicativo InfinitePay e não houve pagamento. Descreva a conferência:',
+                    );
+                    if (!notes || notes.trim().length < 5 || !intent?.id) return;
+                    setBusy(true);
+                    void hubRecebeApi
+                      .confirmTapNoPayment(intent.id, clinicId, notes.trim())
+                      .then(async () => {
+                        showSuccess('Conferência registrada: não houve pagamento nesta cobrança');
+                        await loadOpenIntent();
+                        onChanged?.();
+                      })
+                      .catch((e: unknown) => {
+                        const err = e as Error & { body?: { error?: string } };
+                        showError(err.body?.error || err.message || 'Não foi possível registrar a conferência');
+                      })
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  Registrar que não houve pagamento
                 </button>
               ) : null}
 

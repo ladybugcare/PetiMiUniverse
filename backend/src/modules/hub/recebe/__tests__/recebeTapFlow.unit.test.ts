@@ -99,6 +99,7 @@ describe('InfiniteTap MVP assistido', () => {
     process.env.HUB_RECEBE_ENABLED = 'true';
     process.env.HUB_RECEBE_TAP_ENABLED = 'true';
     process.env.HUB_WEB_URL = 'http://localhost:3002';
+    process.env.HUB_TUTOR_PAYMENT_SECRETS_KEK = 'test-kek-recebe-secrets-32chars-min!!';
     allocateMock.mockClear();
     seedBase();
     global.fetch = jest.fn(async () => {
