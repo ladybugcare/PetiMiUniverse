@@ -217,6 +217,7 @@ export async function reissueTapHandoff(opts: {
   clinicId: string;
   intentId: string;
   actorUserId?: string | null;
+  expectedHandoffId?: string | null;
 }) {
   await assertRecebeCreateAccess(opts.clinicId);
   const { data: intent } = await supabaseAdmin
@@ -246,6 +247,51 @@ export async function reissueTapHandoff(opts: {
       status: 409,
       code: 'TAP_HANDOFF_CLAIMED',
     });
+  }
+  const { data: usedBefore } = await supabaseAdmin
+    .from('hub_payment_tap_handoffs')
+    .select('id, claimed_at, status')
+    .eq('clinic_id', opts.clinicId)
+    .eq('intent_id', opts.intentId);
+  if ((usedBefore || []).some((row) => row.claimed_at || ['claimed', 'returned'].includes(String(row.status)))) {
+    throw Object.assign(new Error('QR já foi lido neste aparelho. Confira o pagamento antes de gerar outro QR.'), {
+      status: 409,
+      code: 'TAP_HANDOFF_CLAIMED',
+    });
+  }
+  if (opts.expectedHandoffId) {
+    const { data: latest } = await supabaseAdmin
+      .from('hub_payment_tap_handoffs')
+      .select('id')
+      .eq('clinic_id', opts.clinicId)
+      .eq('intent_id', opts.intentId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (latest && String(latest.id) !== opts.expectedHandoffId) {
+      throw Object.assign(new Error('O QR desta cobrança mudou em outra tela. Atualize o painel antes de gerar outro.'), {
+        status: 409,
+        code: 'TAP_HANDOFF_CHANGED',
+      });
+    }
+  }
+  if (opts.expectedHandoffId) {
+    const { data: replaced, error: replaceError } = await supabaseAdmin
+      .from('hub_payment_tap_handoffs')
+      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+      .eq('id', opts.expectedHandoffId)
+      .eq('clinic_id', opts.clinicId)
+      .eq('intent_id', opts.intentId)
+      .in('status', ['pending', 'expired'])
+      .select('id')
+      .maybeSingle();
+    if (replaceError) throw replaceError;
+    if (!replaced) {
+      throw Object.assign(new Error('O QR desta cobrança mudou em outra tela. Atualize o painel antes de gerar outro.'), {
+        status: 409,
+        code: 'TAP_HANDOFF_CHANGED',
+      });
+    }
   }
   return issueTapHandoff({
     clinicId: opts.clinicId,

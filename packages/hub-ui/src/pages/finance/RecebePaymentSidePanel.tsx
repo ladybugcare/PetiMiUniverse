@@ -240,14 +240,7 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
         >;
         if (payload.payment_method === 'debit') setTapMethod('debit');
         if (payload.installments) setTapInstallments(Number(payload.installments) || 1);
-        if (recoverableTap.status === 'open' && tapStatus.handoff?.status === 'pending') {
-          try {
-            const reissued = await hubRecebeApi.reissueTapHandoff(openTap.id, clinicId);
-            setQrUrl(reissued.qr_url);
-          } catch {
-            setQrUrl(null);
-          }
-        }
+        setQrUrl(null);
       } else {
         setMode('link');
         setQrUrl(null);
@@ -625,6 +618,62 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
                     Leia com o celular da clínica. O QR não contém chave nem o aplicativo InfinitePay.
                   </p>
                 </section>
+              ) : null}
+
+              {isTapIntent &&
+              intent?.status === 'open' &&
+              !qrUrl &&
+              !transaction &&
+              ['pending', 'expired'].includes(String(handoff?.status || '')) ? (
+                <section style={{ display: 'grid', gap: 8 }}>
+                  <p style={{ margin: 0, fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
+                    {handoff?.status === 'expired'
+                      ? 'O QR expirou antes de ser usado. Gere um novo QR para esta cobrança.'
+                      : 'O QR já gerado continua válido até o vencimento. Reabrir o painel não troca esse QR. Se precisar exibi-lo de novo, gere outro QR; o anterior deixa de valer.'}
+                  </p>
+                  <button
+                    type="button"
+                    className="hub-clientes__btn hub-clientes__btn--secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        handoff?.status === 'pending' &&
+                        !window.confirm('Gerar um novo QR invalida o QR anterior. Deseja continuar?')
+                      ) {
+                        return;
+                      }
+                      if (!intent?.id) return;
+                      setBusy(true);
+                      void hubRecebeApi
+                        .reissueTapHandoff(intent.id, clinicId, handoff?.id)
+                        .then((reissued) => {
+                          setQrUrl(reissued.qr_url);
+                          setHandoff({
+                            id: reissued.handoff_id,
+                            status: 'pending',
+                            expires_at: reissued.handoff_expires_at,
+                          });
+                        })
+                        .catch((e: unknown) => {
+                          const err = e as Error & { body?: { error?: string } };
+                          showError(err.body?.error || err.message || 'Não foi possível gerar outro QR');
+                        })
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    Gerar novo QR
+                  </button>
+                </section>
+              ) : null}
+
+              {isTapIntent &&
+              !transaction &&
+              !handoff?.return_payload?.nsu &&
+              ['claimed', 'returned', 'cancelled', 'expired'].includes(String(handoff?.status || '')) ? (
+                <p style={{ margin: 0, fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
+                  Se o pagamento foi aprovado e o retorno não chegou ao Hub, confira o comprovante no
+                  InfinitePay e informe o NSU manualmente abaixo.
+                </p>
               ) : null}
 
               {isTapIntent && mobile && tapToken ? (

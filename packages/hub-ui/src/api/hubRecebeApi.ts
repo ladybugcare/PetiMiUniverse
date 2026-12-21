@@ -144,10 +144,13 @@ export const hubRecebeApi = {
     }>;
   },
 
-  reissueTapHandoff(intentId: string, clinicId: string) {
+  reissueTapHandoff(intentId: string, clinicId: string, expectedHandoffId?: string | null) {
     return apiRequest(`/api/hub/recebe/tap/intents/${encodeURIComponent(intentId)}/handoff`, {
       method: 'POST',
-      body: JSON.stringify({ clinic_id: clinicId }),
+      body: JSON.stringify({
+        clinic_id: clinicId,
+        ...(expectedHandoffId ? { expected_handoff_id: expectedHandoffId } : {}),
+      }),
     }) as Promise<{ qr_url: string; handoff_id: string; handoff_expires_at: string }>;
   },
 

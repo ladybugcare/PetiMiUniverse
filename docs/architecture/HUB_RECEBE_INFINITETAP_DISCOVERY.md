@@ -391,3 +391,31 @@ Ainda pendente de homologação: repetir o pagamento real no estabelecimento do 
 Migration necessária antes da publicação desta fase: `backend/database_migrations/petimi_hub/224_hub_recebe_tap_intent_completed.sql`, que acrescenta o status `completed`. Ela não foi aplicada.
 
 A baixa continua dependente de **Confirmar e lançar**, por usuário autenticado. O retorno do navegador não liquida pagamento.
+
+## Implementação local — Fase 3: recuperação operacional e testes
+
+- Reabrir o painel não gera outro QR e não invalida o QR exibido em outra aba.
+- O caixa pode usar **Gerar novo QR** quando o QR ainda está pendente ou expirou antes do uso. Se o QR anterior ainda estiver pendente, a tela pede confirmação antes de invalidá-lo.
+- A regeneração envia o identificador do QR que a tela conhece. Se outra aba já trocou esse QR, a solicitação é recusada com `TAP_HANDOFF_CHANGED`.
+- Depois que o celular iniciou a cobrança, a regeneração é recusada, inclusive se o handoff tiver sido cancelado depois do uso.
+- A página do celular não faz claim ao abrir. Recarregar depois do uso permite ao mesmo aparelho abrir o InfinitePay novamente pelo botão.
+- Se o pagamento ocorreu e o retorno não chegou, o painel orienta informar o NSU manualmente a partir do comprovante.
+- O smoke `apps/hub-web/e2e/recebe-tap-smoke.spec.ts` usa respostas simuladas e não realiza cobrança real.
+
+### Resultados dos testes locais
+
+| Verificação | Resultado |
+|-------------|-----------|
+| Jest de `backend/src/modules/hub/recebe/__tests__` | 14 suítes, 62 testes, aprovados |
+| Playwright `playwright.recebe-tap.config.ts`, incluindo `recebe-smoke` e `recebe-tap-smoke` | 5 testes, aprovados |
+| Build do Hub | aprovado |
+| Vitest de `packages/hub-ui/src/pages/finance` | 214 aprovados e 2 falhas em `comandaListPreview.test.ts`, arquivo que não foi alterado nesta implementação |
+
+### Pendências
+
+- A migration `224_hub_recebe_tap_intent_completed.sql` precisa ser aplicada antes de publicar a Fase 2.
+- Nenhuma alteração foi publicada em produção. Flags e configurações de estabelecimentos não foram alteradas.
+- A homologação com pagamento real no estabelecimento do Giovanni continua pendente.
+- S2, S3, S6 e S7 continuam sem evidência de produção.
+- A resolução manual de uma pendência por divergência continua disponível para usuário autorizado em **Tentar alocar**. Essa ação usa o meio de pagamento original.
+- O estorno externo registrado pelo caixa abre a pendência existente. A regularização do lançamento financeiro segue as ações de resolução dessa pendência.

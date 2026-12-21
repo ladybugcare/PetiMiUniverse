@@ -458,7 +458,10 @@ export const getRecebeTapIntent = asyncHandler(async (req: Request, res: Respons
 
 /** POST /api/hub/recebe/tap/intents/:id/handoff — regenera QR invalidando pending */
 export const postRecebeTapHandoffReissue = asyncHandler(async (req: Request, res: Response) => {
-  const schema = z.object({ clinic_id: z.string().uuid() });
+  const schema = z.object({
+    clinic_id: z.string().uuid(),
+    expected_handoff_id: z.string().uuid().optional(),
+  });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) throw new ValidationError(parsed.error.message);
   const intentId = String(req.params.id || '');
@@ -468,6 +471,7 @@ export const postRecebeTapHandoffReissue = asyncHandler(async (req: Request, res
       clinicId: parsed.data.clinic_id,
       intentId,
       actorUserId: req.user?.id ?? null,
+      expectedHandoffId: parsed.data.expected_handoff_id,
     });
     res.json({
       qr_url: handoff.qrUrl,
