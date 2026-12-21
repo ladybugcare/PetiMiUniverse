@@ -31,7 +31,8 @@ import {
 } from './hubComandaShareUtils';
 import { hubRecebeApi } from '../../api/hubRecebeApi';
 import { isRecebeConfigured } from './recebeLinkActions';
-import { RecebePaymentSidePanel } from './RecebePaymentSidePanel';
+import { ComandaCheckoutDrawer } from './ComandaCheckoutDrawer';
+import { useSelectedUnitId } from '../../utils/useSelectedUnitId';
 import '../clientes/clientes.css';
 import '../orcamentos/orcamentos-page.css';
 
@@ -53,6 +54,7 @@ const HubComandaReadyToSendPage: React.FC = () => {
   const { user, role: authRole } = useAuth();
   const { loading: permLoading, hasPermission } = usePermissions();
   const clinicId = getStoredClinicId();
+  const selectedUnitId = useSelectedUnitId();
   const { showError } = useAlert();
   const copyDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -162,6 +164,10 @@ const HubComandaReadyToSendPage: React.FC = () => {
     return formatBrlLabel(amount);
   }, [detail, financeMode]);
   const guardianPhone = guardian?.phone?.trim() ?? '';
+  const checkoutUnitId =
+    selectedUnitId ||
+    String((detail?.comanda as { unit_id?: string | null } | undefined)?.unit_id ?? '') ||
+    null;
 
   const messageText = useMemo(() => {
     if (messageVariant === 'recebe') {
@@ -339,13 +345,13 @@ const HubComandaReadyToSendPage: React.FC = () => {
       <section className="hub-orcamento-novo__card hub-quote-ready__message-card">
         {messageVariant === 'recebe' && !recebeCheckoutUrl ? (
           <p className="hub-quote-ready__wa-hint" style={{ marginBottom: 12 }}>
-            Ainda não há link InfinitePay. Abra «Pagamento online» para gerar e volte a esta aba.
+            Ainda não há link InfinitePay. Abra «Cobrar», escolha «Link ao tutor» para gerar e volte a esta aba.
           </p>
         ) : null}
         <pre className="hub-quote-ready__message-pre" tabIndex={0}>
           {messageText ||
             (messageVariant === 'recebe'
-              ? 'Abra «Pagamento online» para gerar o link e montar a mensagem.'
+              ? 'Abra «Cobrar» e escolha «Link ao tutor» para gerar o link e montar a mensagem.'
               : '')}
         </pre>
         <div className="hub-quote-ready__message-actions">
@@ -420,13 +426,15 @@ const HubComandaReadyToSendPage: React.FC = () => {
         </div>
       </section>
 
-      {canRecebeCreate && recebeConfigured ? (
+      {canWrite && Number(detail.balance_due ?? 0) > 0.009 ? (
         <section className="hub-orcamento-novo__card hub-quote-ready__links-card">
           <p className="hub-orcamento-novo__label" style={{ marginBottom: 8 }}>
-            Pagamento online (Petmi Recebe)
+            Cobrança da comanda
           </p>
           <p className="hub-quote-ready__wa-hint" style={{ marginBottom: 12 }}>
-            Link InfinitePay separado do resumo da cobrança. Gere, envie no WhatsApp ou cancele no painel.
+            {canRecebeCreate && recebeConfigured
+              ? 'Receba manualmente, gere o link ao tutor ou cobre por aproximação no painel Cobrar — Comanda.'
+              : 'Registre o recebimento no painel Cobrar — Comanda.'}
           </p>
           <button
             type="button"
@@ -434,37 +442,29 @@ const HubComandaReadyToSendPage: React.FC = () => {
             onClick={() => setRecebePanelOpen(true)}
           >
             <Link2 size={18} aria-hidden />
-            {recebeCheckoutUrl ? 'Abrir pagamento online' : 'Pagamento online'}
+            Cobrar
           </button>
         </section>
       ) : null}
 
-      {clinicId && id ? (
-        <RecebePaymentSidePanel
+      {clinicId && id && recebePanelOpen && checkoutUnitId ? (
+        <ComandaCheckoutDrawer
           open={recebePanelOpen}
-          onClose={() => setRecebePanelOpen(false)}
-          clinicId={clinicId}
-          sourceType="comanda"
-          sourceId={id}
-          receivableIds={(detail.active_receivable_ids as string[] | undefined) ?? []}
-          guardianId={guardian?.id ?? null}
-          customer={{
-            name: guardian?.full_name,
-            phone_number: guardian?.phone ?? undefined,
-            email: guardian?.email ?? undefined,
-          }}
-          amountHint={detail.balance_due}
-          dueDateLabel={financeMode ? dueDateLabel : undefined}
-          onChanged={() => {
+          onClose={() => {
+            setRecebePanelOpen(false);
             void load();
           }}
-          onIntentReady={(intent) => {
-            setRecebeCheckoutUrl(intent.checkout_url);
-            setRecebeAmountLabel(
-              intent.amount_cents != null
-                ? formatBrlLabel(Number(intent.amount_cents) / 100)
-                : null,
-            );
+          clinicId={clinicId}
+          unitId={checkoutUnitId}
+          mode={financeMode ? 'financeiro' : 'caixa'}
+          comandaId={id}
+          initialPaymentChannel={canRecebeCreate && recebeConfigured ? 'link' : undefined}
+          onDataChanged={() => {
+            void load();
+          }}
+          onSuccess={() => {
+            setRecebePanelOpen(false);
+            void load();
           }}
         />
       ) : null}

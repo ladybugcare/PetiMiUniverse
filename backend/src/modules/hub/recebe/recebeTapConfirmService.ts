@@ -436,6 +436,66 @@ export async function confirmTapNoPayment(opts: {
   if (txn) {
     throw Object.assign(new Error('Esta cobrança já tem pagamento confirmado'), { status: 409 });
   }
+
+  const { data: handoffs, error: handoffError } = await supabaseAdmin
+    .from('hub_payment_tap_handoffs')
+    .select('id, return_payload')
+    .eq('clinic_id', opts.clinicId)
+    .eq('intent_id', opts.intentId);
+  if (handoffError) throw handoffError;
+  const returnedReceipt = (handoffs || [])
+    .map((row) => {
+      const payload =
+        row.return_payload && typeof row.return_payload === 'object' && !Array.isArray(row.return_payload)
+          ? (row.return_payload as Record<string, unknown>)
+          : {};
+      return {
+        handoff_id: String(row.id),
+        nsu: typeof payload.nsu === 'string' ? payload.nsu.trim() : '',
+        aut: typeof payload.aut === 'string' ? payload.aut.trim() : '',
+      };
+    })
+    .filter((item) => item.nsu || item.aut);
+
+  if (returnedReceipt.length > 0) {
+    const { openPaymentException } = await import('./recebeExceptions.js');
+    await supabaseAdmin.from('hub_payment_intent_events').insert({
+      clinic_id: opts.clinicId,
+      intent_id: opts.intentId,
+      event_type: 'tap_no_payment_conflict',
+      details_sanitized: {
+        notes,
+        actor_user_id: opts.actorUserId ?? null,
+        returned: returnedReceipt,
+      },
+    });
+    const { data: existingException } = await supabaseAdmin
+      .from('hub_payment_exceptions')
+      .select('id')
+      .eq('clinic_id', opts.clinicId)
+      .eq('intent_id', opts.intentId)
+      .eq('kind', 'tap_return_conflict')
+      .eq('status', 'open')
+      .maybeSingle();
+    if (!existingException) {
+      await openPaymentException({
+        clinicId: opts.clinicId,
+        intentId: opts.intentId,
+        kind: 'tap_return_conflict',
+        payload: {
+          reason: 'no_payment_conflicts_with_return',
+          notes,
+          returned: returnedReceipt,
+        },
+      });
+    }
+    return {
+      intent_id: opts.intentId,
+      released: false as const,
+      review: true as const,
+    };
+  }
+
   if (String(intent.status) === 'open') {
     await supabaseAdmin
       .from('hub_payment_intents')

@@ -39,7 +39,11 @@ CREATE TABLE public.hub_receivables (
   clinic_id uuid NOT NULL,
   comanda_id uuid,
   final_amount numeric(14,2) NOT NULL DEFAULT 0,
-  status text NOT NULL DEFAULT 'pending'
+  status text NOT NULL DEFAULT 'pending',
+  deleted_at timestamptz,
+  returned_amount numeric(14,2) NOT NULL DEFAULT 0,
+  cancel_rebill boolean,
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE public.hub_charge_bundle_items (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -439,6 +443,133 @@ describePg('InfiniteTap — migrations 224/225 e concorrência em PostgreSQL', (
     await db.query("UPDATE hub_payment_intents SET status = 'cancelled_locally' WHERE id = $1", [otherIntent]);
     await expect(manualPayment(db, b)).resolves.toBeUndefined();
     await expect(manualPayment(db, a)).rejects.toThrow(/tap_payment_unconfirmed/);
+  });
+
+  it('prepare-receivables concorrente: o mesmo item da comanda gera apenas uma linha de recebível', async () => {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS public.hub_receivable_lines (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        receivable_id uuid NOT NULL,
+        comanda_item_id uuid,
+        covers_comanda_item boolean NOT NULL DEFAULT true
+      );
+    `);
+    const indexStatement = migration('182_uniq_hub_receivable_lines_comanda_item_cover.sql').match(
+      /CREATE UNIQUE INDEX IF NOT EXISTS uniq_hub_receivable_lines_comanda_item_cover[\s\S]*?;/,
+    );
+    if (!indexStatement) throw new Error('Índice de cobertura do item não encontrado na migration 182');
+    await db.query('ALTER TABLE public.hub_receivable_lines ADD COLUMN IF NOT EXISTS covers_comanda_item boolean NOT NULL DEFAULT true');
+    await db.query(indexStatement[0]);
+    const index = await db.query(
+      "SELECT indexname FROM pg_indexes WHERE indexname = 'uniq_hub_receivable_lines_comanda_item_cover'",
+    );
+    expect(index.rows).toHaveLength(1);
+    const item = randomUUID();
+    const first = await fixture();
+    const secondReceivable = randomUUID();
+    await db.query(
+      'INSERT INTO hub_receivables (id, clinic_id, comanda_id, final_amount) VALUES ($1, $2, $3, 1)',
+      [secondReceivable, first.clinic, first.comanda],
+    );
+
+    await db.query('BEGIN');
+    await db2.query('BEGIN');
+    await db.query(
+      'INSERT INTO hub_receivable_lines (receivable_id, comanda_item_id) VALUES ($1, $2)',
+      [first.receivable, item],
+    );
+    const concurrent = db2
+      .query('INSERT INTO hub_receivable_lines (receivable_id, comanda_item_id) VALUES ($1, $2)', [
+        secondReceivable,
+        item,
+      ])
+      .then(
+        () => 'gravada',
+        (e: Error) => e.message,
+      );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await db.query('COMMIT');
+    expect(await concurrent).toMatch(/uniq_hub_receivable_lines_comanda_item_cover/);
+    await db2.query('ROLLBACK');
+
+    const lines = await db.query(
+      'SELECT count(*)::int AS n FROM hub_receivable_lines WHERE comanda_item_id = $1 AND covers_comanda_item',
+      [item],
+    );
+    expect(lines.rows[0].n).toBe(1);
+  });
+
+  it('duas abas gerando link e aproximação da mesma comanda: apenas uma cobrança fica aberta', async () => {
+    const f = await fixture();
+    await db.query('BEGIN');
+    await db2.query('BEGIN');
+    await insertIntent(db, f, { channel: 'checkout_link', status: 'creating' });
+    const tap = insertIntent(db2, f, { channel: 'infinite_tap' }).then(
+      () => 'gravada',
+      (e: Error) => e.message,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await db.query('COMMIT');
+    expect(await tap).toMatch(/uniq_hub_payment_intents_open_source|bloqueada/);
+    await db2.query('ROLLBACK');
+    const open = await db.query(
+      `SELECT count(*)::int AS n FROM hub_payment_intents
+       WHERE clinic_id = $1 AND source_id = $2 AND status IN ('open', 'creating', 'creation_unknown')`,
+      [f.clinic, f.comanda],
+    );
+    expect(open.rows[0].n).toBe(1);
+  });
+
+  it('geração de intent por aproximação e baixa manual concorrentes não deixam pagamento duplicado', async () => {
+    const f = await fixture();
+    await db2.query('BEGIN');
+    await manualPayment(db2, f);
+    await db.query('BEGIN');
+    const intent = insertIntent(db, f).then(
+      () => 'gravada',
+      (e: Error) => e.message,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await db2.query("UPDATE hub_receivables SET status = 'paid' WHERE id = $1", [f.receivable]);
+    await db2.query('COMMIT');
+    expect(await intent).toMatch(/quitado|bloqueada/);
+    await db.query('ROLLBACK');
+
+    const payments = await db.query('SELECT count(*)::int AS n FROM hub_payments WHERE receivable_id = $1', [
+      f.receivable,
+    ]);
+    const intents = await db.query(
+      "SELECT count(*)::int AS n FROM hub_payment_intents WHERE clinic_id = $1 AND status = 'open'",
+      [f.clinic],
+    );
+    expect(payments.rows[0].n).toBe(1);
+    expect(intents.rows[0].n).toBe(0);
+  });
+
+  it('faturamento manual e preparação do link concorrentes compartilham a mesma proteção do item', async () => {
+    const item = randomUUID();
+    const f = await fixture();
+    const other = randomUUID();
+    await db.query(
+      'INSERT INTO hub_receivables (id, clinic_id, comanda_id, final_amount) VALUES ($1, $2, $3, 1)',
+      [other, f.clinic, f.comanda],
+    );
+    await db.query('BEGIN');
+    await db2.query('BEGIN');
+    await db.query('INSERT INTO hub_receivable_lines (receivable_id, comanda_item_id) VALUES ($1, $2)', [
+      f.receivable,
+      item,
+    ]);
+    const prepared = db2
+      .query('INSERT INTO hub_receivable_lines (receivable_id, comanda_item_id) VALUES ($1, $2)', [other, item])
+      .then(
+        () => 'gravada',
+        (e: Error) => e.message,
+      );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await db.query('COMMIT');
+    expect(await prepared).toMatch(/uniq_hub_receivable_lines_comanda_item_cover/);
+    await db2.query('ROLLBACK');
   });
 
   it('rollback da migration 225 remove triggers e funções', async () => {

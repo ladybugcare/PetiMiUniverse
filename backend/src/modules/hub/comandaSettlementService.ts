@@ -454,7 +454,7 @@ export async function settleComanda(input: SettleComandaInput): Promise<SettleCo
       };
     }),
     p_due_date: input.groups[0]?.due_date ?? null,
-    p_finance_handoff: input.mode === 'bill_only',
+    p_finance_handoff: input.mode === 'bill_only' && !input.skipFinanceHandoff,
     p_supersede_intent_ids: supersedeIds,
   };
 

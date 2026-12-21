@@ -429,6 +429,34 @@ describe('InfiniteTap integridade financeira', () => {
     await expect(debitCharge()).resolves.toBeDefined();
   });
 
+  it('não libera nova cobrança quando a conferência sem pagamento diverge de retorno com NSU', async () => {
+    const created = await debitCharge();
+    const tables = getMockSupabaseClient()._state.tables;
+    const handoff = tables.hub_payment_tap_handoffs[0];
+    handoff.status = 'returned';
+    handoff.claimed_at = new Date().toISOString();
+    handoff.return_payload = { nsu: 'NSU-SOMENTE' };
+
+    const { confirmTapNoPayment } = await import('../recebeTapConfirmService.js');
+    const result = await confirmTapNoPayment({
+      clinicId: CLINIC,
+      intentId: String(created.intent.id),
+      notes: 'Conferido no app InfinitePay: sem pagamento',
+      actorUserId: USER,
+    });
+
+    expect(result).toMatchObject({ released: false, review: true });
+    expect(tables.hub_payment_intents.find((row) => row.id === created.intent.id)?.status).toBe('open');
+    expect(tables.hub_payment_intent_events.some((row) => row.event_type === 'tap_no_payment_confirmed')).toBe(false);
+    expect(tables.hub_payment_intent_events.some((row) => row.event_type === 'tap_no_payment_conflict')).toBe(true);
+    expect(
+      tables.hub_payment_exceptions.some(
+        (row) => row.kind === 'tap_return_conflict' && row.status === 'open' && row.intent_id === created.intent.id,
+      ),
+    ).toBe(true);
+    await expect(debitCharge()).rejects.toMatchObject({ status: 409 });
+  });
+
   it('cancelamento genérico cancela os handoffs do Tap', async () => {
     const created = await debitCharge();
     await cancelLocalRecebeIntent({ clinicId: CLINIC, intentId: String(created.intent.id), actorUserId: USER });

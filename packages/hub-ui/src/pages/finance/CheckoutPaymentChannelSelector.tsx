@@ -1,4 +1,4 @@
-import { Link2, Smartphone, Wallet } from 'lucide-react';
+import { Link2, Nfc, Wallet } from 'lucide-react';
 
 export type CheckoutPaymentChannel = 'manual' | 'link' | 'tap';
 
@@ -17,7 +17,7 @@ const OPTIONS: Array<{
 }> = [
   { id: 'manual', label: 'Manual', icon: Wallet },
   { id: 'link', label: 'Link ao tutor', icon: Link2 },
-  { id: 'tap', label: 'Aproximação', icon: Smartphone },
+  { id: 'tap', label: 'Aproximação', icon: Nfc },
 ];
 
 export function CheckoutPaymentChannelSelector({ value, onChange, showLink, showTap, disabled }: Props) {
@@ -51,7 +51,7 @@ export function CheckoutPaymentChannelSelector({ value, onChange, showLink, show
               className={`hub-checkout-drawer__channel${selected ? ' hub-checkout-drawer__channel--selected' : ''}`}
               onClick={() => onChange(option.id)}
             >
-              <Icon size={18} strokeWidth={1.9} aria-hidden />
+              <Icon size={28} strokeWidth={1.8} aria-hidden className="hub-checkout-drawer__channel-icon" />
               <span>{option.label}</span>
             </button>
           );

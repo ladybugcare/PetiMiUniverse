@@ -213,6 +213,7 @@ async function billOpenItems(input: PrepareComandaReceivablesInput): Promise<boo
       saleDate: input.saleDate ?? null,
       saleDateReason: input.saleDateReason ?? null,
       preserveOpenIntents: true,
+      skipFinanceHandoff: true,
     });
   } catch (error) {
     if (error instanceof SettlementError && error.code === 'BALANCE_CHANGED') {

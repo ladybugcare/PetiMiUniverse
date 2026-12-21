@@ -53,7 +53,9 @@ export function resolveComandaCheckoutCTA(
   const scopes = comanda.edit_scopes;
 
   if (mode === 'caixa') {
-    if (scopes && !scopes.caixa) return { kind: 'none' };
+    const handedOffUnpaid =
+      scopes?.locked_reason === 'finance_handoff' && balanceDue > BALANCE_EPSILON;
+    if (scopes && !scopes.caixa && !handedOffUnpaid) return { kind: 'none' };
     // Pacote/desconto zera o saldo, mas ainda há itens abertos → encerrar cobertura no checkout.
     if (openItemIds.length > 0 && balanceDue <= BALANCE_EPSILON) {
       return { kind: 'checkout_drawer', label: 'Encerrar (cobertura)' };

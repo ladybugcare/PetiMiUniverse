@@ -4,7 +4,6 @@ import { Calendar, Download, MessageCircle, Printer, Receipt } from 'lucide-reac
 import { usePermissions } from '@petimi/web-core';
 import { useAlert } from '../../components/AlertProvider';
 import { HubSidePanel } from '../../components/HubSidePanel';
-import { HubCancelButton } from '../../components/HubCancelButton';
 import { HubLoading } from '../../components/HubLoading';
 import { HubDateField } from '../../components/HubDateField';
 import {
@@ -118,6 +117,8 @@ export type ComandaCheckoutDrawerProps = {
   cashSessionId?: string | null;
   acceptedPaymentMethods?: HubPaymentMethod[];
   cardMachineFees?: CardMachineFees;
+  /** Canal inicial pedido pelo ponto de entrada, por exemplo o ícone de link da listagem. */
+  initialPaymentChannel?: CheckoutPaymentChannel;
 } & (
   | { comandaId: string; originType?: never; originId?: never }
   | { comandaId?: never; originType: HubComandaOriginType; originId: string }
@@ -135,6 +136,7 @@ export function ComandaCheckoutDrawer({
   cashSessionId: cashSessionIdProp,
   acceptedPaymentMethods: acceptedPaymentMethodsProp,
   cardMachineFees: cardMachineFeesProp,
+  initialPaymentChannel,
   ...rest
 }: ComandaCheckoutDrawerProps) {
   const navigate = useNavigate();
@@ -445,9 +447,10 @@ export function ComandaCheckoutDrawer({
           recoverTap = Boolean(unresolved || lateCandidate);
         }
         if (cancelled || channelChosenByUser.current) return;
-        if (recoverTap && tapAvailable) setPaymentChannel('tap');
-        else if (recoverTap) setPaymentChannel('tap');
+        if (recoverTap) setPaymentChannel('tap');
         else if (openLink) setPaymentChannel('link');
+        else if (initialPaymentChannel === 'link' && linkAvailable) setPaymentChannel('link');
+        else if (initialPaymentChannel === 'tap' && tapAvailable) setPaymentChannel('tap');
       } catch {
         /* sem leitura da cobrança integrada, o painel permanece em Manual */
       }
@@ -455,7 +458,7 @@ export function ComandaCheckoutDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, clinicId, checkoutComandaId, canRecebeRead, linkAvailable, tapAvailable]);
+  }, [open, clinicId, checkoutComandaId, canRecebeRead, linkAvailable, tapAvailable, initialPaymentChannel]);
 
   const handleRecebeState = useCallback((state: RecebeEmbeddedState) => {
     setRecebeState((prev) => {
@@ -470,7 +473,8 @@ export function ComandaCheckoutDrawer({
         prev.hasOpenIntent === state.hasOpenIntent &&
         prev.intentChannel === state.intentChannel &&
         prev.needsRegularization === state.needsRegularization &&
-        prev.tapEnabled === state.tapEnabled
+        prev.tapEnabled === state.tapEnabled &&
+        prev.statusLabel === state.statusLabel
       ) {
         return prev;
       }
@@ -562,7 +566,15 @@ export function ComandaCheckoutDrawer({
     return round2(Math.max(0, balanceDue - openItemsTotal));
   }, [receivableDetail, balanceDue, openItemsTotal]);
 
-  const checkoutLocked = Boolean(detail?.edit_scopes && !detail.edit_scopes[mode]);
+  const scopeLocked = Boolean(detail?.edit_scopes && !detail.edit_scopes[mode]);
+  const financeHandoffFollowUp =
+    scopeLocked &&
+    mode === 'caixa' &&
+    detail?.edit_scopes?.locked_reason === 'finance_handoff' &&
+    String(detail?.comanda?.status ?? '') === 'aberta' &&
+    Number(detail?.balance_due ?? 0) > 0.02;
+  /** Enviada ao financeiro: o Caixa acompanha e regulariza a cobrança integrada, sem alterar a comanda. */
+  const checkoutLocked = scopeLocked && !financeHandoffFollowUp;
 
   const comandaOriginType = String(detail?.comanda?.origin_type ?? '');
   const comandaOriginId = String(detail?.comanda?.origin_id ?? '');
@@ -940,6 +952,10 @@ export function ComandaCheckoutDrawer({
 
   const submit = async () => {
     if (!detail?.comanda?.id) return;
+    if (financeHandoffFollowUp) {
+      setError('Comanda enviada ao financeiro. O recebimento manual continua no módulo Financeiro.');
+      return;
+    }
     const comandaId = detail.comanda.id as string;
     const salePayload = saleDateFields();
     if (!salePayload.ok) {
@@ -1331,16 +1347,43 @@ export function ComandaCheckoutDrawer({
             </button>
           </div>
         ) : (
-          <div className="hub-finance-page__drawer-footer">
-            <HubCancelButton onClick={onClose} disabled={loading}>
+          <div className="hub-finance-page__drawer-footer hub-checkout-drawer__footer">
+            {detail && !checkoutLocked ? (
+              <div className="hub-checkout-drawer__balance-bar" data-testid="checkout-balance-bar">
+                <span>
+                  Saldo a cobrar: <strong>{formatBrl(balanceDue)}</strong>
+                </span>
+                <span className="hub-checkout-drawer__balance-status">
+                  {integratedChannel && recebeState?.statusLabel
+                    ? recebeState.statusLabel
+                    : action === 'leave_pending'
+                      ? 'Deixar pendente'
+                      : action === 'cancel'
+                        ? 'Cancelar comanda'
+                        : paidTotal > 0.02 && balanceDue > 0.02
+                          ? 'Pagamento parcial'
+                          : 'Aguardando recebimento'}
+                </span>
+              </div>
+            ) : null}
+            <button
+              type="button"
+              className="hub-clientes__btn hub-clientes__btn--secondary hub-checkout-drawer__close"
+              onClick={onClose}
+              disabled={loading}
+            >
               Fechar
-            </HubCancelButton>
+            </button>
             {integratedChannel ? (
               recebeState?.primaryVisible && recebeState.primaryLabel ? (
                 <button
                   type="button"
                   className="hub-clientes__btn hub-clientes__btn--primary"
-                  disabled={recebeState.primaryDisabled || checkoutLocked || !detail}
+                  disabled={
+                    recebeState.primaryDisabled ||
+                    checkoutLocked ||
+                    !detail
+                  }
                   onClick={() => recebeRef.current?.runPrimary()}
                 >
                   {recebeState.busy ? 'Aguarde…' : recebeState.primaryLabel}
@@ -1355,6 +1398,7 @@ export function ComandaCheckoutDrawer({
                   loading ||
                   !detail ||
                   checkoutLocked ||
+                  financeHandoffFollowUp ||
                   financeReceivableOnlyBlocked ||
                   (settleAvailable && !!preview?.active_payment_link && !ackPaymentLink) ||
                   (!settleAvailable && legacyMixedBalanceBlocked && action === 'receive_now')
@@ -1486,6 +1530,13 @@ export function ComandaCheckoutDrawer({
                   <CheckoutDrawerSummaryCell label="Já pago" value={formatBrl(paidTotal)} />
                   <CheckoutDrawerSummaryCell label="Saldo a cobrar" value={formatBrl(balanceDue)} highlight />
                 </CheckoutDrawerSummaryGrid>
+
+                {financeHandoffFollowUp ? (
+                  <p className="hub-clientes__muted hub-checkout-drawer__hint" role="status">
+                    Comanda enviada ao financeiro. Aqui você acompanha e regulariza a cobrança integrada.
+                    O recebimento manual e as alterações da comanda continuam no módulo Financeiro.
+                  </p>
+                ) : null}
 
                 {detail.operational_complete === false && (
                   <p className="hub-clientes__muted hub-checkout-drawer__hint">
@@ -1880,6 +1931,7 @@ export function ComandaCheckoutDrawer({
                       void loadComanda();
                     }}
                     onStateChange={handleRecebeState}
+                    primaryInFooter
                   />
                 ) : null}
 

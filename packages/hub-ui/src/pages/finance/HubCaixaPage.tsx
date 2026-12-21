@@ -183,11 +183,13 @@ const HubCaixaPage: React.FC = () => {
 
   // Drawers
   const [checkoutComandaId, setCheckoutComandaId] = useState<string | null>(null);
+  const [checkoutInitialChannel, setCheckoutInitialChannel] = useState<'link' | undefined>(undefined);
   const [checkoutOrigin, setCheckoutOrigin] = useState<{
     originType: HubComandaOriginType;
     originId: string;
   } | null>(null);
   const showCheckoutForComanda = (id: string) => {
+    setCheckoutInitialChannel(undefined);
     setCheckoutOrigin(null);
     setCheckoutComandaId(id);
   };
@@ -823,6 +825,7 @@ const HubCaixaPage: React.FC = () => {
       showError('Não foi possível determinar a origem da comanda para esta internação.');
       return;
     }
+    setCheckoutInitialChannel(undefined);
     setCheckoutComandaId(null);
     setCheckoutOrigin({ originType: origin.origin_type, originId: origin.origin_id });
   };
@@ -856,6 +859,7 @@ const HubCaixaPage: React.FC = () => {
     const comandaId = item.billing.comanda_id;
     if (!comandaId) return;
     showCheckoutForComanda(comandaId);
+    setCheckoutInitialChannel('link');
   };
 
   const onCancelReceivableFromBoard = (item: HubFinanceDayBoardItem) => {
@@ -2007,6 +2011,7 @@ const HubCaixaPage: React.FC = () => {
         <ComandaCheckoutDrawer
           key={checkoutComandaId ?? `${checkoutOrigin?.originType}:${checkoutOrigin?.originId}`}
           open
+          initialPaymentChannel={checkoutInitialChannel}
           onClose={() => {
             setCheckoutComandaId(null);
             setCheckoutOrigin(null);

@@ -158,6 +158,11 @@ export type SettleComandaInput = {
    * em aberto da comanda. O fluxo manual mantém a substituição existente.
    */
   preserveOpenIntents?: boolean;
+  /**
+   * Faturamento preparatório de link ou QR: não envia a comanda ao financeiro.
+   * «Deixar pendente» continua marcando o envio ao financeiro.
+   */
+  skipFinanceHandoff?: boolean;
 };
 
 export type SettleComandaResult = {

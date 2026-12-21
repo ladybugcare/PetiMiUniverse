@@ -79,6 +79,7 @@ async function mockCashier(page: Page, scenario: Scenario = {}): Promise<MockSta
         'clinic_user',
         JSON.stringify({ clinic_id: clinic, role: 'CADMIN', operational_areas: [] }),
       );
+      window.localStorage.setItem('selected_unit_id', '55555555-5555-4555-8555-555555555501');
       const session = window.localStorage.getItem('sb-local-auth-token');
       if (session) {
         const parsed = JSON.parse(session);
@@ -207,13 +208,17 @@ async function mockCashier(page: Page, scenario: Scenario = {}): Promise<MockSta
         comanda: {
           id: COMANDA,
           clinic_id: CLINIC,
-          status: 'fechada',
+          status: 'aberta',
+          unit_id: '55555555-5555-4555-8555-555555555501',
           total_amount: 1,
           guardian: { id: 'guardian-1', full_name: 'Tutor Teste', phone: null },
         },
         items: [],
         active_receivable_ids: [RECEIVABLE],
+        open_item_ids: [],
         balance_due: 1,
+        paid_total: 0,
+        edit_scopes: { caixa: true, financeiro: true, locked_reason: null, extras: false },
       });
     }
     return json(route, {});
@@ -224,45 +229,46 @@ async function mockCashier(page: Page, scenario: Scenario = {}): Promise<MockSta
 
 async function openPanel(page: Page) {
   await page.goto(`/hub/caixa/comanda/${COMANDA}/pronto-para-envio`);
-  const open = page.getByRole('button', { name: /Pagamento online|Abrir pagamento online/ });
+  const open = page.getByRole('button', { name: 'Cobrar', exact: true });
   await expect(open).toBeVisible({ timeout: 20_000 });
   await open.click();
-  await expect(page.getByPlaceholder('NSU')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('dialog', { name: /Cobrar — Comanda/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByLabel('NSU', { exact: true })).toBeVisible({ timeout: 15_000 });
 }
 
 test.describe('InfiniteTap — painel de confirmação do caixa', () => {
   test('preenche NSU e AUT automaticamente a partir do retorno', async ({ page }) => {
     await mockCashier(page);
     await openPanel(page);
-    await expect(page.getByPlaceholder('NSU')).toHaveValue('NSU-RETORNO-1');
-    await expect(page.getByPlaceholder('AUT (opcional)')).toHaveValue('AUT-RETORNO-1');
-    await expect(page.getByPlaceholder('Valor do comprovante (R$)')).toHaveValue('1,00');
+    await expect(page.getByLabel('NSU', { exact: true })).toHaveValue('NSU-RETORNO-1');
+    await expect(page.getByLabel('AUT (opcional)')).toHaveValue('AUT-RETORNO-1');
+    await expect(page.getByLabel('Valor do comprovante (R$)')).toHaveValue('1,00');
   });
 
   test('mantém NSU e AUT preenchidos depois de recarregar a página', async ({ page }) => {
     await mockCashier(page);
     await openPanel(page);
-    await expect(page.getByPlaceholder('NSU')).toHaveValue('NSU-RETORNO-1');
+    await expect(page.getByLabel('NSU', { exact: true })).toHaveValue('NSU-RETORNO-1');
     await page.reload();
     await openPanel(page);
-    await expect(page.getByPlaceholder('NSU')).toHaveValue('NSU-RETORNO-1');
-    await expect(page.getByPlaceholder('AUT (opcional)')).toHaveValue('AUT-RETORNO-1');
+    await expect(page.getByLabel('NSU', { exact: true })).toHaveValue('NSU-RETORNO-1');
+    await expect(page.getByLabel('AUT (opcional)')).toHaveValue('AUT-RETORNO-1');
   });
 
   test('preserva alterações manuais durante a atualização e depois do recarregamento', async ({ page }) => {
     const state = await mockCashier(page);
     await openPanel(page);
-    await page.getByPlaceholder('NSU').fill('NSU-MANUAL-9');
-    await page.getByPlaceholder('AUT (opcional)').fill('AUT-MANUAL-9');
+    await page.getByLabel('NSU', { exact: true }).fill('NSU-MANUAL-9');
+    await page.getByLabel('AUT (opcional)').fill('AUT-MANUAL-9');
     state.returnPayload = { ...state.returnPayload, nsu: 'NSU-OUTRO', aut: 'AUT-OUTRO' };
     await page.waitForTimeout(3200);
-    await expect(page.getByPlaceholder('NSU')).toHaveValue('NSU-MANUAL-9');
-    await expect(page.getByPlaceholder('AUT (opcional)')).toHaveValue('AUT-MANUAL-9');
+    await expect(page.getByLabel('NSU', { exact: true })).toHaveValue('NSU-MANUAL-9');
+    await expect(page.getByLabel('AUT (opcional)')).toHaveValue('AUT-MANUAL-9');
 
     await page.reload();
     await openPanel(page);
-    await expect(page.getByPlaceholder('NSU')).toHaveValue('NSU-MANUAL-9');
-    await expect(page.getByPlaceholder('AUT (opcional)')).toHaveValue('AUT-MANUAL-9');
+    await expect(page.getByLabel('NSU', { exact: true })).toHaveValue('NSU-MANUAL-9');
+    await expect(page.getByLabel('AUT (opcional)')).toHaveValue('AUT-MANUAL-9');
   });
 
   test('confirma e lança o pagamento e encerra o intent', async ({ page }) => {
@@ -334,10 +340,10 @@ test.describe('InfiniteTap — painel de confirmação do caixa', () => {
       },
     });
     await page.goto(`/hub/caixa/comanda/${COMANDA}/pronto-para-envio`);
-    await page.getByRole('button', { name: /Pagamento online|Abrir pagamento online/ }).click();
-    await expect(page.getByRole('dialog', { name: 'Pagamento' })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Cobrar', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: /Cobrar — Comanda/ })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('button', { name: 'Tentar lançar novamente' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Gerar QR de aproximação' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Gerar QR Code' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Gerar link' })).toHaveCount(0);
     expect(state.createTapCalls).toBe(0);
   });
@@ -359,9 +365,9 @@ test.describe('InfiniteTap — painel de confirmação do caixa', () => {
       },
     });
     await page.goto(`/hub/caixa/comanda/${COMANDA}/pronto-para-envio`);
-    await page.getByRole('button', { name: /Pagamento online|Abrir pagamento online/ }).click();
-    await page.getByRole('button', { name: 'Aproximação' }).click();
-    await page.getByRole('button', { name: 'Gerar QR de aproximação' }).click();
+    await page.getByRole('button', { name: 'Cobrar', exact: true }).click();
+    await page.getByRole('radio', { name: 'Aproximação' }).click();
+    await page.getByRole('button', { name: 'Gerar QR Code' }).click();
     await expect.poll(() => state.createTapCalls).toBe(1);
     await expect(page.getByText(/iniciada no celular sem pagamento confirmado/)).toBeVisible();
   });
@@ -373,7 +379,7 @@ test.describe('InfiniteTap — painel de confirmação do caixa', () => {
       returnPayload: {},
     });
     await page.goto(`/hub/caixa/comanda/${COMANDA}/pronto-para-envio`);
-    await page.getByRole('button', { name: /Pagamento online|Abrir pagamento online/ }).click();
+    await page.getByRole('button', { name: 'Cobrar', exact: true }).click();
     const release = page.getByRole('button', { name: 'Registrar que não houve pagamento' });
     await expect(release).toBeVisible({ timeout: 15_000 });
     page.once('dialog', (dialog) => dialog.accept('Conferido no aplicativo InfinitePay: sem pagamento'));

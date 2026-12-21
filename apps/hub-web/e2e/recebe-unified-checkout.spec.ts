@@ -26,6 +26,7 @@ type Options = {
     intentStatus?: string;
   };
   linkFails?: boolean;
+  financeHandoff?: boolean;
 };
 
 type State = {
@@ -37,6 +38,7 @@ type State = {
   paymentBodies: Array<Record<string, unknown>>;
   checkoutBodies: Array<Record<string, unknown>>;
   confirmBodies: Array<Record<string, unknown>>;
+  noPaymentBodies: Array<Record<string, unknown>>;
   cancelCalls: number;
   intents: Array<Record<string, unknown>>;
 };
@@ -81,7 +83,9 @@ function detail(options: Options) {
     paid_total: 0,
     net_total: 80,
     operational_complete: false,
-    edit_scopes: { caixa: true, financeiro: true, extras: true },
+    edit_scopes: options.financeHandoff
+      ? { caixa: false, financeiro: true, locked_reason: 'finance_handoff', extras: false }
+      : { caixa: true, financeiro: true, extras: true },
     events: [],
     payments: [],
     pets: [{ id: 'pet-1', name: 'Cacau' }],
@@ -89,8 +93,8 @@ function detail(options: Options) {
   };
 }
 
-async function mockHub(page: Page, options: Options = {}): Promise<State> {
-  const state: State = {
+async function mockHub(page: Page, options: Options = {}, shared?: State): Promise<State> {
+  const state: State = shared ?? {
     requests: [],
     prepareBodies: [],
     settleBodies: [],
@@ -99,9 +103,11 @@ async function mockHub(page: Page, options: Options = {}): Promise<State> {
     paymentBodies: [],
     checkoutBodies: [],
     confirmBodies: [],
+    noPaymentBodies: [],
     cancelCalls: 0,
     intents: options.intents ?? [],
   };
+  if (shared && options.intents && shared.intents.length === 0) shared.intents = options.intents;
   await seedMockAuthSession(page);
   await installSupabaseAuthMocks(page);
   await page.addInitScript(
@@ -232,6 +238,24 @@ async function mockHub(page: Page, options: Options = {}): Promise<State> {
       });
     }
 
+    if (path.includes('/reissue') && method === 'POST') {
+      state.requests.push('REISSUE');
+      return json(route, {
+        handoff_id: HANDOFF,
+        qr_url: 'http://localhost:3002/hub/recebe/tap/token-reemitido',
+        handoff_expires_at: new Date(Date.now() + 600_000).toISOString(),
+      });
+    }
+
+    if (path === `/api/hub/recebe/tap/intents/${INTENT}/no-payment` && method === 'POST') {
+      state.noPaymentBodies.push((request.postDataJSON() ?? {}) as Record<string, unknown>);
+      const returned = options.tapStatus?.returnPayload ?? {};
+      if (returned.nsu || returned.aut) {
+        return json(route, { intent_id: INTENT, released: false, review: true });
+      }
+      return json(route, { intent_id: INTENT, released: true });
+    }
+
     if (path === `/api/hub/recebe/tap/intents/${INTENT}/confirm` && method === 'POST') {
       const body = (request.postDataJSON() ?? {}) as Record<string, unknown>;
       state.confirmBodies.push(body);
@@ -280,7 +304,7 @@ async function mockHub(page: Page, options: Options = {}): Promise<State> {
           id: HANDOFF,
           status: tap.handoffStatus ?? 'pending',
           expires_at: new Date(Date.now() + 600_000).toISOString(),
-          claimed_at: tap.handoffStatus === 'returned' ? new Date().toISOString() : null,
+          claimed_at: ['returned', 'claimed'].includes(tap.handoffStatus ?? '') ? new Date().toISOString() : null,
           return_payload: tap.returnPayload ?? {},
         },
         transaction: tap.transaction ?? null,
@@ -493,10 +517,10 @@ test.describe('Cobrança unificada — Cobrar — Comanda', () => {
     });
     await openFromComanda(page);
     await expect(page.getByRole('radio', { name: 'Aproximação' })).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByPlaceholder('NSU')).toHaveValue('123456789');
-    await expect(page.getByPlaceholder('AUT (opcional)')).toHaveValue('456789');
+    await expect(page.getByLabel('NSU', { exact: true })).toHaveValue('123456789');
+    await expect(page.getByLabel('AUT (opcional)')).toHaveValue('456789');
     await expect(page.getByRole('button', { name: 'Confirmar e lançar' })).toBeVisible();
-    await page.getByPlaceholder('NSU').scrollIntoViewIfNeeded();
+    await page.getByLabel('NSU', { exact: true }).scrollIntoViewIfNeeded();
     await page.waitForTimeout(600);
     await page.screenshot({ path: 'test-results/unificado-conferencia.png' });
     expect(state.confirmBodies).toHaveLength(0);
@@ -504,7 +528,9 @@ test.describe('Cobrança unificada — Cobrar — Comanda', () => {
     await page.getByRole('button', { name: 'Confirmar e lançar' }).click();
     await expect.poll(() => state.confirmBodies.length).toBe(1);
     expect(state.confirmBodies[0]).toMatchObject({ nsu: '123456789', aut: '456789' });
-    await expect(page.getByText('Pagamento confirmado', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('checkout-recebe-embedded').getByText('Pagamento confirmado', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('checkout-balance-bar')).toContainText('Pagamento confirmado');
+    await expect(page.getByRole('button', { name: 'Confirmar e lançar' })).toHaveCount(0);
   });
 
   test('pagamento manual com duas formas e pagamento antecipado continua disponível', async ({ page }) => {
@@ -579,5 +605,286 @@ test.describe('Cobrança unificada — Cobrar — Comanda', () => {
     await page.getByRole('button', { name: 'Cobrar', exact: true }).click();
     await expect(page.getByRole('radio', { name: 'Aproximação' })).toHaveAttribute('aria-checked', 'true');
     expect(state.tapBodies).toHaveLength(1);
+  });
+
+  test('página pronto para envio da comanda abre o painel unificado no Link ao tutor', async ({ page }) => {
+    await mockHub(page);
+    await page.goto(`/hub/caixa/comanda/${COMANDA}/pronto-para-envio`);
+    await expect(page.getByRole('button', { name: 'Pagamento online' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Cobrar', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: /Cobrar — Comanda/ });
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.getByRole('radio', { name: 'Link ao tutor' })).toHaveAttribute('aria-checked', 'true');
+    await expect(dialog.getByRole('button', { name: 'Gerar link' })).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+  });
+
+  test('comanda faturada, não paga e enviada ao financeiro abre o painel unificado no Caixa', async ({ page }) => {
+    const state = await mockHub(page, { openItems: false, financeHandoff: true });
+    await page.goto(`/hub/caixa/comanda/${COMANDA}`);
+    await expect(page.getByRole('heading', { name: /Comanda/i }).first()).toBeVisible({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Cobrar', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: /Cobrar — Comanda/ });
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.getByText('Comanda enviada ao financeiro. Cobrança pelo módulo Financeiro.')).toHaveCount(0);
+    await expect(dialog.getByText(/acompanha e regulariza a cobrança integrada/)).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Confirmar recebimento' })).toBeDisabled();
+    await dialog.getByRole('radio', { name: 'Link ao tutor' }).click();
+    await expect(dialog.getByTestId('checkout-recebe-embedded')).toBeVisible();
+    expect(state.settleBodies.filter((body) => body.mode === 'receive')).toHaveLength(0);
+  });
+
+  test('reabrir o QR após atualizar a página oferece regeneração explícita sem reemitir sozinho', async ({ page }) => {
+    const state = await mockHub(page);
+    await openFromComanda(page);
+    await page.getByRole('radio', { name: 'Aproximação' }).click();
+    await page.getByRole('button', { name: 'Gerar QR Code' }).click();
+    await expect(page.getByTestId('recebe-tap-qr')).toBeVisible();
+    await page.reload();
+    await openFromComanda(page);
+    await expect(page.getByRole('radio', { name: 'Aproximação' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByText(/O QR original não pode ser exibido novamente/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Gerar novo QR' })).toBeVisible();
+    await expect(page.getByTestId('recebe-tap-qr')).toHaveCount(0);
+    expect(state.requests).not.toContain('REISSUE');
+    expect(state.tapBodies).toHaveLength(1);
+  });
+
+  test('duas abas e dois pontos de entrada recuperam a mesma cobrança sem gerar outra', async ({ page, context }) => {
+    const state = await mockHub(page);
+    const second = await context.newPage();
+    await mockHub(second, {}, state);
+
+    await openFromComanda(page);
+    await page.getByRole('radio', { name: 'Aproximação' }).click();
+    await page.getByRole('button', { name: 'Gerar QR Code' }).click();
+    await expect.poll(() => state.tapBodies.length).toBe(1);
+
+    await openFromComanda(second, `/hub/financeiro/comanda/${COMANDA}`);
+    await expect(second.getByRole('radio', { name: 'Aproximação' })).toHaveAttribute('aria-checked', 'true');
+    await expect(second.getByRole('button', { name: 'Cancelar aproximação' })).toBeVisible();
+    await expect(second.getByRole('button', { name: 'Gerar QR Code' })).toHaveCount(0);
+    expect(state.tapBodies).toHaveLength(1);
+    expect(state.intents).toHaveLength(1);
+    await second.close();
+  });
+
+  test('QR ativo fica inteiro acima do rodapé e mostra valor, meio, parcelas e validade', async ({ page }) => {
+    await mockHub(page);
+    await openFromComanda(page);
+    await page.getByRole('radio', { name: 'Aproximação' }).click();
+    await expect(page.getByRole('button', { name: 'Gerar QR Code' })).toBeVisible();
+    await page.getByText('Como deseja receber?').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: 'test-results/unificado-aproximacao-antes.png' });
+    await page.getByRole('button', { name: 'Gerar QR Code' }).click();
+    const qr = page.getByTestId('recebe-tap-qr');
+    await expect(qr).toBeVisible();
+    await expect(qr).toContainText('Valor');
+    await expect(qr).toContainText('Meio de pagamento');
+    await expect(qr).toContainText('Parcelas');
+    await expect(qr).toContainText('Validade do QR');
+    await expect(qr).toContainText('Validade da cobrança');
+    await expect(page.getByTestId('checkout-balance-bar')).toContainText('Aguardando leitura do QR');
+    await expect(page.getByRole('button', { name: 'Confirmar e lançar' })).toHaveCount(0);
+    await expect(page.getByLabel('NSU', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Cobrança por aproximação gerada')).toHaveCount(0);
+    await expect
+      .poll(async () => {
+        const qrBox = await qr.locator('svg').first().boundingBox();
+        const footerBox = await page.locator('.hub-side-panel__footer').boundingBox();
+        if (!qrBox || !footerBox) return false;
+        return qrBox.y >= 0 && qrBox.y + qrBox.height <= footerBox.y + 1;
+      })
+      .toBe(true);
+    await page.screenshot({ path: 'test-results/unificado-qr-ativo.png' });
+  });
+
+  test('conferência tem labels permanentes, duas colunas no desktop e uma no mobile', async ({ page }) => {
+    await mockHub(page, {
+      intents: [
+        {
+          id: INTENT,
+          status: 'open',
+          provider: 'infinitepay',
+          channel: 'infinite_tap',
+          source_type: 'comanda',
+          source_id: COMANDA,
+          amount_cents: 8000,
+          checkout_url: null,
+          request_payload: { payment_method: 'credit', installments: 1 },
+          valid_until: new Date(Date.now() + 900_000).toISOString(),
+          order_nsu: INTENT,
+          created_at: new Date().toISOString(),
+        },
+      ],
+      tapStatus: {
+        handoffStatus: 'returned',
+        returnPayload: { nsu: '123456789', aut: '456789', amount: '8000', payment_method: 'credit', installments: '1' },
+      },
+    });
+    await openFromComanda(page);
+    for (const label of ['NSU', 'AUT (opcional)', 'Valor do comprovante (R$)', 'Meio de pagamento do comprovante', 'Parcelas do comprovante']) {
+      await expect(page.getByLabel(label, { exact: true })).toBeVisible();
+    }
+    await expect(page.getByTestId('recebe-received-from-infinitepay')).toContainText('Dados recebidos da InfinitePay');
+    await expect(page.getByTestId('recebe-received-from-infinitepay')).toContainText('NSU 123456789');
+    await expect(page.getByText(/Dados esperados da cobrança/)).toBeVisible();
+    const footer = page.locator('.hub-side-panel__footer');
+    await expect(footer.getByRole('button', { name: 'Confirmar e lançar' })).toHaveCount(1);
+    await expect(page.getByTestId('checkout-recebe-embedded').getByRole('button', { name: 'Confirmar e lançar' })).toHaveCount(0);
+    await expect(footer.getByRole('button', { name: 'Fechar', exact: true })).toBeVisible();
+
+    const columns = () =>
+      page.locator('.hub-recebe-confirm__grid').evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    expect(await columns()).toBe(2);
+    const nsu = await page.getByLabel('NSU', { exact: true }).boundingBox();
+    const aut = await page.getByLabel('AUT (opcional)').boundingBox();
+    expect(nsu && aut && Math.abs(nsu.y - aut.y) < 4).toBe(true);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await columns()).toBe(1);
+    const close = await footer.getByRole('button', { name: 'Fechar', exact: true }).boundingBox();
+    const confirm = await footer.getByRole('button', { name: 'Confirmar e lançar' }).boundingBox();
+    const viewport = page.viewportSize();
+    expect(close && viewport && close.y + close.height <= viewport.height).toBe(true);
+    expect(confirm && viewport && confirm.y + confirm.height <= viewport.height).toBe(true);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(overflow).toBe(false);
+  });
+
+  function tapIntent(status = 'open') {
+    return {
+      id: INTENT,
+      status,
+      provider: 'infinitepay',
+      channel: 'infinite_tap',
+      source_type: 'comanda',
+      source_id: COMANDA,
+      amount_cents: 8000,
+      checkout_url: null,
+      request_payload: { payment_method: 'credit', installments: 3 },
+      valid_until: new Date(Date.now() + 900_000).toISOString(),
+      order_nsu: INTENT,
+      created_at: new Date().toISOString(),
+    };
+  }
+
+  test('pagamento iniciado sem retorno mantém a recuperação manual fora do CTA principal', async ({ page }) => {
+    await mockHub(page, {
+      intents: [tapIntent()],
+      tapStatus: { handoffStatus: 'claimed', returnPayload: {} },
+    });
+    await openFromComanda(page);
+    await expect(page.getByTestId('checkout-balance-bar')).toContainText('Pagamento iniciado no celular');
+    await expect(page.getByRole('button', { name: 'Confirmar e lançar' })).toHaveCount(0);
+    await expect(page.getByLabel('NSU', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Informar NSU manualmente' }).click();
+    await expect(page.getByLabel('NSU', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Confirmar e lançar' })).toHaveCount(1);
+    await expect(page.getByTestId('recebe-received-from-infinitepay')).toContainText(
+      'nenhum dado do comprovante foi recebido',
+    );
+  });
+
+  test('retorno contendo somente NSU identifica apenas o NSU como recebido da InfinitePay', async ({ page }) => {
+    await mockHub(page, {
+      intents: [tapIntent()],
+      tapStatus: { handoffStatus: 'returned', returnPayload: { nsu: '998877665' } },
+    });
+    await openFromComanda(page);
+    const received = page.getByTestId('recebe-received-from-infinitepay');
+    await expect(received).toContainText('NSU 998877665');
+    await expect(received).not.toContainText('AUT');
+    await expect(received).not.toContainText('valor');
+    await expect(received).not.toContainText('Crédito');
+    await expect(received).not.toContainText('3x');
+    await expect(page.getByLabel('NSU', { exact: true })).toHaveValue('998877665');
+    await expect(page.getByLabel('AUT (opcional)')).toHaveValue('');
+    await expect(page.getByLabel('Valor do comprovante (R$)')).toHaveValue('');
+    await expect(page.getByLabel('Meio de pagamento do comprovante')).toHaveValue('');
+    await expect(page.getByLabel('Parcelas do comprovante')).toHaveValue('');
+
+    const origins = page.locator('.hub-recebe-confirm__origin');
+    await expect(origins.nth(0)).toHaveText('Recebido da InfinitePay');
+    for (const index of [1, 2, 3, 4]) {
+      await expect(origins.nth(index)).toHaveText('Não recebido da InfinitePay — confira o comprovante');
+    }
+    await expect(page.locator('.hub-recebe-confirm__expected')).toContainText('3x');
+    await expect(page.getByTestId('checkout-balance-bar')).toContainText('Retorno recebido');
+    await expect(page.getByRole('button', { name: 'Confirmar e lançar' })).toHaveCount(1);
+  });
+
+  test('Verificar pagamento consulta o link e gerar novo link exige confirmação', async ({ page }) => {
+    const state = await mockHub(page, {
+      intents: [
+        {
+          id: INTENT,
+          status: 'open',
+          provider: 'infinitepay',
+          channel: 'checkout_link',
+          source_type: 'comanda',
+          source_id: COMANDA,
+          amount_cents: 8000,
+          checkout_url: 'https://checkout.example/link-e2e',
+          valid_until: new Date(Date.now() + 3_600_000).toISOString(),
+          order_nsu: INTENT,
+          created_at: new Date().toISOString(),
+        },
+      ],
+    });
+    await openFromComanda(page);
+    await expect(page.getByRole('button', { name: 'Atualizar link' })).toHaveCount(0);
+    const readsBefore = state.requests.filter((item) => item === 'GET /api/hub/recebe/intents').length;
+    await page.getByRole('button', { name: 'Verificar pagamento' }).click();
+    await expect(page.getByTestId('recebe-link-section').getByRole('status')).toContainText(
+      'ainda não há pagamento registrado',
+    );
+    expect(state.requests.filter((item) => item === 'GET /api/hub/recebe/intents').length).toBeGreaterThan(readsBefore);
+    expect(state.linkBodies).toHaveLength(0);
+
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await page.getByRole('button', { name: 'Gerar novo link' }).click();
+    expect(state.linkBodies).toHaveLength(0);
+
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: 'Gerar novo link' }).click();
+    await expect.poll(() => state.linkBodies.length).toBe(1);
+    expect(state.linkBodies[0]).toMatchObject({ force_new: true });
+  });
+
+  test('registrar que não houve pagamento com retorno NSU e AUT exige confirmação e segue para revisão', async ({ page }) => {
+    const state = await mockHub(page, {
+      intents: [tapIntent()],
+      tapStatus: {
+        handoffStatus: 'returned',
+        returnPayload: { nsu: '123456789', aut: '456789' },
+      },
+    });
+    await openFromComanda(page);
+    const release = page.getByRole('button', { name: 'Registrar que não houve pagamento' });
+    await expect(release).toBeVisible();
+
+    const dismissed: string[] = [];
+    page.on('dialog', async (dialog) => {
+      dismissed.push(`${dialog.type()}:${dialog.message()}`);
+      if (dialog.type() === 'prompt') await dialog.accept('Conferido no aplicativo InfinitePay');
+      else await dialog.dismiss();
+    });
+    await release.click();
+    await expect.poll(() => dismissed.some((item) => item.startsWith('confirm:') && item.includes('NSU 123456789'))).toBe(true);
+    expect(state.noPaymentBodies).toHaveLength(0);
+    page.removeAllListeners('dialog');
+
+    const accepted: string[] = [];
+    page.on('dialog', async (dialog) => {
+      accepted.push(`${dialog.type()}:${dialog.message()}`);
+      if (dialog.type() === 'prompt') await dialog.accept('Conferido no aplicativo InfinitePay');
+      else await dialog.accept();
+    });
+    await release.click();
+    await expect.poll(() => state.noPaymentBodies.length).toBe(1);
+    expect(state.noPaymentBodies[0]).toMatchObject({ notes: 'Conferido no aplicativo InfinitePay' });
+    expect(accepted.some((item) => item.includes('AUT 456789'))).toBe(true);
+    await expect(page.getByText(/A conferência diverge do retorno recebido da InfinitePay/)).toBeVisible();
   });
 });

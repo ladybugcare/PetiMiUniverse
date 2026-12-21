@@ -165,6 +165,7 @@ export function FinanceDayBoardSection({
   const [dayBoardPage, setDayBoardPage] = useState(1);
   const [dayBoardPageSize, setDayBoardPageSize] = useState(25);
   const [checkoutComandaId, setCheckoutComandaId] = useState<string | null>(null);
+  const [checkoutInitialChannel, setCheckoutInitialChannel] = useState<'link' | undefined>(undefined);
   const [receivableDrawer, setReceivableDrawer] = useState<ReceivableDrawerState | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [showBatchCharge, setShowBatchCharge] = useState(false);
@@ -296,6 +297,7 @@ export function FinanceDayBoardSection({
     // G-04 (settle v1): intenção de cobrar o saldo da comanda — abre o drawer de checkout/settle
     // (não o painel do recebível), que agora lida com saldo misto (recebível pendente + itens abertos).
     // O painel do recebível continua disponível via "gerenciar cobrança" (onManageReceivable).
+    setCheckoutInitialChannel(undefined);
     setCheckoutComandaId(comandaId);
   };
 
@@ -338,6 +340,7 @@ export function FinanceDayBoardSection({
     }
     const comandaId = item.billing.comanda_id;
     if (!comandaId) return;
+    setCheckoutInitialChannel('link');
     setCheckoutComandaId(comandaId);
   };
 
@@ -636,6 +639,7 @@ export function FinanceDayBoardSection({
         <ComandaCheckoutDrawer
           mode="financeiro"
           open={!!checkoutComandaId}
+          initialPaymentChannel={checkoutInitialChannel}
           onClose={() => setCheckoutComandaId(null)}
           clinicId={clinicId}
           unitId={unitId}

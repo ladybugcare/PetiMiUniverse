@@ -64,7 +64,7 @@ export function tapStatusLabel(phase: TapPanelPhase): string {
     case 'awaiting_scan':
       return 'Aguardando leitura do QR';
     case 'claimed':
-      return 'Celular abriu o InfinitePay';
+      return 'Pagamento iniciado no celular';
     case 'returned':
     case 'needs_confirm':
       return 'Retorno recebido — confirme o NSU';

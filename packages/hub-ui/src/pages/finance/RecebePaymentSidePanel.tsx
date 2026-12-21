@@ -15,7 +15,6 @@ import {
   ExternalLink,
   Link2,
   MessageCircle,
-  RefreshCw,
   Ban,
 } from 'lucide-react';
 import { usePermissions } from '@petimi/web-core';
@@ -74,6 +73,8 @@ type Props = {
   grouping?: 'all' | 'by_pet';
   tutorItemsGroupIndex?: number | null;
   onStateChange?: (state: RecebeEmbeddedState) => void;
+  /** A ação principal da confirmação fica no rodapé fixo do painel de cobrança. */
+  primaryInFooter?: boolean;
 };
 
 export type RecebeEmbeddedState = {
@@ -87,6 +88,7 @@ export type RecebeEmbeddedState = {
   intentChannel: 'link' | 'tap' | null;
   needsRegularization: boolean;
   tapEnabled: boolean;
+  statusLabel: string | null;
 };
 
 export type RecebePaymentHandle = {
@@ -148,6 +150,7 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
   grouping,
   tutorItemsGroupIndex,
   onStateChange,
+  primaryInFooter = false,
 }, ref) {
   const { hasPermission } = usePermissions();
   const { showError, showSuccess } = useAlert();
@@ -175,6 +178,22 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
   const [receiptMethod, setReceiptMethod] = useState<'' | 'credit' | 'debit'>('');
   const [receiptInstallments, setReceiptInstallments] = useState('');
   const receiptEdited = useRef(false);
+  const [manualRecoveryOpen, setManualRecoveryOpen] = useState(false);
+  const [linkRefreshNotice, setLinkRefreshNotice] = useState<string | null>(null);
+  const linkSectionRef = useRef<HTMLElement>(null);
+  const qrSectionRef = useRef<HTMLElement>(null);
+  const confirmSectionRef = useRef<HTMLElement>(null);
+
+  const focusGeneratedSection = (section: 'link' | 'qr') => {
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        const target = section === 'qr' ? qrSectionRef.current : linkSectionRef.current;
+        if (!target) return;
+        target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+        target.focus({ preventScroll: true });
+      }, 80);
+    });
+  };
 
   const firstName = useMemo(() => guardianFirstName(customer?.name), [customer?.name]);
   const showTap = shouldShowTapCta({ sourceType, tapEnabled, canCreate });
@@ -311,6 +330,7 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
     nsuEdited.current = false;
     autEdited.current = false;
     receiptEdited.current = false;
+    setManualRecoveryOpen(false);
     setConfirmNsu('');
     setConfirmAut('');
     setReceiptAmount('');
@@ -414,13 +434,16 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
               tutorItemsGroupIndex,
             });
       applyIntent(res.intent);
-      showSuccess(
-        forceNew && !res.reused
-          ? 'Link atualizado'
-          : res.reused
-            ? 'Link reutilizado'
-            : 'Link de pagamento gerado',
-      );
+      if (!embedded) {
+        showSuccess(
+          forceNew && !res.reused
+            ? 'Link atualizado'
+            : res.reused
+              ? 'Link reutilizado'
+              : 'Link de pagamento gerado',
+        );
+      }
+      focusGeneratedSection('link');
       onChanged?.();
     } catch (e: unknown) {
       showError((e as Error)?.message || 'Não foi possível gerar o link');
@@ -452,7 +475,8 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
         status: 'pending',
         expires_at: created.handoff_expires_at,
       });
-      showSuccess('Cobrança por aproximação gerada');
+      if (!embedded) showSuccess('Cobrança por aproximação gerada');
+      focusGeneratedSection('qr');
       onChanged?.();
       const token = tokenFromTapQrUrl(created.qr_url);
       if (mobile && token) {
@@ -461,6 +485,32 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
     } catch (e: unknown) {
       const err = e as Error & { body?: { error?: string } };
       showError(err.body?.error || err.message || 'Não foi possível iniciar a aproximação');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const checkLinkStatus = async () => {
+    setBusy(true);
+    setLinkRefreshNotice(null);
+    try {
+      const { intents } = await hubRecebeApi.listIntents(clinicId, sourceType, sourceId);
+      const current = intent ? intents.find((item) => item.id === intent.id) : null;
+      const next = current || intents.find((item) => item.status === 'open') || null;
+      if (next) applyIntent(next);
+      const status = String(next?.status || '');
+      if (status === 'completed' || status === 'paid') {
+        setLinkRefreshNotice('O pagamento deste link foi registrado.');
+      } else if (status === 'open') {
+        setLinkRefreshNotice('O link continua ativo e ainda não há pagamento registrado.');
+      } else if (status) {
+        setLinkRefreshNotice(`Situação do link: ${statusLabel(status)}.`);
+      } else {
+        setLinkRefreshNotice('Não foi encontrado link para esta cobrança.');
+      }
+      onChanged?.();
+    } catch (e: unknown) {
+      showError((e as Error)?.message || 'Não foi possível verificar o pagamento');
     } finally {
       setBusy(false);
     }
@@ -624,23 +674,91 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
           (handoff?.claimed_at || ['claimed', 'returned'].includes(String(handoff?.status || ''))))),
   );
 
+  const handoffStarted = Boolean(
+    handoff?.claimed_at || ['claimed', 'returned'].includes(String(handoff?.status || '')),
+  );
+  const returnReceived = Boolean(
+    handoff?.status === 'returned' || handoff?.return_payload?.nsu || handoff?.return_payload?.aut,
+  );
+  const manualRecoveryAvailable =
+    !transaction &&
+    !returnReceived &&
+    handoffStarted &&
+    ['claimed', 'returned', 'cancelled', 'expired'].includes(String(handoff?.status || ''));
+
+  const confirmationVisible = Boolean(
+    isTapIntent &&
+      ((!transaction &&
+        (returnReceived || manualRecoveryOpen || (intent && intent.status !== 'open' && handoffStarted)) &&
+        ['open', 'cancelled_locally', 'expired', 'superseded'].includes(String(intent?.status))) ||
+        (transaction &&
+          ['unallocated', 'partially_allocated'].includes(String(transaction.accounting_status)) &&
+          transaction.provider_status !== 'refund_reported')),
+  );
+
+  const returnPayload = handoff?.return_payload || {};
+  const returnedMethod = String(returnPayload.payment_method || '').toLowerCase();
+  const receivedFromInfinitePay: string[] = [];
+  if (returnPayload.nsu) receivedFromInfinitePay.push(`NSU ${returnPayload.nsu}`);
+  if (returnPayload.aut) receivedFromInfinitePay.push(`AUT ${returnPayload.aut}`);
+  if (returnPayload.amount && Number.isFinite(Number(returnPayload.amount))) {
+    receivedFromInfinitePay.push(`valor ${brlFromCents(Number(returnPayload.amount))}`);
+  }
+  if (returnedMethod === 'debit' || returnedMethod === 'debit_card') receivedFromInfinitePay.push('Débito');
+  if (returnedMethod === 'credit' || returnedMethod === 'credit_card') receivedFromInfinitePay.push('Crédito');
+  if (returnPayload.installments) receivedFromInfinitePay.push(`${returnPayload.installments}x`);
+
+  const fieldOrigin = (field: 'nsu' | 'aut' | 'amount' | 'method' | 'installments', edited: boolean) => {
+    if (field === 'nsu' && !returnPayload.nsu && transaction?.transaction_nsu && !edited) {
+      return 'Registrado na confirmação do pagamento — não veio no retorno da InfinitePay';
+    }
+    const received =
+      field === 'nsu'
+        ? Boolean(returnPayload.nsu)
+        : field === 'aut'
+          ? Boolean(returnPayload.aut)
+          : field === 'amount'
+            ? Boolean(returnPayload.amount)
+            : field === 'method'
+              ? ['debit', 'debit_card', 'credit', 'credit_card'].includes(returnedMethod)
+              : Boolean(returnPayload.installments);
+    if (edited) return received ? 'Alterado manualmente a partir do dado recebido da InfinitePay' : 'Informado manualmente';
+    if (received) return 'Recebido da InfinitePay';
+    return 'Não recebido da InfinitePay — confira o comprovante';
+  };
+
+  const embeddedStatusLabel =
+    mode === 'tap' || isTapIntent
+      ? tapStatusLabel(tapPhase)
+      : intent
+        ? statusLabel(String(intent.status))
+        : 'Sem link gerado';
+
   const embeddedPrimaryLabel =
     mode === 'link' && !isTapIntent
       ? isActive
-        ? 'Atualizar link'
+        ? 'Verificar pagamento'
         : 'Gerar link'
       : mode === 'tap' && !isTapIntent
         ? mobile
           ? 'Abrir InfinitePay'
           : 'Gerar QR Code'
-        : null;
+        : primaryInFooter && confirmationVisible
+          ? transaction
+            ? 'Tentar lançar novamente'
+            : 'Confirmar e lançar'
+          : null;
 
   useImperativeHandle(
     ref,
     () => ({
       runPrimary: () => {
-        if (mode === 'link' && !isTapIntent) void onGenerate(isActive);
+        if (mode === 'link' && !isTapIntent) {
+          if (isActive) void checkLinkStatus();
+          else void onGenerate(false);
+        }
         else if (mode === 'tap' && !isTapIntent) void onGenerateTap();
+        else if (primaryInFooter && confirmationVisible) void onConfirmTap();
       },
     }),
   );
@@ -652,14 +770,26 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
       busy,
       channel: mode,
       primaryLabel: embeddedPrimaryLabel,
-      primaryDisabled: busy || loading || !canCreate,
-      primaryVisible: Boolean(embeddedPrimaryLabel) && canCreate && !(mode === 'tap' && sourceType !== 'comanda'),
+      primaryDisabled:
+        busy ||
+        loading ||
+        (!(primaryInFooter && confirmationVisible) && !canCreate) ||
+        (primaryInFooter && confirmationVisible && isTapIntent && !confirmNsu.trim()),
+      primaryVisible:
+        Boolean(embeddedPrimaryLabel) &&
+        (canCreate || (primaryInFooter && confirmationVisible)) &&
+        !(mode === 'tap' && sourceType !== 'comanda'),
       hasOpenIntent: Boolean(intent && ['open', 'creating', 'creation_unknown'].includes(String(intent.status))),
       intentChannel: intent ? (intent.channel === 'infinite_tap' ? 'tap' : 'link') : null,
       needsRegularization,
       tapEnabled: showTap,
+      statusLabel: embeddedStatusLabel,
     });
   }, [
+    confirmNsu,
+    confirmationVisible,
+    embeddedStatusLabel,
+    primaryInFooter,
     busy,
     canCreate,
     embeddedPrimaryLabel,
@@ -716,7 +846,11 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                 </p>
                 <p style={{ margin: '4px 0 0', fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
                   {intent
-                    ? `${amountLabel} · válido até ${new Date(intent.valid_until).toLocaleString('pt-BR')}`
+                    ? `${amountLabel} · validade da cobrança: ${new Date(intent.valid_until).toLocaleString('pt-BR')}${
+                        handoff?.expires_at
+                          ? ` · validade do QR: ${new Date(handoff.expires_at).toLocaleString('pt-BR')}`
+                          : ''
+                      }`
                     : 'Cobre no celular da clínica. A baixa só ocorre depois da confirmação no caixa.'}
                 </p>
               </section>
@@ -769,10 +903,61 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
               ) : null}
 
               {isTapIntent && qrUrl && !mobile ? (
-                <section style={{ display: 'grid', gap: 8, justifyItems: 'center' }}>
-                  <QRCode value={qrUrl} size={196} />
+                <section
+                  ref={qrSectionRef}
+                  className="hub-recebe-qr"
+                  tabIndex={-1}
+                  data-testid="recebe-tap-qr"
+                  aria-label="QR Code de aproximação"
+                >
+                  <QRCode value={qrUrl} size={176} />
+                  <dl className="hub-recebe-qr__details">
+                    <div>
+                      <dt>Valor</dt>
+                      <dd>{amountLabel}</dd>
+                    </div>
+                    <div>
+                      <dt>Meio de pagamento</dt>
+                      <dd>
+                        {(intent?.request_payload || {}).payment_method === 'debit'
+                          ? 'Débito'
+                          : (intent?.request_payload || {}).payment_method === 'credit'
+                            ? 'Crédito'
+                            : tapMethod === 'debit'
+                              ? 'Débito'
+                              : 'Crédito'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Parcelas</dt>
+                      <dd>
+                        {Number(
+                          (intent?.request_payload || {}).installments ||
+                            (tapMethod === 'debit' ? 1 : tapInstallments),
+                        )}
+                        x
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Validade do QR</dt>
+                      <dd>
+                        {handoff?.expires_at
+                          ? new Date(handoff.expires_at).toLocaleString('pt-BR')
+                          : '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Validade da cobrança</dt>
+                      <dd>
+                        {intent?.valid_until
+                          ? new Date(intent.valid_until).toLocaleString('pt-BR')
+                          : '—'}
+                      </dd>
+                    </div>
+                  </dl>
                   <p style={{ margin: 0, fontSize: 12, color: '#7a6060', textAlign: 'center' }}>
-                    Leia com o celular da clínica. O QR não contém chave nem o aplicativo InfinitePay.
+                    Leia o QR com o celular da clínica e conclua o pagamento por aproximação no
+                    InfinitePay. O QR não contém chave nem o aplicativo InfinitePay.
                   </p>
                 </section>
               ) : null}
@@ -786,7 +971,7 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                   <p style={{ margin: 0, fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
                     {handoff?.status === 'expired'
                       ? 'O QR expirou antes de ser usado. Gere um novo QR para esta cobrança.'
-                      : 'O QR já gerado continua válido até o vencimento. Reabrir o painel não troca esse QR. Se precisar exibi-lo de novo, gere outro QR; o anterior deixa de valer.'}
+                      : 'O QR original não pode ser exibido novamente depois que o painel é reaberto ou a página é atualizada. A cobrança continua a mesma e o QR anterior permanece válido até o vencimento. Se precisar mostrar um QR, use «Gerar novo QR»: o QR anterior deixa de valer. Faça isso somente antes de o celular ler o QR.'}
                   </p>
                   <button
                     type="button"
@@ -805,6 +990,7 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                         .reissueTapHandoff(intent.id, clinicId, handoff?.id)
                         .then((reissued) => {
                           setQrUrl(reissued.qr_url);
+                          focusGeneratedSection('qr');
                           setHandoff({
                             id: reissued.handoff_id,
                             status: 'pending',
@@ -823,17 +1009,24 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                 </section>
               ) : null}
 
-              {isTapIntent &&
-              !transaction &&
-              !handoff?.return_payload?.nsu &&
-              ['claimed', 'returned', 'cancelled', 'expired'].includes(String(handoff?.status || '')) ? (
-                <p style={{ margin: 0, fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
-                  Se o pagamento foi aprovado e o retorno não chegou ao Hub, confira o comprovante no
-                  InfinitePay e informe o NSU manualmente abaixo.
-                </p>
+              {isTapIntent && manualRecoveryAvailable && !manualRecoveryOpen ? (
+                <section style={{ display: 'grid', gap: 8 }} data-testid="recebe-manual-recovery">
+                  <p style={{ margin: 0, fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
+                    O pagamento foi iniciado no celular e o retorno ainda não chegou ao Hub. Se o pagamento
+                    foi aprovado, confira o comprovante no InfinitePay e informe o NSU manualmente.
+                  </p>
+                  <button
+                    type="button"
+                    className="hub-clientes__btn hub-clientes__btn--secondary"
+                    style={{ justifySelf: 'start' }}
+                    onClick={() => setManualRecoveryOpen(true)}
+                  >
+                    Informar NSU manualmente
+                  </button>
+                </section>
               ) : null}
 
-              {isTapIntent && mobile && tapToken ? (
+              {isTapIntent && mobile && tapToken && !embedded ? (
                 <a
                   className="hub-clientes__btn hub-clientes__btn--primary"
                   href={`/hub/recebe/tap/${encodeURIComponent(tapToken)}`}
@@ -842,13 +1035,13 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                 </a>
               ) : null}
 
-              {isTapIntent &&
-              ((!transaction &&
-                ['open', 'cancelled_locally', 'expired', 'superseded'].includes(String(intent?.status))) ||
-                (transaction &&
-                  ['unallocated', 'partially_allocated'].includes(String(transaction.accounting_status)) &&
-                  transaction.provider_status !== 'refund_reported')) ? (
-                <section style={{ display: 'grid', gap: 8 }}>
+              {confirmationVisible ? (
+                <section
+                  ref={confirmSectionRef}
+                  className="hub-recebe-confirm"
+                  tabIndex={-1}
+                  data-testid="recebe-tap-confirm"
+                >
                   <p style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>
                     {transaction ? 'Concluir lançamento do pagamento' : 'Confirmar pagamento'}
                   </p>
@@ -863,12 +1056,24 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                     </p>
                   ) : null}
                   {intent ? (
-                    <p style={{ margin: 0, fontSize: 12, color: '#7a6060' }}>
-                      Cobrança esperada: {brlFromCents(Number(intent.amount_cents))} ·{' '}
+                    <p className="hub-recebe-confirm__expected">
+                      <strong>Dados esperados da cobrança:</strong> {brlFromCents(Number(intent.amount_cents))} ·{' '}
                       {(intent.request_payload || {}).payment_method === 'debit' ? 'Débito' : 'Crédito'} ·{' '}
                       {Number((intent.request_payload || {}).installments || 1)}x
                     </p>
                   ) : null}
+                  <p className="hub-recebe-confirm__received" data-testid="recebe-received-from-infinitepay">
+                    {receivedFromInfinitePay.length > 0 ? (
+                      <>
+                        <strong>Dados recebidos da InfinitePay:</strong> {receivedFromInfinitePay.join(' · ')}
+                      </>
+                    ) : (
+                      <>
+                        <strong>Dados recebidos da InfinitePay:</strong> nenhum dado do comprovante foi
+                        recebido. Preencha os campos com o que consta no comprovante do InfinitePay.
+                      </>
+                    )}
+                  </p>
                   {handoff?.return_payload?.warning ? (
                     <p style={{ margin: 0, fontSize: 12, color: '#92400e' }}>
                       O retorno do InfinitePay trouxe um aviso: {String(handoff.return_payload.warning)}
@@ -879,74 +1084,110 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                       O celular enviou retornos com dados diferentes. Confira o comprovante.
                     </p>
                   ) : null}
-                  <input
-                    className="hub-clientes__input"
-                    placeholder="NSU"
-                    value={confirmNsu}
-                    onChange={(e) => {
-                      nsuEdited.current = true;
-                      setConfirmNsu(e.target.value);
-                    }}
-                  />
-                  <input
-                    className="hub-clientes__input"
-                    placeholder="AUT (opcional)"
-                    value={confirmAut}
-                    onChange={(e) => {
-                      autEdited.current = true;
-                      setConfirmAut(e.target.value);
-                    }}
-                  />
-                  {!transaction ? (
-                    <>
+                  <div className="hub-recebe-confirm__grid">
+                    <div className="hub-recebe-confirm__field">
+                      <label htmlFor="tap-confirm-nsu">NSU</label>
                       <input
+                        id="tap-confirm-nsu"
                         className="hub-clientes__input"
-                        placeholder="Valor do comprovante (R$)"
-                        inputMode="decimal"
-                        value={receiptAmount}
+                        placeholder="NSU"
+                        value={confirmNsu}
                         onChange={(e) => {
-                          receiptEdited.current = true;
-                          setReceiptAmount(e.target.value);
+                          nsuEdited.current = true;
+                          setConfirmNsu(e.target.value);
                         }}
                       />
-                      <select
-                        className="hub-clientes__input"
-                        aria-label="Meio de pagamento do comprovante"
-                        value={receiptMethod}
-                        onChange={(e) => {
-                          receiptEdited.current = true;
-                          const next = e.target.value === 'debit' ? 'debit' : e.target.value === 'credit' ? 'credit' : '';
-                          setReceiptMethod(next);
-                          if (next === 'debit') setReceiptInstallments('1');
-                        }}
-                      >
-                        <option value="">Meio do comprovante</option>
-                        <option value="credit">Crédito</option>
-                        <option value="debit">Débito</option>
-                      </select>
+                      <p className="hub-recebe-confirm__origin">{fieldOrigin('nsu', nsuEdited.current)}</p>
+                    </div>
+                    <div className="hub-recebe-confirm__field">
+                      <label htmlFor="tap-confirm-aut">AUT (opcional)</label>
                       <input
+                        id="tap-confirm-aut"
                         className="hub-clientes__input"
-                        placeholder="Parcelas do comprovante"
-                        type="number"
-                        min={1}
-                        max={12}
-                        value={receiptInstallments}
-                        disabled={receiptMethod === 'debit'}
+                        placeholder="AUT"
+                        value={confirmAut}
                         onChange={(e) => {
-                          receiptEdited.current = true;
-                          setReceiptInstallments(e.target.value);
+                          autEdited.current = true;
+                          setConfirmAut(e.target.value);
                         }}
                       />
-                    </>
+                      <p className="hub-recebe-confirm__origin">{fieldOrigin('aut', autEdited.current)}</p>
+                    </div>
+                    {!transaction ? (
+                      <>
+                        <div className="hub-recebe-confirm__field">
+                          <label htmlFor="tap-confirm-amount">Valor do comprovante (R$)</label>
+                          <input
+                            id="tap-confirm-amount"
+                            className="hub-clientes__input"
+                            placeholder="0,00"
+                            inputMode="decimal"
+                            value={receiptAmount}
+                            onChange={(e) => {
+                              receiptEdited.current = true;
+                              setReceiptAmount(e.target.value);
+                            }}
+                          />
+                          <p className="hub-recebe-confirm__origin">
+                            {fieldOrigin('amount', receiptEdited.current)}
+                          </p>
+                        </div>
+                        <div className="hub-recebe-confirm__field">
+                          <label htmlFor="tap-confirm-method">Meio de pagamento do comprovante</label>
+                          <select
+                            id="tap-confirm-method"
+                            className="hub-clientes__input"
+                            aria-label="Meio de pagamento do comprovante"
+                            value={receiptMethod}
+                            onChange={(e) => {
+                              receiptEdited.current = true;
+                              const next =
+                                e.target.value === 'debit' ? 'debit' : e.target.value === 'credit' ? 'credit' : '';
+                              setReceiptMethod(next);
+                              if (next === 'debit') setReceiptInstallments('1');
+                            }}
+                          >
+                            <option value="">Selecione</option>
+                            <option value="credit">Crédito</option>
+                            <option value="debit">Débito</option>
+                          </select>
+                          <p className="hub-recebe-confirm__origin">
+                            {fieldOrigin('method', receiptEdited.current)}
+                          </p>
+                        </div>
+                        <div className="hub-recebe-confirm__field">
+                          <label htmlFor="tap-confirm-installments">Parcelas do comprovante</label>
+                          <input
+                            id="tap-confirm-installments"
+                            className="hub-clientes__input"
+                            placeholder="1"
+                            type="number"
+                            min={1}
+                            max={12}
+                            value={receiptInstallments}
+                            disabled={receiptMethod === 'debit'}
+                            onChange={(e) => {
+                              receiptEdited.current = true;
+                              setReceiptInstallments(e.target.value);
+                            }}
+                          />
+                          <p className="hub-recebe-confirm__origin">
+                            {fieldOrigin('installments', receiptEdited.current)}
+                          </p>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                  {!primaryInFooter ? (
+                    <button
+                      type="button"
+                      className="hub-clientes__btn hub-clientes__btn--primary"
+                      disabled={busy || !confirmNsu.trim()}
+                      onClick={() => void onConfirmTap()}
+                    >
+                      {transaction ? 'Tentar lançar novamente' : 'Confirmar e lançar'}
+                    </button>
                   ) : null}
-                  <button
-                    type="button"
-                    className="hub-clientes__btn hub-clientes__btn--primary"
-                    disabled={busy || !confirmNsu.trim()}
-                    onClick={() => void onConfirmTap()}
-                  >
-                    {transaction ? 'Tentar lançar novamente' : 'Confirmar e lançar'}
-                  </button>
                 </section>
               ) : null}
 
@@ -1001,11 +1242,36 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                       'Confirme que conferiu o aplicativo InfinitePay e não houve pagamento. Descreva a conferência:',
                     );
                     if (!notes || notes.trim().length < 5 || !intent?.id) return;
+                    const returned = handoff?.return_payload || {};
+                    if (returned.nsu || returned.aut) {
+                      const received = [
+                        returned.nsu ? `NSU ${returned.nsu}` : '',
+                        returned.aut ? `AUT ${returned.aut}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
+                      if (
+                        !window.confirm(
+                          `O retorno da InfinitePay trouxe ${received}. Registrar que não houve pagamento diverge desse retorno. A divergência será encaminhada para revisão e a cobrança continuará bloqueada para uma nova cobrança. Deseja continuar?`,
+                        )
+                      ) {
+                        return;
+                      }
+                    }
                     setBusy(true);
                     void hubRecebeApi
                       .confirmTapNoPayment(intent.id, clinicId, notes.trim())
-                      .then(async () => {
-                        showSuccess('Conferência registrada: não houve pagamento nesta cobrança');
+                      .then(async (result) => {
+                        const review = Boolean(
+                          result && typeof result === 'object' && (result as { review?: boolean }).review,
+                        );
+                        if (review) {
+                          showError(
+                            'A conferência diverge do retorno recebido da InfinitePay. A divergência foi encaminhada para revisão em Financeiro → Pendências — pagamento online, e uma nova cobrança continua bloqueada.',
+                          );
+                        } else {
+                          showSuccess('Conferência registrada: não houve pagamento nesta cobrança');
+                        }
                         await loadOpenIntent();
                         onChanged?.();
                       })
@@ -1052,7 +1318,14 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
               </section>
 
               {isActive ? (
-                <section style={{ display: 'grid', gap: 8 }}>
+                <section
+                  ref={linkSectionRef}
+                  className="hub-recebe-link-section"
+                  tabIndex={-1}
+                  data-testid="recebe-link-section"
+                  aria-label="Link de pagamento gerado"
+                  style={{ display: 'grid', gap: 8 }}
+                >
                   <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#2d1e1c' }}>Ações do link</p>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     <button
@@ -1073,7 +1346,31 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                       <ExternalLink size={16} />
                       Abrir checkout
                     </a>
+                    {canCreate ? (
+                      <button
+                        type="button"
+                        className="hub-clientes__btn hub-clientes__btn--secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          if (
+                            !window.confirm(
+                              'Gerar um novo link substitui o link atual, que deixa de ser usado para esta cobrança. Deseja continuar?',
+                            )
+                          ) {
+                            return;
+                          }
+                          void onGenerate(true);
+                        }}
+                      >
+                        Gerar novo link
+                      </button>
+                    ) : null}
                   </div>
+                  {linkRefreshNotice ? (
+                    <p style={{ margin: 0, fontSize: 12, color: '#5c4540' }} role="status">
+                      {linkRefreshNotice}
+                    </p>
+                  ) : null}
                 </section>
               ) : null}
 
@@ -1107,7 +1404,7 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                   </button>
                   <button
                     type="button"
-                    className="hub-clientes__btn hub-clientes__btn--primary"
+                    className={`hub-clientes__btn ${embedded ? 'hub-clientes__btn--secondary' : 'hub-clientes__btn--primary'}`}
                     disabled={!isActive || busy || !message.trim() || !phoneOk}
                     title={
                       !phoneOk
@@ -1232,10 +1529,12 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
               type="button"
               className="hub-clientes__btn hub-clientes__btn--primary"
               disabled={busy || loading}
-              onClick={() => void onGenerate(isActive)}
+              onClick={() => {
+                if (isActive) void checkLinkStatus();
+                else void onGenerate(false);
+              }}
             >
-              <RefreshCw size={16} aria-hidden />
-              {busy ? 'Aguarde…' : isActive ? 'Atualizar link' : 'Gerar link'}
+              {busy ? 'Aguarde…' : isActive ? 'Verificar pagamento' : 'Gerar link'}
             </button>
           ) : null}
         </div>

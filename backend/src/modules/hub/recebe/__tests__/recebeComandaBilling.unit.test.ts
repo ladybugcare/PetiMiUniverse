@@ -107,6 +107,7 @@ describe('prepareComandaReceivablesForRecebe', () => {
         mode: 'bill_only',
         payments: [],
         preserveOpenIntents: true,
+        skipFinanceHandoff: true,
         saleDate: '2026-12-19',
         saleDateReason: 'Venda de ontem',
         comandaId: COMANDA,

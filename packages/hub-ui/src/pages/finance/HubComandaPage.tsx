@@ -771,7 +771,7 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
   const handleCheckout = useCallback(() => {
     if (checkoutCta.kind === 'checkout_drawer') {
       void (async () => {
-        if (canWrite && status === 'aberta') {
+        if (canWrite && status === 'aberta' && canEdit) {
           try {
             setSaving(true);
             await persistComanda();
@@ -1108,7 +1108,10 @@ export default function HubComandaPage({ mode = 'caixa', refreshKey = 0 }: HubCo
         onCheckout={
           checkoutCta.kind === 'receivable_drawer'
             ? handleCheckout
-            : (canEdit || canAddExtras) && checkoutCta.kind === 'checkout_drawer'
+            : (canEdit ||
+                  canAddExtras ||
+                  (lockedReason === 'finance_handoff' && isAberta && canWrite)) &&
+                checkoutCta.kind === 'checkout_drawer'
               ? handleCheckout
               : undefined
         }
