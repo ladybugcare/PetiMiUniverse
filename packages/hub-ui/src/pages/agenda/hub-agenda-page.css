@@ -1018,6 +1018,21 @@
   box-shadow: inset 0 -3px 0 0 var(--hub-lt-addon-color, #5d4037);
 }
 
+.hub-agenda-card--lt-addon:hover,
+.hub-agenda-card--lt-addon.hub-agenda-card--drag-blocked:hover,
+.hub-agenda-card--lt-addon.hub-agenda-card--stay:hover {
+  box-shadow:
+    inset 0 -3px 0 0 var(--hub-lt-addon-color, #5d4037),
+    0 4px 12px rgba(74, 59, 58, 0.1);
+}
+
+.hub-agenda-card--lt-addon.hub-agenda-card--conflict,
+.hub-agenda-card--lt-addon.hub-agenda-card--conflict:hover {
+  box-shadow:
+    inset 0 -3px 0 0 var(--hub-lt-addon-color, #5d4037),
+    inset 0 0 0 1px rgba(200, 106, 77, 0.45);
+}
+
 .hub-agenda-card__badge--lt-addon {
   color: var(--hub-lt-addon-color, #5d4037);
   background: color-mix(in srgb, var(--hub-lt-addon-color, #5d4037) 14%, #fff);

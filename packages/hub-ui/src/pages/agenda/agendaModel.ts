@@ -770,7 +770,17 @@ export function computeDisplayServiceLabel(appt: Pick<AgendaAppointment, 'title'
   const otherAddonLines = addonLines.filter((s) => s.serviceGroup !== 'leva_traz');
 
   if (appt.title?.trim()) {
-    return stripPetSuffixFromLabel(appt.title.trim(), appt.petName);
+    const titleLabel = stripPetSuffixFromLabel(appt.title.trim(), appt.petName);
+    if (ltAddonLines.length === 0) return titleLabel;
+    const ltName = ltAddonLines[0]!.name?.trim() || serviceGroupLabel('leva_traz');
+    const normalized = titleLabel.toLocaleLowerCase('pt-BR');
+    if (
+      normalized.includes(ltName.toLocaleLowerCase('pt-BR')) ||
+      /leva\s*(?:e|&)\s*traz/i.test(titleLabel)
+    ) {
+      return titleLabel;
+    }
+    return `${titleLabel} + ${ltName}`;
   }
 
   if (mainLines.length > 0) {

@@ -99,6 +99,7 @@ import {
 } from './clinicalCompleteBlockReason';
 import { petAgeDetailedLabel } from '../pets/petAge';
 import { useDebouncedSave, type ClinicalConflict } from '../../hooks/useDebouncedSave';
+import { isOwnSaveRevisionAdvance } from '../../hooks/clinicalOpsQueue';
 import './clinica-page.css';
 
 // ── Debounced auto-save ──────────────────────────────────────────────────────
@@ -248,7 +249,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     setSaveHint('Conflito de revisão');
   }, []);
 
-  const { queueOps, flush, releaseConflict, discardPending, hasPending } = useDebouncedSave(
+  const { queueOps, flush, releaseConflict, discardPending, hasPending, isSaveInFlight } = useDebouncedSave(
     encounterId,
     clinicId,
     canWrite,
@@ -351,6 +352,12 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
         const remoteRevision = remote.clinical_revision ?? 0;
         const localRevision = clinicalRevisionRef.current;
         if (remoteRevision === localRevision) return;
+        if (
+          isOwnSaveRevisionAdvance(remoteRevision, localRevision, isSaveInFlight()) &&
+          remote.clinical_updated_source !== 'chatgpt'
+        ) {
+          return;
+        }
         if (hasPending() || clinicalConflict) {
           setClinicalConflict({
             message: 'O atendimento foi atualizado em outro lugar. O que você digitou continua nesta tela.',
@@ -386,7 +393,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
       window.removeEventListener('focus', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [applyRemoteEncounter, clinicId, clinicalConflict, encounterId, hasPending]);
+  }, [applyRemoteEncounter, clinicId, clinicalConflict, encounterId, hasPending, isSaveInFlight]);
 
   const encounterStatus = encounter?.status;
   const encounterPetId = encounter?.pet_id ?? null;

@@ -1,5 +1,4 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Printer, Search } from 'lucide-react';
 import { HubDateField } from '../../components/HubDateField';
 import { AgendaNewEntryMenu } from './AgendaNewEntryMenu';
@@ -21,7 +20,7 @@ export type AgendaToolbarProps = {
   canWrite: boolean;
   onNewAppointment: () => void;
   onWalkIn: () => void;
-  printHref: string | null;
+  onPrint: (() => void) | null;
   prevLabel: string;
   nextLabel: string;
 };
@@ -48,7 +47,7 @@ export function AgendaToolbar({
   canWrite,
   onNewAppointment,
   onWalkIn,
-  printHref,
+  onPrint,
   prevLabel,
   nextLabel,
 }: AgendaToolbarProps) {
@@ -133,15 +132,16 @@ export function AgendaToolbar({
         </div>
       </div>
 
-      {printHref ? (
-        <Link
-          to={printHref}
+      {onPrint ? (
+        <button
+          type="button"
           className="hub-agenda__print-btn"
-          title="Imprimir agenda do dia com os filtros ativos"
+          title="Imprimir a agenda com a vista e os filtros ativos"
+          onClick={onPrint}
         >
           <Printer size={16} aria-hidden />
           Imprimir
-        </Link>
+        </button>
       ) : null}
     </div>
   );

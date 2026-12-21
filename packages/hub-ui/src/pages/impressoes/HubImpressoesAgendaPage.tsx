@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { getStoredClinicId, usePermissions } from '@petimi/web-core';
-import { hubAgendaApi } from '../../api/hubAgendaApi';
+import { hubAgendaApi, type HubAgendaCalendarBlock } from '../../api/hubAgendaApi';
 import { HubLoading } from '../../components/HubLoading';
 import { HubPrintLayout } from '../../components/print/HubPrintLayout';
 import {
@@ -13,22 +13,30 @@ import {
 } from '../../components/print/HubPrintFilters';
 import {
   formatDateLongPt,
-  formatTimeHm,
   parseYmdLocal,
   toYmdLocal,
+  useHubClinicDisplayName,
 } from '../../components/print/printUtils';
 import { useAlert } from '../../components/AlertProvider';
 import { dayRangeIsoLocal, loadAgendaPersistedFilters, isUuid } from '../agenda/agendaFilters';
 import { mapHubAppointmentToAgenda } from '../agenda/mapHubAgenda';
 import {
-  STATUS_META,
   STATUS_OPTIONS,
   appointmentMatchesServiceGroup,
-  computeDisplayServiceLabel,
+  enrichAgendaCardsForGrid,
+  startOfWeekMonday,
   type AgendaAppointment,
 } from '../agenda/agendaModel';
+import { AgendaPrintOptionsBar } from '../agenda/AgendaPrintOptionsBar';
+import { AgendaPrintSheet } from '../agenda/AgendaPrintSheet';
+import {
+  loadAgendaPrintOptions,
+  saveAgendaPrintOptions,
+  type AgendaPrintOptions,
+} from '../agenda/agendaPrintModel';
 import { SERVICE_GROUP_OPTIONS } from '../../utils/serviceTypeSlug';
 import { useSelectedUnitId } from '../../utils/useSelectedUnitId';
+import { hubResourcesApi } from '../../api/hubResourcesApi';
 import '../clientes/clientes.css';
 
 const GROUP_OPTIONS = SERVICE_GROUP_OPTIONS.map((g) => ({ value: g.value, label: g.label }));
@@ -42,10 +50,12 @@ function matchesPrintGroupFilter(selected: string[], appt: AgendaAppointment): b
 const HubImpressoesAgendaPage: React.FC = () => {
   const clinicId = getStoredClinicId();
   const unitId = useSelectedUnitId();
+  const clinicName = useHubClinicDisplayName();
   const { hasPermission, loading: permLoading } = usePermissions();
   const { showError } = useAlert();
   const [searchParams] = useSearchParams();
   const dateYmd = toYmdLocal(parseYmdLocal(searchParams.get('date')));
+  const cursorDate = useMemo(() => parseYmdLocal(dateYmd), [dateYmd]);
   const fromAgenda = searchParams.get('from') === 'agenda';
   const unitParam = (searchParams.get('unidade') ?? '').trim();
   const searchQ = (searchParams.get('q') ?? '').trim();
@@ -57,12 +67,21 @@ const HubImpressoesAgendaPage: React.FC = () => {
     usePrintServiceTypeFilter();
   const [rows, setRows] = useState<AgendaAppointment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [blocks, setBlocks] = useState<HubAgendaCalendarBlock[]>([]);
+  const [resourceNames, setResourceNames] = useState<Map<string, string>>(() => new Map());
+  const [printOptions, setPrintOptions] = useState<AgendaPrintOptions>(() =>
+    loadAgendaPrintOptions('professional'),
+  );
 
   const canRead = hasPermission('hub.appointments.read');
   const backHref = fromAgenda
     ? `/hub/appointments?date=${encodeURIComponent(dateYmd)}`
     : `/hub/impressoes?date=${encodeURIComponent(dateYmd)}`;
   const backLabel = fromAgenda ? 'Agenda' : 'Impressões';
+
+  useEffect(() => {
+    saveAgendaPrintOptions(printOptions);
+  }, [printOptions]);
 
   const serviceOptions = useMemo(() => {
     if (groupFilter.length === 0) return allServiceOptions;
@@ -88,8 +107,7 @@ const HubImpressoesAgendaPage: React.FC = () => {
       return;
     }
     let cancelled = false;
-    const cursor = parseYmdLocal(dateYmd);
-    const range = dayRangeIsoLocal(cursor);
+    const range = dayRangeIsoLocal(cursorDate);
     const persisted = loadAgendaPersistedFilters();
 
     (async () => {
@@ -104,6 +122,8 @@ const HubImpressoesAgendaPage: React.FC = () => {
           params.care_location_kind = 'partner_clinic';
         } else if (unitParam && isUuid(unitParam)) {
           params.unit_id = unitParam;
+        } else if (unitParam === 'all' || fromAgenda) {
+          // A agenda com “Todas” não restringe pela unidade do cabeçalho.
         } else if (unitId) {
           params.unit_id = unitId;
         } else if (persisted.unit && persisted.unit !== 'all' && isUuid(persisted.unit)) {
@@ -112,10 +132,12 @@ const HubImpressoesAgendaPage: React.FC = () => {
 
         const { appointments } = await hubAgendaApi.list(params);
         if (cancelled) return;
-        // Inclui cancelados/faltas para filtro explícito; exclusão padrão fica no filtered.
-        const mapped = (appointments ?? [])
-          .map(mapHubAppointmentToAgenda)
-          .sort((a, b) => a.start.getTime() - b.start.getTime());
+        // Mesma visibilidade da grade: oculta pernas de leva e traz e filhos de estadia.
+        const mapped = enrichAgendaCardsForGrid(
+          (appointments ?? [])
+            .map(mapHubAppointmentToAgenda)
+            .sort((a, b) => a.start.getTime() - b.start.getTime()),
+        );
         setRows(mapped);
       } catch (e: unknown) {
         if (!cancelled) {
@@ -130,7 +152,34 @@ const HubImpressoesAgendaPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [clinicId, unitId, unitParam, dateYmd, canRead, permLoading, showError]);
+  }, [clinicId, unitId, unitParam, fromAgenda, cursorDate, canRead, permLoading, showError]);
+
+  useEffect(() => {
+    if (!clinicId || !canRead) return;
+    let cancelled = false;
+    void hubAgendaApi
+      .listCalendarBlocks(clinicId, dateYmd, dateYmd)
+      .then((res) => {
+        if (!cancelled) setBlocks(res.blocks ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setBlocks([]);
+      });
+    void hubResourcesApi
+      .list({ clinicId })
+      .then((res) => {
+        if (cancelled) return;
+        const map = new Map<string, string>();
+        for (const r of res.resources ?? []) map.set(r.id, r.name);
+        setResourceNames(map);
+      })
+      .catch(() => {
+        if (!cancelled) setResourceNames(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clinicId, canRead, dateYmd]);
 
   const professionalOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -275,17 +324,22 @@ const HubImpressoesAgendaPage: React.FC = () => {
     },
   ];
   const filtersSummary = describeActivePrintFilters(filterDefs);
+  const unitNameFromRows =
+    unitParam && isUuid(unitParam)
+      ? rows.find((a) => a.unitId === unitParam && a.unitName && a.unitName !== '—')?.unitName
+      : null;
   const unitSummary =
     unitParam && unitParam !== 'all'
       ? unitParam === '__partner__'
         ? 'Unidade: Parceiro'
         : isUuid(unitParam)
-          ? 'Unidade filtrada'
+          ? `Unidade: ${unitNameFromRows || 'filtrada'}`
           : `Unidade: ${unitParam}`
       : null;
   const parts = [unitSummary, filtersSummary, searchQ ? `Busca: ${searchQ}` : null].filter(Boolean);
   const filterSummary = parts.length > 0 ? parts.join(' · ') : null;
   const subtitle = useMemo(() => formatDateLongPt(dateYmd), [dateYmd]);
+  const weekStart = useMemo(() => startOfWeekMonday(cursorDate), [cursorDate]);
 
   if (!permLoading && !canRead) {
     return <Navigate to="/hub/impressoes" replace />;
@@ -297,51 +351,34 @@ const HubImpressoesAgendaPage: React.FC = () => {
       subtitle={subtitle}
       backTo={backHref}
       backLabel={backLabel}
-      filters={fromAgenda ? null : <HubPrintFilters filters={filterDefs} />}
-      filterSummary={filterSummary}
+      filters={
+        <div className="hub-print-no-print">
+          {fromAgenda ? null : <HubPrintFilters filters={filterDefs} />}
+          <AgendaPrintOptionsBar options={printOptions} onChange={setPrintOptions} multiDay={false} />
+        </div>
+      }
+      filterSummary={null}
     >
       {loading ? (
         <HubLoading variant="inline" size="sm" label="Carregando agenda…" />
-      ) : filtered.length === 0 ? (
-        <p className="hub-print-sheet__empty">Nenhum agendamento com os filtros selecionados.</p>
       ) : (
-        <div className="hub-print-table-wrap">
-          <table className="hub-print-table">
-            <thead>
-              <tr>
-                <th>Horário</th>
-                <th>Pet</th>
-                <th>Tutor</th>
-                <th>Serviço</th>
-                <th>Profissional / recurso</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((a) => {
-                const service = computeDisplayServiceLabel(a);
-                const pro =
-                  [a.professionalName !== '—' ? a.professionalName : null, a.resourceLabel || null]
-                    .filter(Boolean)
-                    .join(' · ') || '—';
-                return (
-                  <tr key={a.id}>
-                    <td>
-                      {formatTimeHm(a.start)}
-                      {a.end ? `–${formatTimeHm(a.end)}` : ''}
-                    </td>
-                    <td>{a.petName || '—'}</td>
-                    <td>{a.guardianName || '—'}</td>
-                    <td>{service}</td>
-                    <td>{pro}</td>
-                    <td>{STATUS_META[a.status]?.label ?? a.status}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <AgendaPrintSheet
+          view="day"
+          cursorDate={cursorDate}
+          weekStart={weekStart}
+          appointments={filtered}
+          clinicName={clinicName}
+          periodLabel={subtitle}
+          filterSummary={filterSummary}
+          options={printOptions}
+          calendarBlocks={blocks}
+          resourceNames={resourceNames}
+        />
       )}
+      <style>{`@media print {
+        .hub-print-sheet > .hub-print-sheet__header { display: none !important; }
+        .hub-print-sheet { border: none; padding: 0; }
+      }`}</style>
     </HubPrintLayout>
   );
 };
