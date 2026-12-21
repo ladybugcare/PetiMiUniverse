@@ -4,6 +4,7 @@ import HubComandaReceivablePanel, { type ReceivablePaymentControls } from './Hub
 import '../clientes/clientes.css';
 import './hub-finance-page.css';
 import '../orcamentos/orcamentos-page.css';
+import { RecebePendingRecovery } from './RecebePendingRecovery';
 
 export type HubComandaReceivableDrawerProps = {
   open: boolean;
@@ -65,6 +66,7 @@ export function HubComandaReceivableDrawer({
         </div>
       }
     >
+      <RecebePendingRecovery comandaId={comandaId} onChanged={handleRefresh} />
       <HubComandaReceivablePanel
           comandaId={comandaId}
           receivableIds={receivableIds}

@@ -1,4 +1,3 @@
-import { hubComandaApi } from '../../api/hubComandaApi';
 import { hubRecebeApi, type HubRecebeIntent } from '../../api/hubRecebeApi';
 
 export type RecebeLinkCustomer = {
@@ -18,6 +17,10 @@ export type EnsureRecebeComandaLinkInput = {
   dueDate?: string;
   /** Força novo checkout InfinitePay (ex.: atualizar descritivo/itens). */
   forceNew?: boolean;
+  saleDate?: string | null;
+  saleDateReason?: string | null;
+  grouping?: 'all' | 'by_pet';
+  tutorItemsGroupIndex?: number | null;
 };
 
 export type EnsureRecebeComandaLinkResult = {
@@ -67,19 +70,17 @@ export async function ensureRecebeComandaLink(
     dueDate = ymdLocalToday(),
   } = input;
 
-  let receivableIds = (input.receivableIds ?? []).filter(Boolean);
-  let handedOff = false;
-
-  if (!receivableIds.length) {
-    const checkout = await hubComandaApi.checkout(comandaId, {
-      clinic_id: clinicId,
-      grouping: 'all',
-      action: 'leave_pending',
-      due_date: dueDate,
-    });
-    receivableIds = (checkout.receivable_ids ?? []).filter(Boolean);
-    handedOff = true;
-  }
+  const prepared = await hubRecebeApi.prepareComandaReceivables(comandaId, {
+    clinic_id: clinicId,
+    sale_date: input.saleDate ?? null,
+    sale_date_reason: input.saleDateReason ?? null,
+    due_date: dueDate,
+    grouping: input.grouping ?? 'all',
+    tutor_items_group_index: input.tutorItemsGroupIndex ?? null,
+    force_new: input.forceNew === true,
+  });
+  const receivableIds = (prepared.receivable_ids ?? []).filter(Boolean);
+  const handedOff = prepared.billed;
 
   if (!receivableIds.length) {
     throw new Error(

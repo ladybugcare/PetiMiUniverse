@@ -10,6 +10,7 @@ vi.mock('../../api/hubRecebeApi', () => ({
   hubRecebeApi: {
     createIntent: vi.fn(),
     getStatus: vi.fn(),
+    prepareComandaReceivables: vi.fn(),
   },
 }));
 
@@ -50,7 +51,13 @@ describe('recebeLinkActions', () => {
     await expect(isRecebeConfigured('c1')).resolves.toBe(false);
   });
 
-  it('ensureRecebeComandaLink com receivable_ids só chama createIntent', async () => {
+  it('ensureRecebeComandaLink prepara os recebíveis da comanda e usa todos os retornados', async () => {
+    vi.mocked(hubRecebeApi.prepareComandaReceivables).mockResolvedValue({
+      receivable_ids: ['rec1', 'rec-novo'],
+      billed: true,
+      reused_open_intent: false,
+      open_intent: null,
+    });
     vi.mocked(hubRecebeApi.createIntent).mockResolvedValue({
       intent: {
         id: 'i1',
@@ -74,23 +81,28 @@ describe('recebeLinkActions', () => {
     });
 
     expect(hubComandaApi.checkout).not.toHaveBeenCalled();
+    expect(hubRecebeApi.prepareComandaReceivables).toHaveBeenCalledWith(
+      'cmd1',
+      expect.objectContaining({ clinic_id: 'clinic' }),
+    );
     expect(hubRecebeApi.createIntent).toHaveBeenCalledWith(
       expect.objectContaining({
         clinic_id: 'clinic',
         source_type: 'comanda',
         source_id: 'cmd1',
-        receivable_ids: ['rec1'],
+        receivable_ids: ['rec1', 'rec-novo'],
       }),
     );
     expect(res.checkout_url).toBe('https://pay.example/1');
-    expect(res.handed_off).toBe(false);
+    expect(res.handed_off).toBe(true);
   });
 
-  it('ensureRecebeComandaLink sem receivable faz leave_pending e depois createIntent', async () => {
-    vi.mocked(hubComandaApi.checkout).mockResolvedValue({
-      comanda: {},
+  it('ensureRecebeComandaLink sem receivable prepara o faturamento e depois cria o link', async () => {
+    vi.mocked(hubRecebeApi.prepareComandaReceivables).mockResolvedValue({
       receivable_ids: ['rec-new'],
-      detail: {} as never,
+      billed: true,
+      reused_open_intent: false,
+      open_intent: null,
     });
     vi.mocked(hubRecebeApi.createIntent).mockResolvedValue({
       intent: {
@@ -115,11 +127,10 @@ describe('recebeLinkActions', () => {
       dueDate: '2026-12-07',
     });
 
-    expect(hubComandaApi.checkout).toHaveBeenCalledWith(
+    expect(hubRecebeApi.prepareComandaReceivables).toHaveBeenCalledWith(
       'cmd2',
       expect.objectContaining({
         clinic_id: 'clinic',
-        action: 'leave_pending',
         due_date: '2026-12-07',
       }),
     );

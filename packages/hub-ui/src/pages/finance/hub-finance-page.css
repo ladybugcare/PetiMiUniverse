@@ -6069,6 +6069,73 @@ h3.hub-caixa-page__card-title {
   border: 1px solid #fde68a;
 }
 
+.hub-checkout-drawer__channels {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.hub-checkout-drawer__channels-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #2d1e1c;
+}
+
+.hub-checkout-drawer__channel-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.hub-checkout-drawer__channel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid #eadfd8;
+  border-radius: 10px;
+  background: #fff;
+  color: #5c4540;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hub-checkout-drawer__channel:hover:not(:disabled) {
+  border-color: #d7b3a4;
+}
+
+.hub-checkout-drawer__channel--selected {
+  border-color: var(--hc-brand, #c86a4d);
+  background: #fbf3ef;
+  color: var(--hc-brand, #c86a4d);
+  box-shadow: 0 0 0 1px var(--hc-brand, #c86a4d);
+}
+
+.hub-checkout-drawer__channel:focus-visible {
+  outline: 2px solid var(--hc-brand, #c86a4d);
+  outline-offset: 2px;
+}
+
+.hub-checkout-drawer__channel:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.hub-checkout-drawer__recebe {
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .hub-checkout-drawer__channel-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .hub-checkout-drawer__action-tabs {
   display: flex;
   gap: 8px;

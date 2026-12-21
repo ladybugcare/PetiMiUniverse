@@ -77,7 +77,7 @@ describe('resolveComandaCheckoutCTA', () => {
         'financeiro',
         comandaInput({ open_item_ids: ['item-a'], balance_due: 50 }),
       ),
-    ).toEqual({ kind: 'checkout_drawer', label: 'Faturar itens' });
+    ).toEqual({ kind: 'checkout_drawer', label: 'Cobrar' });
   });
 
   it('financeiro só com recebível pendente abre drawer de settle (Receber saldo)', () => {
@@ -90,7 +90,7 @@ describe('resolveComandaCheckoutCTA', () => {
           balance_due: 80,
         }),
       ),
-    ).toEqual({ kind: 'checkout_drawer', label: 'Receber saldo' });
+    ).toEqual({ kind: 'checkout_drawer', label: 'Cobrar' });
   });
 
   it('financeiro com recebível ativo + itens abertos usa Receber saldo', () => {
@@ -103,7 +103,7 @@ describe('resolveComandaCheckoutCTA', () => {
           balance_due: 270,
         }),
       ),
-    ).toEqual({ kind: 'checkout_drawer', label: 'Receber saldo' });
+    ).toEqual({ kind: 'checkout_drawer', label: 'Cobrar' });
   });
 
   it('financeiro com recebível + itens abertos e saldo zero encerra cobertura', () => {

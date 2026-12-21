@@ -82,6 +82,32 @@ export const hubRecebeApi = {
     });
   },
 
+  prepareComandaReceivables(
+    comandaId: string,
+    body: {
+      clinic_id: string;
+      sale_date?: string | null;
+      sale_date_reason?: string | null;
+      due_date?: string | null;
+      grouping?: 'all' | 'by_pet';
+      tutor_items_group_index?: number | null;
+      force_new?: boolean;
+    },
+  ) {
+    return apiRequest(
+      `/api/hub/recebe/comandas/${encodeURIComponent(comandaId)}/prepare-receivables`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ) as Promise<{
+      receivable_ids: string[];
+      billed: boolean;
+      reused_open_intent: boolean;
+      open_intent: { id: string; channel: string; status: string; amount_cents: number } | null;
+    }>;
+  },
+
   createIntent(body: {
     clinic_id: string;
     source_type: 'comanda' | 'charge_bundle';

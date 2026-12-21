@@ -69,6 +69,17 @@ import {
 } from './packageSaleScheduleUtils';
 import { MarkExecutionForm, type MarkExecutionSavedResult } from './MarkExecutionForm';
 import { supportsMarkExecutionOrigin } from './caixaConferenceActions';
+import { hubRecebeApi } from '../../api/hubRecebeApi';
+import {
+  RecebePaymentSidePanel,
+  type RecebeEmbeddedState,
+  type RecebePaymentHandle,
+} from './RecebePaymentSidePanel';
+import {
+  CheckoutPaymentChannelSelector,
+  type CheckoutPaymentChannel,
+} from './CheckoutPaymentChannelSelector';
+import { RecebePendingRecovery } from './RecebePendingRecovery';
 
 function round2(n: number): number {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -171,6 +182,15 @@ export function ComandaCheckoutDrawer({
   const [settleRetrying, setSettleRetrying] = useState(false);
   /** Chave de idempotência do POST /settle + fingerprint do payload (muda → descarta). */
   const settleIdemRef = useRef<{ key: string; fingerprint: string } | null>(null);
+
+  const canRecebeCreate = hasPermission('hub.recebe.create');
+  const canRecebeRead = hasPermission('hub.recebe.read') || canRecebeCreate;
+  const [paymentChannel, setPaymentChannel] = useState<CheckoutPaymentChannel>('manual');
+  const [linkAvailable, setLinkAvailable] = useState(false);
+  const [tapAvailable, setTapAvailable] = useState(false);
+  const [recebeState, setRecebeState] = useState<RecebeEmbeddedState | null>(null);
+  const recebeRef = useRef<RecebePaymentHandle>(null);
+  const channelChosenByUser = useRef(false);
 
   const loadComanda = useCallback(async () => {
     setLoading(true);
@@ -362,6 +382,108 @@ export function ComandaCheckoutDrawer({
   }, [open, clinicId, comandaIdForPreview]);
 
   const settleAvailable = Boolean(preview?.settle_available);
+  const checkoutComandaId = (detail?.comanda?.id as string | undefined) ?? comandaIdProp;
+
+  useEffect(() => {
+    if (!open) {
+      setPaymentChannel('manual');
+      setRecebeState(null);
+      channelChosenByUser.current = false;
+      setLinkAvailable(false);
+      setTapAvailable(false);
+      return;
+    }
+    if (!clinicId || !canRecebeRead) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const status = await hubRecebeApi.getStatus(clinicId);
+        if (cancelled) return;
+        const configured =
+          canRecebeCreate &&
+          status.addon.product_status === 'active_configured' &&
+          status.addon.feature_enabled !== false &&
+          status.config?.status === 'ready';
+        setLinkAvailable(configured);
+        setTapAvailable(configured && Boolean(status.tap_enabled));
+      } catch {
+        if (!cancelled) {
+          setLinkAvailable(false);
+          setTapAvailable(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, clinicId, canRecebeRead, canRecebeCreate]);
+
+  useEffect(() => {
+    if (!open || !clinicId || !checkoutComandaId || !canRecebeRead || !linkAvailable) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { intents } = await hubRecebeApi.listIntents(clinicId, 'comanda', checkoutComandaId);
+        if (cancelled || channelChosenByUser.current) return;
+        const openTap = intents.find((intent) => intent.status === 'open' && intent.channel === 'infinite_tap');
+        const openLink = intents.find(
+          (intent) => intent.status === 'open' && intent.channel !== 'infinite_tap' && intent.checkout_url,
+        );
+        const latestTap = intents.find((intent) => intent.channel === 'infinite_tap');
+        let recoverTap = Boolean(openTap);
+        if (!recoverTap && !openLink && latestTap) {
+          const previous = await hubRecebeApi.getTapIntent(latestTap.id, clinicId);
+          const txn = previous.transaction;
+          const unresolved =
+            txn &&
+            (['unallocated', 'partially_allocated', 'needs_review'].includes(String(txn.accounting_status)) ||
+              txn.provider_status === 'refund_reported');
+          const lateCandidate =
+            !txn &&
+            ['cancelled_locally', 'expired', 'superseded'].includes(String(latestTap.status)) &&
+            Boolean(previous.handoff?.claimed_at || previous.handoff?.status === 'returned');
+          recoverTap = Boolean(unresolved || lateCandidate);
+        }
+        if (cancelled || channelChosenByUser.current) return;
+        if (recoverTap && tapAvailable) setPaymentChannel('tap');
+        else if (recoverTap) setPaymentChannel('tap');
+        else if (openLink) setPaymentChannel('link');
+      } catch {
+        /* sem leitura da cobrança integrada, o painel permanece em Manual */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, clinicId, checkoutComandaId, canRecebeRead, linkAvailable, tapAvailable]);
+
+  const handleRecebeState = useCallback((state: RecebeEmbeddedState) => {
+    setRecebeState((prev) => {
+      if (
+        prev &&
+        prev.loading === state.loading &&
+        prev.busy === state.busy &&
+        prev.channel === state.channel &&
+        prev.primaryLabel === state.primaryLabel &&
+        prev.primaryDisabled === state.primaryDisabled &&
+        prev.primaryVisible === state.primaryVisible &&
+        prev.hasOpenIntent === state.hasOpenIntent &&
+        prev.intentChannel === state.intentChannel &&
+        prev.needsRegularization === state.needsRegularization &&
+        prev.tapEnabled === state.tapEnabled
+      ) {
+        return prev;
+      }
+      return state;
+    });
+    if (state.intentChannel === 'tap' && (state.hasOpenIntent || state.needsRegularization)) {
+      setPaymentChannel('tap');
+    }
+  }, []);
+
+  const integratedChannel =
+    action === 'receive_now' && (paymentChannel === 'link' || paymentChannel === 'tap');
+  const showChannelSelector = linkAvailable || tapAvailable || paymentChannel !== 'manual';
   const settleBalanceDue = Number(preview?.balance_due ?? 0);
 
   const openItems = useMemo(() => {
@@ -387,7 +509,7 @@ export function ComandaCheckoutDrawer({
     balanceDue > 0.02 &&
     (detail?.active_receivable_ids?.length ?? 0) > 0;
 
-  const financeReceivableOnlyBlocked = mode === 'financeiro' && isReceivableOnlyMode;
+  const financeReceivableOnlyBlocked = false;
   const canAdjustOlderSaleDate = hasPermission('hub.financial.adjust');
   const todayYmd = ymdSaoPaulo();
   const saleDateIsPast = saleDate < todayYmd;
@@ -1213,27 +1335,42 @@ export function ComandaCheckoutDrawer({
             <HubCancelButton onClick={onClose} disabled={loading}>
               Fechar
             </HubCancelButton>
-            <button
-              type="button"
-              className="hub-clientes__btn hub-clientes__btn--primary"
-              onClick={() => void submit()}
-              disabled={
-                loading ||
-                !detail ||
-                checkoutLocked ||
-                financeReceivableOnlyBlocked ||
-                (settleAvailable && !!preview?.active_payment_link && !ackPaymentLink) ||
-                (!settleAvailable && legacyMixedBalanceBlocked && action === 'receive_now')
-              }
-            >
-              {loading
-                ? settleRetrying
-                  ? 'Verificando recebimento…'
-                  : 'Processando…'
-                : action === 'receive_now' && chargeableTotal <= 0.02 && openItems.length > 0
-                  ? 'Encerrar (cobertura)'
-                  : 'Confirmar'}
-            </button>
+            {integratedChannel ? (
+              recebeState?.primaryVisible && recebeState.primaryLabel ? (
+                <button
+                  type="button"
+                  className="hub-clientes__btn hub-clientes__btn--primary"
+                  disabled={recebeState.primaryDisabled || checkoutLocked || !detail}
+                  onClick={() => recebeRef.current?.runPrimary()}
+                >
+                  {recebeState.busy ? 'Aguarde…' : recebeState.primaryLabel}
+                </button>
+              ) : null
+            ) : (
+              <button
+                type="button"
+                className="hub-clientes__btn hub-clientes__btn--primary"
+                onClick={() => void submit()}
+                disabled={
+                  loading ||
+                  !detail ||
+                  checkoutLocked ||
+                  financeReceivableOnlyBlocked ||
+                  (settleAvailable && !!preview?.active_payment_link && !ackPaymentLink) ||
+                  (!settleAvailable && legacyMixedBalanceBlocked && action === 'receive_now')
+                }
+              >
+                {loading
+                  ? settleRetrying
+                    ? 'Verificando recebimento…'
+                    : 'Processando…'
+                  : action === 'receive_now' && chargeableTotal <= 0.02 && openItems.length > 0
+                    ? 'Encerrar (cobertura)'
+                    : action === 'receive_now'
+                      ? 'Confirmar recebimento'
+                      : 'Confirmar'}
+              </button>
+            )}
           </div>
         )
       }
@@ -1311,9 +1448,14 @@ export function ComandaCheckoutDrawer({
             ) : null}
 
             {detail && checkoutLocked ? (
-              <p className="hub-clientes__muted" role="status">
-                {checkoutLockedMessage}
-              </p>
+              <>
+                <p className="hub-clientes__muted" role="status">
+                  {checkoutLockedMessage}
+                </p>
+                {checkoutComandaId ? (
+                  <RecebePendingRecovery comandaId={checkoutComandaId} onChanged={notifyDataChanged} />
+                ) : null}
+              </>
             ) : detail && financeReceivableOnlyBlocked ? (
               <section className="hub-checkout-drawer__section">
                 <p className="hub-clientes__muted" role="status">
@@ -1683,7 +1825,65 @@ export function ComandaCheckoutDrawer({
                   </section>
                 ) : null}
 
-                {action === 'receive_now' && !(chargeableTotal <= 0.02 && openItems.length > 0) && (
+                {action === 'receive_now' &&
+                !(chargeableTotal <= 0.02 && openItems.length > 0) &&
+                showChannelSelector ? (
+                  <CheckoutPaymentChannelSelector
+                    value={paymentChannel}
+                    showLink={linkAvailable || paymentChannel === 'link'}
+                    showTap={tapAvailable || paymentChannel === 'tap'}
+                    disabled={
+                      recebeState?.intentChannel === 'tap' &&
+                      Boolean(recebeState?.hasOpenIntent || recebeState?.needsRegularization)
+                    }
+                    onChange={(next) => {
+                      channelChosenByUser.current = true;
+                      setPaymentChannel(next);
+                    }}
+                  />
+                ) : null}
+
+                {action === 'receive_now' &&
+                !(chargeableTotal <= 0.02 && openItems.length > 0) &&
+                integratedChannel &&
+                checkoutComandaId ? (
+                  <RecebePaymentSidePanel
+                    ref={recebeRef}
+                    embedded
+                    open={open}
+                    onClose={onClose}
+                    clinicId={clinicId}
+                    sourceType="comanda"
+                    sourceId={checkoutComandaId}
+                    channel={paymentChannel === 'tap' ? 'tap' : 'link'}
+                    receivableIds={detail?.active_receivable_ids ?? []}
+                    guardianId={
+                      ((detail?.comanda?.guardian as { id?: string } | null | undefined)?.id ??
+                        (detail?.comanda?.guardian_id as string | null | undefined)) ??
+                      null
+                    }
+                    customer={{
+                      name: guardianName,
+                      phone_number: guardianPhone || undefined,
+                      email:
+                        ((detail?.comanda?.guardian as { email?: string | null } | null | undefined)?.email ??
+                          undefined) ||
+                        undefined,
+                    }}
+                    amountHint={chargeableTotal}
+                    saleDate={showSaleDateFields ? saleDate : null}
+                    saleDateReason={showSaleDateFields ? saleDateReason : null}
+                    grouping={grouping}
+                    tutorItemsGroupIndex={grouping === 'by_pet' ? tutorGroupIdx : null}
+                    onChanged={() => {
+                      notifyDataChanged();
+                      void loadComanda();
+                    }}
+                    onStateChange={handleRecebeState}
+                  />
+                ) : null}
+
+                {action === 'receive_now' && !(chargeableTotal <= 0.02 && openItems.length > 0) && !integratedChannel && (
                   <section className="hub-checkout-drawer__payment-block">
                     {!allowMixedPayments && groupTotals.length > 1 ? (
                       <p className="hub-clientes__muted">

@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import QRCode from 'react-qr-code';
 import {
   Check,
@@ -14,7 +22,6 @@ import { usePermissions } from '@petimi/web-core';
 import { HubSidePanel } from '../../components/HubSidePanel';
 import { HubLoading } from '../../components/HubLoading';
 import { useAlert } from '../../components/AlertProvider';
-import { hubComandaApi } from '../../api/hubComandaApi';
 import {
   hubRecebeApi,
   type HubRecebeIntent,
@@ -58,7 +65,35 @@ type Props = {
   onChanged?: () => void;
   /** Notifica quando há intent open com checkout (ex.: sync aba WhatsApp). */
   onIntentReady?: (intent: HubRecebeIntent) => void;
+  /** Renderiza o conteúdo dentro do painel de cobrança, sem abrir outro side panel. */
+  embedded?: boolean;
+  /** Canal escolhido no seletor do painel de cobrança. */
+  channel?: 'link' | 'tap';
+  saleDate?: string | null;
+  saleDateReason?: string | null;
+  grouping?: 'all' | 'by_pet';
+  tutorItemsGroupIndex?: number | null;
+  onStateChange?: (state: RecebeEmbeddedState) => void;
 };
+
+export type RecebeEmbeddedState = {
+  loading: boolean;
+  busy: boolean;
+  channel: 'link' | 'tap';
+  primaryLabel: string | null;
+  primaryDisabled: boolean;
+  primaryVisible: boolean;
+  hasOpenIntent: boolean;
+  intentChannel: 'link' | 'tap' | null;
+  needsRegularization: boolean;
+  tapEnabled: boolean;
+};
+
+export type RecebePaymentHandle = {
+  runPrimary: () => void;
+};
+
+export type RecebeChannel = 'manual' | 'link' | 'tap';
 
 function brlFromCents(cents: number) {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -93,7 +128,7 @@ function ymdLocalToday(): string {
 /**
  * Side panel — gerar, copiar, WhatsApp e cancelar cobrança Petmi Recebe.
  */
-export const RecebePaymentSidePanel: React.FC<Props> = ({
+export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(function RecebePaymentSidePanel({
   open,
   onClose,
   clinicId,
@@ -106,7 +141,14 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
   dueDateLabel,
   onChanged,
   onIntentReady,
-}) => {
+  embedded = false,
+  channel,
+  saleDate,
+  saleDateReason,
+  grouping,
+  tutorItemsGroupIndex,
+  onStateChange,
+}, ref) {
   const { hasPermission } = usePermissions();
   const { showError, showSuccess } = useAlert();
   const canCreate = hasPermission('hub.recebe.create');
@@ -242,7 +284,8 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
         if (payload.installments) setTapInstallments(Number(payload.installments) || 1);
         setQrUrl(null);
       } else {
-        setMode('link');
+        const activeLink = Boolean(openIntent && openIntent.status === 'open' && openIntent.checkout_url);
+        setMode(embedded && channel === 'tap' && !activeLink ? 'tap' : 'link');
         setQrUrl(null);
         setHandoff(null);
         setTransaction(null);
@@ -254,7 +297,7 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  }, [applyIntent, clinicId, pollTap, showError, sourceId, sourceType]);
+  }, [applyIntent, channel, clinicId, embedded, pollTap, showError, sourceId, sourceType]);
 
   useEffect(() => {
     if (!open) return;
@@ -330,16 +373,16 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
   }, [intent?.id, isTapIntent, open, pollTap, transaction]);
 
   const resolveReceivableIds = async (): Promise<string[]> => {
-    const current = (receivableIds ?? []).filter(Boolean);
-    if (current.length) return current;
-    if (sourceType !== 'comanda') return [];
-    const checkout = await hubComandaApi.checkout(sourceId, {
+    if (sourceType !== 'comanda') return (receivableIds ?? []).filter(Boolean);
+    const prepared = await hubRecebeApi.prepareComandaReceivables(sourceId, {
       clinic_id: clinicId,
-      grouping: 'all',
-      action: 'leave_pending',
+      sale_date: saleDate ?? null,
+      sale_date_reason: saleDateReason ?? null,
       due_date: ymdLocalToday(),
+      grouping: grouping ?? 'all',
+      tutor_items_group_index: tutorItemsGroupIndex ?? null,
     });
-    return (checkout.receivable_ids ?? []).filter(Boolean);
+    return (prepared.receivable_ids ?? []).filter(Boolean);
   };
 
   const onGenerate = async (forceNew = false) => {
@@ -365,6 +408,10 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
               guardianId,
               customer,
               forceNew,
+              saleDate,
+              saleDateReason,
+              grouping,
+              tutorItemsGroupIndex,
             });
       applyIntent(res.intent);
       showSuccess(
@@ -553,45 +600,89 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
   });
   const tapToken = tokenFromTapQrUrl(qrUrl);
 
-  return (
-    <HubSidePanel
-      open={open}
-      onClose={onClose}
-      title={isTapIntent || mode === 'tap' ? 'Pagamento' : 'Pagamento online'}
-      titleIcon={
-        isTapIntent || mode === 'tap' ? (
-          <CreditCard size={18} strokeWidth={2} aria-hidden />
-        ) : (
-          <Link2 size={18} strokeWidth={2} aria-hidden />
-        )
-      }
-      subtitle="Petmi Recebe · InfinitePay"
-      size="default"
-      contentKey={`${sourceType}:${sourceId}`}
-      footer={
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end' }}>
-          <button type="button" className="hub-clientes__btn hub-clientes__btn--ghost" onClick={onClose}>
-            Fechar
-          </button>
-          {canCreate && mode === 'link' && !isTapIntent ? (
-            <button
-              type="button"
-              className="hub-clientes__btn hub-clientes__btn--primary"
-              disabled={busy || loading}
-              onClick={() => void onGenerate(isActive)}
-            >
-              <RefreshCw size={16} aria-hidden />
-              {busy ? 'Aguarde…' : isActive ? 'Atualizar link' : 'Gerar link'}
-            </button>
-          ) : null}
-        </div>
-      }
-    >
+  useEffect(() => {
+    if (!embedded || !channel) return;
+    if (isTapIntent) {
+      setMode('tap');
+      return;
+    }
+    if (isActive && intent?.channel !== 'infinite_tap') {
+      setMode('link');
+      return;
+    }
+    setMode(channel);
+  }, [channel, embedded, intent?.channel, isActive, isTapIntent]);
+
+  const needsRegularization = Boolean(
+    isTapIntent &&
+      ((transaction &&
+        (['unallocated', 'partially_allocated', 'needs_review'].includes(String(transaction.accounting_status)) ||
+          transaction.provider_status === 'refund_reported')) ||
+        (!transaction &&
+          intent &&
+          intent.status !== 'open' &&
+          (handoff?.claimed_at || ['claimed', 'returned'].includes(String(handoff?.status || ''))))),
+  );
+
+  const embeddedPrimaryLabel =
+    mode === 'link' && !isTapIntent
+      ? isActive
+        ? 'Atualizar link'
+        : 'Gerar link'
+      : mode === 'tap' && !isTapIntent
+        ? mobile
+          ? 'Abrir InfinitePay'
+          : 'Gerar QR Code'
+        : null;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      runPrimary: () => {
+        if (mode === 'link' && !isTapIntent) void onGenerate(isActive);
+        else if (mode === 'tap' && !isTapIntent) void onGenerateTap();
+      },
+    }),
+  );
+
+  useEffect(() => {
+    if (!onStateChange) return;
+    onStateChange({
+      loading,
+      busy,
+      channel: mode,
+      primaryLabel: embeddedPrimaryLabel,
+      primaryDisabled: busy || loading || !canCreate,
+      primaryVisible: Boolean(embeddedPrimaryLabel) && canCreate && !(mode === 'tap' && sourceType !== 'comanda'),
+      hasOpenIntent: Boolean(intent && ['open', 'creating', 'creation_unknown'].includes(String(intent.status))),
+      intentChannel: intent ? (intent.channel === 'infinite_tap' ? 'tap' : 'link') : null,
+      needsRegularization,
+      tapEnabled: showTap,
+    });
+  }, [
+    busy,
+    canCreate,
+    embeddedPrimaryLabel,
+    intent,
+    isTapIntent,
+    loading,
+    mode,
+    needsRegularization,
+    onStateChange,
+    showTap,
+    sourceType,
+  ]);
+
+  const panelBody = (
+    <>
       {loading ? (
         <HubLoading variant="block" label="Carregando cobrança online…" />
       ) : (
-        <div className="hub-recebe-panel" style={{ display: 'grid', gap: 16 }}>
-          {showTap && !isActive ? (
+        <div
+          className={`hub-recebe-panel${embedded ? ' hub-recebe-panel--embedded' : ''}`}
+          style={{ display: 'grid', gap: 16 }}
+        >
+          {!embedded && showTap && !isActive ? (
             <div style={{ display: 'flex', gap: 8 }}>
               <button
                 type="button"
@@ -664,14 +755,16 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
                       />
                     </>
                   ) : null}
-                  <button
-                    type="button"
-                    className="hub-clientes__btn hub-clientes__btn--primary"
-                    disabled={busy}
-                    onClick={() => void onGenerateTap()}
-                  >
-                    {busy ? 'Aguarde…' : mobile ? 'Abrir InfinitePay' : 'Gerar QR de aproximação'}
-                  </button>
+                  {!embedded ? (
+                    <button
+                      type="button"
+                      className="hub-clientes__btn hub-clientes__btn--primary"
+                      disabled={busy}
+                      onClick={() => void onGenerateTap()}
+                    >
+                      {busy ? 'Aguarde…' : mobile ? 'Abrir InfinitePay' : 'Gerar QR de aproximação'}
+                    </button>
+                  ) : null}
                 </section>
               ) : null}
 
@@ -951,6 +1044,11 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
                     ? `${amountLabel} · válido até ${new Date(intent.valid_until).toLocaleString('pt-BR')}`
                     : 'Gere o link para cobrar o tutor no checkout InfinitePay.'}
                 </p>
+                {embedded ? (
+                  <p style={{ margin: '4px 0 0', fontSize: 12, color: '#7a6060' }}>
+                    Provedor: InfinitePay · Petmi Recebe
+                  </p>
+                ) : null}
               </section>
 
               {isActive ? (
@@ -1098,8 +1196,54 @@ export const RecebePaymentSidePanel: React.FC<Props> = ({
           ) : null}
         </div>
       )}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <div className="hub-checkout-drawer__recebe" data-testid="checkout-recebe-embedded">
+        {panelBody}
+      </div>
+    );
+  }
+
+  return (
+    <HubSidePanel
+      open={open}
+      onClose={onClose}
+      title={isTapIntent || mode === 'tap' ? 'Pagamento' : 'Pagamento online'}
+      titleIcon={
+        isTapIntent || mode === 'tap' ? (
+          <CreditCard size={18} strokeWidth={2} aria-hidden />
+        ) : (
+          <Link2 size={18} strokeWidth={2} aria-hidden />
+        )
+      }
+      subtitle="Petmi Recebe · InfinitePay"
+      size="default"
+      contentKey={`${sourceType}:${sourceId}`}
+      footer={
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end' }}>
+          <button type="button" className="hub-clientes__btn hub-clientes__btn--ghost" onClick={onClose}>
+            Fechar
+          </button>
+          {canCreate && mode === 'link' && !isTapIntent ? (
+            <button
+              type="button"
+              className="hub-clientes__btn hub-clientes__btn--primary"
+              disabled={busy || loading}
+              onClick={() => void onGenerate(isActive)}
+            >
+              <RefreshCw size={16} aria-hidden />
+              {busy ? 'Aguarde…' : isActive ? 'Atualizar link' : 'Gerar link'}
+            </button>
+          ) : null}
+        </div>
+      }
+    >
+      {panelBody}
     </HubSidePanel>
   );
-};
+});
 
 export default RecebePaymentSidePanel;

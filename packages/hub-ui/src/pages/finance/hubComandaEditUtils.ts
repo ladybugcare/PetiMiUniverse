@@ -70,15 +70,15 @@ export function resolveComandaCheckoutCTA(
       return { kind: 'checkout_drawer', label: 'Encerrar (cobertura)' };
     }
     if (activeReceivableIds.length > 0) {
-      return { kind: 'checkout_drawer', label: 'Receber saldo' };
+      return { kind: 'checkout_drawer', label: 'Cobrar' };
     }
-    return { kind: 'checkout_drawer', label: 'Faturar itens' };
+    return { kind: 'checkout_drawer', label: 'Cobrar' };
   }
 
   // Só residual de títulos: também usa o drawer de settle (não o painel de um título).
   if (activeReceivableIds.length > 0) {
     if (balanceDue > BALANCE_EPSILON && scopes?.financeiro !== false) {
-      return { kind: 'checkout_drawer', label: 'Receber saldo' };
+      return { kind: 'checkout_drawer', label: 'Cobrar' };
     }
     // Sem saldo: abrir painel do recebível para consulta/estorno.
     return { kind: 'receivable_drawer', label: 'Ver cobrança' };
