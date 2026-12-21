@@ -70,6 +70,11 @@ export function invalidateApiRequestCache(): void {
 export type ApiRequestOptions = RequestInit & {
   /** Timeout do cliente. Default 30s. Use valores maiores em lotes longos (ex.: checkout-bulk). */
   timeoutMs?: number;
+  /**
+   * Ignora o cache de GET e uma consulta GET idêntica ainda em andamento.
+   * A resposta continua sendo enviada à API e atualiza o cache para as próximas leituras.
+   */
+  skipCache?: boolean;
 };
 
 async function executeApiRequest(
@@ -86,7 +91,7 @@ async function executeApiRequest(
   const API_BASE_URL = getApiBaseUrl();
   const url = `${API_BASE_URL}${endpoint}`;
   const supabase = getSupabase();
-  const { timeoutMs = 30_000, ...fetchOptions } = options;
+  const { timeoutMs = 30_000, skipCache: _skipCache, ...fetchOptions } = options;
 
   let authToken: string | null = null;
 
@@ -303,7 +308,8 @@ async function executeApiRequest(
       (options.method === 'GET' || !options.method) &&
       generationAtStart === cacheGeneration
     ) {
-      const cacheKey = `${endpoint}_${JSON.stringify(options)}`;
+      const { timeoutMs: _timeoutMs, skipCache: _skipCache, ...cacheable } = options;
+      const cacheKey = `${endpoint}_${JSON.stringify(cacheable)}`;
       requestCache.set(cacheKey, { data: result, timestamp: Date.now() });
       if (requestCache.size > 100) {
         const oldestKey = requestCache.keys().next().value;
@@ -344,10 +350,10 @@ export const apiRequest = async (
 
   const isGet = options.method === 'GET' || !options.method;
   // timeoutMs não faz parte da chave de cache (só afeta o cliente).
-  const { timeoutMs: _timeoutMs, ...cacheable } = options;
+  const { timeoutMs: _timeoutMs, skipCache, ...cacheable } = options;
   const cacheKey = isGet ? `${endpoint}_${JSON.stringify(cacheable)}` : null;
 
-  if (cacheKey) {
+  if (cacheKey && !skipCache) {
     const cached = requestCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
       return cached.data;

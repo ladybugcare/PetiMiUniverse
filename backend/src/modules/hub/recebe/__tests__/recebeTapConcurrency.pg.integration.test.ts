@@ -572,6 +572,128 @@ describePg('InfiniteTap — migrations 224/225 e concorrência em PostgreSQL', (
     await db2.query('ROLLBACK');
   });
 
+  it('migration 226 restringe a execução das funções da 225 e mantém os triggers para service_role', async () => {
+    await db.query(`
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN BYPASSRLS; END IF;
+      END $$;
+      GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+      GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+      GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon, authenticated, service_role;
+    `);
+    const names = [
+      'hub_recebe_allocation_idempotency',
+      'hub_recebe_lock_keys',
+      'hub_recebe_intent_receivables',
+      'hub_recebe_receivable_intents',
+      'hub_recebe_intent_block_reason',
+      'hub_recebe_tap_source_blocked',
+      'hub_recebe_guard_intent_insert',
+      'hub_recebe_guard_manual_payment',
+    ];
+    const privileges = async () => {
+      const result = await db.query(
+        `SELECT p.proname,
+                has_function_privilege('anon', p.oid, 'EXECUTE') AS anon,
+                has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated,
+                has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role,
+                has_function_privilege('postgres', p.oid, 'EXECUTE') AS postgres,
+                EXISTS (
+                  SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+                  WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'
+                ) AS public
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'public' AND p.proname = ANY($1::text[])
+         ORDER BY p.proname`,
+        [names],
+      );
+      return result.rows;
+    };
+
+    const before = await privileges();
+    expect(before).toHaveLength(8);
+    expect(before.every((row) => row.anon && row.authenticated)).toBe(true);
+
+    await db.query(migration('226_hub_recebe_tap_function_privileges.sql'));
+    await db.query(migration('226_hub_recebe_tap_function_privileges.sql'));
+
+    const after = await privileges();
+    expect(after).toHaveLength(8);
+    for (const row of after) {
+      expect(row).toMatchObject({
+        anon: false,
+        authenticated: false,
+        public: false,
+        service_role: true,
+        postgres: true,
+      });
+    }
+
+    const callAs = async (role: string, sql: string) => {
+      await db.query('BEGIN');
+      try {
+        await db.query(`SET LOCAL ROLE ${role}`);
+        await db.query('SAVEPOINT attempt');
+        try {
+          await db.query(sql);
+          await db.query('RELEASE SAVEPOINT attempt');
+          return 'ok';
+        } catch (error) {
+          await db.query('ROLLBACK TO SAVEPOINT attempt');
+          return (error as Error).message;
+        }
+      } finally {
+        await db.query('ROLLBACK');
+      }
+    };
+
+    const f = await fixture();
+    const paymentSql = `INSERT INTO hub_payments (clinic_id, receivable_id, amount, payment_method)
+      VALUES ('${f.clinic}', '${f.receivable}', 1, 'cash')`;
+    const intentSql = `INSERT INTO hub_payment_intents
+      (clinic_id, channel, source_type, source_id, status, order_nsu, amount_cents, items_snapshot)
+      VALUES ('${f.clinic}', 'checkout_link', 'comanda', '${f.comanda}', 'open', '${randomUUID()}', 100,
+        '${JSON.stringify([{ receivable_id: f.receivable, allocated_amount: 1 }])}'::jsonb)`;
+
+    for (const role of ['anon', 'authenticated']) {
+      expect(
+        await callAs(role, `SELECT public.hub_recebe_intent_block_reason('${f.clinic}', '${randomUUID()}')`),
+      ).toMatch(/permission denied for function hub_recebe_intent_block_reason/);
+      expect(await callAs(role, `SELECT public.hub_recebe_lock_keys(ARRAY['x'])`)).toMatch(
+        /permission denied for function hub_recebe_lock_keys/,
+      );
+      expect(await callAs(role, paymentSql)).toMatch(/permission denied for function hub_recebe_/);
+    }
+
+    expect(
+      await callAs('service_role', `SELECT public.hub_recebe_intent_block_reason('${f.clinic}', '${randomUUID()}')`),
+    ).toBe('ok');
+    expect(
+      await callAs(
+        'service_role',
+        `SELECT public.hub_recebe_allocation_idempotency('${randomUUID()}', '${f.receivable}')`,
+      ),
+    ).toBe('ok');
+    expect(await callAs('service_role', paymentSql)).toBe('ok');
+    expect(await callAs('service_role', intentSql)).toBe('ok');
+
+    const blocked = await fixture();
+    await insertIntent(db, blocked, { status: 'expired' });
+    await db.query(
+      `INSERT INTO hub_payment_tap_handoffs (clinic_id, intent_id, status, claimed_at)
+       SELECT '${blocked.clinic}', id, 'expired', now() FROM hub_payment_intents WHERE clinic_id = '${blocked.clinic}'`,
+    );
+    expect(
+      await callAs(
+        'service_role',
+        `INSERT INTO hub_payments (clinic_id, receivable_id, amount, payment_method)
+         VALUES ('${blocked.clinic}', '${blocked.receivable}', 1, 'cash')`,
+      ),
+    ).toMatch(/tap_payment_unconfirmed/);
+  });
+
   it('rollback da migration 225 remove triggers e funções', async () => {
     await db.query(ROLLBACK_225);
     const triggers = await db.query(

@@ -852,6 +852,72 @@ test.describe('Cobrança unificada — Cobrar — Comanda', () => {
     expect(state.linkBodies[0]).toMatchObject({ force_new: true });
   });
 
+  test('Verificar pagamento mostra o pagamento registrado no Hub para o link', async ({ page }) => {
+    const state = await mockHub(page, {
+      intents: [
+        {
+          id: INTENT,
+          status: 'open',
+          provider: 'infinitepay',
+          channel: 'checkout_link',
+          source_type: 'comanda',
+          source_id: COMANDA,
+          amount_cents: 8000,
+          checkout_url: 'https://checkout.example/link-e2e',
+          valid_until: new Date(Date.now() + 3_600_000).toISOString(),
+          order_nsu: INTENT,
+          created_at: new Date().toISOString(),
+          payment_state: 'pending',
+        },
+      ],
+    });
+    await openFromComanda(page);
+    await expect(page.getByRole('button', { name: 'Verificar pagamento' })).toBeVisible();
+    state.intents = state.intents.map((item) => ({
+      ...item,
+      status: 'expired',
+      payment_state: 'paid',
+    }));
+    const readsBefore = state.requests.filter((item) => item === 'GET /api/hub/recebe/intents').length;
+    await page.getByRole('button', { name: 'Verificar pagamento' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'O pagamento deste link foi registrado.' })).toBeVisible();
+    expect(state.requests.filter((item) => item === 'GET /api/hub/recebe/intents').length).toBeGreaterThan(readsBefore);
+    expect(state.linkBodies).toHaveLength(0);
+  });
+
+  test('Verificar pagamento informa erro de comunicação sem gerar outro link', async ({ page }) => {
+    const state = await mockHub(page, {
+      intents: [
+        {
+          id: INTENT,
+          status: 'open',
+          provider: 'infinitepay',
+          channel: 'checkout_link',
+          source_type: 'comanda',
+          source_id: COMANDA,
+          amount_cents: 8000,
+          checkout_url: 'https://checkout.example/link-e2e',
+          valid_until: new Date(Date.now() + 3_600_000).toISOString(),
+          order_nsu: INTENT,
+          created_at: new Date().toISOString(),
+          payment_state: 'pending',
+        },
+      ],
+    });
+    await openFromComanda(page);
+    await page.route('**/api/hub/recebe/intents?**', (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      state.requests.push('GET /api/hub/recebe/intents');
+      return json(route, { error: 'Não foi possível consultar a cobrança' }, 503);
+    });
+    const readsBefore = state.requests.filter((item) => item === 'GET /api/hub/recebe/intents').length;
+    await page.getByRole('button', { name: 'Verificar pagamento' }).click();
+    await expect(page.getByText('Não foi possível consultar a cobrança')).toBeVisible();
+    expect(state.requests.filter((item) => item === 'GET /api/hub/recebe/intents').length).toBeGreaterThan(readsBefore);
+    await expect(page.getByTestId('recebe-link-section').getByText('ainda não há pagamento registrado')).toHaveCount(0);
+    expect(state.linkBodies).toHaveLength(0);
+  });
+
   test('registrar que não houve pagamento com retorno NSU e AUT exige confirmação e segue para revisão', async ({ page }) => {
     const state = await mockHub(page, {
       intents: [tapIntent()],

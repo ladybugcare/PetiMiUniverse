@@ -170,7 +170,12 @@ export const getRecebeIntents = asyncHandler(async (req: Request, res: Response)
     sourceType,
     sourceId,
   });
-  res.json({ intents: intents.map(publicIntent) });
+  res.json({
+    intents: intents.map((intent) => ({
+      ...publicIntent(intent),
+      payment_state: 'payment_state' in intent ? intent.payment_state : undefined,
+    })),
+  });
 });
 
 /** POST /api/hub/recebe/intents/:id/cancel — cancela o link no Hub */

@@ -494,12 +494,20 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
     setBusy(true);
     setLinkRefreshNotice(null);
     try {
-      const { intents } = await hubRecebeApi.listIntents(clinicId, sourceType, sourceId);
+      // Ignora o cache de GET do cliente para consultar a situação atual gravada pela API.
+      const { intents } = await hubRecebeApi.listIntents(clinicId, sourceType, sourceId, { fresh: true });
       const current = intent ? intents.find((item) => item.id === intent.id) : null;
       const next = current || intents.find((item) => item.status === 'open') || null;
       if (next) applyIntent(next);
       const status = String(next?.status || '');
-      if (status === 'completed' || status === 'paid') {
+      const paymentState = next?.payment_state;
+      if (paymentState === 'refund_reported') {
+        setLinkRefreshNotice('Há estorno registrado para o pagamento deste link.');
+      } else if (paymentState === 'needs_review') {
+        setLinkRefreshNotice('O pagamento deste link foi recebido e está em revisão.');
+      } else if (paymentState === 'received_unallocated') {
+        setLinkRefreshNotice('O pagamento deste link foi recebido e ainda não foi lançado.');
+      } else if (paymentState === 'paid' || status === 'completed' || status === 'paid') {
         setLinkRefreshNotice('O pagamento deste link foi registrado.');
       } else if (status === 'open') {
         setLinkRefreshNotice('O link continua ativo e ainda não há pagamento registrado.');
@@ -510,6 +518,7 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
       }
       onChanged?.();
     } catch (e: unknown) {
+      setLinkRefreshNotice(null);
       showError((e as Error)?.message || 'Não foi possível verificar o pagamento');
     } finally {
       setBusy(false);
@@ -1313,6 +1322,11 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                 {embedded ? (
                   <p style={{ margin: '4px 0 0', fontSize: 12, color: '#7a6060' }}>
                     Provedor: InfinitePay · Petmi Recebe
+                  </p>
+                ) : null}
+                {!isActive && linkRefreshNotice ? (
+                  <p style={{ margin: '8px 0 0', fontSize: 12, color: '#5c4540' }} role="status">
+                    {linkRefreshNotice}
                   </p>
                 ) : null}
               </section>

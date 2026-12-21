@@ -180,6 +180,46 @@ async function appendIntentEvent(opts: {
   });
 }
 
+export type RecebeIntentPaymentState =
+  | 'pending'
+  | 'paid'
+  | 'received_unallocated'
+  | 'needs_review'
+  | 'refund_reported';
+
+export type RecebeIntentPaymentTransaction = {
+  intent_id: string | null;
+  provider_status: string | null;
+  accounting_status: string | null;
+};
+
+/**
+ * Situação do pagamento gravada no Hub.
+ * O pagamento por link não altera o status do intent para completed, então a
+ * transação do provedor é a evidência de pagamento recebido.
+ * Esta classificação não consulta a InfinitePay.
+ */
+export function resolveRecebeIntentPaymentState(
+  intent: { id: string; status: string },
+  transactions: RecebeIntentPaymentTransaction[],
+): RecebeIntentPaymentState {
+  const linked = transactions.filter((txn) => txn.intent_id === intent.id);
+  if (linked.some((txn) => txn.provider_status === 'refund_reported')) return 'refund_reported';
+  if (linked.some((txn) => txn.accounting_status === 'needs_review')) return 'needs_review';
+  if (
+    linked.some(
+      (txn) =>
+        txn.provider_status === 'paid' &&
+        (txn.accounting_status === 'allocated' || txn.accounting_status === 'allocated_via_credit'),
+    )
+  ) {
+    return 'paid';
+  }
+  if (linked.some((txn) => txn.provider_status === 'paid')) return 'received_unallocated';
+  if (intent.status === 'completed') return 'paid';
+  return 'pending';
+}
+
 export async function listIntentsForSource(opts: {
   clinicId: string;
   sourceType: 'comanda' | 'charge_bundle';
@@ -194,7 +234,23 @@ export async function listIntentsForSource(opts: {
     .order('created_at', { ascending: false })
     .limit(20);
   if (error) throw error;
-  return data || [];
+  const intents = data || [];
+  if (intents.length === 0) return intents;
+
+  const { data: transactions, error: transactionError } = await supabaseAdmin
+    .from('hub_payment_provider_transactions')
+    .select('intent_id, provider_status, accounting_status')
+    .eq('clinic_id', opts.clinicId)
+    .in(
+      'intent_id',
+      intents.map((intent) => intent.id),
+    );
+  if (transactionError) throw transactionError;
+
+  return intents.map((intent) => ({
+    ...intent,
+    payment_state: resolveRecebeIntentPaymentState(intent, transactions || []),
+  }));
 }
 
 const CANCELABLE_INTENT_STATUSES = new Set(['open', 'creating', 'creation_unknown']);

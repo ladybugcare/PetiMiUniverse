@@ -441,9 +441,18 @@ A baixa continua dependente de **Confirmar e lançar**, por usuário autenticado
 
 1. Aplicar `224_hub_recebe_tap_intent_completed.sql`.
 2. Aplicar `225_hub_recebe_tap_concurrency_guards.sql`.
-3. Publicar a API pelo SHA do Git.
-4. Publicar o Hub.
-5. Regularizar a cobrança Tap aberta da Família Matilha antes de novas cobranças nessa comanda.
+3. Aplicar `226_hub_recebe_tap_function_privileges.sql`. Ela revoga EXECUTE das oito funções da 225 para PUBLIC, anon e authenticated e preserva service_role e o proprietário postgres.
+4. Publicar a API pelo SHA do Git.
+5. Publicar o Hub.
+6. Regularizar a cobrança Tap aberta da Família Matilha antes de novas cobranças nessa comanda.
+
+### Verificar pagamento do link
+
+O botão **Verificar pagamento** do painel unificado consulta `GET /api/hub/recebe/intents` e ignora o cache de GET do navegador, que guarda respostas por 30 segundos. A API devolve a situação persistida no Hub: o status do intent e `payment_state`, calculado a partir das transações gravadas em `hub_payment_provider_transactions`.
+
+O pagamento por link não muda o status do intent para `completed`. Um link pago pode continuar com status `open` ou `expired`, e a transação alocada é o registro do pagamento.
+
+Essa consulta não chama a reconciliação existente com a InfinitePay. A reconciliação usa `payment_check` e exige `order_nsu`, `transaction_nsu` e `slug`, dados recebidos pelo webhook ou informados na verificação manual `POST /api/hub/recebe/verify`. Enquanto o webhook não gravar a transação, **Verificar pagamento** continua mostrando o estado ainda persistido no Hub. A consulta não gera outro link. Falha de comunicação aparece como erro e não é apresentada como pagamento pendente.
 
 Rollback: voltar o Hub e a API para o SHA anterior; remover os triggers e funções da 225 com os comandos do cabeçalho do arquivo. A restrição de status da 224 pode permanecer, porque aceita todos os status anteriores. Removê-la exige antes converter os intents `completed`.
 

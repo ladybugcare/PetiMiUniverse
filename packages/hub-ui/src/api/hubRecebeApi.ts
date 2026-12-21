@@ -13,6 +13,21 @@ export type HubRecebeIntent = {
   order_nsu: string;
   created_at: string;
   request_payload?: Record<string, unknown> | null;
+  /**
+   * Situação do pagamento persistida no Hub para este intent.
+   * pending: nenhum pagamento recebido.
+   * paid: pagamento recebido e lançado, ou intent encerrado como completed.
+   * received_unallocated: pagamento recebido, ainda sem lançamento concluído.
+   * needs_review: pagamento recebido e encaminhado para revisão.
+   * refund_reported: estorno externo registrado.
+   * A consulta lê o estado gravado no Hub e não consulta a InfinitePay.
+   */
+  payment_state?:
+    | 'pending'
+    | 'paid'
+    | 'received_unallocated'
+    | 'needs_review'
+    | 'refund_reported';
 };
 
 export type HubRecebeException = {
@@ -124,13 +139,20 @@ export const hubRecebeApi = {
     }) as Promise<{ intent: HubRecebeIntent; reused: boolean }>;
   },
 
-  listIntents(clinicId: string, sourceType: 'comanda' | 'charge_bundle', sourceId: string) {
+  listIntents(
+    clinicId: string,
+    sourceType: 'comanda' | 'charge_bundle',
+    sourceId: string,
+    options?: { fresh?: boolean },
+  ) {
     const q = new URLSearchParams({
       clinic_id: clinicId,
       source_type: sourceType,
       source_id: sourceId,
     });
-    return apiRequest(`/api/hub/recebe/intents?${q}`) as Promise<{ intents: HubRecebeIntent[] }>;
+    return apiRequest(`/api/hub/recebe/intents?${q}`, {
+      skipCache: options?.fresh === true,
+    }) as Promise<{ intents: HubRecebeIntent[] }>;
   },
 
   cancelIntent(intentId: string, clinicId: string) {
