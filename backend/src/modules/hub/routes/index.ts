@@ -195,6 +195,7 @@ import {
   postRecebeTapClaim,
   postRecebeTapExternalRefund,
   postRecebeTapNoPayment,
+  postRecebePrepareComandaReceivables,
   postRecebeTapHandoffReissue,
   postRecebeTapIntent,
   postRecebeTapReturn,
@@ -691,6 +692,14 @@ router.put(
   putInfinitePayConfig,
 );
 router.post('/recebe/intents', authenticateUser, requirePermission('hub.recebe.create'), postRecebeIntent);
+router.post(
+  '/recebe/comandas/:id/prepare-receivables',
+  authenticateUser,
+  requirePermission('hub.recebe.create'),
+  requirePermission('hub.receivables.create'),
+  requireFinancialWritesEnabled,
+  postRecebePrepareComandaReceivables,
+);
 router.get('/recebe/intents', authenticateUser, requirePermission('hub.recebe.read'), getRecebeIntents);
 router.post(
   '/recebe/intents/:id/cancel',

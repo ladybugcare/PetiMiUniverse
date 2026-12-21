@@ -153,6 +153,11 @@ export type SettleComandaInput = {
   saleDate?: string | null;
   saleDateReason?: string | null;
   cashDisposition?: 'drawer_today' | 'already_closed' | null;
+  /**
+   * Faturamento preparatório de uma cobrança integrada: não substitui intents
+   * em aberto da comanda. O fluxo manual mantém a substituição existente.
+   */
+  preserveOpenIntents?: boolean;
 };
 
 export type SettleComandaResult = {

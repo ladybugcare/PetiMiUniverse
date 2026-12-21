@@ -406,7 +406,9 @@ export async function settleComanda(input: SettleComandaInput): Promise<SettleCo
     await assertManualPaymentAllowedForComanda(input.clinicId, input.comandaId);
   }
 
-  const supersedeIds = await listOpenIntentIdsForComanda(input.clinicId, input.comandaId);
+  const supersedeIds = input.preserveOpenIntents
+    ? []
+    : await listOpenIntentIdsForComanda(input.clinicId, input.comandaId);
 
   // Transform groups to bill RPC shape if needed — callers should pass CheckoutBillGroup-compatible
   // For simplicity, service expects groups already as bill groups OR as {item_ids, due_date?, discount?}

@@ -646,6 +646,44 @@ export const postRecebeTapExternalRefund = asyncHandler(async (req: Request, res
   }
 });
 
+/**
+ * POST /api/hub/recebe/comandas/:id/prepare-receivables
+ * Fatura itens ainda não faturados, sem pagamento, antes de gerar link ou QR.
+ */
+export const postRecebePrepareComandaReceivables = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = z
+    .object({
+      clinic_id: z.string().uuid(),
+      sale_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+      sale_date_reason: z.string().trim().max(2000).optional().nullable(),
+      due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+      grouping: z.enum(['all', 'by_pet']).optional(),
+      tutor_items_group_index: z.number().int().min(0).optional().nullable(),
+      force_new: z.boolean().optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) throw new ValidationError('Dados inválidos para preparar a cobrança');
+  const comandaId = z.string().uuid().safeParse(req.params.id);
+  if (!comandaId.success) throw new ValidationError('id da comanda inválido');
+  try {
+    const { prepareComandaReceivablesForRecebe } = await import('./recebeComandaBillingService.js');
+    const out = await prepareComandaReceivablesForRecebe({
+      clinicId: parsed.data.clinic_id,
+      comandaId: comandaId.data,
+      actorUserId: req.user?.id ?? null,
+      saleDate: parsed.data.sale_date,
+      saleDateReason: parsed.data.sale_date_reason,
+      dueDate: parsed.data.due_date,
+      grouping: parsed.data.grouping,
+      tutorItemsGroupIndex: parsed.data.tutor_items_group_index,
+      forceNew: parsed.data.force_new,
+    });
+    res.json(out);
+  } catch (e: unknown) {
+    return sendRecebeError(res, e);
+  }
+});
+
 function publicIntent(intent: Record<string, unknown>) {
   return {
     id: intent.id,
