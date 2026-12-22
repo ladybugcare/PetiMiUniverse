@@ -1,0 +1,8 @@
+# Credenciais, tokens e evidências locais do laboratório nunca entram no Git.
+node_modules/
+.env
+.env.*
+!.env.example
+out/
+*.pem
+*.key

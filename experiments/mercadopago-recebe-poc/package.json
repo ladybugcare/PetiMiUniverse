@@ -1,0 +1,15 @@
+{
+  "name": "petmi-mercadopago-recebe-poc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Laboratório isolado da Fase 0 do PetMi Recebe com Mercado Pago. Sem código de produção, sem banco e sem billing SaaS.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "poc": "node --experimental-strip-types src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test src/*.test.ts"
+  }
+}
