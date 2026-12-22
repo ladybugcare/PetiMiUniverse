@@ -12,6 +12,7 @@ import {
 } from '../../api/hubClinicalApi';
 import { usePermissions } from '@petimi/web-core';
 import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
+import { useCwsSectionContentReport } from './HubCwsCollapsibleCard';
 
 const BILLING_MODE_OPTIONS = [
   { value: 'charge', label: 'Cobrar' },
@@ -63,6 +64,8 @@ export function HubWorkspaceEncounterServices({
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  useCwsSectionContentReport('sec-servicos', services.length > 0);
 
   const addService = async () => {
     if (!pick.hub_service_type_id) return;

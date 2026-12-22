@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BedDouble,
+  Check,
   CheckCircle2,
+  Copy,
   DoorOpen,
-  FileText,
   FlaskConical,
   Pill,
   Play,
@@ -23,6 +24,7 @@ import { HubLoading } from '../../../components/HubLoading';
 import { HubPetAvatar } from '../../../components/HubPetAvatar';
 import { formatHubClinicalExamStatus, formatPrescriptionLine } from '../clinicalDisplay';
 import { petAgeDetailedLabel } from '../../pets/petAge';
+import { formatBrPhoneDisplay } from '../../../utils/formatBrPhone';
 import {
   caseStatusLabel,
   dayBoardPrimaryActionLabel,
@@ -105,6 +107,59 @@ function ExamCountRow({
         <strong className={available > 0 ? 'vet-cockpit-panel__accent-value' : undefined}>{available}</strong>
       </div>
     </div>
+  );
+}
+
+function normalizeFactText(value: string): string {
+  return value.trim().toLocaleLowerCase('pt-BR').replace(/\s+/g, ' ');
+}
+
+function CopyPhoneButton({ phone }: { phone: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timer.current != null) window.clearTimeout(timer.current);
+    };
+  }, []);
+
+  const copy = async () => {
+    const value = phone.replace(/\D/g, '') || phone;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+      } else {
+        const area = document.createElement('textarea');
+        area.value = value;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(area);
+        if (!ok) throw new Error('copy failed');
+      }
+      setCopied(true);
+      if (timer.current != null) window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      className={`vet-cockpit-panel__copy${copied ? ' vet-cockpit-panel__copy--done' : ''}`}
+      onClick={() => void copy()}
+      aria-label={copied ? 'Telefone copiado' : 'Copiar telefone'}
+      title={copied ? 'Copiado' : 'Copiar telefone'}
+    >
+      {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+      <span aria-live="polite">{copied ? 'Copiado' : 'Copiar'}</span>
+    </button>
   );
 }
 
@@ -265,6 +320,22 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
       surgeryTitle.toLowerCase().replace(/^cirurgia:\s*/i, '');
   const showComplaint = Boolean(complaint) && !(isSurgery && complaintRedundant);
   const showFacts = Boolean(surgeryTitle || showComplaint || context.active_case);
+  const caseMatchesComplaint =
+    showComplaint &&
+    Boolean(context.active_case?.title) &&
+    normalizeFactText(context.active_case?.title || '') === normalizeFactText(complaint);
+  const petDetails = [
+    pet.species,
+    pet.breed && normalizeFactText(pet.breed) !== normalizeFactText(pet.species || '') ? pet.breed : null,
+    sexLabel(pet.sex),
+    petAgeDetailedLabel(pet.birth_date ?? null),
+    hasWeight ? weight : null,
+  ]
+    .filter((part) => part && part !== '—')
+    .join(' · ');
+  const examTotal =
+    examCounts.requested.length + examCounts.awaiting.length + examCounts.available.length;
+  const examsEmpty = examTotal === 0;
 
   return (
     <div className="vet-cockpit-panel vet-cockpit-panel--with-footer">
@@ -283,34 +354,36 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
                   {isSurgery && st === 'in_progress' ? 'Em cirurgia' : VET_QUEUE_STATUS_LABEL[st] || st}
                 </span>
               </div>
+              {petDetails ? <p className="vet-cockpit-panel__pet-line">{petDetails}</p> : null}
               <div className="vet-cockpit-panel__subtitle-row">
-                <p className="vet-cockpit-panel__pet-line">
-                  {[
-                    context.guardian?.full_name ? `Tutor: ${context.guardian.full_name}` : null,
-                    pet.breed || pet.species,
-                    sexLabel(pet.sex),
-                    petAgeDetailedLabel(pet.birth_date ?? null),
-                    hasWeight ? weight : null,
-                  ]
-                    .filter((part) => part && part !== '—')
-                    .join(' · ')}
+                <p className="vet-cockpit-panel__pet-line vet-cockpit-panel__tutor-line">
+                  {context.guardian?.full_name ? (
+                    <span>
+                      Tutor: <strong>{context.guardian.full_name}</strong>
+                    </span>
+                  ) : (
+                    <span>Tutor não informado</span>
+                  )}
                   {guardianPhone ? (
-                    <>
-                      {' · '}
-                      <a className="vet-cockpit-panel__phone vet-cockpit-panel__phone--inline" href={`tel:${guardianPhone}`}>
-                        {guardianPhone}
+                    <span className="vet-cockpit-panel__phone-group">
+                      <a
+                        className="vet-cockpit-panel__phone vet-cockpit-panel__phone--inline"
+                        href={`tel:${guardianPhone.replace(/\D/g, '') || guardianPhone}`}
+                      >
+                        {formatBrPhoneDisplay(guardianPhone)}
                       </a>
-                    </>
+                      <CopyPhoneButton phone={guardianPhone} />
+                    </span>
+                  ) : null}
+                  {pet.id ? (
+                    <Link
+                      to={`/hub/clinica/prontuarios?petId=${encodeURIComponent(pet.id)}`}
+                      className="hub-clientes__link vet-cockpit-panel__prontuario-link"
+                    >
+                      Ver prontuário
+                    </Link>
                   ) : null}
                 </p>
-                {pet.id ? (
-                  <Link
-                    to={`/hub/clinica/prontuarios?petId=${encodeURIComponent(pet.id)}`}
-                    className="hub-clientes__link vet-cockpit-panel__prontuario-link"
-                  >
-                    Ver prontuário
-                  </Link>
-                ) : null}
               </div>
             </div>
           </div>
@@ -343,11 +416,20 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
               ) : null}
               {showComplaint ? (
                 <div>
-                  <span className="vet-cockpit-panel__k">Motivo</span>
+                  <span className="vet-cockpit-panel__k">{caseMatchesComplaint ? 'Motivo e caso' : 'Motivo'}</span>
                   <strong>{complaint}</strong>
+                  {caseMatchesComplaint && context.active_case ? (
+                    <span className="vet-cockpit-panel__fact-meta">
+                      {caseStatusLabel(context.active_case.status)}
+                      {' · '}
+                      <Link to={`/hub/clinica/casos/${context.active_case.id}`} className="hub-clientes__link">
+                        Ver caso
+                      </Link>
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
-              {context.active_case ? (
+              {context.active_case && !caseMatchesComplaint ? (
                 <div>
                   <span className="vet-cockpit-panel__k">Caso</span>
                   <strong>{context.active_case.title}</strong>
@@ -377,41 +459,54 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
           </section>
         ) : null}
 
-        <section className="vet-cockpit-panel__snapshot" aria-label="Contexto clínico">
-          {encounterId ? (
-            <button type="button" className="vet-cockpit-snapshot-card" onClick={() => onOpenRecord('sec-exames')}>
-              <span className="vet-cockpit-panel__k">Exames</span>
-              <ExamCountRow
-                requested={examCounts.requested.length}
-                awaiting={examCounts.awaiting.length}
-                available={examCounts.available.length}
-              />
-            </button>
-          ) : (
-            <div className="vet-cockpit-snapshot-card">
-              <span className="vet-cockpit-panel__k">Exames</span>
-              <ExamCountRow
-                requested={examCounts.requested.length}
-                awaiting={examCounts.awaiting.length}
-                available={examCounts.available.length}
-              />
-            </div>
-          )}
-          <div className="vet-cockpit-snapshot-card">
-            <span className="vet-cockpit-panel__k">Atendimentos anteriores</span>
-            {previousEncounters.length === 0 ? (
-              <p className="hub-clientes__muted">Nenhum atendimento anterior neste histórico.</p>
+        {examsEmpty && previousEncounters.length === 0 ? (
+          <p className="vet-cockpit-panel__snapshot-empty">
+            Nenhum exame registrado · Nenhum atendimento anterior
+          </p>
+        ) : (
+          <section
+            className={`vet-cockpit-panel__snapshot${
+              examsEmpty || previousEncounters.length === 0 ? ' vet-cockpit-panel__snapshot--single' : ''
+            }`}
+            aria-label="Contexto clínico"
+          >
+            {examsEmpty ? (
+              <p className="vet-cockpit-panel__snapshot-empty">Nenhum exame registrado</p>
+            ) : encounterId ? (
+              <button type="button" className="vet-cockpit-snapshot-card" onClick={() => onOpenRecord('sec-exames')}>
+                <span className="vet-cockpit-panel__k">Exames</span>
+                <ExamCountRow
+                  requested={examCounts.requested.length}
+                  awaiting={examCounts.awaiting.length}
+                  available={examCounts.available.length}
+                />
+              </button>
             ) : (
-              <ul className="vet-cockpit-panel__mini-list vet-cockpit-panel__mini-list--flush">
-                {previousEncounters.slice(0, 2).map((e) => (
-                  <li key={e.id}>
-                    {formatCockpitShortDate(e.started_at)} — {e.chief_complaint || 'Atendimento'}
-                  </li>
-                ))}
-              </ul>
+              <div className="vet-cockpit-snapshot-card">
+                <span className="vet-cockpit-panel__k">Exames</span>
+                <ExamCountRow
+                  requested={examCounts.requested.length}
+                  awaiting={examCounts.awaiting.length}
+                  available={examCounts.available.length}
+                />
+              </div>
             )}
-          </div>
-        </section>
+            {previousEncounters.length === 0 ? (
+              <p className="vet-cockpit-panel__snapshot-empty">Nenhum atendimento anterior</p>
+            ) : (
+              <div className="vet-cockpit-snapshot-card">
+                <span className="vet-cockpit-panel__k">Atendimentos anteriores</span>
+                <ul className="vet-cockpit-panel__mini-list vet-cockpit-panel__mini-list--flush">
+                  {previousEncounters.slice(0, 2).map((e) => (
+                    <li key={e.id}>
+                      {formatCockpitShortDate(e.started_at)} — {e.chief_complaint || 'Atendimento'}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+        )}
 
         {examCounts.available.length > 0 ? (
           <ul className="vet-cockpit-panel__mini-list">
@@ -453,10 +548,10 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
               <div>
                 <h4>Atendimentos</h4>
                 <ul>
-                  {context.recent_encounters.length === 0 ? (
-                    <li className="hub-clientes__muted">Sem atendimentos recentes.</li>
+                  {previousEncounters.length === 0 ? (
+                    <li className="hub-clientes__muted">Sem atendimentos anteriores.</li>
                   ) : (
-                    context.recent_encounters.map((e) => (
+                    previousEncounters.map((e) => (
                       <li key={e.id}>
                         {formatCockpitShortDate(e.started_at)} — {e.chief_complaint || '—'}
                       </li>
@@ -508,7 +603,7 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
           ) : (
             <p className="hub-clientes__muted vet-cockpit-panel__history-hint">
               {[
-                `${context.recent_encounters.length} atendimento${context.recent_encounters.length === 1 ? '' : 's'}`,
+                `${previousEncounters.length} atendimento${previousEncounters.length === 1 ? '' : 's'} anterior${previousEncounters.length === 1 ? '' : 'es'}`,
                 `${context.recent_exams.length} exame${context.recent_exams.length === 1 ? '' : 's'}`,
                 `${context.recent_vaccinations.length} vacina${context.recent_vaccinations.length === 1 ? '' : 's'}`,
               ].join(' · ')}
@@ -558,16 +653,6 @@ const VetCockpitPatientPanel: React.FC<Props> = ({
           >
             <Share2 size={16} aria-hidden />
             Encaminhar
-          </button>
-          <button
-            type="button"
-            className="vet-cockpit-action-btn"
-            disabled={writeActionsLocked}
-            title={writeActionsTitle}
-            onClick={() => onOpenRecord('sec-prescricoes')}
-          >
-            <FileText size={16} aria-hidden />
-            Gerar documento
           </button>
           {onAdmit && !pendingSurgeryDestination ? (
             <button

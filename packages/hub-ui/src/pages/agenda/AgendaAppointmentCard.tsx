@@ -93,7 +93,7 @@ function CardBadges({
     );
   }
 
-  if (!criticalOnly && appt.pickupPackage?.hasBefore) {
+  if (appt.pickupPackage?.hasBefore) {
     badges.push(
       <span key="pickup-before" className="hub-agenda-card__badge" title="Leva e traz: busca">
         <Truck size={compact ? 10 : 11} aria-hidden />
@@ -101,7 +101,7 @@ function CardBadges({
     );
   }
 
-  if (!criticalOnly && appt.pickupPackage?.hasAfter) {
+  if (appt.pickupPackage?.hasAfter) {
     badges.push(
       <span key="pickup-after" className="hub-agenda-card__badge" title="Leva e traz: retorno">
         <Truck size={compact ? 10 : 11} style={{ transform: 'scaleX(-1)' }} aria-hidden />
@@ -110,7 +110,6 @@ function CardBadges({
   }
 
   if (
-    !criticalOnly &&
     appt.hasLevaTrazAddon &&
     !appt.pickupPackage?.hasBefore &&
     !appt.pickupPackage?.hasAfter
@@ -189,7 +188,10 @@ function GroupIcons({
   size: number;
 }) {
   const groups = appt.serviceGroups?.length ? appt.serviceGroups : [appt.group];
-  const shown = groups.slice(0, 2);
+  let shown = groups.slice(0, 2);
+  if (groups.includes('leva_traz') && !shown.includes('leva_traz') && shown.length > 0) {
+    shown = [shown[0]!, 'leva_traz'];
+  }
   return (
     <div className="hub-agenda-card__icons" aria-hidden>
       {shown.map((g) => (
@@ -378,6 +380,7 @@ export function AgendaAppointmentCard({
           className={`hub-agenda-card__status-dot hub-agenda-card__status-dot--${a.status}`}
           title={st.label}
         />
+        <CardBadges appt={a} compact criticalOnly />
       </AgendaCardShell>
     );
   }

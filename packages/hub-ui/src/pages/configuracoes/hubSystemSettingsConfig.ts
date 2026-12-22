@@ -125,7 +125,7 @@ export const HUB_SETTINGS_ITEMS: readonly HubSettingsItemDefinition[] = [
     id: 'petmi-recebe',
     category: 'financeiro',
     title: 'Petmi Recebe',
-    description: 'Cobrança online ao tutor via InfinitePay (add-on).',
+    description: 'Link de pagamento ao tutor e cobrança por aproximação via InfinitePay (add-on).',
     slug: 'petmi-recebe',
     permissionsAny: ['hub.recebe.read', 'hub.recebe.manage', 'hub.financial.read'],
   },

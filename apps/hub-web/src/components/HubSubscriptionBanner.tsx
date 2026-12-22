@@ -2,13 +2,14 @@ import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { CreditCard } from 'lucide-react';
 import { useHubEntitlements } from '../hooks/useHubEntitlements';
+import { isClinicalEncounterPage } from '../utils/clinicalEncounterRoute';
 
 /** Avisos de assinatura — sem dados financeiros sensíveis; enforce continua no backend. */
 const HubSubscriptionBanner: React.FC = () => {
   const { pathname } = useLocation();
   const { subscription, accessMode, limitsExceeded } = useHubEntitlements();
 
-  if (!subscription || pathname.startsWith('/hub/assinatura')) return null;
+  if (!subscription || pathname.startsWith('/hub/assinatura') || isClinicalEncounterPage(pathname)) return null;
 
   const status = subscription.status;
   const noticeCode = (subscription as { notice_code?: string | null }).notice_code;

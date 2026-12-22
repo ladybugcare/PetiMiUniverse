@@ -192,6 +192,9 @@ describe('mcp security contracts', () => {
     resetActionsRegistrationForTests();
     const names = listMcpTools().map((t) => t.name);
     expect(names).toContain('clinical.open_context');
+    expect(names).toContain('clinical.list_active_encounters');
+    expect(scopeAllowsAction(['petmi.clinical.read'], 'clinical.list_active_encounters')).toBe(true);
+    expect(scopeAllowsAction(['petmi.grooming.read'], 'clinical.list_active_encounters')).toBe(false);
     expect(names).toContain('clinical.list_hospitalizations');
     expect(names).toContain('clinical.get_hospitalization');
     expect(scopeAllowsAction(['petmi.clinical.read'], 'clinical.list_hospitalizations')).toBe(true);

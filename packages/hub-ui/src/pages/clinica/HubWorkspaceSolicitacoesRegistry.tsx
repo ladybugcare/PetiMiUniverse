@@ -10,6 +10,7 @@ import {
 } from '../../api/hubClinicalApi';
 import { formatHubClinicalExamStatus, formatPrescriptionItemMeta } from './clinicalDisplay';
 import { HubCwsGroupedRegistry, type HubCwsRegistryRow } from './HubCwsGroupedRegistry';
+import { useCwsSectionContentReport } from './HubCwsCollapsibleCard';
 
 const PRIORITY_LABELS = { routine: 'Rotina', urgent: 'Urgente' } as const;
 
@@ -116,6 +117,8 @@ export function HubWorkspaceSolicitacoesRegistry({
 
     return out;
   }, [prescriptions, exams, referrals, encounter.id]);
+
+  useCwsSectionContentReport('sec-solicitacoes', rows.length > 0);
 
   return (
     <HubCwsGroupedRegistry

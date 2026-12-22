@@ -8,6 +8,7 @@ import {
 } from '../../api/hubClinicalApi';
 import { useAlert } from '../../components/AlertProvider';
 import { HubCwsGroupedRegistry, type HubCwsRegistryRow } from './HubCwsGroupedRegistry';
+import { useCwsSectionContentReport } from './HubCwsCollapsibleCard';
 
 function formatMoneyBrl(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '';
@@ -174,6 +175,8 @@ export function HubWorkspaceAplicadoRegistry({
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meds, vax, dewormings, encounter.id, readOnly]);
+
+  useCwsSectionContentReport('sec-aplicado', rows.length > 0);
 
   return (
     <HubCwsGroupedRegistry

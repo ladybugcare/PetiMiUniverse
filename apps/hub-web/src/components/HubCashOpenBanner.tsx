@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Wallet } from 'lucide-react';
 import { usePermissions } from '@petimi/web-core';
 import { useHubCashSession } from '../contexts/HubCashSessionContext';
+import { isClinicalEncounterPage } from '../utils/clinicalEncounterRoute';
 
 /**
  * Banner persistente que aparece em qualquer tela (exceto /hub/caixa*)
@@ -21,7 +22,8 @@ const HubCashOpenBanner: React.FC = () => {
     isOpen &&
     (isPreviousDay || pendingBillingCount > 0) &&
     !pathname.startsWith('/hub/caixa') &&
-    !pathname.startsWith('/hub/impressoes');
+    !pathname.startsWith('/hub/impressoes') &&
+    !isClinicalEncounterPage(pathname);
 
   if (!showBanner) return null;
 

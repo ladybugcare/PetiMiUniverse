@@ -6,18 +6,21 @@ import {
   Check,
   ClipboardList,
   FileText,
+  History,
   LayoutList,
+  MoreHorizontal,
   MessageSquare,
   Microscope,
   Paperclip,
-  Phone,
   Plus,
   ImagePlus,
   HeartCrack,
-  Save,
   Stethoscope,
   Syringe,
   Coins,
+  Scale,
+  ShieldAlert,
+  FlaskConical,
 } from 'lucide-react';
 import { RegisterPetDeathModal } from '../pets/RegisterPetDeathModal';
 import { PetDeathReviewPanel } from '../pets/PetDeathReviewPanel';
@@ -75,7 +78,14 @@ import { termFlowQuickListProps } from '../../api/hubClinicalTermFlows';
 import { HubWorkspaceVaccineCard } from './HubWorkspaceVaccineCard';
 import { HubWorkspaceInClinicMedications } from '../../components/clinical/HubWorkspaceInClinicMedications';
 import { HubCwsTabbedCard, HubCwsTabPanel } from './HubCwsTabbedCard';
-import { HubCwsCollapsibleCard } from './HubCwsCollapsibleCard';
+import {
+  CWS_SECTION_CONTENT_EVENT,
+  clearCwsSectionContent,
+  HubCwsCollapsibleCard,
+  readCwsSectionContent,
+  requestCwsSectionExpand,
+  useCwsSectionContentReport,
+} from './HubCwsCollapsibleCard';
 import { HubWorkspaceAplicadoRegistry } from './HubWorkspaceAplicadoRegistry';
 import { HubWorkspaceEncounterServices } from './HubWorkspaceEncounterServices';
 import { HubWorkspaceSolicitacoesRegistry } from './HubWorkspaceSolicitacoesRegistry';
@@ -96,9 +106,13 @@ import {
   NEEDS_CLINICAL_CONTENT_COMPLETE_HINT,
   NEEDS_IDENTIFICATION_COMPLETE_HINT,
   resolveEncounterCompleteBlockReason,
+  hasMeaningfulValue,
 } from './clinicalCompleteBlockReason';
 import { petAgeDetailedLabel } from '../pets/petAge';
+import { EncounterMicrochip, EncounterTutorDetails } from './EncounterIdentityPanel';
+import { PORTE_LABELS, type PetBodyPorteValue } from '../../utils/hubServiceTypesPricingMatrix';
 import { useDebouncedSave, type ClinicalConflict } from '../../hooks/useDebouncedSave';
+import { isOwnSaveRevisionAdvance } from '../../hooks/clinicalOpsQueue';
 import './clinica-page.css';
 
 // ── Debounced auto-save ──────────────────────────────────────────────────────
@@ -185,6 +199,9 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
   const [encounterExams, setEncounterExams] = useState<HubClinicalExam[]>([]);
   const [encounterVaccinations, setEncounterVaccinations] = useState<HubVaccination[]>([]);
   const [rxItemsCount, setRxItemsCount] = useState(0);
+  const [reportedSectionContent, setReportedSectionContent] = useState<Record<string, boolean>>(() =>
+    readCwsSectionContent(),
+  );
   const [evolutionDrawerOpen, setEvolutionDrawerOpen] = useState(false);
   const [activeNav, setActiveNav] = useState(() => navIdForSection(initialSection || 'sec-resumo'));
   const [aplicadoTab, setAplicadoTab] = useState(() =>
@@ -203,6 +220,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
   const solicitacoesEncounterRef = useRef<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const petPhotoInputRef = useRef<HTMLInputElement>(null);
+  const deathMenuRef = useRef<HTMLDetailsElement>(null);
 
   const backTo = '/hub/clinica';
   const backLabel = 'Voltar ao consultório';
@@ -216,8 +234,11 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
         setSolicitacoesTab(initialSection);
       }
       setActiveNav(navIdForSection(initialSection));
-      const el = document.getElementById(navIdForSection(initialSection));
-      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      requestCwsSectionExpand(navIdForSection(initialSection));
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(navIdForSection(initialSection));
+        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     }
   }, [initialSection, encounterId]);
 
@@ -248,7 +269,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     setSaveHint('Conflito de revisão');
   }, []);
 
-  const { queueOps, flush, releaseConflict, discardPending, hasPending } = useDebouncedSave(
+  const { queueOps, flush, releaseConflict, discardPending, hasPending, isSaveInFlight } = useDebouncedSave(
     encounterId,
     clinicId,
     canWrite,
@@ -351,6 +372,12 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
         const remoteRevision = remote.clinical_revision ?? 0;
         const localRevision = clinicalRevisionRef.current;
         if (remoteRevision === localRevision) return;
+        if (
+          isOwnSaveRevisionAdvance(remoteRevision, localRevision, isSaveInFlight()) &&
+          remote.clinical_updated_source !== 'chatgpt'
+        ) {
+          return;
+        }
         if (hasPending() || clinicalConflict) {
           setClinicalConflict({
             message: 'O atendimento foi atualizado em outro lugar. O que você digitou continua nesta tela.',
@@ -386,7 +413,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
       window.removeEventListener('focus', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [applyRemoteEncounter, clinicId, clinicalConflict, encounterId, hasPending]);
+  }, [applyRemoteEncounter, clinicId, clinicalConflict, encounterId, hasPending, isSaveInFlight]);
 
   const encounterStatus = encounter?.status;
   const encounterPetId = encounter?.pet_id ?? null;
@@ -697,37 +724,81 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
     return `${last.exam_type} · ${formatHubClinicalExamStatus(last.status)}`;
   }, [encounterExams]);
 
-  const stepperMeta = useMemo(() => {
-    if (!encounter) {
-      return { done: [false, false, false, false, false, false], current: 0 };
-    }
+  const filledSections = useMemo(() => {
+    const filled = new Set<string>();
+    if (!encounter) return filled;
     const pe0 = (encounter.physical_exam || {}) as Record<string, unknown>;
     const dx0 = (encounter.diagnosis || {}) as Record<string, unknown>;
-    const done = [
-      !!(encounter.chief_complaint?.trim() || encounter.summary_notes?.trim()),
-      !!(
-        pe0.weight_kg ||
-        pe0.temperature_c ||
-        pe0.heart_rate ||
-        pe0.respiratory_rate ||
-        pe0.hydration ||
-        pe0.mucosa
-      ),
-      !!(String(dx0.suspicions ?? '').trim() || String(dx0.conclusion ?? '').trim()),
-      rxItemsCount > 0,
-      encounterExams.length > 0,
-      encounter.status === 'completed',
-    ];
-    let current = 0;
-    for (let i = 0; i < done.length; i += 1) {
-      if (!done[i]) {
-        current = i;
-        break;
-      }
-      if (i === done.length - 1) current = i;
+    const an0 = (encounter.anamnesis || {}) as Record<string, unknown>;
+    if (encounter.chief_complaint?.trim() || encounter.summary_notes?.trim()) filled.add('sec-resumo');
+    if (Object.values(an0).some((value) => hasMeaningfulValue(value))) filled.add('sec-anamnese');
+    if (
+      pe0.weight_kg ||
+      pe0.temperature_c ||
+      pe0.heart_rate ||
+      pe0.respiratory_rate ||
+      pe0.hydration ||
+      pe0.mucosa
+    ) {
+      filled.add('sec-exame');
     }
-    return { done, current };
-  }, [encounter, rxItemsCount, encounterExams.length]);
+    if (String(dx0.suspicions ?? '').trim() || String(dx0.conclusion ?? '').trim()) filled.add('sec-diagnostico');
+    if (timelineEvents.length > 0) filled.add('sec-evolucao');
+    if (rxItemsCount > 0 || encounterExams.length > 0) filled.add('sec-solicitacoes');
+    if (versions.length > 0) filled.add('sec-historico');
+    for (const [id, hasContent] of Object.entries(reportedSectionContent)) {
+      if (hasContent) filled.add(id);
+      else filled.delete(id);
+    }
+    return filled;
+  }, [
+    encounter,
+    rxItemsCount,
+    encounterExams.length,
+    timelineEvents.length,
+    versions.length,
+    reportedSectionContent,
+  ]);
+
+  useEffect(() => {
+    const onContent = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; filled?: boolean }>).detail;
+      if (!detail?.id) return;
+      setReportedSectionContent((prev) =>
+        prev[detail.id as string] === Boolean(detail.filled)
+          ? prev
+          : { ...prev, [detail.id as string]: Boolean(detail.filled) },
+      );
+    };
+    window.addEventListener(CWS_SECTION_CONTENT_EVENT, onContent);
+    setReportedSectionContent(readCwsSectionContent());
+    return () => window.removeEventListener(CWS_SECTION_CONTENT_EVENT, onContent);
+  }, []);
+
+  useEffect(() => {
+    return () => clearCwsSectionContent();
+  }, [encounterId]);
+
+  useEffect(() => {
+    const closeMenu = (event: Event) => {
+      const menu = deathMenuRef.current;
+      if (!menu?.open) return;
+      if (event instanceof KeyboardEvent) {
+        if (event.key === 'Escape') {
+          menu.open = false;
+          menu.querySelector('summary')?.focus();
+        }
+        return;
+      }
+      if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    };
+    document.addEventListener('pointerdown', closeMenu);
+    document.addEventListener('keydown', closeMenu);
+    return () => {
+      document.removeEventListener('pointerdown', closeMenu);
+      document.removeEventListener('keydown', closeMenu);
+    };
+  }, []);
 
   const encounterCode = useMemo(() => {
     if (!encounter) return 'AT-';
@@ -763,12 +834,74 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
       setSolicitacoesTab(id);
     }
     const navId = navIdForSection(id);
-    const el = document.getElementById(navId);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      setActiveNav(navId);
-    }
+    requestCwsSectionExpand(navId);
+    setActiveNav(navId);
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(navId === 'sec-footer-actions' ? 'sec-footer-actions' : navId);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   }, []);
+
+  useEffect(() => {
+    if (!encounter || loading) return;
+    const ids = [
+      'sec-resumo',
+      'sec-anamnese',
+      'sec-exame',
+      'sec-diagnostico',
+      'sec-evolucao',
+      'sec-aplicado',
+      'sec-servicos',
+      'sec-carteirinha',
+      'sec-solicitacoes',
+      'sec-anexos',
+      'sec-historico',
+    ];
+    let frame = 0;
+    const updateActive = () => {
+      frame = 0;
+      const marker = 140;
+      let current = ids[0];
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top <= marker) current = id;
+      }
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 8;
+      if (atBottom) {
+        for (let i = ids.length - 1; i >= 0; i -= 1) {
+          if (document.getElementById(ids[i])) {
+            current = ids[i];
+            break;
+          }
+        }
+      }
+      setActiveNav((prev) => (prev === current ? prev : current));
+    };
+    const onScroll = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(updateActive);
+    };
+    updateActive();
+    document.addEventListener('scroll', onScroll, { passive: true, capture: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      document.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, [encounter?.id, loading]);
+
+  useEffect(() => {
+    if (!evolutionDrawerOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setEvolutionDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    const input = document.getElementById('ev_title_drawer');
+    input?.focus();
+    return () => window.removeEventListener('keydown', onKey);
+  }, [evolutionDrawerOpen]);
 
   const canEditPetAvatar =
     canWrite && Boolean(encounter?.pet_id) && encounter?.status !== 'completed';
@@ -831,27 +964,39 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
   const needsClinicalContentForCheckout =
     completeBlockReason === NEEDS_CLINICAL_CONTENT_COMPLETE_HINT;
 
-  const STEPPER_STEPS = [
-    { id: 'sec-resumo', label: 'Consulta' },
-    { id: 'sec-exame', label: 'Exame' },
-    { id: 'sec-diagnostico', label: 'Diagnóstico' },
-    { id: 'sec-prescricoes', label: 'Receita' },
-    { id: 'sec-exames', label: 'Exames' },
-    { id: 'sec-footer-actions', label: 'Finalizar' },
-  ] as const;
-
-  const NAV_ITEMS = [
-    { id: 'sec-resumo', label: 'Resumo', Icon: LayoutList },
-    { id: 'sec-anamnese', label: 'Anamnese', Icon: ClipboardList },
-    { id: 'sec-exame', label: 'Exame físico', Icon: Stethoscope },
-    { id: 'sec-diagnostico', label: 'Diagnóstico', Icon: Microscope },
-    { id: 'sec-evolucao', label: 'Evolução clínica', Icon: MessageSquare },
-    { id: 'sec-aplicado', label: 'Aplicado agora', Icon: Syringe },
-    { id: 'sec-servicos', label: 'Serviços realizados', Icon: Coins },
-    { id: 'sec-carteirinha', label: 'Carteirinha', Icon: BookOpen },
-    { id: 'sec-solicitacoes', label: 'Solicitações', Icon: FileText },
-    { id: 'sec-anexos', label: 'Anexos', Icon: Paperclip },
-  ] as const;
+  const NAV_GROUPS: Array<{
+    label: string;
+    items: Array<{ id: string; label: string; Icon: typeof LayoutList }>;
+  }> = [
+    {
+      label: 'Avaliação',
+      items: [
+        { id: 'sec-resumo', label: 'Resumo', Icon: LayoutList },
+        { id: 'sec-anamnese', label: 'Anamnese', Icon: ClipboardList },
+        { id: 'sec-exame', label: 'Exame físico', Icon: Stethoscope },
+        { id: 'sec-diagnostico', label: 'Diagnóstico', Icon: Microscope },
+        { id: 'sec-evolucao', label: 'Evolução clínica', Icon: MessageSquare },
+      ],
+    },
+    {
+      label: 'Condutas',
+      items: [
+        { id: 'sec-aplicado', label: 'Aplicado agora', Icon: Syringe },
+        { id: 'sec-servicos', label: 'Serviços realizados', Icon: Coins },
+        { id: 'sec-carteirinha', label: 'Carteirinha', Icon: BookOpen },
+        { id: 'sec-solicitacoes', label: 'Solicitações', Icon: FileText },
+      ],
+    },
+    {
+      label: 'Registros',
+      items: [
+        { id: 'sec-anexos', label: 'Anexos', Icon: Paperclip },
+        ...(versions.length > 0
+          ? [{ id: 'sec-historico', label: 'Histórico de alterações', Icon: History }]
+          : []),
+      ],
+    },
+  ];
 
   return (
     <>
@@ -860,18 +1005,21 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
           onClose ? (
             <button
               type="button"
-              className="hub-clientes__btn hub-clientes__btn--ghost hub-clinic-workspace__back hub-cws-back"
+              className="hub-clinic-workspace__back hub-cws-back"
               onClick={onClose}
             >
-              <ArrowLeft size={16} /> Fechar prontuário
+              <span className="hub-cws-back__icon" aria-hidden>
+                <ArrowLeft size={15} />
+              </span>
+              Fechar prontuário
             </button>
           ) : null
         ) : (
-          <Link
-            to={backTo}
-            className="hub-clientes__btn hub-clientes__btn--ghost hub-clinic-workspace__back hub-cws-back"
-          >
-            <ArrowLeft size={16} /> {backLabel}
+          <Link to={backTo} className="hub-clinic-workspace__back hub-cws-back">
+            <span className="hub-cws-back__icon" aria-hidden>
+              <ArrowLeft size={15} />
+            </span>
+            {backLabel}
           </Link>
         )}
 
@@ -931,20 +1079,28 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                     showFinanceLink={canViewFinancial}
                   />
                 ) : null}
-                <p className="hub-cws-header__pet-line">
-                  {[pet?.species || '—', pet?.breed || '—', `Porte ${pet?.size_tier || '—'}`, petAgeDetailedLabel(pet?.birth_date ?? null), weight !== '—' ? weight : null]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
-                <p className="hub-cws-header__tutor">
-                  <Phone size={14} className="hub-cws-header__tutor-icon" aria-hidden />
+                <div className="hub-cws-header__pet-line">
                   <span>
-                    Tutor: <strong>{encounter.guardian?.full_name || '—'}</strong>
+                    {[
+                      pet?.species || 'Espécie não informada',
+                      pet?.breed || null,
+                      `Porte ${pet?.size_tier ? PORTE_LABELS[pet.size_tier as PetBodyPorteValue] ?? pet.size_tier : '—'}`,
+                      petAgeDetailedLabel(pet?.birth_date ?? null) !== '—' ? petAgeDetailedLabel(pet?.birth_date ?? null) : null,
+                      weight !== '—' ? weight : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </span>
-                </p>
+                  <EncounterMicrochip microchip={pet?.external_microchip} onCopyError={showError} />
+                </div>
+                <EncounterTutorDetails
+                  guardian={encounter.guardian}
+                  petId={encounter.pet_id}
+                  onCopyError={showError}
+                />
               </div>
             </div>
-            <div className="hub-cws-header__case-block">
+            <div className="hub-cws-header__case-block" aria-label="Dados do atendimento">
               <p className="hub-cws-header__case-id">
                 Atendimento <strong>#{encounterCode}</strong>
               </p>
@@ -952,9 +1108,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                 {encounter.started_at
                   ? `Aberto em ${new Date(encounter.started_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`
                   : 'Horário de abertura não registrado'}
-                {encounter.staff_member?.full_name
-                  ? ` · ${encounter.staff_member.full_name}`
-                  : ''}
+                {encounter.staff_member?.full_name ? ` · ${encounter.staff_member.full_name}` : ''}
               </p>
               {encounter.case ? (
                 <p className="hub-cws-header__case-link">
@@ -1008,49 +1162,56 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
           ) : null}
         </header>
 
-        <div className="hub-cws-quick">
-          <div className="hub-cws-quick-card">
-            <span className="hub-cws-quick-card__label">Último peso</span>
+        <div className="hub-cws-quick" aria-label="Resumo rápido do pet">
+          <button
+            type="button"
+            className="hub-cws-quick-card hub-cws-quick-card--link"
+            onClick={() => scrollToSection('sec-exame')}
+            title="Ir para o exame físico"
+          >
+            <span className="hub-cws-quick-card__label">
+              <Scale size={14} aria-hidden /> Último peso
+            </span>
             <strong className="hub-cws-quick-card__value">{weight}</strong>
-            <span className="hub-cws-quick-card__hint">No exame físico</span>
-          </div>
-          <div className="hub-cws-quick-card">
-            <span className="hub-cws-quick-card__label">Vacinas</span>
+            <span className="hub-cws-quick-card__hint">Ver exame físico</span>
+          </button>
+          <button
+            type="button"
+            className="hub-cws-quick-card hub-cws-quick-card--link"
+            onClick={() => scrollToSection('sec-carteirinha')}
+            title="Ir para a carteirinha"
+          >
+            <span className="hub-cws-quick-card__label">
+              <Syringe size={14} aria-hidden /> Vacinas
+            </span>
             <strong className="hub-cws-quick-card__value hub-cws-quick-card__value--ok">{vaccineQuickLabel}</strong>
-            <span className="hub-cws-quick-card__hint">Prontuário do pet</span>
-          </div>
-          <div className="hub-cws-quick-card">
-            <span className="hub-cws-quick-card__label">Alertas / alergias</span>
+            <span className="hub-cws-quick-card__hint">Ver carteirinha</span>
+          </button>
+          <button
+            type="button"
+            className="hub-cws-quick-card hub-cws-quick-card--link"
+            onClick={() => scrollToSection('sec-anamnese')}
+            title="Ir para a anamnese"
+          >
+            <span className="hub-cws-quick-card__label">
+              <ShieldAlert size={14} aria-hidden /> Alertas / alergias
+            </span>
             <strong className="hub-cws-quick-card__value">{allergyQuickLabel}</strong>
-            <span className="hub-cws-quick-card__hint">Flags clínicas</span>
-          </div>
-          <div className="hub-cws-quick-card">
-            <span className="hub-cws-quick-card__label">Últimos exames</span>
+            <span className="hub-cws-quick-card__hint">Ver anamnese</span>
+          </button>
+          <button
+            type="button"
+            className="hub-cws-quick-card hub-cws-quick-card--link"
+            onClick={() => scrollToSection('sec-exames')}
+            title="Ir para os exames solicitados"
+          >
+            <span className="hub-cws-quick-card__label">
+              <FlaskConical size={14} aria-hidden /> Últimos exames
+            </span>
             <strong className="hub-cws-quick-card__value hub-cws-quick-card__value--sm">{lastExamQuickLabel}</strong>
-            <span className="hub-cws-quick-card__hint">Neste atendimento</span>
-          </div>
+            <span className="hub-cws-quick-card__hint">Ver exames solicitados</span>
+          </button>
         </div>
-
-        <nav className="hub-cws-stepper" aria-label="Etapas do atendimento">
-          {STEPPER_STEPS.map((st, idx) => {
-            const done = stepperMeta.done[idx];
-            const current = stepperMeta.current === idx;
-            const stateClass = done ? 'hub-cws-step--done' : current ? 'hub-cws-step--current' : 'hub-cws-step--todo';
-            return (
-              <React.Fragment key={st.id}>
-                {idx > 0 ? <span className="hub-cws-stepper__rule" aria-hidden /> : null}
-                <button
-                  type="button"
-                  className={`hub-cws-step ${stateClass}`}
-                  onClick={() => scrollToSection(st.id)}
-                >
-                  <span className="hub-cws-step__num">{idx + 1}</span>
-                  <span className="hub-cws-step__label">{st.label}</span>
-                </button>
-              </React.Fragment>
-            );
-          })}
-        </nav>
 
         {needsIdentificationForCheckout ? (
           <div className="hub-clinic-banner hub-cws-banner">
@@ -1085,7 +1246,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
               diagnóstico). Receita, exame e encaminhamento vazios não bloqueiam a finalização.
             </p>
             <p className="hub-clientes__muted" style={{ marginTop: 8, marginBottom: 0 }}>
-              Comece pela seção Consulta (queixa) ou Anamnese / Exame físico / Diagnóstico.
+              Comece pelo campo Queixa principal, na seção Resumo, ou por Anamnese, Exame físico ou Diagnóstico.
             </p>
           </div>
         ) : null}
@@ -1114,11 +1275,6 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
               <strong>O prontuário mudou em outro lugar.</strong> O que você digitou continua nesta tela.
             </p>
             <p className="hub-clientes__muted" style={{ marginTop: 8 }}>{clinicalConflict.message}</p>
-            {clinicalConflict.current ? (
-              <pre style={{ whiteSpace: 'pre-wrap', marginTop: 8 }}>
-                {JSON.stringify(clinicalConflict.current, null, 2)}
-              </pre>
-            ) : null}
             <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
               <button
                 type="button"
@@ -1152,16 +1308,29 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
 
         <div className="hub-cws-body-grid">
           <nav className="hub-cws-rail" aria-label="Seções do prontuário">
-            {NAV_ITEMS.map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                className={`hub-cws-rail__btn ${activeNav === id ? 'hub-cws-rail__btn--active' : ''}`}
-                onClick={() => scrollToSection(id)}
-              >
-                <Icon size={18} className="hub-cws-rail__icon" aria-hidden />
-                {label}
-              </button>
+            <p className="hub-cws-rail__title">Prontuário</p>
+            {NAV_GROUPS.map((group) => (
+              <div key={group.label} className="hub-cws-rail__group">
+                <p className="hub-cws-rail__group-label">{group.label}</p>
+                {group.items.map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`hub-cws-rail__btn ${activeNav === id ? 'hub-cws-rail__btn--active' : ''}`}
+                    aria-current={activeNav === id ? 'location' : undefined}
+                    onClick={() => scrollToSection(id)}
+                  >
+                    <Icon size={17} className="hub-cws-rail__icon" aria-hidden />
+                    <span className="hub-cws-rail__label">{label}</span>
+                    {filledSections.has(id) ? (
+                      <span className="hub-cws-rail__done" title="Seção com conteúdo registrado">
+                        <Check size={13} strokeWidth={2.6} aria-hidden />
+                        <span className="hub-cws-sr-only">Com conteúdo registrado</span>
+                      </span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
             ))}
           </nav>
 
@@ -1375,7 +1544,7 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
             <HubCwsCollapsibleCard
               id="sec-servicos"
               title="Serviços realizados"
-              description="Procedimentos e serviços do grupo Clínica cobráveis nesta consulta (sync na comanda aberta)."
+              description="Procedimentos e serviços clínicos cobrados nesta consulta. Eles entram na comanda aberta."
             >
               <HubWorkspaceEncounterServices
                 encounter={encounter}
@@ -1517,44 +1686,40 @@ export const HubClinicalWorkspace: React.FC<HubClinicalWorkspaceProps> = ({
                 <HubLoading variant="inline" size="sm" label="Atualizando…" />
               ) : completeBlockReason ? (
                 completeBlockReason
-              ) : (
+              ) : saveHint ? (
                 saveHint
-              )}
+              ) : !readOnly ? (
+                <span className="hub-cws-footer__autosave">As alterações são salvas automaticamente</span>
+              ) : null}
             </div>
-            <span className="hub-clientes__muted hub-cws-footer__started">
-              {encounter.started_at
-                ? `Atendimento iniciado em ${new Date(encounter.started_at).toLocaleString('pt-BR', {
-                    dateStyle: 'short',
-                    timeStyle: 'short',
-                  })}`
-                : null}
-            </span>
           </div>
           <div className="hub-cws-footer__actions">
-            {canWrite && encounter.status !== 'completed' ? (
-              <button
-                type="button"
-                className="hub-clientes__btn hub-clientes__btn--ghost hub-cws-footer__btn"
-                onClick={() => {
-                void flush().then((r) => {
-                  if (r === 'saved') showSuccess('Rascunho salvo');
-                });
-                }}
-              >
-                <Save size={16} /> Salvar rascunho
-              </button>
-            ) : null}
             {canWrite &&
             encounter.clinical_outcome !== 'death' &&
             encounter.pet_id &&
             encounter.status !== 'cancelled' ? (
-              <button
-                type="button"
-                className="hub-clientes__btn hub-clientes__btn--ghost hub-cws-footer__btn"
-                onClick={() => setDeathModalOpen(true)}
-              >
-                <HeartCrack size={16} /> Registrar óbito
-              </button>
+              <details className="hub-cws-footer__more" ref={deathMenuRef}>
+                <summary
+                  className="hub-clientes__btn hub-clientes__btn--ghost hub-cws-footer__btn hub-cws-footer__more-summary"
+                  aria-label="Mais ações"
+                >
+                  <MoreHorizontal size={18} aria-hidden />
+                  Mais ações
+                </summary>
+                <div className="hub-cws-footer__more-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hub-cws-footer__more-item hub-cws-footer__btn--death"
+                    onClick={() => {
+                      if (deathMenuRef.current) deathMenuRef.current.open = false;
+                      setDeathModalOpen(true);
+                    }}
+                  >
+                    <HeartCrack size={16} aria-hidden /> Registrar óbito
+                  </button>
+                </div>
+              </details>
             ) : null}
             {canWrite && encounter.status !== 'completed' ? (
               <button
@@ -1935,6 +2100,8 @@ function HubWorkspaceAttachments({
       showError((e as Error)?.message || 'Erro ao carregar anexos');
     });
   }, [reload, showError]);
+
+  useCwsSectionContentReport('sec-anexos', items.length > 0 || priorItems.length > 0);
 
   const openImage = (attachment: HubClinicalAttachment, imageItems: HubClinicalAttachment[]) => {
     const images: HubLightboxImage[] = imageItems.map((a) => ({

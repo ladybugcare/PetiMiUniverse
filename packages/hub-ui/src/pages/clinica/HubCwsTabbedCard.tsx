@@ -1,5 +1,5 @@
-import React, { useId, useState } from 'react';
-import { HubCwsCardHeader } from './HubCwsCollapsibleCard';
+import React, { useCallback, useId, useState } from 'react';
+import { HubCwsCardHeader, useCwsSectionExpandRequest } from './HubCwsCollapsibleCard';
 
 export type HubCwsTab = {
   id: string;
@@ -31,6 +31,8 @@ export function HubCwsTabbedCard({
   const [expanded, setExpanded] = useState(true);
   const reactId = useId();
   const bodyId = `${id}-body-${reactId}`;
+  const expand = useCallback(() => setExpanded(true), []);
+  useCwsSectionExpandRequest(id, expand);
 
   return (
     <section
@@ -42,6 +44,7 @@ export function HubCwsTabbedCard({
         expanded={expanded}
         onToggle={() => setExpanded((v) => !v)}
         bodyId={bodyId}
+        sectionId={id}
       />
       <div id={bodyId} hidden={!expanded}>
         {description ? <p className="hub-cws-card__lead">{description}</p> : null}

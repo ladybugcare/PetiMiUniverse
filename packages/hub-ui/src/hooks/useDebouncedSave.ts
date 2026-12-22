@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { hubEncountersApi } from '../api/hubClinicalApi';
+import { mergeClinicalOps, type ClinicalOp } from './clinicalOpsQueue';
 
-export type ClinicalOp = {
-  op: 'append' | 'replace' | 'clear' | 'add' | 'remove';
-  path: string;
-  value?: unknown;
-};
+export type { ClinicalOp } from './clinicalOpsQueue';
 
 export type ClinicalConflict = {
   message: string;
   currentRevision?: number;
   current?: Record<string, unknown>;
 };
+
+type FlushResult = 'saved' | 'empty' | 'error' | 'conflict';
 
 export function useDebouncedSave(
   encounterId: string | undefined,
@@ -26,8 +25,13 @@ export function useDebouncedSave(
   const pending = useRef<Record<string, unknown>>({});
   const pendingOps = useRef<ClinicalOp[]>([]);
   const conflictHold = useRef(false);
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  const activeSaves = useRef(0);
 
-  const flush = useCallback(async (): Promise<'saved' | 'empty' | 'error' | 'conflict'> => {
+  const hasQueuedChanges = () =>
+    Object.keys(pending.current).length > 0 || pendingOps.current.length > 0;
+
+  const sendPending = useCallback(async (): Promise<FlushResult> => {
     if (!encounterId || !clinicId || !canWrite) return 'empty';
     if (conflictHold.current) return 'conflict';
     if (timer.current) {
@@ -59,7 +63,7 @@ export function useDebouncedSave(
       delete pending.current.clinic_id;
       delete pending.current.clinical_ops;
       delete pending.current.expected_revision;
-      pendingOps.current = [...ops, ...pendingOps.current];
+      pendingOps.current = mergeClinicalOps(ops, pendingOps.current);
       if (err.status === 409) {
         conflictHold.current = true;
         onConflict?.({
@@ -72,6 +76,26 @@ export function useDebouncedSave(
       return 'error';
     }
   }, [encounterId, clinicId, canWrite, onSaved, getExpectedRevision, onConflict]);
+
+  const drain = useCallback(async (): Promise<FlushResult> => {
+    let result = await sendPending();
+    while (result === 'saved' && hasQueuedChanges() && !conflictHold.current) {
+      result = await sendPending();
+    }
+    return result;
+  }, [sendPending]);
+
+  const flush = useCallback((): Promise<FlushResult> => {
+    activeSaves.current += 1;
+    const task = chain.current.then(drain, drain);
+    chain.current = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task.finally(() => {
+      activeSaves.current = Math.max(0, activeSaves.current - 1);
+    });
+  }, [drain]);
 
   const queue = useCallback(
     (patch: Record<string, unknown>) => {
@@ -89,9 +113,7 @@ export function useDebouncedSave(
   const queueOps = useCallback(
     (ops: ClinicalOp[]) => {
       if (!canWrite || ops.length === 0) return;
-      const byPath = new Map(pendingOps.current.map((op) => [`${op.path}:${op.op}`, op]));
-      for (const op of ops) byPath.set(`${op.path}:${op.op}`, op);
-      pendingOps.current = [...byPath.values()];
+      pendingOps.current = mergeClinicalOps(pendingOps.current, ops);
       if (conflictHold.current) return;
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => {
@@ -106,8 +128,10 @@ export function useDebouncedSave(
   }, []);
 
   const hasPending = useCallback(() => {
-    return Object.keys(pending.current).length > 0 || pendingOps.current.length > 0 || Boolean(timer.current);
+    return hasQueuedChanges() || Boolean(timer.current) || activeSaves.current > 0;
   }, []);
+
+  const isSaveInFlight = useCallback(() => activeSaves.current > 0, []);
 
   const discardPending = useCallback(() => {
     pending.current = {};
@@ -121,7 +145,7 @@ export function useDebouncedSave(
 
   useEffect(() => {
     const onOnline = () => {
-      if (!conflictHold.current && (Object.keys(pending.current).length > 0 || pendingOps.current.length > 0)) {
+      if (!conflictHold.current && hasQueuedChanges()) {
         void flush();
       }
     };
@@ -132,5 +156,5 @@ export function useDebouncedSave(
     };
   }, [flush]);
 
-  return { queue, queueOps, flush, releaseConflict, discardPending, hasPending };
+  return { queue, queueOps, flush, releaseConflict, discardPending, hasPending, isSaveInFlight };
 }

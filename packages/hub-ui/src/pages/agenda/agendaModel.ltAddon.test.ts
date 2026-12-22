@@ -115,6 +115,52 @@ describe('L&T addon na agenda', () => {
     expect(label).toBe('Banho + Leva e Traz');
   });
 
+  it('título automático mantém o adicional Leva e Traz no rótulo', () => {
+    const label = computeDisplayServiceLabel({
+      title: 'Banho — Rex',
+      serviceName: 'Banho — Rex',
+      petName: 'Rex',
+      services: [
+        {
+          id: 'l1',
+          hub_service_type_id: 'svc-banho',
+          name: 'Banho',
+          durationMin: 60,
+          isAddon: false,
+          serviceGroup: 'banho_tosa',
+        },
+        {
+          id: 'l2',
+          hub_service_type_id: 'svc-lt',
+          name: 'Leva e Traz',
+          durationMin: 15,
+          isAddon: true,
+          serviceGroup: 'leva_traz',
+        },
+      ],
+    });
+    expect(label).toBe('Banho + Leva e Traz');
+  });
+
+  it('não repete Leva e Traz quando o título já menciona', () => {
+    const label = computeDisplayServiceLabel({
+      title: 'Banho + Leva e Traz — Rex',
+      serviceName: 'Banho',
+      petName: 'Rex',
+      services: [
+        {
+          id: 'l2',
+          hub_service_type_id: 'svc-lt',
+          name: 'Leva e Traz',
+          durationMin: 15,
+          isAddon: true,
+          serviceGroup: 'leva_traz',
+        },
+      ],
+    });
+    expect(label).toBe('Banho + Leva e Traz');
+  });
+
   it('rótulo combina L&T com outros adicionais', () => {
     const label = computeDisplayServiceLabel({
       title: undefined,

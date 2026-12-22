@@ -6,6 +6,7 @@ import { HubMultiSelectCombobox } from '../../components/HubMultiSelectCombobox'
 import { todayYmd } from './clinicalDisplay';
 import { HubCwsStatusPills } from './HubCwsStatusPills';
 import { uniqueVaccineNames, vaccineCardOptions } from './vaccineCardOptions';
+import { useCwsSectionContentReport } from './HubCwsCollapsibleCard';
 
 const emptyDraft = () => ({
   vaccine_names: [] as string[],
@@ -46,6 +47,8 @@ export function HubWorkspaceVaccineCard({
   useEffect(() => {
     void reload().catch(() => setItems([]));
   }, [clinicId, encounter.pet_id]);
+
+  useCwsSectionContentReport('sec-carteirinha', items.length > 0);
 
   const rows = useMemo(
     () =>

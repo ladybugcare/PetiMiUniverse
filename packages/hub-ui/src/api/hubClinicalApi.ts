@@ -48,6 +48,7 @@ export type HubEncounterPet = {
   behavior_tags?: string[] | null;
   neutered?: boolean | null;
   avatar_url?: string | null;
+  external_microchip?: string | null;
 };
 
 export type HubEncounterOperationalPhase = 'awaiting_exams' | 'exams_returned';
@@ -83,7 +84,14 @@ export type HubEncounter = {
   started_at: string | null;
   completed_at: string | null;
   pet?: HubEncounterPet | null;
-  guardian?: { id: string; full_name: string } | null;
+  guardian?: {
+    id: string;
+    full_name: string;
+    phone?: string | null;
+    email?: string | null;
+    tax_id?: string | null;
+    client_kind?: string | null;
+  } | null;
   staff_member?: { id: string; full_name: string } | null;
   appointment?: Record<string, unknown> | null;
   service_type?: { id: string; name: string; service_group?: string } | null;

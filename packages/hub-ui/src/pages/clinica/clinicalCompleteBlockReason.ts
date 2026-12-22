@@ -27,7 +27,7 @@ function hasNonEmptyText(value: unknown): boolean {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function hasMeaningfulValue(value: unknown): boolean {
+export function hasMeaningfulValue(value: unknown): boolean {
   if (value == null) return false;
   if (typeof value === 'string') return value.trim().length > 0;
   if (typeof value === 'number') return Number.isFinite(value);

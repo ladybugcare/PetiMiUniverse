@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { usePermissions } from '@petimi/web-core';
 import { HubSidePanel } from '../../components/HubSidePanel';
+import { HubSearchableCombobox } from '../../components/HubSearchableCombobox';
 import { HubLoading } from '../../components/HubLoading';
 import { useAlert } from '../../components/AlertProvider';
 import {
@@ -48,6 +49,16 @@ import {
 } from './recebeTapUi';
 import '../clientes/clientes.css';
 import './hub-finance-page.css';
+
+const TAP_METHOD_OPTIONS = [
+  { value: 'credit', label: 'Crédito' },
+  { value: 'debit', label: 'Débito' },
+];
+
+const TAP_INSTALLMENT_OPTIONS = Array.from({ length: 12 }, (_, index) => ({
+  value: String(index + 1),
+  label: `${index + 1}x`,
+}));
 
 type Props = {
   open: boolean;
@@ -865,38 +876,53 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
               </section>
 
               {!isTapIntent ? (
-                <section style={{ display: 'grid', gap: 8 }}>
-                  <label style={{ fontSize: 13, fontWeight: 600 }} htmlFor="tap-method">
-                    Meio
-                  </label>
-                  <select
-                    id="tap-method"
-                    className="hub-clientes__input"
-                    value={tapMethod}
-                    onChange={(e) => {
-                      const next = e.target.value === 'debit' ? 'debit' : 'credit';
-                      setTapMethod(next);
-                      if (next === 'debit') setTapInstallments(1);
-                    }}
-                  >
-                    <option value="credit">Crédito</option>
-                    <option value="debit">Débito</option>
-                  </select>
+                <section style={{ display: 'grid', gap: 12 }}>
+                  <div className="hub-clientes__field">
+                    <label className="hub-clientes__label" htmlFor="tap-method">
+                      Meio
+                    </label>
+                    <HubSearchableCombobox
+                      id="tap-method"
+                      className="hub-combobox--clientes"
+                      options={TAP_METHOD_OPTIONS}
+                      value={tapMethod}
+                      disabled={busy}
+                      clearable={false}
+                      allowCreate={false}
+                      placeholder="Selecionar meio"
+                      searchPlaceholder="Buscar…"
+                      ariaLabel="Meio"
+                      onChange={(value) => {
+                        if (!value) return;
+                        const next = value === 'debit' ? 'debit' : 'credit';
+                        setTapMethod(next);
+                        if (next === 'debit') setTapInstallments(1);
+                      }}
+                    />
+                  </div>
                   {tapMethod === 'credit' ? (
-                    <>
-                      <label style={{ fontSize: 13, fontWeight: 600 }} htmlFor="tap-installments">
+                    <div className="hub-clientes__field">
+                      <label className="hub-clientes__label" htmlFor="tap-installments">
                         Parcelas
                       </label>
-                      <input
+                      <HubSearchableCombobox
                         id="tap-installments"
-                        className="hub-clientes__input"
-                        type="number"
-                        min={1}
-                        max={12}
-                        value={tapInstallments}
-                        onChange={(e) => setTapInstallments(Math.max(1, Number(e.target.value) || 1))}
+                        className="hub-combobox--clientes"
+                        options={TAP_INSTALLMENT_OPTIONS}
+                        value={String(tapInstallments)}
+                        disabled={busy}
+                        clearable={false}
+                        allowCreate={false}
+                        placeholder="Parcelas"
+                        searchPlaceholder="Buscar…"
+                        ariaLabel="Parcelas"
+                        onChange={(value) => {
+                          const next = Number(value);
+                          if (!Number.isInteger(next) || next < 1 || next > 12) return;
+                          setTapInstallments(next);
+                        }}
                       />
-                    </>
+                    </div>
                   ) : null}
                   {!embedded ? (
                     <button

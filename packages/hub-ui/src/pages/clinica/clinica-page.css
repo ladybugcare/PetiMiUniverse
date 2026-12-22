@@ -2719,7 +2719,7 @@ button.hub-clinic-case-page__generic-hint:focus-visible {
   width: 56px;
   height: 56px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #fde8e4, #fff);
+  background: #fdeee9;
   border: 2px solid rgba(201, 121, 91, 0.45);
   display: flex;
   align-items: center;
@@ -2814,6 +2814,212 @@ button.hub-cws-avatar--editable:hover {
 .hub-cws-header__tutor-icon {
   color: var(--hub-cws-brand);
   flex-shrink: 0;
+}
+
+.hub-cws-header__microchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.hub-cws-header__microchip-sep {
+  margin-right: 2px;
+}
+
+.hub-cws-header__microchip strong {
+  font-weight: 600;
+  color: var(--hub-cws-text);
+}
+
+.hub-cws-header__tutor-block {
+  margin-top: 10px;
+}
+
+.hub-cws-header__tutor-block .hub-cws-header__tutor {
+  margin-top: 0;
+}
+
+.hub-cws-header__tutor {
+  flex-wrap: wrap;
+}
+
+.hub-cws-header__tutor-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 0 2px;
+  padding: 3px 10px;
+  border: 1px solid rgba(201, 121, 91, 0.35);
+  border-radius: 999px;
+  background: rgba(201, 121, 91, 0.08);
+  color: var(--hub-cws-brand);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.hub-cws-header__tutor-toggle:hover,
+.hub-cws-header__tutor-toggle--open {
+  background: rgba(201, 121, 91, 0.16);
+  border-color: rgba(201, 121, 91, 0.6);
+}
+
+.hub-cws-header__tutor-toggle:focus-visible {
+  outline: 2px solid var(--hub-cws-brand);
+  outline-offset: 2px;
+}
+
+.hub-cws-header__tutor-chevron {
+  transition: transform 0.15s ease;
+}
+
+.hub-cws-header__tutor-chevron--open {
+  transform: rotate(180deg);
+}
+
+.hub-cws-tutor-details {
+  margin: 8px 0 0 23px;
+  padding: 12px;
+  width: min(100%, 640px);
+  border: 1px solid rgba(74, 59, 58, 0.1);
+  border-radius: 12px;
+  background: #fbf7f5;
+  font-size: 13px;
+}
+
+.hub-cws-tutor-details__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.hub-cws-tutor-details__item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(74, 59, 58, 0.08);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.hub-cws-tutor-details__item dt {
+  color: var(--hub-cws-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.hub-cws-tutor-details__item dd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+  color: var(--hub-cws-text);
+  font-weight: 600;
+}
+
+.hub-cws-tutor-details__value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hub-cws-tutor-details__item--empty .hub-cws-tutor-details__value {
+  color: var(--hub-cws-muted);
+  font-weight: 400;
+  font-style: italic;
+}
+
+.hub-cws-tutor-details__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(74, 59, 58, 0.08);
+}
+
+.hub-cws-tutor-details__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--hub-cws-brand);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.hub-cws-tutor-details__link:hover {
+  text-decoration: underline;
+}
+
+.hub-cws-tutor-details__link:focus-visible {
+  outline: 2px solid var(--hub-cws-brand);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.hub-cws-identity-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid rgba(74, 59, 58, 0.14);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--hub-cws-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.hub-cws-identity-copy:hover {
+  color: var(--hub-cws-brand);
+  border-color: var(--hub-cws-brand);
+}
+
+.hub-cws-identity-copy--done {
+  color: #2f7d4f;
+  border-color: rgba(47, 125, 79, 0.4);
+  background: #f1f8f3;
+}
+
+.hub-cws-identity-copy:focus-visible {
+  outline: 2px solid var(--hub-cws-brand);
+  outline-offset: 1px;
+}
+
+@media (max-width: 520px) {
+  .hub-cws-tutor-details {
+    margin-left: 0;
+  }
+
+  .hub-cws-tutor-details__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hub-cws-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .hub-cws-header__case-block {
@@ -2925,6 +3131,34 @@ button.hub-cws-avatar--editable:hover {
 .hub-cws-quick-card__hint {
   font-size: 11px;
   color: var(--hub-cws-muted);
+}
+
+button.hub-cws-quick-card--link {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+button.hub-cws-quick-card--link:hover {
+  border-color: rgba(201, 121, 91, 0.45);
+  box-shadow: 0 4px 14px rgba(74, 59, 58, 0.08);
+}
+
+button.hub-cws-quick-card--link:hover .hub-cws-quick-card__hint {
+  color: var(--hub-cws-brand);
+}
+
+button.hub-cws-quick-card--link:focus-visible {
+  outline: 2px solid var(--hub-cws-brand);
+  outline-offset: 2px;
+}
+
+.hub-cws-rail__btn:focus-visible,
+.hub-cws-step:focus-visible {
+  outline: 2px solid var(--hub-cws-brand);
+  outline-offset: 1px;
 }
 
 .hub-cws-stepper {
@@ -3993,8 +4227,19 @@ button.hub-cws-avatar--editable:hover {
   line-height: 1.35;
 }
 
-.hub-cws-footer__started {
-  font-size: 12px;
+.hub-cws-footer__autosave {
+  color: var(--hub-cws-muted);
+}
+
+.hub-cws-footer__btn--death {
+  color: #9f3a38 !important;
+  border-color: rgba(159, 58, 56, 0.28) !important;
+  margin-right: 8px;
+}
+
+.hub-cws-footer__btn--death:hover {
+  background: #fdf2f1 !important;
+  border-color: rgba(159, 58, 56, 0.5) !important;
 }
 
 .hub-cws-footer__actions {
@@ -4378,13 +4623,16 @@ a.hub-cws-attach-card {
     position: static;
     max-height: none;
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
     padding: 8px;
+    scrollbar-width: thin;
   }
 
   .hub-cws-rail__btn {
-    flex: 1 1 auto;
-    min-width: 140px;
+    flex: 0 0 auto;
+    width: auto;
+    white-space: nowrap;
   }
 
   .hub-cws-vitals--exam {
@@ -4438,6 +4686,10 @@ a.hub-cws-attach-card {
   .hub-cws-footer__btn {
     width: 100%;
     min-height: 44px;
+  }
+
+  .hub-cws-footer__btn--death {
+    margin-right: 0;
   }
 }
 
@@ -6111,5 +6363,650 @@ a.hub-cws-attach-card {
 
   .hub-public-rx-doc__id-grid dl > div {
     grid-template-columns: 88px minmax(0, 1fr);
+  }
+}
+
+/* ── Atendimento: identidade visual do prontuário ─────────────────────────── */
+
+.hub-clinic-workspace--prontuario {
+  background: #f7f2ee;
+  padding: 12px 16px calc(112px + env(safe-area-inset-bottom, 0px));
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-back {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  width: auto;
+  margin: 0 0 -6px;
+  padding: 4px 10px 4px 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: #6f5d59;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-back__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(74, 59, 58, 0.12);
+  background: #fff;
+  color: var(--hub-cws-brand, #c9795b);
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-back:hover {
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--hub-cws-text, #4a3b3a);
+  text-decoration: none;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-back:hover .hub-cws-back__icon {
+  border-color: rgba(201, 121, 91, 0.45);
+  background: #fff;
+  transform: translateX(-2px);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-back:focus-visible {
+  outline: 2px solid var(--hub-cws-brand, #c9795b);
+  outline-offset: 2px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header {
+  padding: 18px 22px;
+  border: 1px solid rgba(74, 59, 58, 0.08);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(74, 59, 58, 0.06);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__primary {
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__pet {
+  gap: 16px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-avatar {
+  width: 56px;
+  height: 56px;
+  font-size: 22px;
+  border-width: 2px;
+  background: #fdeee9;
+  box-shadow: none;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__pet-name {
+  font-size: 1.45rem;
+  line-height: 1.2;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__pet-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--hub-cws-muted);
+  font-size: 14px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__microchip {
+  color: var(--hub-cws-muted);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__tutor-block {
+  margin-top: 8px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__tutor-toggle {
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--hub-cws-brand);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__tutor-toggle:hover,
+.hub-clinic-workspace--prontuario .hub-cws-header__tutor-toggle--open {
+  background: transparent;
+  border-color: transparent;
+  color: #9c5439;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-tutor-details {
+  margin: 8px 0 0;
+  width: auto;
+  max-width: 760px;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid rgba(74, 59, 58, 0.08);
+  border-radius: 0;
+  background: transparent;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-tutor-details__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-tutor-details__item {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-tutor-details__item dt {
+  text-transform: none;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-tutor-details__item dt::after {
+  content: ':';
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-tutor-details__item dd {
+  gap: 6px;
+  font-size: 13px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-tutor-details__links {
+  margin-top: 8px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-identity-copy {
+  min-height: 24px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 600;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-identity-copy:hover {
+  border-color: rgba(201, 121, 91, 0.35);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__case-block {
+  flex: 0 1 320px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: right;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__case-id {
+  margin: 0;
+  font-size: 14px;
+  color: var(--hub-cws-muted);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__case-id strong {
+  color: var(--hub-cws-text);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__case-meta {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--hub-cws-muted);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-header__case-link {
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-quick {
+  gap: 0;
+  margin-top: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(74, 59, 58, 0.08);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(74, 59, 58, 0.04);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-quick-card {
+  position: relative;
+  gap: 5px;
+  padding: 14px 18px;
+  border: 0;
+  border-radius: 0;
+  border-right: 1px solid rgba(74, 59, 58, 0.08);
+  box-shadow: none;
+  background: transparent;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-quick-card:last-child {
+  border-right: 0;
+}
+
+.hub-clinic-workspace--prontuario button.hub-cws-quick-card--link:hover {
+  background: #fdf8f5;
+  box-shadow: none;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-quick-card__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--hub-cws-muted);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-quick-card__label svg {
+  color: var(--hub-cws-brand);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-quick-card__value {
+  font-size: 16px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-quick-card__hint {
+  color: var(--hub-cws-brand);
+  font-weight: 600;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-body-grid {
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 18px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-rail {
+  gap: 2px;
+  padding: 12px 10px;
+  border-radius: 16px;
+  box-shadow: 0 2px 10px rgba(74, 59, 58, 0.04);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-rail__title {
+  margin: 2px 8px 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--hub-cws-text);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-rail__group + .hub-cws-rail__group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(74, 59, 58, 0.07);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-rail__group-label {
+  margin: 0 8px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #a08f8b;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-rail__btn {
+  position: relative;
+  gap: 9px;
+  padding: 9px 10px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-rail__btn--active {
+  background: #fbeee8;
+  box-shadow: inset 3px 0 0 var(--hub-cws-brand);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-rail__label {
+  flex: 1;
+  min-width: 0;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-rail__done {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #dcf5e5;
+  color: #217a45;
+  flex-shrink: 0;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-main-col {
+  gap: 16px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-card {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 18px;
+  border-color: rgba(74, 59, 58, 0.08);
+  box-shadow: 0 4px 16px rgba(74, 59, 58, 0.045);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-card__head {
+  margin: 0;
+  padding: 14px 20px;
+  background: #fffdfc;
+  border-bottom: 1px solid rgba(74, 59, 58, 0.07);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-card--collapsed .hub-cws-card__head {
+  border-bottom-color: transparent;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-card__heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-card__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: rgba(201, 121, 91, 0.12);
+  color: var(--hub-cws-brand);
+  flex-shrink: 0;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-card__head .hub-cws-card__title {
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-card > div:not(.hub-cws-card__head) {
+  padding: 18px 20px 20px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-collapse-btn {
+  border-radius: 9px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field label {
+  font-size: 12.5px;
+  color: #5d4c49;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field input,
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field textarea,
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field select,
+.hub-clinic-workspace--prontuario .hub-cws-main-col textarea.hub-cws-textarea {
+  border-color: rgba(74, 59, 58, 0.14);
+  border-radius: 12px;
+  background-color: #fff;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field input:focus,
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field select:focus,
+.hub-clinic-workspace--prontuario .hub-cws-main-col textarea.hub-cws-textarea:focus {
+  outline: none;
+  border-color: rgba(201, 121, 91, 0.7);
+  box-shadow: 0 0 0 3px rgba(201, 121, 91, 0.12);
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field input:disabled,
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field select:disabled,
+.hub-clinic-workspace--prontuario .hub-cws-main-col textarea:disabled {
+  background: #faf7f5;
+}
+
+/* O campo de data do Hub tem a própria moldura. O input interno não recebe a borda dos campos clínicos. */
+.hub-clinic-field .hub-date-field .hub-date-field__input,
+.hub-clinic-field .hub-date-field .hub-date-field__input:focus,
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field .hub-date-field .hub-date-field__input,
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field .hub-date-field .hub-date-field__input:focus,
+.hub-cws-exam-form .hub-clinic-field .hub-date-field .hub-date-field__input,
+.hub-cws-exam-form .hub-clinic-field .hub-date-field .hub-date-field__input:focus {
+  width: auto;
+  max-width: none;
+  height: 38px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.hub-clinic-field .hub-date-field .hub-date-field__input:disabled,
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field .hub-date-field .hub-date-field__input:disabled {
+  background: transparent;
+}
+
+.hub-clinic-field .hub-date-field .hub-date-field__label,
+.hub-clinic-workspace--prontuario .hub-cws-main-col .hub-clinic-field .hub-date-field .hub-date-field__label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #8e6e67;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-tab {
+  padding: 7px 14px;
+}
+
+.hub-clinic-workspace--prontuario .hub-cws-tab--on {
+  background: var(--hub-cws-brand);
+  border-color: var(--hub-cws-brand);
+  color: #fff;
+}
+
+.hub-cws-footer {
+  padding: 12px 24px calc(12px + env(safe-area-inset-bottom, 0));
+  border-top-color: rgba(74, 59, 58, 0.1);
+  box-shadow: 0 -8px 28px rgba(74, 59, 58, 0.07);
+}
+
+.hub-cws-footer__btn {
+  min-height: 40px;
+  border-radius: 11px;
+}
+
+.hub-cws-footer__btn--primary {
+  padding-left: 18px;
+  padding-right: 18px;
+  box-shadow: 0 6px 14px rgba(201, 121, 91, 0.25);
+}
+
+.hub-cws-footer__more {
+  position: relative;
+}
+
+.hub-cws-footer__more-summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--hub-cws-muted, #6f5d59);
+}
+
+.hub-cws-footer__more-summary::-webkit-details-marker {
+  display: none;
+}
+
+.hub-cws-footer__more-summary:focus-visible {
+  outline: 2px solid var(--hub-cws-brand, #c9795b);
+  outline-offset: 2px;
+}
+
+.hub-cws-footer__more-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  min-width: 200px;
+  padding: 6px;
+  border: 1px solid rgba(74, 59, 58, 0.1);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(74, 59, 58, 0.12);
+}
+
+.hub-cws-footer__more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hub-cws-footer__more-item:hover,
+.hub-cws-footer__more-item:focus-visible {
+  background: #fdf2f1;
+  outline: none;
+}
+
+.hub-cws-header__tutor-phone {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+  padding-left: 12px;
+  border-left: 1px solid rgba(74, 59, 58, 0.14);
+  color: var(--hub-cws-text);
+  font-weight: 600;
+}
+
+@media (max-width: 520px) {
+  .hub-cws-header__tutor-phone {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .hub-cws-footer__more {
+    width: 100%;
+  }
+
+  .hub-cws-footer__more-summary {
+    justify-content: center;
+    width: 100%;
+  }
+}
+
+@media (max-width: 900px) {
+  .hub-clinic-workspace--prontuario .hub-cws-header__case-block {
+    flex: 1 1 100%;
+    text-align: left;
+  }
+}
+
+@media (max-width: 900px) {
+  .hub-clinic-workspace--prontuario .hub-cws-body-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-rail {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-rail__title,
+  .hub-clinic-workspace--prontuario .hub-cws-rail__group-label {
+    display: none;
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-rail__group {
+    display: flex;
+    gap: 4px;
+    flex: 0 0 auto;
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-rail__group + .hub-cws-rail__group {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+    padding-left: 6px;
+    border-left: 1px solid rgba(74, 59, 58, 0.1);
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-rail__btn--active {
+    box-shadow: inset 0 -3px 0 var(--hub-cws-brand);
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-quick {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-quick-card:nth-child(2) {
+    border-right: 0;
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-quick-card:nth-child(-n + 2) {
+    border-bottom: 1px solid rgba(74, 59, 58, 0.08);
+  }
+}
+
+@media (max-width: 640px) {
+  .hub-clinic-workspace--prontuario {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-header {
+    padding: 16px;
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-avatar {
+    width: 56px;
+    height: 56px;
+    font-size: 22px;
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-header__pet-name {
+    font-size: 1.4rem;
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-tutor-details__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-card > div:not(.hub-cws-card__head) {
+    padding: 14px;
+  }
+
+  .hub-clinic-workspace--prontuario .hub-cws-card__head {
+    padding: 12px 14px;
   }
 }

@@ -81,6 +81,7 @@ import {
 import { excludeLockedAgendaExtraBlocks, findExtraBlockChildren } from './extraBlockAgendaUtils';
 import { AgendaAppointmentCard } from './AgendaAppointmentCard';
 import { AgendaToolbar } from './AgendaToolbar';
+import { AgendaPrintModal } from './AgendaPrintModal';
 import { AgendaFiltersBar, type AgendaFilterChip } from './AgendaFiltersBar';
 import { AgendaConflictSummary } from './AgendaConflictSummary';
 import { AgendaDayOverflowMenu } from './AgendaDayOverflowMenu';
@@ -1380,8 +1381,8 @@ const HubAgendaPage: React.FC = () => {
   const monthAppointments = useMemo(() => {
     const sm = startOfMonth(cursorDate);
     const em = new Date(cursorDate.getFullYear(), cursorDate.getMonth() + 1, 0, 23, 59, 59, 999);
-    return filtered.filter((a) => a.start >= sm && a.start <= em);
-  }, [filtered, cursorDate]);
+    return gridAppointments.filter((a) => a.start >= sm && a.start <= em);
+  }, [gridAppointments, cursorDate]);
 
   const { startHour, endHour } = useMemo(() => {
     const staffWorkHours = fullStaff
@@ -1671,30 +1672,28 @@ const HubAgendaPage: React.FC = () => {
     setStatusFilter('all');
   }, []);
 
-  /** Prévia de impressão do dia do cursor, com os filtros ativos da agenda. */
-  const printAgendaHref = useMemo(() => {
-    const params = new URLSearchParams();
-    params.set('date', toYmd(cursorDate));
-    params.set('from', 'agenda');
-    if (unitFilter !== 'all') params.set('unidade', unitFilter);
-    if (groupFilter !== 'all') params.set('grupo', groupFilter);
-    if (serviceTypeFilter !== 'all') params.set('servico', serviceTypeFilter);
-    if (professionalFilter !== 'all') params.set('profissional', professionalFilter);
-    if (resourceFilter !== 'all') params.set('recurso', resourceFilter);
-    if (statusFilter !== 'all') params.set('status', statusFilter);
+  const [printOpen, setPrintOpen] = useState(false);
+  const closePrint = useCallback(() => setPrintOpen(false), []);
+
+  /** Mesmos atendimentos visíveis na vista atual, com as regras de ocultação da grade. */
+  const printAppointments = useMemo(() => {
+    if (view === 'day') return dayAppointments;
+    if (view === 'week') return weekAppointments;
+    return monthAppointments;
+  }, [view, dayAppointments, weekAppointments, monthAppointments]);
+
+  const printFilterSummary = useMemo(() => {
+    const parts = filterChips.map((chip) => chip.label);
     const q = searchQ.trim();
-    if (q) params.set('q', q);
-    return `/hub/impressoes/agenda?${params.toString()}`;
-  }, [
-    cursorDate,
-    unitFilter,
-    groupFilter,
-    serviceTypeFilter,
-    professionalFilter,
-    resourceFilter,
-    statusFilter,
-    searchQ,
-  ]);
+    if (q) parts.push(`Busca: ${q}`);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }, [filterChips, searchQ]);
+
+  const printResourceNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of catalogResources) map.set(r.id, r.name);
+    return map;
+  }, [catalogResources]);
 
   const patchAppointmentStatus = async (status: AgendaStatus) => {
     if (!clinicId || !selected || !canWrite) return;
@@ -2511,7 +2510,7 @@ const HubAgendaPage: React.FC = () => {
             canWrite={canWrite}
             onNewAppointment={() => openCreateModal({ date: toYmd(cursorDate) })}
             onWalkIn={() => openCreateModal({ date: toYmd(new Date()) }, 'walk_in')}
-            printHref={accessAllowed ? printAgendaHref : null}
+            onPrint={accessAllowed ? () => setPrintOpen(true) : null}
             prevLabel={view === 'day' ? 'Dia anterior' : view === 'week' ? 'Semana anterior' : 'Mês anterior'}
             nextLabel={view === 'day' ? 'Próximo dia' : view === 'week' ? 'Próxima semana' : 'Próximo mês'}
           />
@@ -2728,7 +2727,12 @@ const HubAgendaPage: React.FC = () => {
                               ) : null}
                               {(() => {
                                 const hotel = cell.filter((x) => x.appointment_kind === 'hotel_stay').length;
-                                const routes = cell.filter((x) => x.appointment_kind === 'pickup_route').length;
+                                const routes = cell.filter(
+                                  (x) =>
+                                    x.appointment_kind === 'pickup_route' ||
+                                    Boolean(x.hasLevaTrazAddon) ||
+                                    Boolean(x.pickupPackage?.hasBefore || x.pickupPackage?.hasAfter),
+                                ).length;
                                 if (!hotel && !routes) return null;
                                 return (
                                   <div className="hub-clientes__muted" style={{ fontSize: 10, marginTop: 4 }}>
@@ -2920,6 +2924,20 @@ const HubAgendaPage: React.FC = () => {
         }}
       />
       <OpenClinicalPresenceDialogHost flow={presenceFlow} retryLabel="iniciar este" />
+
+      <AgendaPrintModal
+        open={printOpen}
+        onClose={closePrint}
+        view={view}
+        cursorDate={cursorDate}
+        weekStart={weekStart}
+        appointments={printAppointments}
+        groupMode={groupMode}
+        periodLabel={navLabel}
+        filterSummary={printFilterSummary}
+        clinicName={clinicName}
+        resourceNames={printResourceNames}
+      />
     </div>
   );
 };

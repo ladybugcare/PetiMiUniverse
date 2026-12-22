@@ -35,6 +35,7 @@ import {
   touchDraft,
 } from '../../clinical/clinicalDraftStore';
 import { listActiveHospitalizationCensus } from './hospitalizationCensus';
+import { listActiveClinicalEncounters } from './activeEncounters';
 import { loadHospitalizationChart } from './hospitalizationChart';
 import {
   applyHospitalizationDose,
@@ -76,6 +77,7 @@ export const CLINICAL_IDS = {
   weightHistory: 'clinical.get_weight_history',
   listExams: 'clinical.list_exams',
   listPrescriptions: 'clinical.list_prescriptions',
+  listActiveEncounters: 'clinical.list_active_encounters',
   listHospitalizations: 'clinical.list_hospitalizations',
   getHospitalization: 'clinical.get_hospitalization',
   recordHospitalizationEvent: 'clinical.record_hospitalization_event',
@@ -817,6 +819,26 @@ export function registerClinicalActions(): void {
         .limit(20);
       if (error) return { status: 'temporarily_unavailable', message: error.message };
       return { status: 'executed', message: 'Prescrições existentes.', data: { prescriptions: data ?? [] } };
+    },
+  });
+
+  registerAction({
+    id: CLINICAL_IDS.listActiveEncounters,
+    description:
+      'Lista os atendimentos clínicos abertos nesta unidade, sem precisar do nome do pet: nome do pet e do tutor, horário de início, veterinário responsável e status (Aguardando ou Em atendimento). Somente leitura. Não abre contexto e não altera o atendimento. Use status in_progress para listar só quem está em atendimento, waiting para quem está aguardando, ou omita para os dois. Para trabalhar em um atendimento, chame open_context com o nome do pet.',
+    kind: 'read',
+    inputSchema: z.object({
+      status: z
+        .string()
+        .optional()
+        .describe('waiting ou Aguardando; in_progress ou Em atendimento; all para todos os abertos.'),
+    }),
+    permissions: ['hub.clinic.read'],
+    confirmationPolicy: 'none',
+    readOnlyHint: true,
+    async handler(ctx, input: { status?: string }) {
+      if (!isPetmiMcpClinicalEnabled()) return clinicalOff();
+      return listActiveClinicalEncounters(ctx, input);
     },
   });
 

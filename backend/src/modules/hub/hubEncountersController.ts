@@ -479,12 +479,18 @@ async function enrichEncounter(row: Record<string, unknown>) {
     petId
       ? supabaseAdmin
           .from('hub_pets')
-          .select('id, name, species, breed, size_tier, birth_date, coat_type, behavior_tags, neutered, avatar_url')
+          .select(
+            'id, name, species, breed, size_tier, birth_date, coat_type, behavior_tags, neutered, avatar_url, external_microchip',
+          )
           .eq('id', petId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
     guId
-      ? supabaseAdmin.from('hub_guardians').select('id, full_name').eq('id', guId).maybeSingle()
+      ? supabaseAdmin
+          .from('hub_guardians')
+          .select('id, full_name, phone, email, tax_id, client_kind')
+          .eq('id', guId)
+          .maybeSingle()
       : Promise.resolve({ data: null }),
     staffId
       ? supabaseAdmin.from('hub_staff_members').select('id, full_name').eq('id', staffId).maybeSingle()
