@@ -194,12 +194,12 @@ export async function buildRecebeSessionAddon(clinicId: string): Promise<{
   if (grant && featureEnabled) {
     const { data } = await supabaseAdmin
       .from('hub_tutor_payment_provider_configs')
-      .select('status')
+      .select('status, provider')
       .eq('clinic_id', clinicId)
-      .eq('provider', 'infinitepay')
-      .is('unit_id', null)
-      .maybeSingle();
-    configStatus = (data?.status as typeof configStatus) ?? 'incomplete';
+      .is('unit_id', null);
+    const rows = data || [];
+    const infinitePay = rows.find((row) => row.provider === 'infinitepay');
+    configStatus = (infinitePay?.status as typeof configStatus) ?? 'incomplete';
   }
   return {
     slug: 'recebe',

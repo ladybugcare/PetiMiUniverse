@@ -185,6 +185,6 @@ export function mapAllocatePaymentMethod(
   if (captureMethod === 'credit_card') return 'credit_card';
   if (captureMethod === 'debit_card') return 'debit_card';
   if (captureMethod === 'pix') return 'pix';
-  if (opts?.requireKnown) return null;
-  return 'pix';
+  void opts;
+  return null;
 }

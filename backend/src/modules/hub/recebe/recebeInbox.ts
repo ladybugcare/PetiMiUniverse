@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { supabaseAdmin } from '../../../config/supabase.js';
 import { loadApiKeyForVersion } from './recebeConfigService.js';
-import { getTutorPaymentProvider } from './providers/infinitePayProvider.js';
+import { getInfinitePayCheckoutAdapter } from './providers/getTutorPaymentProvider.js';
+import { isTutorPaymentProviderId, type TutorPaymentProviderId } from './providers/types.js';
 import { allocateProviderTransaction } from './recebeAllocateService.js';
 import { openPaymentException } from './recebeExceptions.js';
+import { assertRecebeMercadoPagoUnavailable } from './recebeMercadoPagoFeatureFlag.js';
 
 function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
@@ -30,7 +32,7 @@ export function buildInboxDedupeKey(opts: {
 
 /** Persiste na inbox ANTES do ACK. Dedup por UNIQUE(provider, dedupe_key). */
 export async function enqueueRecebeInbox(opts: {
-  provider?: 'infinitepay';
+  provider?: TutorPaymentProviderId;
   source:
     | 'webhook'
     | 'redirect'
@@ -135,13 +137,17 @@ export async function processInboxItem(inboxId: string, leaseOwner = 'worker') {
       await markInboxProcessed(inboxId, row.clinic_id ? String(row.clinic_id) : null);
       return { ok: true, kind: 'tap_signal_ignored' };
     }
+    const inboxProvider = isTutorPaymentProviderId(row.provider) ? row.provider : 'infinitepay';
+    if (inboxProvider === 'mercadopago') {
+      assertRecebeMercadoPagoUnavailable();
+    }
     if (eventType === 'settled') {
-      await handleSettledEvent(payload);
+      await handleSettledEvent(payload, inboxProvider, row.clinic_id ? String(row.clinic_id) : null);
       await markInboxProcessed(inboxId);
       return { ok: true, kind: 'settled' };
     }
     if (eventType === 'refunded') {
-      await handleRefundedEvent(payload);
+      await handleRefundedEvent(payload, inboxProvider, row.clinic_id ? String(row.clinic_id) : null);
       await markInboxProcessed(inboxId);
       return { ok: true, kind: 'refunded' };
     }
@@ -151,7 +157,10 @@ export async function processInboxItem(inboxId: string, leaseOwner = 'worker') {
       return { ok: true, kind: 'ignored_event' };
     }
 
-    const result = await confirmAndRecordTransaction(payload, String(row.source));
+    const result = await confirmAndRecordTransaction(payload, String(row.source), {
+      provider: inboxProvider,
+      clinicId: row.clinic_id ? String(row.clinic_id) : null,
+    });
     await markInboxProcessed(inboxId, result.clinicId);
     return { ok: true, kind: 'paid', ...result };
   } catch (e: unknown) {
@@ -190,19 +199,36 @@ async function markInboxProcessed(inboxId: string, clinicId?: string | null) {
     .eq('id', inboxId);
 }
 
-async function findIntentByOrderNsu(orderNsu: string) {
-  const { data } = await supabaseAdmin
+async function findIntentByOrderNsu(opts: {
+  orderNsu: string;
+  provider: TutorPaymentProviderId;
+  clinicId?: string | null;
+}) {
+  let query = supabaseAdmin
     .from('hub_payment_intents')
     .select('*')
-    .eq('order_nsu', orderNsu)
-    .maybeSingle();
-  return data;
+    .eq('order_nsu', opts.orderNsu)
+    .eq('provider', opts.provider);
+  if (opts.clinicId) query = query.eq('clinic_id', opts.clinicId);
+  const { data, error } = await query;
+  if (error) throw error;
+  const rows = data || [];
+  if (rows.length > 1) {
+    throw new Error('order_nsu ambíguo entre estabelecimentos');
+  }
+  return rows[0] ?? null;
 }
 
 export async function confirmAndRecordTransaction(
   payload: Record<string, unknown>,
   source: string,
+  context?: { provider?: TutorPaymentProviderId; clinicId?: string | null },
 ) {
+  const providerId = context?.provider ?? 'infinitepay';
+  if (providerId === 'mercadopago') {
+    assertRecebeMercadoPagoUnavailable();
+  }
+
   const orderNsu = String(payload.order_nsu || payload.orderNsu || '').trim();
   const transactionNsu = String(payload.transaction_nsu || payload.transactionNsu || '').trim();
   const slug = String(payload.invoice_slug || payload.slug || '').trim();
@@ -211,15 +237,25 @@ export async function confirmAndRecordTransaction(
     throw new Error('missing_check_ids: order_nsu, transaction_nsu e slug são obrigatórios');
   }
 
-  const intent = await findIntentByOrderNsu(orderNsu);
+  const intent = await findIntentByOrderNsu({
+    orderNsu,
+    provider: providerId,
+    clinicId: context?.clinicId,
+  });
   if (!intent) throw new Error('Intent não encontrado para order_nsu');
+  if (String(intent.provider) !== 'infinitepay') {
+    throw new Error('Confirmação InfinitePay recusada para intent de outro provedor');
+  }
 
   const clinicId = String(intent.clinic_id);
+  if (context?.clinicId && context.clinicId !== clinicId) {
+    throw new Error('Intent não pertence à clínica informada');
+  }
   const versionId = String(intent.provider_config_version_id || '');
   if (!versionId) throw new Error('Intent sem provider_config_version_id');
 
   const creds = await loadApiKeyForVersion({ clinicId, configVersionId: versionId });
-  const provider = getTutorPaymentProvider('infinitepay');
+  const provider = getInfinitePayCheckoutAdapter();
   const check = await provider.paymentCheck({
     handle: creds.handle,
     apiKey: creds.apiKey,
@@ -334,6 +370,22 @@ export async function confirmAndRecordTransaction(
     }
   }
 
+  if (!check.captureMethod) {
+    await openPaymentException({
+      clinicId,
+      intentId: String(intent.id),
+      providerTransactionId: String(txn!.id),
+      kind: 'allocation_failed',
+      payload: { error: 'capture_method_required' },
+    });
+    await supabaseAdmin
+      .from('hub_payment_provider_transactions')
+      .update({ accounting_status: 'needs_review', updated_at: new Date().toISOString() })
+      .eq('id', txn!.id)
+      .eq('clinic_id', clinicId);
+    return { clinicId, transactionId: txn!.id, allocated: false, reason: 'capture_method_required' };
+  }
+
   const alloc = await allocateProviderTransaction({
     clinicId,
     providerTransactionId: String(txn!.id),
@@ -379,35 +431,57 @@ export async function isStaleLinkStillCompatible(opts: {
   return remainingTotal + 0.009 >= need;
 }
 
-async function handleSettledEvent(payload: Record<string, unknown>) {
+async function handleSettledEvent(
+  payload: Record<string, unknown>,
+  provider: TutorPaymentProviderId,
+  clinicId?: string | null,
+) {
   const transactionNsu = String(payload.transaction_nsu || '').trim();
   const orderNsu = String(payload.order_nsu || '').trim();
   if (!transactionNsu && !orderNsu) return;
-  let q = supabaseAdmin.from('hub_payment_provider_transactions').update({
-    provider_settled_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  });
+  let q = supabaseAdmin
+    .from('hub_payment_provider_transactions')
+    .update({
+      provider_settled_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('provider', provider);
+  if (clinicId) q = q.eq('clinic_id', clinicId);
   if (transactionNsu) q = q.eq('transaction_nsu', transactionNsu);
   else q = q.eq('order_nsu', orderNsu);
   await q;
 }
 
-async function handleRefundedEvent(payload: Record<string, unknown>) {
+async function findProviderTransaction(opts: {
+  provider: TutorPaymentProviderId;
+  clinicId?: string | null;
+  transactionNsu?: string;
+  orderNsu?: string;
+}) {
+  let query = supabaseAdmin.from('hub_payment_provider_transactions').select('*').eq('provider', opts.provider);
+  if (opts.clinicId) query = query.eq('clinic_id', opts.clinicId);
+  if (opts.transactionNsu) query = query.eq('transaction_nsu', opts.transactionNsu);
+  else if (opts.orderNsu) query = query.eq('order_nsu', opts.orderNsu);
+  else return null;
+  const { data, error } = await query;
+  if (error) throw error;
+  const rows = data || [];
+  if (rows.length > 1) throw new Error('Transação ambígua entre estabelecimentos ou provedores');
+  return rows[0] ?? null;
+}
+
+async function handleRefundedEvent(
+  payload: Record<string, unknown>,
+  provider: TutorPaymentProviderId,
+  clinicId?: string | null,
+) {
   const transactionNsu = String(payload.transaction_nsu || '').trim();
   const orderNsu = String(payload.order_nsu || '').trim();
-  const { data: txn } = await supabaseAdmin
-    .from('hub_payment_provider_transactions')
-    .select('*')
-    .eq('transaction_nsu', transactionNsu || '__none__')
-    .maybeSingle();
-  let row = txn;
+  let row = transactionNsu
+    ? await findProviderTransaction({ provider, clinicId, transactionNsu })
+    : null;
   if (!row && orderNsu) {
-    const { data } = await supabaseAdmin
-      .from('hub_payment_provider_transactions')
-      .select('*')
-      .eq('order_nsu', orderNsu)
-      .maybeSingle();
-    row = data;
+    row = await findProviderTransaction({ provider, clinicId, orderNsu });
   }
   if (!row) return;
   await supabaseAdmin

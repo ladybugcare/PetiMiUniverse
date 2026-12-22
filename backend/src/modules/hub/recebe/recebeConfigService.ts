@@ -8,13 +8,17 @@ export type ProviderPublicConfig = {
   doc_number?: string | null;
 };
 
-export async function getClinicInfinitePayConfig(clinicId: string, unitId?: string | null) {
+export async function getClinicProviderConfig(
+  clinicId: string,
+  provider: 'infinitepay' | 'mercadopago',
+  unitId?: string | null,
+) {
   if (unitId) {
     const { data: unitCfg } = await supabaseAdmin
       .from('hub_tutor_payment_provider_configs')
       .select('*')
       .eq('clinic_id', clinicId)
-      .eq('provider', 'infinitepay')
+      .eq('provider', provider)
       .eq('unit_id', unitId)
       .maybeSingle();
     if (unitCfg) return unitCfg;
@@ -23,10 +27,14 @@ export async function getClinicInfinitePayConfig(clinicId: string, unitId?: stri
     .from('hub_tutor_payment_provider_configs')
     .select('*')
     .eq('clinic_id', clinicId)
-    .eq('provider', 'infinitepay')
+    .eq('provider', provider)
     .is('unit_id', null)
     .maybeSingle();
   return data;
+}
+
+export async function getClinicInfinitePayConfig(clinicId: string, unitId?: string | null) {
+  return getClinicProviderConfig(clinicId, 'infinitepay', unitId);
 }
 
 export async function getConfigVersion(versionId: string) {

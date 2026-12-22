@@ -4737,11 +4737,12 @@ export const getPublicComanda = async (req: Request, res: Response) => {
     try {
       const { data: intent } = await supabaseAdmin
         .from('hub_payment_intents')
-        .select('checkout_url, status, valid_until')
+        .select('checkout_url, status, valid_until, channel, provider')
         .eq('clinic_id', clinicId)
         .eq('source_type', 'comanda')
         .eq('source_id', comanda.id)
         .eq('status', 'open')
+        .eq('channel', 'checkout_link')
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();

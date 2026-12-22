@@ -2,17 +2,18 @@ import { supabaseAdmin } from '../../../config/supabase.js';
 import { recalculateReceivableFromPosted } from '../hubFinanceLedger.js';
 import { openPaymentException } from './recebeExceptions.js';
 import { mapAllocatePaymentMethod } from './recebeTapLogic.js';
+import { ledgerNoteForProvider } from './providers/types.js';
 
 export async function allocateProviderTransaction(opts: {
   clinicId: string;
   providerTransactionId: string;
   captureMethod?: 'pix' | 'credit_card' | 'debit_card' | null;
   actorUserId?: string | null;
-  /** Tap: método desconhecido não cai em pix. */
+  /** Mantido por compatibilidade. Método desconhecido nunca é classificado como Pix. */
   requireKnownMethod?: boolean;
 }) {
   const method = mapAllocatePaymentMethod(opts.captureMethod, {
-    requireKnown: opts.requireKnownMethod === true,
+    requireKnown: true,
   });
   if (!method) {
     await openPaymentException({
@@ -24,12 +25,19 @@ export async function allocateProviderTransaction(opts: {
     return { ok: false as const, error: 'capture_method_required' };
   }
 
+  const { data: txn } = await supabaseAdmin
+    .from('hub_payment_provider_transactions')
+    .select('provider')
+    .eq('id', opts.providerTransactionId)
+    .eq('clinic_id', opts.clinicId)
+    .maybeSingle();
+
   const { data: rpc, error } = await supabaseAdmin.rpc('hub_allocate_provider_transaction', {
     p_clinic_id: opts.clinicId,
     p_provider_transaction_id: opts.providerTransactionId,
     p_payment_method: method,
     p_created_by_user_id: opts.actorUserId ?? null,
-    p_notes: 'Petmi Recebe / InfinitePay',
+    p_notes: ledgerNoteForProvider(txn?.provider ? String(txn.provider) : 'infinitepay'),
   });
 
   if (error) {

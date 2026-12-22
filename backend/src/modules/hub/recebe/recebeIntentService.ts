@@ -5,7 +5,9 @@ import {
   getClinicInfinitePayConfig,
   loadApiKeyForVersion,
 } from './recebeConfigService.js';
-import { getTutorPaymentProvider } from './providers/infinitePayProvider.js';
+import { getInfinitePayCheckoutAdapter } from './providers/getTutorPaymentProvider.js';
+import { isTutorPaymentProviderId, type TutorPaymentProviderId } from './providers/types.js';
+import { assertRecebeMercadoPagoUnavailable } from './recebeMercadoPagoFeatureFlag.js';
 import { fetchPostedAndLineRefundByReceivableIds } from '../hubFinanceLedger.js';
 import {
   assertNoUnresolvedPaymentForSource,
@@ -342,8 +344,16 @@ export async function createOrReusePaymentIntent(opts: {
   actorUserId?: string | null;
   /** Força novo link mesmo com fingerprint igual (evitar por padrão). */
   forceNew?: boolean;
+  provider?: TutorPaymentProviderId;
 }) {
   await assertRecebeCreateAccess(opts.clinicId);
+  const requestedProvider = opts.provider ?? 'infinitepay';
+  if (!isTutorPaymentProviderId(requestedProvider)) {
+    throw Object.assign(new Error('Provedor de cobrança inválido'), { status: 400 });
+  }
+  if (requestedProvider === 'mercadopago') {
+    assertRecebeMercadoPagoUnavailable();
+  }
   // Expira links vencidos antes de reutilizar/criar.
   await expireOpenIntentsLazy(opts.clinicId).catch(() => undefined);
 
@@ -444,6 +454,13 @@ export async function createOrReusePaymentIntent(opts: {
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
+
+  if (existingOpen && String(existingOpen.provider || 'infinitepay') !== 'infinitepay') {
+    throw Object.assign(new Error('Já existe uma cobrança aberta de outro provedor nesta origem'), {
+      status: 409,
+      code: 'RECEBE_PROVIDER_OPEN',
+    });
+  }
 
   if (existingOpen && String(existingOpen.channel) === 'infinite_tap') {
     throw Object.assign(
@@ -564,7 +581,7 @@ async function finalizeCreateWithProvider(opts: {
   const intentId = String(opts.intent.id);
   const clinicId = String(opts.intent.clinic_id);
   const amountCents = Number(opts.intent.amount_cents);
-  const provider = getTutorPaymentProvider('infinitepay');
+  const provider = getInfinitePayCheckoutAdapter();
   const webhookUrl = `${backendPublicUrl()}/api/public/recebe/infinitepay/webhook`;
   if (!backendPublicUrl()) {
     await markCreationUnknown(intentId, clinicId, 'BACKEND_PUBLIC_URL não configurada');
@@ -666,9 +683,12 @@ async function recoverCreationUnknown(intent: Record<string, unknown>) {
   const clinicId = String(intent.clinic_id);
   const versionId = String(intent.provider_config_version_id || '');
   if (!versionId) throw Object.assign(new Error('Intent sem config version'), { status: 409 });
+  if (String(intent.provider || 'infinitepay') !== 'infinitepay') {
+    assertRecebeMercadoPagoUnavailable();
+  }
   const creds = await loadApiKeyForVersion({ clinicId, configVersionId: versionId });
   // Reenvia o MESMO request_payload persistido — sem novo fingerprint / payload
-  const provider = getTutorPaymentProvider('infinitepay');
+  const provider = getInfinitePayCheckoutAdapter();
   const payload = (intent.request_payload || {}) as Record<string, unknown>;
   if (!payload.order_nsu || !payload.handle) {
     throw Object.assign(new Error('request_payload incompleto para recovery'), { status: 409 });

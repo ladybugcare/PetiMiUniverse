@@ -1,5 +1,5 @@
 /**
- * URL pública de pagamento (InfinitePay) a partir de um intent Recebe.
+ * URL pública de pagamento a partir de um intent Recebe.
  * Só devolve URL se houver checkout_url e valid_until ainda no futuro.
  */
 export function resolvePublicCheckoutUrl(

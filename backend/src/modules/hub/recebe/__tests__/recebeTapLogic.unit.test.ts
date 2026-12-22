@@ -45,7 +45,8 @@ describe('recebeTapLogic', () => {
     expect(tapPaymentMethodToCapture('debit')).toBe('debit_card');
     expect(mapAllocatePaymentMethod('debit_card')).toBe('debit_card');
     expect(mapAllocatePaymentMethod(null, { requireKnown: true })).toBeNull();
-    expect(mapAllocatePaymentMethod(null)).toBe('pix');
+    expect(mapAllocatePaymentMethod(null)).toBeNull();
+    expect(mapAllocatePaymentMethod('boleto')).toBeNull();
   });
 
   it('sanitiza retorno e detecta divergência de handle', () => {

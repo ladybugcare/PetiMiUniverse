@@ -1,0 +1,344 @@
+# Plano de implementação — Mercado Pago no PetMi Recebe
+
+**Status:** A1 aprovada em 22/12/2026. O commit da A1 é o checkpoint independente. A2 a A9 continuam sem autorização até nova aprovação.  
+**Data:** 22/12/2026.  
+**Branch:** `feat/hub-recebe-mercadopago`.  
+**Discovery:** [HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md](./HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md).  
+**Laboratório:** [experiments/mercadopago-recebe-poc](../../experiments/mercadopago-recebe-poc/README.md).  
+**ADR InfinitePay:** [ADR_HUB_RECEBE_INFINITEPAY.md](./ADR_HUB_RECEBE_INFINITEPAY.md).  
+**Loop de fatias:** [HUB_DEV_LOOP.md](./HUB_DEV_LOOP.md).
+
+A etapa de experimentação financeira do laboratório fica pausada. O bloqueio do checkout, agora registrado como `service_error`, permanece pendência de homologação externa. Esse bloqueio não impede o desenvolvimento das demais partes da integração. Nenhuma Order ou Preference nova será criada nesta etapa. Nenhuma evidência do laboratório será apagada.
+
+## Decisões travadas
+
+| Decisão | Definição |
+|---|---|
+| Aplicação | PetMi permanece a aplicação central de integração. |
+| Conexão | Cada estabelecimento conecta a própria conta Mercado Pago por OAuth. |
+| Destino do dinheiro | Recebimento direto na conta do estabelecimento. |
+| Comissão | O PetMi não cobra comissão. `marketplace_fee` não é enviado. |
+| Aplicação por clínica | A clínica não cria aplicação própria no Mercado Pago Developers. |
+| Coexistência | Mercado Pago e InfinitePay convivem no mesmo add-on PetMi Recebe. InfiniteTap permanece no provedor InfinitePay. |
+| Checkout | Checkout Pro — Orders é a implementação prioritária, encapsulada em um adapter. |
+| Preferences | Somente evidência diagnóstica. Não entra na arquitetura definitiva. |
+| Point e aproximação Mercado Pago | Fora desta etapa. |
+| Billing SaaS | A integração de assinaturas do Mercado Pago não é alterada. |
+| Credenciais reais | Não são usadas nesta etapa. |
+| Piloto com conta real | Planejado e não autorizado. |
+
+## Estado da arquitetura atual
+
+O Recebe já separa três eixos: intent da cobrança, transação confirmada do provedor e alocação por `hub_allocate_provider_transaction` até `hub_post_payment`. O add-on, o grant, o RBAC `hub.recebe.*` e a flag `HUB_RECEBE_ENABLED` são independentes do provedor.
+
+O banco já tem coluna `provider` e unicidade de configuração por clínica e por unidade. Os `CHECK` ainda aceitam somente `infinitepay`. O código cria intent, webhook, confirmação e textos de interface como se houvesse um único provedor.
+
+```text
+Hoje
+  Cobrar — Comanda
+    → intent InfinitePay (checkout_link | infinite_tap)
+    → webhook /api/public/recebe/infinitepay/webhook
+    → inbox → payment_check
+    → transação → allocate → hub_post_payment
+
+Assinatura SaaS, sem mudança
+  MERCADOPAGO_ACCESS_TOKEN
+    → /api/public/mercadopago/webhook
+    → hub_platform_billing_webhook_inbox
+```
+
+### Componentes reutilizáveis
+
+- Add-on `recebe`, grants, permissões e kill switch.
+- Pipeline intent → transação → alocação → ledger.
+- `uniq_hub_payment_intents_open_source`: um intent aberto por origem, já sem distinguir provedor.
+- Snapshot `hub_payment_intent_allocations`.
+- Inbox durável, retry, lease e reprocessamento.
+- Pendências `hub_payment_exceptions`.
+- Cofre AES-256-GCM com AAD por clínica, provedor, versão e finalidade.
+- Unicidade de configuração `(clinic_id, provider)` e `(clinic_id, unit_id, provider)`.
+- Drawer **Cobrar — Comanda**, página pública e preparação de recebíveis.
+- HMAC do webhook Mercado Pago já usado no billing, como padrão, sem reutilizar o segredo do billing.
+- Bloqueios das migrations 225 e 226, depois de generalizados.
+- Testes atuais de InfinitePay, InfiniteTap e drawer unificado, como rede de regressão.
+
+### Acoplamentos que a generalização precisa remover
+
+1. `CHECK (provider IN ('infinitepay'))` em configuração, intents, transações e inbox.
+2. Segredo com `purpose = api_key` e prefixo `inchk_`.
+3. Contrato `TutorPaymentProvider` preso a `handle`, `apiKey` e `slug`.
+4. Factory `getTutorPaymentProvider` aceitando só InfinitePay.
+5. Status do add-on lendo só a configuração InfinitePay da clínica.
+6. Confirmação exigindo `order_nsu`, `transaction_nsu` e `slug`.
+7. Busca de intent e de estorno por NSU sem filtrar provedor e clínica.
+8. Nota do ledger “Petmi Recebe / InfinitePay”.
+9. Método vazio caindo em Pix.
+10. Bloqueio entre comanda e lote somente quando o InfiniteTap participa.
+11. Página pública escolhendo o intent aberto mais recente sem filtrar canal nem provedor.
+12. Textos de interface com o nome InfinitePay em fluxos que passarão a ser multiprovedor.
+13. Busca de intent por `order_nsu` sem filtrar clínica. `order_nsu` permanece o identificador interno do Hub, único por clínica. O id da Order do Mercado Pago entra em coluna própria.
+14. Inbox enfileira e confirma com `provider` padrão `infinitepay`.
+
+## Arquitetura proposta
+
+```text
+PetMi Recebe
+  Configuração por clínica, com unidade opcional:
+    InfinitePay: handle + API Key
+    Mercado Pago: OAuth + PKCE, tokens cifrados, user_id
+  Provedor preferencial da clínica
+
+  Cobrar — Comanda / lote
+    → escolhe o provedor
+    → intent com provider e versão da conexão
+    → adapter InfinitePay ou adapter Mercado Pago Orders
+    → link do Checkout Pro
+
+  Webhooks separados
+    /api/public/recebe/infinitepay/webhook
+    /api/public/recebe/mercadopago/webhook
+    → inbox do Recebe
+    → consulta autenticada no provedor daquele intent
+    → transação → allocate → hub_post_payment
+```
+
+OAuth, callback e renovação usam variáveis próprias `HUB_RECEBE_MP_*`. Não há fallback para `MERCADOPAGO_ACCESS_TOKEN` nem para `MERCADOPAGO_WEBHOOK_SECRET`.
+
+## Classificação das capacidades
+
+| Capacidade | Classe | Base |
+|---|---|---|
+| Aplicação PetMi Recebe distinta do billing | Comprovada no laboratório | Application ID `2248348805013639` |
+| OAuth centralizado com PKCE da conta de teste `3818300685` | Comprovada no laboratório | Autorização, identidade, renovação |
+| Recusa de Orders com credencial TEST | Comprovada no laboratório | HTTP 401 `invalid_credentials` |
+| Criação de Order com OAuth `APP_USR` da conta de teste | Comprovada no laboratório | HTTP 201, `user_id` e `application_id` conferidos |
+| Preference diagnóstica com a mesma credencial OAuth | Comprovada no laboratório | HTTP 201, `collector_id=3818300685`, `marketplace_fee=0` |
+| Checkout Pro de Orders e de Preferences concluir pagamento de teste | Dependente de homologação externa | Checkout terminou sem transação; pendência `service_error` |
+| Pix, cartão, convidado, webhook de pagamento, taxas, líquido e liberação | Dependente de homologação externa | Nenhum pagamento de teste foi confirmado |
+| Pipeline Recebe, ledger, drawer e InfinitePay/InfiniteTap | Existente no Hub | Código e testes atuais |
+| Adapter Mercado Pago, OAuth no Hub, webhook do Recebe, flags de rollout | A implementar e testar localmente com mocks e fixtures | Ainda não existe no Hub |
+| Piloto com conta real de estabelecimento autorizado | Não autorizado | Etapa futura, cobrança de baixo valor, sem comissão |
+
+Mocks e fixtures validam criação, idempotência, webhook assinado, consulta, alocação, duplicidade, renovação e revogação. Eles não homologam o checkout externo.
+
+## Fases
+
+Cada fase de produto fecha com testes do módulo. Smoke E2E filtrado, deploy de SHA e regressão completa ficam em chats próprios. Esta proposta não executa migration nem deploy.
+
+| Fase | Entrega | Depende de | Gate |
+|---|---|---|---|
+| A0 | Aprovação deste plano | Discovery e laboratório preservados | Aprovação registrada. Sem código de produto. |
+| A1 | Base multiprovedor, flag Mercado Pago desligada no backend e proteções estruturais de recebível compartilhado | A0 | InfinitePay e InfiniteTap sem regressão. Mercado Pago indisponível com a flag desligada. |
+| A2 | OAuth, PKCE, cofre, renovação e revogação | A1 | Conexão só com mock ou conta de teste. Isolada do billing. |
+| A3 | Isolamento por estabelecimento e unidade; interface de conexão | A2 | Clínica A não lê token, intent nem webhook da clínica B. |
+| A4 | Adapter Orders, link no drawer e na página pública | A1, A3 | Link gerado com fixture. Checkout externo continua bloqueado pela flag. |
+| A5 | Cenários completos de concorrência, idempotência e regressão financeira | A1, A4 | Nenhuma origem, lote, Tap ou baixa manual gera duas cobranças ativas sobre o mesmo recebível. |
+| A6 | Webhook, consulta, conciliação e estorno com fixtures | A4, A5 | Pagamento mockado alocado uma única vez. Método desconhecido não vira Pix. |
+| A7 | Feature flags e rollout restrito | A2 a A6 | Clínica fora da allowlist não vê nem cria cobrança Mercado Pago. |
+| A8 | Homologação externa do checkout | A7 e aprovação específica; caminho alternativo ao `service_error` pode ser aprovado depois | Pagamento de teste alocado, sem comissão do PetMi. Não autorizado agora. |
+| A9 | Piloto com conta real autorizada | A8 e aprovação específica | Não autorizado agora. |
+
+### Estimativa
+
+Uma pessoa de engenharia, em dias úteis, sem contar homologação externa nem piloto:
+
+| Fase | Estimativa |
+|---|---|
+| A1 | 3 a 5 dias |
+| A2 | 3 a 5 dias |
+| A3 | 2 a 3 dias |
+| A4 | 4 a 5 dias |
+| A5 | 2 a 3 dias |
+| A6 | 3 a 4 dias |
+| A7 | 1 a 2 dias |
+| **A1 a A7, testáveis com mocks** | **18 a 27 dias** |
+| A8 | 3 a 4 dias, somente depois do desbloqueio do checkout |
+| A9 | Não estimado. Não autorizado. |
+
+### A1 — Base multiprovedor
+
+Generalizar, sem ligar cobrança Mercado Pago:
+
+- `provider` aceitar `infinitepay` e `mercadopago`;
+- contrato de provedor com capacidades; particularidades da InfinitePay permanecem no adapter;
+- seleção de provedor no intent, reusando o canal `checkout_link`;
+- `infinite_tap` permanece exclusivo da InfinitePay;
+- flag `HUB_RECEBE_MERCADOPAGO_ENABLED` fail-closed, com recusa no backend;
+- mesmo com a flag ligada, A1 ainda não cria cobrança Mercado Pago;
+- buscas de intent, transação e estorno filtrarem clínica e provedor;
+- nota do ledger conforme o provedor;
+- método desconhecido não vira Pix;
+- bloqueio estrutural de cobrança aberta sobre recebível compartilhado entre comanda e lote, qualquer provedor;
+- InfinitePay continuar default enquanto o Mercado Pago estiver desligado;
+- registros históricos InfinitePay permanecem consultáveis.
+
+A5 continua responsável pelos cenários completos de concorrência, idempotência e regressão financeira.
+
+**Aceite:** testes atuais do Recebe e do Tap passam. Mercado Pago indisponível com a flag desligada. Billing SaaS intacto.
+
+### A2 — OAuth e credenciais
+
+- Authorization code com PKCE S256 e `state` de uso único.
+- Callback HTTPS próprio do Recebe.
+- Access token e refresh token cifrados, com finalidades distintas no cofre.
+- Renovação com lock por conexão e gravação atômica. Refresh token antigo não é reutilizado.
+- Revogação local e webhook `mp-connect`: conexão desconectada, novas cobranças bloqueadas, cobranças abertas seguem para conciliação.
+- `GET /users/me` grava `user_id` e impede troca silenciosa de conta na reconexão.
+- Client ID, client secret e segredo de webhook próprios da aplicação PetMi Recebe.
+
+**Aceite:** testes com fixture cobrem state inválido, PKCE, renovação concorrente, revogação e recusa de token do billing. Nenhuma credencial real é gravada.
+
+### A3 — Isolamento e interface de conexão
+
+- Conexão no escopo da clínica no MVP. `unit_id` permanece disponível no schema, sem override por unidade até decisão.
+- Uma conta Mercado Pago não se conecta a duas clínicas sem regra explícita. Proposta: unicidade de `user_id` ativo.
+- Tela PetMi Recebe passa a listar InfinitePay e Mercado Pago, com conectar, reconectar e desconectar.
+- RBAC: `hub.recebe.manage` para conexão; `hub.recebe.create` não conecta conta.
+
+**Aceite:** testes de isolamento entre clínicas e unidades. A clínica sem grant ou sem flag não acessa a conexão.
+
+### A4 — Adapter Orders e links
+
+- Adapter `mercadopago` implementa criação de Order, `checkout_url`, consulta, cancelamento e idempotência `X-Idempotency-Key`.
+- Sem `marketplace_fee`.
+- `processing_mode=manual`, `type=online`.
+- Intent guarda id da Order, referência externa e versão da conexão.
+- Drawer **Cobrar — Comanda** e página pública mostram o provedor da cobrança.
+- Preferences não é chamada pelo produto.
+
+Pendência de produto, sem bloquear o adapter mockado: `payer.email` é obrigatório na documentação de Orders. Não usar e-mail fictício. Se o tutor não tiver e-mail, a regra de produção precisa de decisão antes do piloto.
+
+**Aceite:** fixture cria link de comanda e de lote. Flag do Mercado Pago desligada impede a chamada externa.
+
+### A5 — Idempotência e duplicidade
+
+Reusar e ampliar os bloqueios atuais:
+
+- um intent aberto por origem, qualquer provedor;
+- mesma chave de idempotência devolve a mesma Order;
+- `creation_unknown` reconsulta antes de criar outra cobrança;
+- link InfinitePay e link Mercado Pago não coexistem na mesma origem;
+- o bloqueio estrutural de recebível compartilhado já entra na A1; a A5 cobre os cenários completos de corrida, idempotência e regressão;
+- baixa manual com link aberto continua exigindo ciência do link ativo;
+- Tap aberto continua bloqueando link e baixa manual na mesma comanda;
+- pagamento confirmado, não alocado, em revisão ou estornado continua bloqueando nova cobrança.
+
+**Aceite:** integração PostgreSQL cobre as combinações acima e preserva os testes da migration 225.
+
+### A6 — Webhook, consulta, conciliação e estorno
+
+- Rota `/api/public/recebe/mercadopago/webhook`, HMAC da aplicação do Recebe, inbox antes do ACK.
+- Webhook é sinal. A confirmação consulta a Order e o pagamento com o token da conexão do intent.
+- Validar `application_id`, `user_id` recebedor e valor.
+- Dedupe por notificação, sem ocultar mudança de status.
+- Job de conciliação consulta intents `open` do Mercado Pago. O Recebe hoje não tem sweep equivalente.
+- Estorno: registrar o evento do provedor e abrir pendência. A baixa do ledger não é automática. Reembolso iniciado pelo Hub fica fora do MVP até decisão.
+- Método sem correspondente no ledger vai para revisão.
+
+**Aceite:** fixture de Pix e cartão aloca uma vez. Webhook duplicado não duplica ledger. Assinatura inválida é recusada. Evento do billing não entra na inbox do Recebe.
+
+### A7 — Flags e rollout
+
+Controles independentes, todos fail-closed:
+
+1. `HUB_RECEBE_ENABLED`
+2. grant `recebe`
+3. RBAC
+4. `HUB_RECEBE_MERCADOPAGO_ENABLED`
+5. allowlist de clínicas
+6. conexão Mercado Pago `ready`
+
+InfinitePay e InfiniteTap não dependem da flag do Mercado Pago.
+
+**Aceite:** clínica fora da allowlist cobra só pelos meios já existentes. Desligar a flag impede nova cobrança Mercado Pago e preserva consulta e conciliação das cobranças já abertas.
+
+### A8 — Homologação externa
+
+A8 continua sem autorização. A homologação externa não depende obrigatoriamente da resolução do `service_error` no laboratório. Um caminho alternativo poderá ser aprovado depois. Quando houver aprovação específica:
+
+- contas de teste;
+- pagamento, webhook, consulta, taxas e líquido;
+- cancelamento e pagamento tardio;
+- regressão direcionada de InfinitePay, InfiniteTap e billing.
+
+### A9 — Piloto real
+
+Não autorizado. Quando for aprovado: um estabelecimento autorizado, cobrança de baixo valor, sem comissão do PetMi, allowlist única, rollback pela flag.
+
+## Migrations
+
+A numeração é conferida no início de cada fase. A sequência antiga 227–236 **não** fica reservada como definitiva.
+
+Migrations propostas na A1, ainda não aplicadas em staging nem em produção:
+
+| Nº | Conteúdo | Fase |
+|---|---|---|
+| 227 | `provider` aceitar `mercadopago`, preservando linhas `infinitepay` | A1 |
+| 228 | Bloqueio de cobrança cruzada entre origens para todos os provedores | A1 |
+| 229 | Alocação recusa método desconhecido; nota padrão segue o provedor | A1 |
+
+As fases seguintes criarão migrations incrementais com o próximo número livre na data da implementação.
+
+Toda função financeira alterada preserva idempotência, lock e execução só por `service_role`.
+
+## Riscos
+
+| Risco | Impacto | Tratamento |
+|---|---|---|
+| Checkout externo continua em `service_error` | Homologação e piloto ficam bloqueados | Seguir A1–A7 com mocks. Não criar cobrança nova no laboratório. |
+| Orders com OAuth de terceiro falhar só no pagamento | Adapter pronto sem checkout homologado | Manter Orders como prioritário. Preferences não substitui a arquitetura. |
+| Comissão involuntária | Recebimento deixa de ser integral | Não enviar `marketplace_fee`. Conferir taxa da aplicação depois do pagamento homologado. |
+| Mistura com billing | Assinatura alterada ou token da plataforma usado no Recebe | Aplicação, rota, segredo e inbox separados. |
+| Refresh token concorrente | Conta desconectada | Lock por conexão. |
+| Conta igual em duas clínicas | Webhook na clínica errada | Unicidade de `user_id` ativo. |
+| Link de outro provedor sobre o mesmo recebível | Cobrança duplicada | Generalizar o bloqueio da 225. |
+| Método desconhecido virar Pix | Ledger incorreto | Exigir método conhecido ou mandar para revisão. |
+| Alterar funções da 225 | Regressão do InfiniteTap | Testes de concorrência do Tap em toda fase que tocar bloqueio. |
+| `payer.email` obrigatório | Tutor sem e-mail | Decisão de produto antes do piloto. Sem e-mail fictício. |
+| Flag ligada cedo demais | Cobrança real sem homologação | Allowlist e flag fail-closed. Piloto não autorizado. |
+
+## Estratégia de testes
+
+Durante cada fase: testes do módulo. Playwright só filtrado, em chat de smoke. Regressão completa só no gate, depois de SHA estável.
+
+| Camada | O que cobre | Quando |
+|---|---|---|
+| Unitário | Adapter com fixture, OAuth, HMAC, mapeamento de status, método desconhecido, sanitização | A1–A7 |
+| Integração PostgreSQL | Constraints novas, isolamento, concorrência, idempotência de alocação, privilégios | A1, A5, A6 |
+| Interface | Dois provedores, drawer, página pública, conexão | A3, A4, A7 |
+| Regressão InfinitePay e InfiniteTap | Testes atuais do Recebe | Toda fase que tocar o módulo |
+| Homologação externa | Checkout, pagamento, webhook real de teste | Somente A8 |
+| Piloto | Conta real autorizada | Somente A9, ainda não autorizado |
+
+## Fora desta etapa
+
+- Implementação de código de produto.
+- Nova Order ou Preference no laboratório.
+- Uso de credencial real.
+- Alteração da aplicação, do modelo de integração ou do billing.
+- Migration, deploy de staging ou de produção.
+- Point físico e pagamento por aproximação do Mercado Pago.
+- Piloto com estabelecimento real.
+
+## Pendências que não bloqueiam A1
+
+| # | Pendência | Proposta para o MVP |
+|---|---|---|
+| 1 | Troca de provedor com cobrança aberta | Cancelar localmente e manter pagamento tardio em revisão. |
+| 2 | Boleto e saldo em conta | Não oferecer no checkout do MVP. Se aparecerem, revisão. |
+| 3 | Reembolso iniciado pelo Hub | Fora do MVP. Registrar estorno externo. |
+| 4 | Mesma conta Mercado Pago em duas clínicas | Bloquear. |
+| 5 | Provedor preferencial por unidade | Clínica no MVP. Unidade depois. |
+| 6 | Tutor sem e-mail | Sem e-mail fictício. Decidir antes do piloto. |
+| 7 | `service_error` do checkout | Pendência de homologação externa. |
+
+## Pendências obrigatórias para rollout futuro
+
+- Verificar cobranças históricas simultâneas sobre recebíveis compartilhados antes da aplicação da migration 228.
+- Planejar a ordem de aplicação da migration 229 e do deploy do backend, para evitar classificação incorreta de métodos por versões antigas.
+- Manter a matriz completa de concorrência multiprovedor como gate da A5.
+- As migrations 227, 228 e 229 permanecem sem aplicação remota.
+
+## Aprovação
+
+A1 foi aprovada com base nas evidências apresentadas. O SHA da A1 será o checkpoint independente. A2 só começa depois desse registro. A8, A9, migration em staging ou produção e nova experimentação financeira no laboratório continuam sem autorização.

@@ -1,6 +1,6 @@
 # Discovery — PetMi Recebe + Mercado Pago
 
-**Status:** discovery aprovado quanto às decisões de produto, com as ressalvas da Fase 0. A Fase 0 autoriza somente a branch, a documentação e o laboratório isolado. A integração definitiva não está autorizada.
+**Status:** discovery aprovado quanto às decisões de produto, com as ressalvas da Fase 0. A0 do plano de implementação foi aprovada. Somente a fase A1 está autorizada, na branch `feat/hub-recebe-mercadopago`. A2 a A9 continuam sem autorização. O plano está em [HUB_RECEBE_MERCADO_PAGO_IMPLEMENTATION_PLAN.md](./HUB_RECEBE_MERCADO_PAGO_IMPLEMENTATION_PLAN.md). A experimentação financeira do laboratório está pausada. O `service_error` do checkout permanece pendência de homologação externa.
 
 **Decisão definitiva, 22/12/2026:** o MVP segue com **OAuth centralizado e PKCE**. A economia estimada do modelo de credenciais próprias não justifica a incerteza contratual nem a complexidade adicional de configuração para os clientes. A investigação sobre credenciais próprias fica preservada como documentação histórica e esse modelo não será oferecido em produção. Detalhes na seção [Decisão definitiva e histórico das credenciais próprias](#decisão-definitiva-e-histórico-das-credenciais-próprias).
   95|
@@ -110,7 +110,7 @@ Proteções:
 - leitura exclusiva do `.env` do laboratório e recusa das variáveis do billing;
 - exigência de `HUB_RECEBE_MP_POC_AMBIENTE=teste` e de liberação da execução;
 - troca e renovação OAuth com `test_token=true`;
-- token OAuth salvo somente quando a resposta informa `live_mode=false`;
+- `live_mode=true` descarta o token OAuth antes de qualquer uso. Se a resposta omitir `live_mode`, a consulta de identidade pode usar o token somente em memória quando a troca enviou `test_token=true` e o `access_token` começa com `TEST-`. O token só é salvo depois da confirmação da identidade e do ambiente;
 - antes de salvar o token, `GET /users/me` precisa identificar conta de teste do site MLB, com a tag `test_user` ou apelido iniciado por `TESTUSER`, igual ao User ID esperado e ao `user_id` do token;
 - antes de cada consulta ou operação autenticada, inclusive criação, cancelamento e reembolso, a verificação de `GET /users/me` é repetida;
 - token salvo sem confirmação de conta de teste é recusado;
@@ -243,7 +243,7 @@ O laboratório fica em `experiments/mercadopago-recebe-poc/`. Ele testa as APIs 
 | Histórico: viabilidade das credenciais próprias | `experiments/mercadopago-recebe-poc/docs/VIABILIDADE_CREDENCIAIS_PROPRIAS.md` |
 | Histórico: plano de configuração no Hub com credenciais próprias | `experiments/mercadopago-recebe-poc/docs/CONFIGURACAO_HUB_CREDENCIAIS.md` |
 
-Os spikes ainda não foram executados. A execução depende da criação da aplicação nova e das contas de teste.
+Em 22/12/2026, a conexão OAuth centralizada com PKCE e com a conta vendedora de teste `3818300685` foi validada. A renovação OAuth de teste também foi concluída. A criação de Order com o token OAuth de teste foi recusada com HTTP 401 e código `invalid_credentials`. A integração financeira ainda não está homologada. Os detalhes estão em [Resultados do laboratório em 22/12/2026](#resultados-do-laboratório-em-22122026) e em [PLANO_SPIKES.md](../../experiments/mercadopago-recebe-poc/docs/PLANO_SPIKES.md).
 
 ## 1. Auditoria do billing existente
 
@@ -1080,6 +1080,462 @@ Regras do contrato:
 | Requisitos de integrador para terceiros | Atraso de produção | Confirmar com Mercado Pago na configuração da aplicação |
 | Point Tap sem contrato técnico | Implementação sem confirmação confiável | Fora do escopo |
 
+## Resultados do laboratório em 22/12/2026
+
+### Conexão OAuth
+
+A primeira troca OAuth, às 16:09, retornou HTTP 200, com token iniciado por `TEST-` e sem o campo `live_mode`. Esse token foi descartado pela regra anterior, que exigia `live_mode=false`. O `user_id` retornado foi `3821071960`, diferente da conta vendedora de teste `3818300685`.
+
+Depois do ajuste da validação, a autorização concluída às 16:37 confirmou a conta esperada:
+
+- a troca enviou `test_token=true` e o `code_verifier` do PKCE, com Client ID `2248348805013639`;
+- a resposta OAuth omitiu `live_mode`, e o `access_token` começou com `TEST-`;
+- o `user_id` do OAuth foi `3818300685`;
+- `GET /users/me` retornou HTTP 200, `id=3818300685`, apelido `TESTUSER2597046250865307906`, tags `user_product_seller`, `test_user` e `normal`, `site_id=MLB` e `country_id=BR`;
+- os escopos incluíram `offline_access`, `read` e `write`;
+- o token foi salvo somente depois dessas verificações.
+
+A conexão OAuth centralizada com a conta vendedora de teste está validada. Isso não homologa a integração financeira.
+
+### Renovação OAuth
+
+Às 16:41, `POST /oauth/token` com `grant_type=refresh_token` e `test_token=true` retornou HTTP 200. O novo `access_token` começou com `TEST`, o `user_id` foi `3818300685`, e `GET /users/me` confirmou novamente a conta de teste `3818300685`, com `site_id=MLB`.
+
+Os escopos permaneceram iguais aos da autorização. O refresh token retornado foi diferente do anterior, e o access token também mudou. A cópia das credenciais anteriores foi preservada antes da renovação. A gravação do arquivo de credenciais usa arquivo temporário e substituição por renomeação.
+
+A reutilização do refresh token anterior não foi testada.
+
+### Criação de Order sem e-mail
+
+Às 16:41, `POST /v1/orders` foi enviado com o token OAuth renovado da conta `3818300685`, valor `1.00`, referência `recebe_poc_order_266c95d2329046eab198` e chave de idempotência `cc6fbf77-2d38-4dc3-a37b-e97151df622f`. O corpo omitiu `payer` e `marketplace_fee`.
+
+A API respondeu HTTP 401, código `invalid_credentials`, com a mensagem: `Test credentials are not supported, use test users with production credentials to sandbox environment and your production credentials to production environment.`
+
+A [referência oficial de criação de order](https://www.mercadopago.com.br/developers/en/reference/online-payments/checkout-pro/create-order/post) registra esse erro 401 e informa que não há suporte para credenciais de teste. A rejeição se refere à credencial. Ela não responde se Orders aceita a criação sem `payer.email`.
+
+Nenhuma Order foi criada. A tentativa com o e-mail da conta compradora de teste não foi enviada, porque a recusa não decorreu da ausência do e-mail. Credenciais de produção não foram utilizadas.
+
+Ficam pendentes a URL de checkout e a verificação de Application ID, vendedor, valor, moeda, status, comissão e meios de pagamento de uma Order criada. O recebimento direto continua sem confirmação.
+
+### Investigação sobre credenciais de produção de contas de teste
+
+Investigação documental realizada em 22/12/2026, sem nova autorização OAuth, sem obtenção de credenciais e sem chamadas financeiras. A modalidade abaixo é uma proposta e ainda não foi implementada nem executada.
+
+#### Fatos documentados
+
+| Questão | O que a documentação oficial informa | Fonte |
+|---|---|---|
+| Credenciais de teste da aplicação | Permitem configurar e validar a integração sem processar operações reais. Na documentação de credenciais do Checkout Pro com Orders, o Access Token de teste começa com `APP_USR`. | [Credenciais — Checkout Pro Orders](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/resources/credentials) |
+| Prefixo `APP_USR` | Também aparece no Access Token de produção. O prefixo não distingue credencial de teste de credencial de produção. | [Criar aplicação — Checkout Pro](https://www.mercadopago.com.br/developers/en/docs/checkout-pro-preferences/create-application) |
+| Prefixo `TEST` no OAuth | A referência do token OAuth descreve `TEST` como “test, only valid in sandbox” e `APP_USR` como “application on behalf of a user”. | [Criar e atualizar token](https://www.mercadopago.com.br/developers/pt/reference/authentication/oauth/_oauth_token/post) |
+| `test_token` | Deve ser enviado com valor `true` somente quando se deseja gerar credenciais para testes. O exemplo da documentação de obtenção do token usa `test_token: "false"`. | [Obter Access Token](https://www.mercadopago.com.br/developers/pt/docs/security/oauth/creation) |
+| Credenciais de produção da aplicação real | Permitem processar pagamentos reais. | [Credenciais](https://www.mercadopago.com.br/developers/pt/docs/your-integrations/credentials) |
+| Contas de teste | Têm recursos semelhantes aos de uma conta real e permitem representar compradores, vendedores ou integradores sem utilizar dados reais. O saldo atribuído é fictício. | [Contas de teste](https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/resources/test-accounts) |
+| Credenciais de produção de contas de teste | A notícia oficial de 25/06/2024 informa o uso obrigatório de credenciais de produção ao trabalhar com aplicações em contas de teste. A notícia de 17/11/2023 orienta usar o access token das credenciais de produção da conta de teste do vendedor. | [Melhorias no fluxo de testes](https://www.mercadopago.com.br/developers/pt/news/2024/06/26/Improvements-in-the-integration-testing-flow) e [Dúvidas sobre testes](https://www.mercadopago.com.br/developers/pt/news/2023/11/16/Questions-on-how-to-test-your-integration--) |
+| Rejeição de Orders | A referência de criação informa, para HTTP 401, que não há suporte para credenciais de teste e orienta usar usuários de teste com credenciais de produção no ambiente sandbox. | [Criar order](https://www.mercadopago.com.br/developers/en/reference/online-payments/checkout-pro/create-order/post) |
+| Comprador | A introdução de testes do Checkout Pro com Orders informa que não é necessária uma conta de teste comprador e orienta realizar a compra sem iniciar sessão, em janela anônima. A notícia de 2024 recomenda pares de usuários comprador e vendedor de teste para prevenir erros de transação entre usuários reais e de teste. | [Introdução aos testes de Checkout Pro Orders](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/integration-test-introduction) |
+| Risco de cobrança real | A documentação de Pagamentos rápidos com Orders informa que, se o checkout seguir pelo fluxo convidado e o backend usar o Access Token de produção, a compra poderá gerar uma cobrança real. | [Compra de teste com Pagamentos rápidos](https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/integration-test/fast-payments) |
+| Webhooks | Checkout Pro com Orders permite configurar URLs separadas para teste e produção. A descrição de `live_mode` informa `true` em produção e `false` em testes. A documentação de notificações de Preferences informa que pagamentos de teste criados com credenciais de teste não enviam notificações. | [Notificações de Checkout Pro Orders](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/notifications), [Notificações opcionais](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/optional-notifications) e [Notificações de Preferences](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-preferences/payment-notifications) |
+| Refresh token | Só pode ser utilizado uma vez. Depois de utilizado, torna-se inválido. A renovação devolve novo access token e novo refresh token. | [Criar e atualizar token](https://www.mercadopago.com.br/developers/pt/reference/authentication/oauth/_oauth_token/post) e [Renovar Access Token](https://www.mercadopago.com.br/developers/en/docs/security/oauth/renewal) |
+
+O laboratório observou que a troca OAuth com `test_token=true` devolveu access token iniciado por `TEST-`. A API de Orders recusou esse token com HTTP 401 e `invalid_credentials`.
+
+#### Hipóteses ainda não comprovadas
+
+- O OAuth centralizado com `test_token=false`, ou sem esse parâmetro, pode emitir para a conta vendedora de teste `3818300685` uma credencial com prefixo `APP_USR` aceita pela API de Orders. A documentação consultada não descreve esse resultado de forma específica para o fluxo de autorização de um vendedor de teste.
+- Essa credencial manteria as operações isoladas no ambiente de teste porque pertenceria a uma conta de teste. O isolamento precisa ser confirmado pela identidade da conta, e não pelo prefixo ou por `live_mode`.
+- Uma resposta OAuth ou uma notificação dessa modalidade pode trazer `live_mode=true`, porque a credencial é descrita como credencial de produção de um usuário de teste. Não há observação local desse comportamento.
+- O `application_id` das Orders criadas nessa modalidade pode corresponder à aplicação principal `2248348805013639` ou ao identificador `4426428233412464`, visto anteriormente no bloco de credenciais da conta vendedora de teste. A divergência continuaria bloqueada até investigação.
+
+#### Proposta de modalidade adicional
+
+A modalidade adicional seria exclusiva para Orders em sandbox com credencial OAuth da conta vendedora de teste. As regras atuais do token `TEST-` permaneceriam como estão.
+
+Antes de salvar ou usar a nova credencial, todas estas condições seriam obrigatórias:
+
+1. O `user_id` da resposta OAuth seria exatamente `3818300685`.
+2. `GET /users/me`, feito com a credencial somente em memória, retornaria `id` exatamente `3818300685`.
+3. As tags de `GET /users/me` conteriam `test_user`. O apelido iniciado por `TESTUSER` não substituiria essa tag nesta modalidade.
+4. `site_id` seria `MLB`.
+5. A troca usaria o Client ID `2248348805013639` da aplicação PetMi Recebe. A Order criada teria `integration_data.application_id` igual a esse identificador. Divergência ou ausência manteria o bloqueio atual.
+6. Qualquer conta sem a tag `test_user`, com identificador diferente ou sem confirmação por `GET /users/me` seria bloqueada.
+7. A nova credencial ficaria em arquivo próprio, separado de `out/oauth-vendedor.json`, com indicação da modalidade e da origem. O token `TEST-` já obtido não seria substituído.
+8. A obtenção da credencial e a criação de Orders teriam autorizações explícitas e independentes. A liberação para obter a credencial não liberaria operações financeiras.
+9. Variáveis e credenciais do billing continuariam recusadas.
+10. Prefixo do token e `live_mode` seriam registrados como evidência, sem servir isoladamente como prova de isolamento.
+
+O pagamento continuaria fora desta proposta. Se houver pagamento de teste depois, o fluxo deveria usar janela anônima, sem sessão de conta real, e somente meios de pagamento de teste.
+
+As notificações com `live_mode=true` continuariam recusadas pelo receptor atual. Se a modalidade produzir esse valor em notificações de contas de teste, a entrega precisaria ser investigada antes de qualquer alteração dessa proteção.
+
+#### Retenção do backup da renovação
+
+Existem duas cópias das credenciais anteriores à renovação das 16:41:
+
+- `out/oauth-vendedor-antes-renovacao.json`, com access token e refresh token anteriores;
+- `out/oauth-vendedor-refresh-anterior.json`, com o refresh token anterior.
+
+Os dois arquivos estão em `out/`, ignorado pelo Git, com permissão `0600`. O refresh token anterior é diferente do refresh token atual. Como a referência oficial informa que o refresh token usado se torna inválido, essas cópias não devem ser tratadas como meio de recuperação da conexão.
+
+Política proposta:
+
+- Manter uma cópia das credenciais anteriores somente durante a renovação, até confirmar que as novas credenciais foram validadas e gravadas.
+- Depois dessa confirmação, apagar a cópia anterior e o arquivo do refresh token anterior.
+- Se a renovação falhar antes de receber novas credenciais, o arquivo atual permanece inalterado. A cópia adicional pode ser apagada quando for igual ao arquivo atual.
+- Se a resposta da renovação chegar, mas a validação ou a gravação falhar, não presumir que o refresh token anterior ainda permite renovar. Registrar a falha sem tokens e exigir nova autorização se a credencial vigente não puder ser usada.
+- Não usar as cópias antigas em chamadas de renovação.
+- Manter somente as credenciais vigentes de cada modalidade, em arquivos separados.
+
+Os arquivos de backup existentes não foram apagados nesta investigação. O descarte depende de aprovação.
+
+### Implementação da modalidade de credenciais de produção de conta de teste
+
+A investigação documental e a implementação da modalidade adicional foram aprovadas em 22/12/2026. Checkout Pro — Orders e OAuth centralizado continuam como arquitetura prioritária do PetMi Recebe.
+
+A modalidade adicional usa OAuth centralizado com PKCE S256 e envia `test_token=false` na troca e na renovação. A modalidade TEST continua enviando `test_token=true` e mantém as proteções anteriores, inclusive a recusa de `live_mode=true` e de token iniciado por `APP_USR-`.
+
+#### Proteções implementadas
+
+| Exigência | Implementação |
+|---|---|
+| User ID OAuth | Precisa ser exatamente `3818300685`. |
+| `GET /users/me` | Precisa retornar exatamente `3818300685`, com o token somente em memória antes da persistência. A consulta é repetida antes de cada operação financeira. |
+| Tag `test_user` | Precisa estar presente nas tags. O apelido iniciado por `TESTUSER` não substitui a tag nesta modalidade. |
+| Site | `site_id` precisa ser `MLB`. |
+| Aplicação PetMi Recebe | Client ID e Application ID configurados precisam ser `2248348805013639`. A requisição OAuth precisa usar esse Client ID. O Client ID embutido no access token, conforme a composição descrita na referência OAuth, também precisa ser `2248348805013639`. O User ID embutido precisa ser `3818300685`. |
+| Contas reais e identidades divergentes | São bloqueadas quando falta a tag `test_user`, quando o identificador difere ou quando `GET /users/me` falha. |
+| Billing | Variáveis do billing no `.env` do laboratório continuam recusadas. Uma credencial igual a `MERCADOPAGO_ACCESS_TOKEN`, quando esse valor estiver disponível para comparação, ou igual ao Access Token histórico do laboratório, é recusada. |
+| Arquivos separados | A modalidade TEST permanece em `out/oauth-vendedor.json`. A modalidade adicional usa `out/oauth-vendedor-producao-conta-teste.json`, com a modalidade, a origem `oauth_centralizado_test_token_false` e o Client ID registrados. |
+| Autorizações independentes | `HUB_RECEBE_MP_POC_EXECUCAO_OAUTH_PRODUCAO_CONTA_TESTE` libera somente a autorização OAuth da modalidade adicional. `HUB_RECEBE_MP_POC_EXECUCAO_ORDERS_PRODUCAO_CONTA_TESTE` libera a criação e a consulta de Orders dessa modalidade e permanece vazia. As liberações da modalidade TEST não liberam a modalidade adicional. Cancelamento e reembolso continuam bloqueados na modalidade adicional. |
+| Mistura e fallback | Credencial iniciada por `TEST-` é recusada na modalidade adicional. Credencial iniciada por `APP_USR-` é recusada na modalidade TEST. Credenciais iguais nos dois arquivos são recusadas. Se a credencial da modalidade escolhida estiver ausente, a outra modalidade não é usada. |
+| Prefixo e `live_mode` | Na modalidade adicional, esses valores são registrados. `live_mode` ausente, `true` ou `false` não decide sozinho a aceitação. A identidade da conta decide. |
+| Application ID da Order | O valor esperado continua `2248348805013639`. O bloqueio de divergência ou ausência permanece. |
+| Webhooks | Notificações com `live_mode=true` continuam recusadas. |
+
+A URL de autorização registra a modalidade na autorização pendente. O callback usa essa modalidade para escolher `test_token` e o arquivo de destino.
+
+#### Coexistência das credenciais
+
+A [documentação de gerenciamento de tokens](https://www.mercadopago.com.br/developers/en/docs/security/oauth/management) lista como causas de invalidação a expiração, a troca de senha, a revogação da autorização entre o vendedor e a aplicação, a atualização de credenciais por prevenção a fraude, a limpeza de sessão do usuário e a eliminação da aplicação. A revogação da autorização apaga todos os tokens e concessões temporárias associados.
+
+Essa documentação não informa se uma nova autorização OAuth da mesma combinação de aplicação e vendedor invalida ou substitui os tokens emitidos anteriormente. A referência OAuth informa que o refresh token só pode ser usado uma vez.
+
+O comportamento da coexistência ainda não foi observado, porque a nova autorização da modalidade adicional não foi concluída. Antes de gerar a URL, o laboratório registrou as impressões digitais da credencial TEST vigente em `out/coexistencia-modalidades-oauth.json`, sem armazenar os tokens nesse registro. Depois do callback, a comparação local verifica se o arquivo da modalidade TEST permaneceu inalterado. A validade remota da credencial TEST poderá ser consultada com `oauth:coexistencia --executar`, por `GET /users/me`. Não há fallback automático entre as modalidades.
+
+#### Renovação e retenção
+
+A política de retenção aprovada foi aplicada.
+
+- A credencial TEST vigente foi conferida antes do descarte: usuário `3818300685`, identidade confirmada, refresh token presente e permissão `0600`.
+- `out/oauth-vendedor-antes-renovacao.json` e `out/oauth-vendedor-refresh-anterior.json` foram sobrescritos e removidos.
+- Durante uma renovação, a cópia das credenciais anteriores existe somente enquanto a renovação está em andamento e é removida ao final.
+- O comando `oauth:renovar-token-anterior` e as renovações simultâneas estão bloqueados.
+- As impressões digitais dos refresh tokens utilizados ficam registradas para impedir reutilização. Os refresh tokens em si não são guardados nesse registro.
+- Se a renovação não devolver um novo refresh token, o refresh token anterior não é mantido para reutilização, e a próxima renovação exige nova autorização.
+- Se o Mercado Pago responder à renovação e a validação ou a persistência local falhar, o laboratório registra que é necessária uma nova autorização OAuth daquela modalidade. O mesmo ocorre quando a chamada termina sem resposta confirmada ou quando a renovação é recusada com `invalid_grant`.
+
+#### Testes locais
+
+`npm test`: 52 testes aprovados, sem falhas. `npm run typecheck`: aprovado.
+
+Os testes da modalidade adicional cobrem conta de teste com identidade correta, conta real com prefixo `APP_USR`, conta sem a tag `test_user`, User ID divergente, outro site, `live_mode` ausente, `true` e `false`, credencial do billing, mistura entre modalidades, operação financeira sem autorização explícita, nova validação de identidade antes da operação financeira, aplicação diferente da PetMi Recebe, falha de persistência após rotação do refresh token e descarte das cópias antigas.
+
+#### Nova autorização preparada
+
+Em 22/12/2026, às 17:22, foi gerada uma URL de autorização da modalidade `producao-conta-teste` para a conta vendedora de teste `3818300685`, com Client ID `2248348805013639` e PKCE S256. O receptor local e o túnel estavam acessíveis no momento da geração. A autorização manual e a validação da identidade continuam pendentes. Nenhuma credencial da modalidade adicional foi salva. Nenhuma Order foi criada.
+
+Duas URLs anteriores dessa modalidade foram substituídas. A primeira foi gerada às 17:21:28, enquanto o receptor estava indisponível. A segunda foi gerada às 17:21:57, e a autorização pendente correspondente deixou de existir depois da execução seguinte dos testes locais.
+
+#### Retorno da autorização das 17:27
+
+Às 17:27, o callback da modalidade `producao-conta-teste` chegou ao laboratório. A troca com `test_token=false` e Client ID `2248348805013639` retornou HTTP 200, access token iniciado por `APP_USR` e `live_mode=true`.
+
+O `user_id` do OAuth foi `3821071960`. `GET /users/me` retornou HTTP 200, `id=3821071960`, nome LADYBUG CARE LTDA, site `MLB` e tags `user_product_seller`, `business`, `messages_as_seller` e `normal`, sem a tag `test_user`.
+
+A credencial foi recusada porque a identidade não era `3818300685` e a conta não tinha a tag `test_user`. Ela não foi salva. A autorização pendente foi encerrada após essa recusa. Ao abrir novamente o endereço do callback, a página informou que não havia autorização OAuth pendente.
+
+O arquivo local da credencial TEST da conta `3818300685` permaneceu inalterado. A validade remota dessa credencial ainda não foi consultada.
+
+Às 17:28, foi gerada uma nova URL da modalidade `producao-conta-teste` para nova autorização manual com a conta vendedora de teste `3818300685`. Nenhuma Order foi criada.
+
+#### Autorização concluída às 17:30
+
+A página de retorno informou: “Conta de teste conectada ao laboratório na modalidade de credenciais de produção de conta de teste. Você pode fechar esta página.”
+
+| Verificação | Resultado |
+|---|---|
+| Troca do código | HTTP 200, `grant_type=authorization_code`, `test_token=false`, `code_verifier` do PKCE presente, Client ID `2248348805013639` |
+| `user_id` do OAuth | `3818300685` |
+| Prefixo do access token | `APP_USR` |
+| `live_mode` na resposta OAuth | `true` |
+| `GET /users/me` | HTTP 200; `id=3818300685`; apelido `TESTUSER2597046250865307906`; tags `user_product_seller`, `test_user`, `normal`; `site_id=MLB`; `country_id=BR` |
+| Client ID e User ID embutidos no access token | `2248348805013639` e `3818300685` |
+| Refresh token | Presente |
+| Persistência | `out/oauth-vendedor-producao-conta-teste.json`, permissão `0600`, modalidade `producao-conta-teste` |
+| Credencial TEST | Permanece em `out/oauth-vendedor.json`, com prefixo `TEST` e conteúdo local inalterado |
+| Operações financeiras | Continuam sem autorização específica |
+| Evidências | `out/evidencias/2026-12-22T20-30-58-526Z-oauth-troca-vendedor-producao-conta-teste.json` e `out/evidencias/2026-12-22T20-30-58-711Z-preflight-identidade-vendedor-producao-conta-teste.json` |
+
+A credencial da modalidade adicional foi aceita pela identidade da conta de teste. O prefixo `APP_USR` e `live_mode=true` foram registrados e não foram usados como prova de sandbox.
+
+Às 17:31, `GET /users/me` feito com a credencial TEST anterior retornou HTTP 200 e `id=3818300685`. Depois da nova autorização da mesma aplicação e da mesma conta vendedora, a credencial TEST continuou aceita nessa consulta de identidade. As duas credenciais ficaram salvas em arquivos separados, com access tokens e refresh tokens diferentes. A validade do refresh token da modalidade TEST para uma nova renovação não foi testada. Não há fallback automático entre as modalidades.
+
+#### Primeira Order com a modalidade `producao-conta-teste`
+
+A autorização OAuth dessa modalidade e a primeira criação de Order no sandbox foram aprovadas em 22/12/2026.
+
+Antes do envio, `GET /users/me` retornou HTTP 200, `id=3818300685`, apelido `TESTUSER2597046250865307906`, tags `user_product_seller`, `test_user` e `normal`, e `site_id=MLB`. A credencial salva registra Client ID `2248348805013639`, e o access token contém esse Client ID e o User ID `3818300685`. A credencial da Ladybug Care Ltda, User ID `3821071960`, permaneceu recusada e não foi usada.
+
+A tentativa anterior, feita com a credencial TEST, estava registrada como recusada com HTTP 401 e `invalid_credentials`. Não havia tentativa pendente, resultado ambíguo nem Order bloqueada por Application ID.
+
+A autorização financeira temporária `HUB_RECEBE_MP_POC_EXECUCAO_ORDERS_PRODUCAO_CONTA_TESTE` foi ativada somente para criação e consulta de Orders dessa modalidade.
+
+Às 17:33, `POST /v1/orders` foi enviado com a credencial da modalidade adicional.
+
+| Verificação | Resultado |
+|---|---|
+| Verificação prévia | `GET /users/me` HTTP 200, conta `3818300685`, tag `test_user`, site `MLB` |
+| Corpo enviado | `type=online`, `processing_mode=manual`, `total_amount=1.00`, sem objeto `payer` e sem `marketplace_fee` |
+| External reference | `recebe_poc_order_ac10a47d1b044e038cea` |
+| Chave de idempotência | `0bd25b7e-0303-4c01-83c8-d2ef03c6ba36`, registrada antes do envio |
+| Resposta | HTTP 201 |
+| Order | `ORDTST01MAFQB3TNFZB6G4QCMM129EJX` |
+| `integration_data.application_id` | `2248348805013639`, igual ao Application ID esperado da PetMi Recebe |
+| `user_id` | `3818300685` |
+| Valor e moeda | `1.00`, `BRL` |
+| Status | `created` |
+| External reference retornada | `recebe_poc_order_ac10a47d1b044e038cea` |
+| URL de checkout | `https://www.mercadopago.com.br/checkout/v1/redirect?order_id=ORDTST01MAFQB3TNFZB6G4QCMM129EJX&pref_id=3818300685-276f2283-9e48-4c5e-9aa8-e0a0a58ffe5a` |
+| Comissão e taxas | A resposta não trouxe `marketplace_fee`, `fees`, `fee_details`, `charges` nem `transactions` |
+| Meios de pagamento e pagador | A resposta não trouxe `payment_method` nem `payer` |
+| Consulta | `GET /v1/orders/ORDTST01MAFQB3TNFZB6G4QCMM129EJX` HTTP 200, com os mesmos identificadores, valor, moeda, status, referência e Application ID |
+| Evidências | `out/evidencias/2026-12-22T20-33-31-790Z-order-criar.json` e `out/evidencias/2026-12-22T20-33-36-986Z-order-consultar.json` |
+
+A API aceitou a criação sem `payer.email` e sem o objeto `payer`. A segunda tentativa com o e-mail da conta compradora de teste não foi necessária.
+
+A ausência de campos de comissão na resposta não comprova o recebimento direto pelo vendedor. Essa confirmação depende do pagamento de teste e da consulta financeira posterior.
+
+Depois da consulta, `HUB_RECEBE_MP_POC_EXECUCAO_ORDERS_PRODUCAO_CONTA_TESTE` foi desativada. Uma nova consulta nessa modalidade foi bloqueada por falta de autorização explícita. O cancelamento nessa modalidade também permaneceu bloqueado. Nenhum pagamento, cancelamento ou reembolso foi realizado. O bloqueio de webhooks com `live_mode=true` permaneceu.
+
+Os testes locais terminaram com 52 testes aprovados em três execuções consecutivas, e o typecheck passou. Uma execução imediatamente anterior registrou uma falha, que não se repetiu nas execuções seguintes. O primeiro pagamento de teste aguarda aprovação.
+
+#### Validação manual do checkout e preparação do primeiro pagamento
+
+A avaliação manual do checkout da Order `ORDTST01MAFQB3TNFZB6G4QCMM129EJX` foi registrada em 22/12/2026, sem pagamento.
+
+| Observação | Resultado |
+|---|---|
+| Sessão autenticada e sessão deslogada | O checkout foi aberto manualmente nas duas condições |
+| Sessão deslogada, cartão | O Mercado Pago permitiu selecionar cartão e avançar ao formulário de pagamento sem exigir criação de conta |
+| E-mail do comprovante na sessão deslogada | Informado pelo próprio comprador no checkout |
+| Sessão deslogada, Pix | A opção Pix não apareceu. Essa limitação fica registrada para investigação posterior |
+| Pagamento | Não realizado nesta avaliação |
+
+Às 17:39, a Order existente foi consultada de novo. `GET /users/me` confirmou a conta `3818300685` com a tag `test_user`. A consulta retornou HTTP 200, status `created`, valor `1.00`, moeda `BRL`, `user_id=3818300685`, `application_id=2248348805013639` e a mesma referência externa. A Order continuava válida e sem pagamento. A evidência está em `out/evidencias/2026-12-22T20-39-30-498Z-order-consultar.json`.
+
+O receptor local e o túnel HTTPS permaneceram ativos. O webhook continua recusando notificação com `live_mode=true`, inclusive quando a assinatura confere. Notificações recusadas continuam registradas em `out/webhooks.jsonl`, com `production_notification` e `signature_valid`. Até essa preparação, não havia notificação do Mercado Pago para essa Order.
+
+A modalidade adicional passou a permitir, com autorização financeira explícita, as consultas `pagamento:consultar`, `pagamento:buscar` e `merchant-order:consultar`. Cancelamento, reembolso e pagamento automático continuam bloqueados. Depois do pagamento manual, a verificação prevista é: destinatário, valor bruto, valor líquido, taxas, comissão, status e identificador da transação.
+
+Durante a preparação, a autorização financeira temporária ficou ativa por alguns segundos para a consulta da Order. Nesse intervalo, um teste local executou `order:criar` contra o laboratório real e criou uma segunda Order, `ORDTST01MAFQP3DMH61GAQ39PVW1GENQ`, de R$ 1,00, status `created`, `user_id=3818300685` e `application_id=2248348805013639`. Essa criação não foi solicitada. A Order adicional não foi paga, cancelada nem reembolsada. O teste deixou de chamar criação de Order. A autorização financeira foi desativada em seguida. O primeiro pagamento de teste deve usar somente a Order `ORDTST01MAFQB3TNFZB6G4QCMM129EJX`.
+
+#### Verificação após o aviso de conclusão do pagamento
+
+Às 17:41, depois do aviso de que o pagamento manual havia terminado, a Order `ORDTST01MAFQB3TNFZB6G4QCMM129EJX` foi consultada de novo. `GET /users/me` confirmou a conta `3818300685` com a tag `test_user`. A Order continuou com status `created`, valor `1.00`, moeda `BRL`, sem transação e sem alteração de `last_updated_date`. A busca `GET /v1/payments/search` pela referência `recebe_poc_order_ac10a47d1b044e038cea` retornou HTTP 200 e nenhum pagamento. A consulta foi repetida às 17:42, com o mesmo resultado.
+
+A Order adicional `ORDTST01MAFQP3DMH61GAQ39PVW1GENQ` também permaneceu `created`, e a busca pela referência dela não encontrou pagamento.
+
+O receptor e o túnel continuaram ativos. `out/webhooks.jsonl` permaneceu com 13 registros, todos anteriores e sem notificação do Mercado Pago para essas Orders. Não houve notificação recusada por `live_mode=true` nesta etapa. A proteção do webhook não foi alterada.
+
+Destinatário, valor líquido, taxas, comissão e identificador da transação não puderam ser verificados, porque nenhum pagamento foi localizado. A autorização financeira foi desativada depois dessas consultas. Nenhum pagamento, cancelamento ou reembolso foi executado pelo laboratório.
+
+#### Nova tentativa manual e tela de erro do checkout
+
+Às 17:50, depois de uma nova tentativa manual, a Order `ORDTST01MAFQB3TNFZB6G4QCMM129EJX` foi consultada outra vez. O status continuou `created`, `last_updated_date` permaneceu `2026-12-22T20:33:31.489Z`, e a busca de pagamentos pela referência continuou sem resultado. Nenhum webhook novo chegou.
+
+A pessoa que fez o teste informou que, depois de confirmar o pagamento, o checkout cai na tela com a ilustração de um plugue desconectado. Essa tela não registrou pagamento na Order.
+
+Às 17:52, a pessoa informou que preencheu o e-mail no campo do checkout “adicionar email pra enviar comprovante” e que o fluxo continuou como convidado. A consulta seguinte manteve a Order `created`, sem pagamento e sem webhook novo. A resposta da Order continuou sem objeto `payer`. O e-mail digitado no checkout não alterou o status da Order.
+
+A [documentação de compra de teste com cartões](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/integration-test/test-purchase-with-card) orienta pagar sem sessão no Mercado Pago e, se o checkout pedir e-mail, informar um endereço válido. O fluxo como convidado, com e-mail de comprovante, corresponde a essa orientação.
+
+A Order foi criada sem objeto `payer` e sem `payer.email`. A [documentação de criação de order](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/create-order) e a [referência de criação](https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-pro/create-order/post) informam que `payer.email` é obrigatório em todas as orders de Checkout Pro. A API aceitou a criação sem esse campo. O e-mail informado depois, no checkout, não substituiu esse campo na consulta da Order. Continua sem comprovação se a falha vem da ausência de `payer.email` na criação.
+
+A Order também foi criada sem URLs de retorno e sem URL de notificação. As URLs de retorno são opcionais e explicam o redirecionamento depois do pagamento. Elas não comprovam, sozinhas, a falha observada.
+
+Nenhuma Order nova foi criada nesta verificação. Uma nova Order com o e-mail da conta compradora de teste depende de aprovação específica.
+
+#### Investigação controlada da falha do checkout
+
+A investigação foi feita em 22/12/2026, sem tratar a ausência de `payer.email` como causa já comprovada.
+
+Fatos comprovados:
+
+| Fato | Evidência |
+|---|---|
+| A Order original foi criada sem `payer` e a API respondeu HTTP 201 | `out/evidencias/2026-12-22T20-33-31-790Z-order-criar.json` |
+| O checkout abriu e permitiu cartão como convidado | Avaliação manual registrada anteriormente |
+| O e-mail da conta compradora de teste foi informado no campo de comprovante | Relato da pessoa que fez o teste |
+| Depois da confirmação, o checkout mostrou a tela do plugue desconectado | Relato e imagem enviados pela pessoa que fez o teste |
+| A mesma Order também não concluiu o pagamento com a sessão da conta compradora de teste | Relato posterior da pessoa que fez o teste |
+| A Order original permaneceu `created`, sem transação, e a busca de pagamentos ficou vazia | Consultas até 17:57 |
+| A Order acidental `ORDTST01MAFQP3DMH61GAQ39PVW1GENQ` também permaneceu `created` e sem pagamento | Consulta às 17:57 |
+| Nenhum webhook novo chegou | `out/webhooks.jsonl` continuou com 13 registros |
+| O cartão, o vencimento, o código de segurança, o titular `APRO` e o CPF usados correspondem aos dados oficiais de teste | [Compra de teste com cartões](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/integration-test/test-purchase-with-card) e [cartões de teste](https://www.mercadopago.com.br/developers/pt/docs/your-integrations/test/cards) |
+
+Documentação oficial revista:
+
+| Tema | O que a documentação informa | Classificação |
+|---|---|---|
+| `payer.email` | A [criação de order](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/create-order) e a [referência](https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-pro/create-order/post) marcam `payer.email` como obrigatório em orders de Checkout Pro | Fato documental. A API aceitou a criação sem o campo. A ausência não está comprovada como causa da tela de erro |
+| `processing_mode=manual` | É o único valor possível para Checkout Pro. Permite processar a order depois, pelo fluxo de pagamento | Fato. O valor usado é o adequado ao checkout hospedado |
+| Parâmetros obrigatórios | `type=online`, `total_amount`, `external_reference`, `processing_mode=manual` e `payer.email` | Fato documental |
+| Parâmetros opcionais | `capture_mode`, `expiration_time`, `items`, `config`, `description` e URLs de retorno | Fato documental. URLs de retorno não foram enviadas e não são obrigatórias |
+| Sandbox | A referência informa que Orders `created` duram 1 hora no sandbox quando `expiration_time` é omitido. Também informa que o e-mail de sandbox precisa conter `@testuser.com` | Fato documental |
+| Convidado | A [visão geral](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/overview) prevê pagamento sem conta Mercado Pago. A compra de teste orienta pagar sem sessão | Fato documental. A falha também ocorreu com a conta compradora autenticada |
+| Cartão de teste | Mastercard `5480 8328 0103 3311`, vencimento `11/30`, código `123`, titular `APRO`, CPF `12345678909` | Fato. Os dados usados são compatíveis |
+| Tela do plugue | A documentação revista não descreve essa tela nem a associa a um código de erro | Ausência de causa documentada |
+| OAuth centralizado | A trilha de Checkout Pro — Orders descreve Access Token da aplicação. A documentação de marketplace diz que Checkout Pro usa o Access Token do vendedor obtido por OAuth. Não há, nessas páginas, uma limitação explícita que impeça o pagamento de uma Order criada com token OAuth de conta de teste | Hipótese em aberto. A criação com OAuth já foi aceita |
+
+Hipóteses ainda não comprovadas:
+
+- ausência de `payer.email` na criação;
+- limitação do pagamento quando a Order foi criada com credencial OAuth da modalidade `producao-conta-teste`;
+- falha interna do checkout depois da confirmação, sem registro na Order;
+- expiração da Order. Às 17:57 a Order original ainda estava `created`, cerca de 24 minutos depois da criação.
+
+A investigação não encontrou parâmetro incompatível que impedisse o teste comparativo. `processing_mode`, URLs de retorno e os demais parâmetros foram mantidos.
+
+Antes da nova Order, as autorizações da modalidade adicional foram separadas em consulta, criação, cancelamento e reembolso. A autorização combinada antiga deixou de liberar operações. Testes automatizados passaram a ser bloqueados antes de qualquer chamada externa, mesmo com autorização manual ativa. Os testes passaram a rodar em série. Uma execução paralela falhou porque o arquivo `out/oauth-pendente.json` desapareceu durante o teste de PKCE; essa corrida entre testes que compartilham `out/` é a causa encontrada para a falha intermitente. Depois da execução em série, três execuções seguidas tiveram 53 testes aprovados, e o typecheck passou.
+
+Às 17:58 foi criada uma única Order comparativa, com os mesmos parâmetros da Order original e com `payer.email` da conta compradora de teste.
+
+| Campo | Resultado |
+|---|---|
+| Order | `ORDTST01MAFRR0FAZ1HY1ATBWB4402CH` |
+| Resposta | HTTP 201 |
+| Valor e moeda | `1.00` `BRL` |
+| Status | `created` |
+| `user_id` | `3818300685` |
+| `application_id` | `2248348805013639` |
+| `processing_mode` | `manual` |
+| Referência | `recebe_poc_order_5b840c554df140d4a81a` |
+| Idempotência | `f48de21f-29b8-44ec-bfcc-0e709eb85849` |
+| `payer.email` enviado | e-mail da conta compradora de teste, domínio `@testuser.com` |
+| Consulta | HTTP 200, mesmos identificadores, sem objeto `payer` na resposta |
+| Checkout | `https://www.mercadopago.com.br/checkout/v1/redirect?order_id=ORDTST01MAFRR0FAZ1HY1ATBWB4402CH&pref_id=3818300685-964ec41b-b649-4ac4-8180-045162f94b50` |
+| Evidências | `out/evidencias/2026-12-22T20-58-02-998Z-order-criar.json` e `out/evidencias/2026-12-22T20-58-09-161Z-order-consultar.json` |
+
+A resposta trouxe `client_token`. Esse valor foi omitido das evidências e a sanitização passou a ocultá-lo. As autorizações de consulta e criação foram desativadas depois da consulta. Nenhum pagamento, cancelamento ou reembolso foi executado. O próximo passo é o pagamento manual como convidado dessa Order comparativa.
+
+#### Resultado do pagamento manual da Order comparativa
+
+Às 18:13, a pessoa que fez o teste informou que o checkout da Order comparativa continuou mostrando o ícone de desconectado. A consulta das 18:14 confirmou:
+
+| Order | Status | `last_updated_date` | Pagamento |
+|---|---|---|---|
+| `ORDTST01MAFRR0FAZ1HY1ATBWB4402CH` | `created` | igual à criação, `2026-12-22T20:58:02.617Z` | busca pela referência `recebe_poc_order_5b840c554df140d4a81a` retornou zero resultados |
+| `ORDTST01MAFQB3TNFZB6G4QCMM129EJX` | `created` | igual à criação | sem alteração |
+| `ORDTST01MAFQP3DMH61GAQ39PVW1GENQ` | `created` | igual à criação | sem alteração |
+
+Nenhum webhook novo chegou. A inclusão de `payer.email` na criação não alterou o resultado do checkout. A ausência desse campo deixa de ser hipótese suficiente para explicar a falha. As demais hipóteses permanecem abertas: credencial OAuth da modalidade `producao-conta-teste`, falha do checkout depois da confirmação e configuração da aplicação. Nenhum cenário novo foi executado.
+
+#### Mudança da linha de investigação, sem nova Order
+
+Em 22/12/2026, a criação de novas Orders foi interrompida. O pagamento falhou em três cenários: Order sem `payer.email` com comprador convidado; a mesma Order com a conta compradora de teste autenticada; e Order com `payer.email` com comprador convidado. Em todos, o checkout mostrou o ícone de plugue desconectado depois da confirmação, sem criar transação, alterar a Order ou enviar webhook. A ausência de `payer.email` deixa de ser hipótese principal.
+
+Nenhuma Order ou Preference nova foi criada. Nenhuma credencial nova foi obtida. Nenhum pagamento, cancelamento ou reembolso foi executado. As autorizações financeiras da modalidade adicional permaneceram vazias.
+
+##### Diagnóstico do navegador
+
+O procedimento abaixo identifica a requisição que falha, sem exportar HAR e sem armazenar cartão, cookie, token ou credencial.
+
+1. Usar somente janela anônima e conta de teste. Não entrar com conta real.
+2. Abrir o Chrome DevTools antes de confirmar o pagamento. Na aba Network, marcar Preserve log e filtrar Fetch/XHR. Na aba Console, observar somente mensagens de erro.
+3. Abrir o checkout de uma Order já existente, se ela ainda estiver `created` e dentro da validade de sandbox. Não criar Order nova para esta captura.
+4. Depois do ícone de desconectado, localizar a última requisição com status diferente de sucesso, ou a navegação para uma URL de erro. Relatos públicos associam uma tela genérica de falha do Checkout Pro ao caminho `/checkout/v1/payment/redirect/.../fatal/`. Essa associação é hipótese até a captura confirmar o caminho.
+5. Anotar somente: caminho do endpoint, sem query string; método HTTP; status HTTP; código e mensagem de erro depois de sanitizar; e request ID ou correlation ID, se o header ou o corpo trouxer `x-request-id`, `x-correlation-id` ou `router-request-id`.
+6. Não copiar corpo da requisição, headers `Authorization` ou `Cookie`, número de cartão, CVV, validade, token, `client_token` ou e-mail. Não usar Save all as HAR.
+7. Encerrar a captura e enviar apenas os cinco campos sanitizados.
+
+A Order comparativa `ORDTST01MAFRR0FAZ1HY1ATBWB4402CH` foi criada às 17:58. A referência oficial informa validade de 1 hora no sandbox quando `expiration_time` é omitido. Essa captura só deve ocorrer se a Order ainda estiver válida. As Orders anteriores já ultrapassaram essa janela.
+
+##### Documentação e relatos
+
+| Tema | O que a fonte informa | Classificação |
+|---|---|---|
+| Checkout Pro — Orders | A [criação de order](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/create-order) autentica com o Access Token da aplicação e exemplifica credencial de teste. `processing_mode=manual` é o valor de Checkout Pro. A resposta devolve `checkout_url`. | Fato documental. A criação com o token OAuth da modalidade adicional já foi aceita. O pagamento não foi concluído. |
+| Orders e credencial de teste | A [referência de criação](https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-pro/create-order/post) recusa credencial de teste e orienta usar credenciais de produção de usuários de teste no sandbox. | Fato. A modalidade TEST já recebeu HTTP 401 `invalid_credentials`. |
+| Credencial `APP_USR` | A [documentação de credenciais](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/resources/credentials) informa que o Access Token de teste dessas integrações começa com `APP_USR`. O prefixo não distingue teste de produção. | Fato. A modalidade adicional obteve `APP_USR` com `live_mode=true` para a conta `3818300685`. |
+| Conta de teste | A [compra de teste](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/integration-test/test-purchase-with-card) orienta pagar sem sessão no Mercado Pago. A página de [contas de teste](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/resources/your-integrations/test/accounts) informa que a conta de teste não acessa Credenciais nem Qualidade da integração. | Fato. O vendedor de teste não consulta o painel de credenciais da aplicação. |
+| OAuth de terceiros | A [introdução ao OAuth](https://www.mercadopago.com.br/developers/pt/docs/security/oauth/introduction) reserva o authorization code para agir em nome de terceiros. | Fato documental. |
+| Marketplace | A [criação da configuração de Split](https://www.mercadopago.com.br/developers/pt/docs/split-payments/split-1-1/integration-configuration/create-configuration) pede modelo Marketplace para o vendedor autorizar a aplicação. A [integração do checkout](https://www.mercadopago.com.br/developers/pt/docs/split-payments/split-1-1/integration-configuration/integrate-marketplace) usa o token OAuth do vendedor e exemplifica Checkout Pro com Preferences e `marketplace_fee`. | Fato documental para Split. Não há, nessas páginas, prova de que Orders com OAuth e sem comissão conclui o pagamento. |
+| Modelo da aplicação | [Dados da integração](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-preferences/additional-content/your-integrations/application-details) exibem o modelo da integração quando o produto oferece essa opção. URL de redirecionamento é pedida quando a integração é Marketplace ou usa authorization code. | Fato documental. O laboratório não registrou o modelo escolhido na criação da aplicação PetMi Recebe. |
+| Tela do plugue | A documentação oficial revista não descreve essa tela. A discussão pública [Checkout Pro: It's painfully hard to test](https://github.com/mercadopago/sdk-js/discussions/62) registra falha genérica do checkout de teste, inclusive um relato de 2025 em que o token OAuth do vendedor falhou no sandbox e a credencial da própria conta da aplicação concluiu o pagamento. | Relato técnico, não documentação oficial. Não comprova a causa neste laboratório. |
+| Qualidade e homologação | A [qualidade da integração](https://www.mercadopago.com.br/developers/pt/docs/integration-quality) mede aplicações com pagamento de credencial produtiva. Não foi encontrada exigência oficial de homologação prévia para o checkout de teste. | Ausência de requisito documentado para esta falha de sandbox. |
+
+A configuração da aplicação como integração para a própria conta pode interferir. A documentação de Split pede modelo Marketplace para operar em nome de vendedores. O OAuth da conta `3818300685` e a criação da Order foram aceitos, então o modelo atual não impediu a autorização nem a criação. Continua sem comprovação se esse modelo impede o pagamento hospedado. A conferência do campo **Modelo da integração**, em Dados da integração, é somente leitura e não altera a aplicação.
+
+##### Testes de controle propostos, sem execução
+
+Preferences permanece ferramenta de diagnóstico. Ela não substitui Orders na arquitetura definitiva.
+
+| Teste | O que isola | Condição atual |
+|---|---|---|
+| Captura do DevTools na Order já criada | A requisição que falha depois da confirmação | Não cria recurso. Depende da Order comparativa ainda válida. |
+| Conferência do modelo da aplicação | Se a aplicação está como integração para a própria conta ou como Marketplace | Somente leitura. Não altera o painel. |
+| B. Preferences com a credencial OAuth já validada da conta `3818300685` | Se a falha acompanha o OAuth mesmo fora de Orders | O laboratório ainda não libera `preferencia:criar` na modalidade adicional. Não usar `sandbox_init_point`. Não enviar `marketplace_fee`. |
+| A. Orders com credencial própria da conta vendedora de teste, sem OAuth | Se a falha pertence ao OAuth centralizado | Orders já recusou a credencial TEST. A conta de teste não acessa o painel de credenciais. A credencial da conta real dona da aplicação continua bloqueada. |
+
+Sequência com maior capacidade de identificar a causa:
+
+1. Captura sanitizada do DevTools, se a Order comparativa ainda estiver válida.
+2. Conferência somente leitura do modelo da aplicação.
+3. Teste B, depois de autorização específica e de liberação diagnóstica de Preferences nessa modalidade.
+4. Teste A, somente se existir credencial própria da conta de teste que Orders aceite, sem usar conta real e sem fallback para a credencial da aplicação dona.
+
+Interpretação prevista, ainda não observada:
+
+| Resultado | Leitura |
+|---|---|
+| B falha como Orders | A falha não fica restrita à API de Orders. OAuth, modelo da aplicação ou sandbox passam à frente. |
+| B conclui e Orders continua falhando | A falha fica associada ao checkout de Orders. |
+| A conclui e o fluxo OAuth continua falhando | O OAuth centralizado, ou o uso da aplicação em nome de terceiro, passa a ser a hipótese principal. |
+| A e B falham | Sandbox ou configuração da aplicação ficam mais fortes do que a escolha entre Orders e Preferences. |
+| A não puder ser executado com credencial da conta de teste | O teste A fica bloqueado. Não substituir pela credencial da conta real. |
+
+A captura do DevTools, a conferência do modelo da aplicação e o teste A não foram executados nessa proposta. O teste B foi autorizado em seguida.
+
+#### Teste de controle B — Preferences, criação diagnóstica
+
+Em 22/12/2026, a criação de Preferences foi liberada somente como diagnóstico na modalidade `producao-conta-teste`. A autorização `HUB_RECEBE_MP_POC_EXECUCAO_PREFERENCIA_DIAGNOSTICO_PRODUCAO_CONTA_TESTE` não libera Orders, cancelamento, reembolso nem expiração de Preference. A consulta de Preference ficou na autorização de consulta. Uma segunda Preference diagnóstica fica impedida depois do registro local. Preferences continua fora da arquitetura definitiva.
+
+Às 18:09, as três Orders anteriores foram consultadas de novo. Todas continuaram `created`, com `last_updated_date` igual à criação e sem objeto de transação. As buscas de pagamento pelas referências `recebe_poc_order_ac10a47d1b044e038cea`, `recebe_poc_order_8b8ab5cea64d424c8778` e `recebe_poc_order_5b840c554df140d4a81a` retornaram HTTP 200 e zero resultados. `out/webhooks.jsonl` permaneceu com 13 registros.
+
+Em seguida foi criada uma única Preference:
+
+| Campo | Resultado |
+|---|---|
+| Requisição | `POST /checkout/preferences`, R$ 1,00, e-mail da conta compradora de teste, sem `marketplace_fee` |
+| Resposta | HTTP 201 |
+| ID | `3818300685-a93c43bf-9012-4834-8597-2b6ecf5998c1` |
+| Referência | `recebe_poc_pref_diag_b_20261222` |
+| `collector_id` | `3818300685` |
+| `client_id` | `2248348805013639` |
+| `marketplace` | `MP-MKT-2248348805013639` |
+| `marketplace_fee` | `0` |
+| `init_point` | `https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=3818300685-a93c43bf-9012-4834-8597-2b6ecf5998c1` |
+| `sandbox_init_point` | Devolvido pela API e não utilizado. A [referência de criação](https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-pro-preferences/create-preference/post) orienta usar `init_point` nos testes |
+| Consulta | HTTP 200, mesmos identificadores, `preference_expired=false` |
+| Pagamento | Busca pela referência retornou zero resultados |
+| Evidências | `out/evidencias/2026-12-22T22-09-49-380Z-preferencia-criar.json` e `out/evidencias/2026-12-22T22-09-56-561Z-preferencia-consultar.json` |
+
+O corpo enviado não incluiu `marketplace` nem `marketplace_fee`. A resposta associou a Preference ao marketplace da aplicação PetMi Recebe e devolveu comissão 0. Isso registra o comportamento da API. Não comprova o valor líquido depois de um pagamento.
+
+A [referência de criar preferência](https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-pro-preferences/create-preference/post) informa que `marketplace_fee` é a taxa cobrada pelo proprietário da aplicação, com padrão 0, e que essa propriedade só pode ser enviada se houver marketplace válido. A documentação de [Split Payments](https://www.mercadopago.com.br/developers/pt/docs/split-payments/split-1-1/integration-configuration/integrate-marketplace) descreve a divisão automática quando há comissão de marketplace e informa que a taxa do Mercado Pago sai primeiro. Com `marketplace_fee=0`, a documentação é compatível com recebimento pelo vendedor descontado apenas das taxas do provedor. A comprovação financeira depende do pagamento de teste.
+
+Os testes locais terminaram com 54 testes aprovados, e o typecheck passou. As autorizações de consulta e de Preference diagnóstica foram desativadas depois da criação e da consulta. Nenhuma Order nova foi criada. Nenhum pagamento, cancelamento ou reembolso foi executado. O próximo passo é o pagamento manual da Preference, com captura sanitizada do DevTools.
+
 ## 14. Plano de spikes
 
 ### Credenciais próprias — histórico
@@ -1312,7 +1768,7 @@ O commit local `8bb00f94` da branch `staging`, com a mensagem `checkpoint before
 | 7 | Definir se o provedor preferencial pode variar por unidade | Pendente de decisão. O suporte a provedor preferencial foi aprovado, sem definir variação por unidade. |
 | 8 | Aprovar a branch e o SHA de base | Resolvida. Aprovada a branch `feat/hub-recebe-mercadopago`, baseada no SHA `d243841d9ab67ae5881f898256cb2a2fd1c0fc51`. |
 | 9 | Decidir se o MVP adota credenciais próprias por estabelecimento | Resolvida. O MVP segue com OAuth centralizado e PKCE. A investigação sobre credenciais próprias permanece como documentação histórica, sem oferta em produção. |
-| 10 | Autorizar a implementação definitiva no Hub | Pendente. A implementação definitiva continua sem autorização. |
+| 10 | Autorizar a implementação definitiva no Hub | Parcialmente resolvida. A0 aprovada. Somente a A1 está autorizada. A2 a A9 continuam sem autorização. |
 
 A integração definitiva continua aguardando autorização posterior.
 

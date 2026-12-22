@@ -1,7 +1,19 @@
-export type TutorPaymentProviderId = 'infinitepay';
+export type TutorPaymentProviderId = 'infinitepay' | 'mercadopago';
 
 export type TutorPaymentCapability = 'checkout_link' | 'infinite_tap';
 
+export type RecebeLedgerPaymentMethod = 'pix' | 'credit_card' | 'debit_card' | 'payment_link';
+
+export function isTutorPaymentProviderId(value: unknown): value is TutorPaymentProviderId {
+  return value === 'infinitepay' || value === 'mercadopago';
+}
+
+export function ledgerNoteForProvider(provider: string | null | undefined): string {
+  if (provider === 'mercadopago') return 'Petmi Recebe / Mercado Pago';
+  return 'Petmi Recebe / InfinitePay';
+}
+
+/** Contrato InfinitePay de criação de link. Permanece específico deste adapter. */
 export type CreateCheckoutLinkInput = {
   orderNsu: string;
   amountCents: number;
@@ -46,6 +58,10 @@ export type PaymentCheckResult = {
 export interface TutorPaymentProvider {
   readonly id: TutorPaymentProviderId;
   readonly capabilities: readonly TutorPaymentCapability[];
+}
+
+export interface InfinitePayCheckoutAdapter extends TutorPaymentProvider {
+  readonly id: 'infinitepay';
   createCheckoutLink(input: CreateCheckoutLinkInput): Promise<CreateCheckoutLinkResult>;
   /** Reenvia payload canônico exact (recovery creation_unknown). */
   createCheckoutLinkFromExactPayload(opts: {

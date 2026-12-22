@@ -2,9 +2,9 @@ import { buildInfiniteTapDeeplink } from '../recebeTapLogic.js';
 import type {
   CreateCheckoutLinkInput,
   CreateCheckoutLinkResult,
+  InfinitePayCheckoutAdapter,
   PaymentCheckInput,
   PaymentCheckResult,
-  TutorPaymentProvider,
 } from './types.js';
 
 const LINKS_URL = 'https://api.checkout.infinitepay.io/links';
@@ -14,7 +14,7 @@ function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
-export class InfinitePayProvider implements TutorPaymentProvider {
+export class InfinitePayProvider implements InfinitePayCheckoutAdapter {
   readonly id = 'infinitepay' as const;
   readonly capabilities = ['checkout_link', 'infinite_tap'] as const;
 
@@ -163,9 +163,4 @@ export class InfinitePayProvider implements TutorPaymentProvider {
       raw,
     };
   }
-}
-
-export function getTutorPaymentProvider(id: 'infinitepay' = 'infinitepay'): TutorPaymentProvider {
-  if (id === 'infinitepay') return new InfinitePayProvider();
-  throw new Error(`Provedor não suportado: ${id}`);
 }

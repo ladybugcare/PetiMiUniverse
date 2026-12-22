@@ -63,6 +63,7 @@ CREATE TABLE public.hub_payments (
 CREATE TABLE public.hub_payment_intents (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   clinic_id uuid NOT NULL,
+  provider text NOT NULL DEFAULT 'infinitepay' CHECK (provider IN ('infinitepay')),
   channel text NOT NULL DEFAULT 'checkout_link' CHECK (channel IN ('checkout_link', 'infinite_tap')),
   source_type text NOT NULL CHECK (source_type IN ('comanda', 'charge_bundle')),
   source_id uuid NOT NULL,
@@ -89,6 +90,7 @@ CREATE TABLE public.hub_payment_intent_allocations (
 CREATE TABLE public.hub_payment_provider_transactions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   clinic_id uuid NOT NULL,
+  provider text NOT NULL DEFAULT 'infinitepay' CHECK (provider IN ('infinitepay')),
   intent_id uuid,
   transaction_nsu text NOT NULL,
   provider_status text NOT NULL DEFAULT 'paid',
@@ -692,6 +694,38 @@ describePg('InfiniteTap — migrations 224/225 e concorrência em PostgreSQL', (
          VALUES ('${blocked.clinic}', '${blocked.receivable}', 1, 'cash')`,
       ),
     ).toMatch(/tap_payment_unconfirmed/);
+  });
+
+  it('A1: migrations 227 e 228 preservam InfinitePay e bloqueiam link de outra origem no mesmo recebível', async () => {
+    const before = await db.query('SELECT id, status, provider FROM hub_payment_intents ORDER BY id');
+    await db.query(migration('227_hub_recebe_multiprovider_constraints.sql'));
+    await db.query(migration('228_hub_recebe_shared_receivable_guards.sql'));
+    const after = await db.query('SELECT id, status, provider FROM hub_payment_intents ORDER BY id');
+    expect(after.rows).toEqual(before.rows);
+    expect(after.rows.every((row) => row.provider === 'infinitepay')).toBe(true);
+
+    const f = await fixture();
+    const bundle = randomUUID();
+    await db.query('INSERT INTO hub_charge_bundle_items (bundle_id, receivable_id) VALUES ($1, $2)', [
+      bundle,
+      f.receivable,
+    ]);
+    await insertIntent(db, f, { channel: 'checkout_link', status: 'open' });
+    await expect(
+      insertIntent(db, f, {
+        channel: 'checkout_link',
+        sourceType: 'charge_bundle',
+        sourceId: bundle,
+        status: 'creating',
+      }),
+    ).rejects.toThrow(/mesmo recebível/);
+
+    await db.query(
+      `INSERT INTO hub_payment_intents
+        (clinic_id, provider, channel, source_type, source_id, status, order_nsu, amount_cents, items_snapshot)
+       VALUES ($1, 'mercadopago', 'checkout_link', 'comanda', $2, 'expired', $3, 100, '[]'::jsonb)`,
+      [f.clinic, randomUUID(), randomUUID()],
+    );
   });
 
   it('rollback da migration 225 remove triggers e funções', async () => {

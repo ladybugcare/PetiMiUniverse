@@ -23,6 +23,11 @@ import { enqueueRecebeInbox, pollRecebeInbox, processInboxItem } from './recebeI
 import { listOpenExceptions, resolvePaymentException } from './recebeExceptions.js';
 import { isRecebeFeatureEnabled } from './recebeFeatureFlag.js';
 import { isRecebeTapFeatureEnabled } from './recebeTapFeatureFlag.js';
+import {
+  assertRecebeMercadoPagoUnavailable,
+  isRecebeMercadoPagoFeatureEnabled,
+} from './recebeMercadoPagoFeatureFlag.js';
+import { isTutorPaymentProviderId } from './providers/types.js';
 import { maskApiKeyLast4 } from './recebeSecrets.js';
 import { createTapIntent, cancelTapIntent } from './recebeTapIntentService.js';
 import {
@@ -56,11 +61,16 @@ export const getRecebeStatus = asyncHandler(async (req: Request, res: Response) 
   const publicConfig = serializeConfigPublic(config, last4);
   const tapEnvEnabled = isRecebeTapFeatureEnabled();
   const tapClinicEnabled = publicConfig?.infinite_tap_enabled === true;
+  const mercadoPagoEnabled = isRecebeMercadoPagoFeatureEnabled();
   res.json({
     addon,
     config: publicConfig,
     tap_env_enabled: tapEnvEnabled,
     tap_enabled: tapEnvEnabled && tapClinicEnabled && publicConfig?.status === 'ready',
+    mercadopago: {
+      feature_enabled: mercadoPagoEnabled,
+      available: false,
+    },
   });
 });
 
@@ -114,6 +124,7 @@ export const postRecebeIntent = asyncHandler(async (req: Request, res: Response)
     unit_id: z.string().uuid().nullable().optional(),
     guardian_id: z.string().uuid().nullable().optional(),
     force_new: z.boolean().optional(),
+    provider: z.enum(['infinitepay', 'mercadopago']).optional(),
     customer: z
       .object({
         name: z.string().optional(),
@@ -127,11 +138,17 @@ export const postRecebeIntent = asyncHandler(async (req: Request, res: Response)
 
   try {
     await assertRecebeCreateAccess(parsed.data.clinic_id);
+    if (parsed.data.provider === 'mercadopago') {
+      assertRecebeMercadoPagoUnavailable();
+    }
     const out = await createOrReusePaymentIntent({
       clinicId: parsed.data.clinic_id,
       sourceType: parsed.data.source_type,
       sourceId: parsed.data.source_id,
       receivableIds: parsed.data.receivable_ids,
+      provider: parsed.data.provider && isTutorPaymentProviderId(parsed.data.provider)
+        ? parsed.data.provider
+        : 'infinitepay',
       description:
         parsed.data.description ||
         (parsed.data.source_type === 'comanda' ? 'Cobrança comanda' : 'Cobrança lote'),
@@ -286,6 +303,7 @@ export const postRecebeManualVerify = asyncHandler(async (req: Request, res: Res
   }
 
   const inbox = await enqueueRecebeInbox({
+    provider: 'infinitepay',
     source: 'manual_verify',
     clinicId: parsed.data.clinic_id,
     eventType: 'paid',
@@ -312,6 +330,7 @@ export const postPublicInfinitePayWebhook = asyncHandler(async (req: Request, re
   const eventType = String(payload.event || payload.type || 'paid');
   try {
     await enqueueRecebeInbox({
+      provider: 'infinitepay',
       source: 'webhook',
       payload,
       eventType,
@@ -337,7 +356,7 @@ export const postPublicInfinitePayRedirect = asyncHandler(async (req: Request, r
     capture_method: q.capture_method,
     event: 'paid',
   };
-  await enqueueRecebeInbox({ source: 'redirect', payload, eventType: 'paid' });
+  await enqueueRecebeInbox({ provider: 'infinitepay', source: 'redirect', payload, eventType: 'paid' });
   void pollRecebeInbox(3);
   res.status(200).json({ ok: true, message: 'Pagamento recebido — processando confirmação' });
 });
