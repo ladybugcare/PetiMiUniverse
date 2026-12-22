@@ -1,8 +1,13 @@
 # Discovery — PetMi Recebe + Mercado Pago
 
-**Status:** discovery para aprovação. Nenhuma funcionalidade, migration, flag, credencial ou publicação foi alterada.  
+**Status:** discovery aprovado quanto às decisões de produto, com as ressalvas da Fase 0. A Fase 0 autoriza somente a branch, a documentação e o laboratório isolado. A integração definitiva não está autorizada.
+
+**Decisão definitiva, 22/12/2026:** o MVP segue com **OAuth centralizado e PKCE**. A economia estimada do modelo de credenciais próprias não justifica a incerteza contratual nem a complexidade adicional de configuração para os clientes. A investigação sobre credenciais próprias fica preservada como documentação histórica e esse modelo não será oferecido em produção. Detalhes na seção [Decisão definitiva e histórico das credenciais próprias](#decisão-definitiva-e-histórico-das-credenciais-próprias).
+  95|
 **Data:** 22/12/2026.  
 **Base auditada:** branch `staging`, SHA `d243841d9ab67ae5881f898256cb2a2fd1c0fc51`.  
+**Branch de trabalho:** `feat/hub-recebe-mercadopago`.  
+**Laboratório:** [experiments/mercadopago-recebe-poc](../../experiments/mercadopago-recebe-poc/README.md).  
 **Escopo:** Mercado Pago como segundo provedor do add-on PetMi Recebe, para cobrança ao tutor. Distinto da assinatura SaaS do Hub, que também usa Mercado Pago.
 
 Documentos relacionados:
@@ -11,31 +16,234 @@ Documentos relacionados:
 - [HUB_RECEBE_INFINITETAP_DISCOVERY.md](./HUB_RECEBE_INFINITETAP_DISCOVERY.md)
 - [HUB_RECEBE_INFINITETAP_IMPLEMENTATION_PLAN.md](./HUB_RECEBE_INFINITETAP_IMPLEMENTATION_PLAN.md)
 - [HUB_PLATFORM_BILLING_PHASE1B_INVARIANTS.md](./HUB_PLATFORM_BILLING_PHASE1B_INVARIANTS.md)
+- [Histórico: viabilidade do modelo de credenciais próprias](../../experiments/mercadopago-recebe-poc/docs/VIABILIDADE_CREDENCIAIS_PROPRIAS.md)
+- [Histórico: plano de configuração do Mercado Pago no Hub com credenciais próprias](../../experiments/mercadopago-recebe-poc/docs/CONFIGURACAO_HUB_CREDENCIAIS.md)
+- [Configuração da aplicação, OAuth e credenciais](../../experiments/mercadopago-recebe-poc/docs/CONFIGURACAO_APLICACAO.md)
+- [Endereço HTTPS do laboratório](../../experiments/mercadopago-recebe-poc/docs/TUNEL_HTTPS.md)
+
+## Decisão definitiva e histórico das credenciais próprias
+
+### Decisões definitivas
+
+| Decisão | Definição |
+|---|---|
+| Conexão da conta | OAuth centralizado com PKCE. |
+| Aplicação Mercado Pago | Aplicação PetMi Recebe, independente da aplicação do billing SaaS. |
+| Destino do dinheiro | Recebimento diretamente na conta do estabelecimento. |
+| Comissão | Nenhuma comissão da Ladybug Labs. |
+| Checkout Pro | API de Orders. |
+| Preferences | Apenas referência histórica. |
+| Point físico | Etapa posterior. |
+| Point Tap | Fora do MVP. |
+| Credenciais próprias por estabelecimento | Investigação preservada como documentação histórica, sem oferta desse modelo em produção. |
+
+### Estado atual da Fase 0
+
+- A aplicação PetMi Recebe já foi criada no Mercado Pago Developers.
+- Produto selecionado: Checkout Pro.
+- API selecionada: Orders.
+- Nenhuma configuração adicional de OAuth ou webhook foi realizada.
+- Nenhuma credencial foi adicionada ao laboratório.
+- Nenhum túnel HTTPS foi instalado ou configurado.
+- Nenhuma cobrança foi realizada.
+
+### Proposta histórica de credenciais próprias
+
+Cada estabelecimento:
+
+- possui sua própria conta Mercado Pago;
+- cria sua própria aplicação no Mercado Pago Developers;
+- configura Checkout Pro com a API de Orders;
+- cadastra no PetMi Recebe as credenciais necessárias;
+- configura as notificações de pagamento conforme o guia disponibilizado pelo PetMi.
+
+O dinheiro é recebido diretamente na conta do estabelecimento, sem intermediação financeira ou comissão da Ladybug Labs.
+
+A aplicação **PetMi Recebe** já criada representa, nos testes, a aplicação própria de um estabelecimento.
+
+### Viabilidade técnica e contratual
+
+Tecnicamente, a documentação de criação de order do Checkout Pro usa o Access Token da aplicação, e a resposta traz `user_id` do vendedor e `integration_data.application_id`. `GET /users/me` permite identificar a conta autenticada pela credencial.
+
+Contratualmente, as fontes não trazem autorização expressa para um SaaS armazenar e usar continuamente o Access Token da aplicação de cada estabelecimento. Também não foi localizada proibição que cite esse modelo específico.
+
+| Fonte | Evidência |
+|---|---|
+| [Termos e Condições para Desenvolvedores](https://www.mercadopago.com.br/developers/pt/docs/resources/legal/terms-and-conditions), cláusula 1.3 | Inclui entre as Chaves de Acesso “aquelas compartilhadas por terceiros aos fins de realizar desenvolvimentos para essas contas”. |
+| Termos, cláusula 1.5 | Desenvolvedores utilizam ferramentas do Mercado Pago “em software próprio ou de terceiros”. |
+| Termos, cláusula 2.2 | Desenvolvedores devem manter as chaves sob sigilo e são responsáveis pelo uso delas. |
+| Termos, cláusula 7.1 | Veda acesso ou uso da API “de qualquer forma que não seja expressamente permitida”. |
+| Termos, cláusula 7.2, item A | Veda “Comercializar ou sublicenciar a API para o uso de e por terceiros” e criar aplicativo que funcione substancialmente da mesma forma que a API e oferecê-lo a terceiros. |
+| Termos, cláusula 14 | Inclui as Chaves de Acesso entre as informações confidenciais. |
+| [Credenciais](https://www.mercadopago.com.br/developers/pt/docs/your-integrations/credentials) | Access Token: “Nunca deve ser compartilhada nem exposta no frontend.” A mesma página permite compartilhar credenciais com outra pessoa que ajude na integração, pelo painel. |
+| [Mantenha suas credenciais seguras](https://www.mercadopago.com.br/developers/pt/docs/yampi/best-practices/credentials-best-practices/secure-credentials) | Recomenda remover permissões de compartilhamento quando a integração terminar. Seção “Utilize o OAuth para gerenciar credenciais de terceiros”. |
+| [Introdução ao OAuth](https://www.mercadopago.com.br/developers/pt/docs/security/oauth/introduction) | Authorization code “deve ser usado quando se for usar as credenciais para acessar um recurso em nome de terceiros”. |
+| [PrestaShop — testar pagamentos](https://www.mercadopago.com.br/developers/pt/docs/prestashop/sales-processing/integration-test) | Orienta inserir no módulo `access_token` e `public_key` da conta do vendedor. Refere-se a módulo instalado na loja. |
+
+A decisão definitiva adotou o OAuth centralizado com PKCE. A análise histórica completa está em [VIABILIDADE_CREDENCIAIS_PROPRIAS.md](../../experiments/mercadopago-recebe-poc/docs/VIABILIDADE_CREDENCIAIS_PROPRIAS.md).
+
+### Itens do fluxo principal
+
+O OAuth centralizado, PKCE, authorization code, refresh token, callback OAuth, gerenciamento e revogação de autorizações e o endereço HTTPS do laboratório fazem parte do fluxo do MVP.
+
+O código em `experiments/mercadopago-recebe-poc/src/oauth.ts`, os comandos `oauth:*`, o callback local, os spikes OA1 a OA8 e a seção 3 deste discovery pertencem ao fluxo principal.
+
+### Escopo obrigatório preservado
+
+- arquitetura multiprovedor;
+- bloqueios financeiros entre provedores e canais;
+- painel unificado de cobrança;
+- Checkout Pro via Orders;
+- conciliação financeira;
+- webhooks;
+- taxas efetivas;
+- estornos;
+- idempotência;
+- segurança e isolamento entre estabelecimentos.
+
+### Laboratório
+
+O laboratório usa como credencial das chamadas o token OAuth de teste salvo depois da autorização da conta de teste vendedora. O Access Token da aplicação, associado ao modelo histórico de credenciais próprias, não é usado. O comando com `--credenciais-proprias` é recusado.
+
+Proteções:
+
+- leitura exclusiva do `.env` do laboratório e recusa das variáveis do billing;
+- exigência de `HUB_RECEBE_MP_POC_AMBIENTE=teste` e de liberação da execução;
+- troca e renovação OAuth com `test_token=true`;
+- token OAuth salvo somente quando a resposta informa `live_mode=false`;
+- antes de salvar o token, `GET /users/me` precisa identificar conta de teste do site MLB, com a tag `test_user` ou apelido iniciado por `TESTUSER`, igual ao User ID esperado e ao `user_id` do token;
+- antes de cada consulta ou operação autenticada, inclusive criação, cancelamento e reembolso, a verificação de `GET /users/me` é repetida;
+- token salvo sem confirmação de conta de teste é recusado;
+- bloqueio da credencial que indicar produção ou conta que não seja de teste;
+- URL de autorização sempre com PKCE S256 e escopos `offline_access read write`;
+- troca do código com exigência do `code_verifier`;
+- URL de redirecionamento restrita a HTTPS, caminho `/oauth/callback` e endereço isolado do laboratório, recusando Railway, `petmi.app` e Vercel;
+- código de autorização não impresso no terminal do callback;
+- notificação de webhook com `live_mode=true` ou com `application_id` de outra aplicação recusada;
+- limite de valor e bloqueio de `marketplace_fee`;
+- bloqueio de endpoints de assinatura.
+
+A verificação de `live_mode` depois de uma operação financeira não é suficiente como proteção preventiva. Por isso, as confirmações de token de teste e de conta de teste ocorrem antes de salvar o token e antes de enviar operações.
+
+O webhook local aceita somente assinatura válida. A simulação usa `webhook:simular` e envia o payload apenas para `127.0.0.1`.
+
+Resultado da simulação local, com segredos fictícios:
+
+| Envio | Resultado |
+|---|---|
+| Assinatura válida da aplicação principal | HTTP 200 |
+| Assinatura inválida | HTTP 401 |
+| Assinatura da segunda aplicação no endpoint da primeira | HTTP 401 |
+| Assinatura da segunda aplicação no próprio endpoint | HTTP 200 |
+
+Testes do laboratório após o retorno ao OAuth: 25 aprovados. Verificação de tipos aprovada. Nenhuma chamada à API do Mercado Pago foi feita.
+
+### Túnel HTTPS
+
+O callback OAuth e a entrega externa de webhooks precisam de endereço HTTPS. A solução recomendada é o **ngrok gratuito**, com o domínio de desenvolvimento estático atribuído à conta.
+
+| Alternativa | Avaliação |
+|---|---|
+| ngrok gratuito | Recomendado. Domínio de desenvolvimento estável, sem custo e sem serviço remoto novo. O aviso exibido ao navegador pode ser dispensado clicando em **Visit** antes da autorização. |
+| Cloudflare Quick Tunnel | Gratuito e sem conta, mas o endereço muda a cada início e obrigaria a atualizar a URL de redirecionamento. |
+| Cloudflare Tunnel nomeado | Endereço estável, mas exige conta e domínio com DNS na Cloudflare. O domínio `petmi.app` usa DNS da GoDaddy. |
+| Serviço isolado no Railway | Exigiria criar serviço remoto, publicar o laboratório e manter tokens fora do computador. Pode consumir recursos e aproximar o laboratório do projeto da API de staging. Não recomendado e não criado. |
+
+ngrok e cloudflared não estão instalados. Nenhum serviço remoto foi criado. Detalhes em [TUNEL_HTTPS.md](../../experiments/mercadopago-recebe-poc/docs/TUNEL_HTTPS.md).
+
+### Configuração histórica no Hub com credenciais próprias
+
+O plano histórico está em [CONFIGURACAO_HUB_CREDENCIAIS.md](../../experiments/mercadopago-recebe-poc/docs/CONFIGURACAO_HUB_CREDENCIAIS.md). Ele não será oferecido em produção. A conexão do MVP usa os tokens OAuth descritos na seção 3.
+
+| Tema | Proposta |
+|---|---|
+| Credenciais necessárias | Access Token e assinatura secreta dos webhooks da aplicação do estabelecimento. Número da aplicação para conferência. User ID obtido por `GET /users/me`. |
+| Não necessários no MVP | Public Key, Client ID e Client Secret. |
+| Identidade | `GET /users/me`, confirmação pelo administrador, comparação com `user_id` da order e `collector_id` do pagamento. |
+| Armazenamento | AES-256-GCM do Recebe, AAD com clínica, provedor `mercadopago`, versão e finalidade. Access Token e segredo de webhook no mesmo conteúdo cifrado. |
+| Rotação | Nova versão de configuração. Credencial anterior retida para cobranças abertas enquanto continuar válida. |
+| Webhook por estabelecimento | URL com identificador aleatório da configuração. Assinatura validada com o segredo dessa configuração. |
+| Identificação nas notificações | Identificador da URL, assinatura, `user_id`, `application_id` e consulta autenticada do recurso com a credencial do mesmo estabelecimento. |
+| Uso cruzado | Credencial vinculada à clínica e à versão; mesma conta não ativa em dois estabelecimentos sem decisão; sem fallback para billing. |
+| Credencial inválida | Configuração em erro, novas cobranças bloqueadas, cobranças abertas mantidas em bloqueio e conciliação pendente. |
+| Troca com cobranças abertas | Mesma conta: continuar conciliação. Outra conta: impedir a troca até resolver cobranças abertas. |
+| Migração futura para OAuth | Origem da credencial registrada por versão, mantendo a conta recebedora. |
+
+### Estimativa histórica da comparação
+
+| Etapa | Com OAuth | Com credenciais próprias |
+|---|---|---|
+| Laboratório | 3 a 5 dias | 2 a 4 dias |
+| Generalização do Recebe | 3 a 5 dias | 3 a 5 dias |
+| Conexão da conta | OAuth: 3 a 5 dias | Credenciais próprias: 3 a 4 dias |
+| Checkout | 4 a 5 dias | 4 a 5 dias |
+| Conciliação | 3 a 4 dias | 3 a 5 dias |
+| Taxas efetivas | 2 a 3 dias | 2 a 3 dias |
+| Estornos | 2 a 3 dias | 2 a 3 dias |
+| Homologação | 3 a 4 dias | 3 a 4 dias |
+| **Total** | **23 a 34 dias** | **22 a 33 dias** |
+
+A conciliação pode exigir mais trabalho porque cada aplicação de estabelecimento tem sua própria assinatura de webhook.
 
 ## Veredito
 
 A integração é viável dentro do pipeline atual do Recebe: `intent → transação do provedor → alocação via hub_post_payment`. As tabelas já têm coluna `provider`, e a configuração já é única por clínica e provedor. O maior trabalho está em retirar o acoplamento fixo à InfinitePay, conectar a conta do estabelecimento por OAuth e generalizar os bloqueios financeiros para qualquer combinação de provedores.
 
-A API final do Checkout Pro **não está decidida**. A API de Orders documenta `marketplace_fee` e criação com token, mas a documentação consultada de criação de order mostra o token da própria aplicação. A documentação de Split Payments descreve o uso do token OAuth do vendedor no Checkout Pro clássico, por `/checkout/preferences`. A compatibilidade de Orders com OAuth de terceiros e recebimento direto, sem comissão da plataforma, precisa de spike antes da escolha.
+A aplicação **PetMi Recebe** foi criada no Mercado Pago Developers com Checkout Pro, API de Orders e ambiente de teste. Durante a criação, a API de Preferences apresentou o aviso: “Esta API será descontinuada em breve”. Por isso, **Orders é a API prioritária**, e Preferences não será a base da implementação definitiva.
+
+A referência oficial do Checkout Pro recomenda a API de Orders para novas integrações e classifica Preferences como fluxo legado. A mesma página informa que a API de Preferences continuará sendo suportada e que novas funcionalidades estarão disponíveis apenas em Orders.
+
+A compatibilidade de Orders com o token OAuth do estabelecimento, o recebimento direto e a ausência de comissão ainda precisam ser comprovados pelos spikes. O comportamento de Orders quando o tutor não tem e-mail também precisa ser observado, porque a documentação informa que `payer.email` é obrigatório. Essa limitação não autoriza exigir e-mail no cadastro do tutor nem usar e-mail fictício, e não torna Preferences a base da implementação.
 
 Point físico fica para etapa posterior. Point Tap não entra no plano enquanto não houver documentação técnica de desenvolvedor e validação da iniciação de cobrança.
 
-## Decisões propostas de produto
+## Decisões aprovadas de produto
 
-| Decisão | Proposta |
+| Decisão | Situação |
 |---|---|
-| Posição no produto | Mercado Pago é provedor do PetMi Recebe, dentro do mesmo add-on `recebe`. |
-| Conta recebedora | Cada estabelecimento conecta a própria conta Mercado Pago por OAuth. |
-| Destino do dinheiro | O pagamento do tutor vai diretamente para a conta do estabelecimento. |
-| Comissão Ladybug Labs | Nenhuma comissão sobre as transações no MVP. `marketplace_fee` ausente ou zero, confirmado no spike. |
-| Aplicação Mercado Pago | Aplicação independente da aplicação usada pelo billing SaaS, com credenciais e segredo de webhook próprios. |
-| Interface | Reutilizar o painel unificado **Cobrar — Comanda**. |
-| Vários provedores | Permitir InfinitePay e Mercado Pago conectados ao mesmo tempo, com provedor preferencial configurável. |
+| Posição no produto | Aprovado: Mercado Pago é o segundo provedor do PetMi Recebe, dentro do mesmo add-on `recebe`. |
+| Conta recebedora | Decisão definitiva: cada estabelecimento conecta a própria conta Mercado Pago por OAuth centralizado com PKCE. |
+| Destino do dinheiro | Aprovado: o pagamento do tutor vai diretamente para a conta do estabelecimento. |
+| Comissão Ladybug Labs | Aprovado: nenhuma comissão sobre as transações no MVP. `marketplace_fee` não é enviado; o spike CP14 confere ausência de comissão. |
+| Aplicação Mercado Pago | Aprovado: aplicação PetMi Recebe, independente da aplicação usada pelo billing SaaS, com credenciais e segredo de webhook próprios. Os estabelecimentos autorizam essa aplicação central por OAuth. |
+| Interface | Aprovado: reutilizar o painel unificado **Cobrar — Comanda**. |
+| Vários provedores | Aprovado: suporte a múltiplos provedores e provedor preferencial. |
+| Bloqueios financeiros | Aprovado: generalizar os bloqueios para todos os provedores e canais. |
 | Prioridade do MVP | Checkout Pro, conciliação, taxas efetivas e estornos. |
-| Point físico | Etapa posterior. |
-| Point Tap | Sem suporte assumido até documentação técnica e validação. |
+| Point físico | Aprovado: etapa posterior. |
+| Point Tap | Aprovado: fora do escopo atual. |
+| Branch e base | Aprovado: `feat/hub-recebe-mercadopago`, baseada no SHA `d243841d9ab67ae5881f898256cb2a2fd1c0fc51`. |
+| API do Checkout Pro | Orders é a API do Checkout Pro. A aplicação criada usa a API de Orders. Preferences fica apenas como referência histórica. |
+| Aplicação criada | PetMi Recebe, com Checkout Pro, API de Orders e ambiente de teste. O painel disponibiliza configuração avançada de OAuth, URL de redirecionamento, PKCE e permissões de leitura, escrita e acesso offline. |
 
-Estas decisões continuam propostas até a aprovação deste discovery.
+### Ressalvas da aprovação
+
+- Orders é a API prioritária para os spikes e para a implementação definitiva.
+- Preferences permanece apenas como referência histórica. Ela não será a base da implementação definitiva.
+- Os spikes de Orders ainda precisam confirmar OAuth de terceiros, recebimento direto, ausência de comissão e o tratamento do tutor sem e-mail.
+- Não exigir e-mail no cadastro do tutor apenas para atender uma limitação de integração, sem discutir essa decisão.
+- Não utilizar e-mails fictícios como solução de produção.
+- A generalização dos bloqueios financeiros é documentada nesta fase e não é implementada.
+- Nesta etapa estão autorizados somente a branch, a documentação e o laboratório isolado.
+- Não implementar a integração definitiva, não modificar `staging` ou `main`, não aplicar migrations remotas, não alterar flags e não interferir na homologação pendente do InfiniteTap.
+
+## Fase 0 — Laboratório isolado
+
+O laboratório fica em `experiments/mercadopago-recebe-poc/`. Ele testa as APIs do Mercado Pago sem depender do frontend, do banco de produção, do billing SaaS ou do pipeline financeiro do Recebe.
+
+| Entrega | Local |
+|---|---|
+| Instruções para criar a aplicação no Mercado Pago Developers | `experiments/mercadopago-recebe-poc/docs/CONFIGURACAO_APLICACAO.md` |
+| Preparação dos spikes | `experiments/mercadopago-recebe-poc/docs/PLANO_SPIKES.md` |
+| Proposta de generalização dos bloqueios financeiros | `experiments/mercadopago-recebe-poc/docs/ARQUITETURA_FINANCEIRA.md` |
+| Plano incremental e estimativas revisadas | `experiments/mercadopago-recebe-poc/docs/PLANO_INCREMENTAL.md` |
+| Exemplo de configuração sem valores reais | `experiments/mercadopago-recebe-poc/.env.example` |
+| Configuração da aplicação, OAuth e credenciais | `experiments/mercadopago-recebe-poc/docs/CONFIGURACAO_APLICACAO.md` |
+| Endereço HTTPS do laboratório | `experiments/mercadopago-recebe-poc/docs/TUNEL_HTTPS.md` |
+| Histórico: viabilidade das credenciais próprias | `experiments/mercadopago-recebe-poc/docs/VIABILIDADE_CREDENCIAIS_PROPRIAS.md` |
+| Histórico: plano de configuração no Hub com credenciais próprias | `experiments/mercadopago-recebe-poc/docs/CONFIGURACAO_HUB_CREDENCIAIS.md` |
+
+Os spikes ainda não foram executados. A execução depende da criação da aplicação nova e das contas de teste.
 
 ## 1. Auditoria do billing existente
 
@@ -295,6 +503,8 @@ Não é necessário novo domínio financeiro nem novo add-on.
 
 ## 3. OAuth
 
+OAuth centralizado com PKCE é o fluxo definitivo do MVP. A URL de autorização do laboratório envia `code_challenge`, `code_challenge_method=S256` e `scope=offline_access read write`. A troca envia `test_token=true` para solicitar credencial de teste.
+
 ### Fluxo
 
 Fluxo documentado: authorization code.
@@ -410,7 +620,7 @@ Documentação: [Criar e configurar uma order de pagamento](https://www.mercadop
 
 **Compatibilidade com OAuth de terceiros:** a referência inclui `marketplace_fee`, o que indica uso por marketplace. A página de criação exemplifica o access token da aplicação. A documentação de Split Payments 1:1 diz que a solução se integra a Checkout Pro, Checkout Transparente e Checkout Bricks e exige o access token de cada vendedor obtido por OAuth. O exemplo de Checkout Pro nessa documentação usa preferências. Um guia de integração do repositório `mercadopago/mercadopago-claude-marketplace` afirma que a documentação de Split Payments descreve preferências e orienta não aplicar o contrato de Orders ao marketplace. Esse guia não é documentação oficial, mas reforça a necessidade de prova.
 
-**Conclusão:** Orders é candidata, com vantagens de idempotência, cancelamento, reembolso e ciclo unificado. A compatibilidade com token OAuth do estabelecimento e ausência de comissão precisa ser comprovada em sandbox e confirmada com o Mercado Pago, se necessário.
+**Conclusão:** Orders é a API prioritária e a API selecionada na aplicação PetMi Recebe. Tem vantagens de idempotência, cancelamento, reembolso e ciclo unificado. A compatibilidade com token OAuth do estabelecimento e a ausência de comissão precisam ser comprovadas em ambiente de teste.
 
 ### Caminho B — API clássica de Preferences
 
@@ -429,7 +639,9 @@ Documentação: [Create preference](https://www.mercadopago.com.ar/developers/en
 - Reembolso por `POST /v1/payments/{id}/refunds`.
 - Notificações por tópicos `payment` e `merchant_order`.
 
-**Conclusão:** Preferences tem o vínculo documentado mais direto com OAuth de vendedor no modelo marketplace. Tem menos garantias de idempotência e cancelamento.
+**Conclusão:** Preferences é o fluxo clássico, classificado como legado. No painel de criação da aplicação, ela apresentou o aviso “Esta API será descontinuada em breve”.
+
+**Prioridade definida:** Orders é prioritária. Preferences não deve ser a base da implementação definitiva. No laboratório, os comandos de Preferences permanecem somente para comparação.
 
 ### Comparação
 
@@ -448,26 +660,45 @@ Documentação: [Create preference](https://www.mercadopago.com.ar/developers/en
 
 ### Spikes do Checkout Pro
 
-Executar com a aplicação independente do Recebe, contas de teste de vendedor e comprador, e token obtido por OAuth. Não liquidar recebíveis reais.
+Executar com o token OAuth de teste da conta vendedora de teste, autorizado pela aplicação PetMi Recebe, e com contas de teste. Não liquidar recebíveis reais. O plano está em [PLANO_SPIKES.md](../../experiments/mercadopago-recebe-poc/docs/PLANO_SPIKES.md).
 
 | ID | Spike | Critério para passar |
 |---|---|---|
-| CP1 | Orders com token OAuth do vendedor de teste, sem `marketplace_fee` | Order criada; `user_id` igual ao vendedor; `application_id` igual à aplicação do Recebe; pagamento creditado ao vendedor; nenhum valor para a conta da plataforma |
-| CP2 | Preferences com o mesmo token, sem `marketplace_fee` | Preferência criada e paga; mesmo destino do dinheiro e ausência de comissão |
+| CP1 | Orders com o token OAuth de teste da conta vendedora, sem `marketplace_fee` | Order criada; `user_id` igual à conta vendedora autorizada; `application_id` igual à aplicação PetMi Recebe; pagamento creditado a essa conta; nenhum valor para a conta da plataforma |
+| CP2 | Referência histórica: comparação com Preferences usando o mesmo token OAuth, sem `marketplace_fee` | Registrar o comportamento da preferência apenas como referência histórica |
 | CP3 | Pix | Pagamento Pix aprovado; consulta autenticada mostra status, valor e identificadores |
 | CP4 | Cartão | Crédito à vista e parcelado; débito se oferecido; meio e parcelas retornados |
 | CP5 | Checkout como convidado | Tutor sem conta Mercado Pago conclui Pix e cartão. Em Orders, verificar efeito de `payer.email` obrigatório quando o tutor não tem e-mail cadastrado |
 | CP6 | Expiração e substituição | Validade configurada respeitada; cobrança substituída deixa de aceitar pagamento ou pagamento tardio é detectado |
 | CP7 | Cancelamento | Orders: cancelamento nos status permitidos. Preferences: antecipação da expiração impede pagamento |
-| CP8 | Webhooks | Notificação chega à rota do Recebe com assinatura válida; tópicos corretos; `user_id` e `application_id` presentes; comportamento em teste confirmado |
-| CP9 | Consulta autenticada | Consulta com token do vendedor retorna a cobrança; token de outro vendedor não retorna |
+| CP8 | Webhooks | Notificação local simulada com assinatura válida é aceita e assinatura inválida é recusada. A entrega externa usa a URL HTTPS de teste do laboratório |
+| CP9 | Consulta autenticada | Consulta com o token OAuth da conta dona retorna a cobrança; token OAuth de outra conta de teste não retorna |
 | CP10 | Reembolso | Reembolso total e parcial pela API; status e valores refletidos na consulta; reembolso feito no painel Mercado Pago também aparece |
 | CP11 | Pagamento tardio | Pagamento após expiração, cancelamento local ou substituição gera evento identificável e vai para revisão |
 | CP12 | Idempotência | Repetição da mesma chave em Orders devolve a mesma order. Em Preferences, repetição e recuperação após timeout são avaliadas por busca |
 | CP13 | Taxas e liberação | Identificar onde obter taxa efetiva, líquido e data de liberação para pagamento criado por cada caminho, inclusive consulta de `/v1/payments/{id}` pelo `reference_id` |
 | CP14 | Comissão acidental | Verificar se configuração da aplicação marketplace aplica comissão mesmo sem campo enviado |
+| CP15 | Pagador com e-mail diferente do cadastro no Hub | Registrar se o pagamento é aceito quando o e-mail usado no checkout difere do e-mail enviado na criação, e qual e-mail fica registrado. Usar somente contas de teste |
+| CP16 | Identificação do recebedor efetivo | `collector_id` do pagamento e da preferência, e `user_id` da order, coincidem com o `user_id` da conta vendedora conectada |
 
-A API final será escolhida depois de CP1, CP2, CP5, CP7, CP12 e CP13.
+Casos pedidos na aprovação e onde são verificados:
+
+| Caso | Spike |
+|---|---|
+| Geração de cobrança para tutor sem e-mail cadastrado | CP5, omitindo `payer` |
+| Checkout como convidado | CP5 |
+| Pagador com e-mail diferente do cadastro no Hub | CP15 |
+| Recebimento direto pelo estabelecimento | CP1, CP2 e CP16 |
+| Ausência de comissão da plataforma | CP1, CP2 e CP14 |
+| Identificação do recebedor efetivo | CP16 |
+| Expiração, substituição e cancelamento | CP6 e CP7 |
+| Pagamentos tardios | CP11 |
+| Reembolso | CP10 |
+| Taxas efetivas, valor líquido e data de liberação | CP13 |
+
+Orders é a API do Checkout Pro para a implementação definitiva. CP1, CP5, CP7, CP12 e CP13 validam Orders. CP2 registra Preferences somente como referência histórica.
+
+O tutor sem e-mail não terá o cadastro alterado para exigir e-mail por causa da integração sem discussão dessa decisão. E-mail fictício não é solução de produção.
 
 ### Pontos de desenho independentes da API
 
@@ -524,7 +755,11 @@ O guia oficial de migração de Payments para Orders informa que `fee_details[]`
 
 ### Bloqueios financeiros entre provedores
 
+A generalização foi aprovada como decisão de produto. A proposta detalhada está em [ARQUITETURA_FINANCEIRA.md](../../experiments/mercadopago-recebe-poc/docs/ARQUITETURA_FINANCEIRA.md). Ela não é implementada na Fase 0.
+
 - Uma cobrança InfinitePay e outra Mercado Pago não podem permanecer concorrentes sobre o mesmo recebível.
+- Os bloqueios consideram recebíveis compartilhados, independentemente de provedor, canal, comanda ou lote.
+- As garantias das migrations 223 a 226 e os fluxos existentes da InfinitePay são preservados.
 - Mesma origem: manter o índice único de intent aberto.
 - Origens diferentes com recebível compartilhado: estender a regra da migration 225 para bloquear qualquer cobrança aberta de qualquer canal e provedor, incluindo links.
 - Troca de provedor em cobrança aberta: substituir a anterior somente depois de invalidar a cobrança no provedor quando a API permitir. Se a invalidação não for confirmada, manter bloqueio ou tratar pagamento tardio como revisão.
@@ -647,7 +882,7 @@ PetMi Recebe
     → escolhe provedor (preferencial ou selecionado)
     → intent com provider e versão/conexão da conta
     → InfinitePay /links
-    ou Mercado Pago Checkout Pro (Orders ou Preferences, após spike)
+    ou Mercado Pago Checkout Pro pela API de Orders, com a validação dos spikes
        com token OAuth do estabelecimento e sem comissão
 
   Webhooks separados:
@@ -827,7 +1062,7 @@ Regras do contrato:
 | Orders incompatível com OAuth de terceiros ou com ausência de comissão | Escolha errada de API | Spikes CP1, CP2 e CP14 antes da decisão |
 | Aplicação marketplace reter comissão por configuração | Comissão involuntária | Não enviar `marketplace_fee`; conferir `application_fee` em cada pagamento; alerta |
 | Mistura com billing SaaS | Evento do tutor alterar assinatura, ou uso do token da plataforma | Aplicação, rota, segredo e inbox separados; validação de `application_id`; sem fallback |
-| `payer.email` obrigatório em Orders | Tutor sem e-mail não recebe cobrança | Spike CP5; avaliar Preferences ou regra de e-mail aprovada |
+| `payer.email` obrigatório em Orders | Tutor sem e-mail não recebe cobrança | Spike CP5 em Orders. Qualquer regra de e-mail precisa ser discutida antes. Preferences não é adotada como solução, e e-mail fictício não é solução de produção |
 | Refresh token de uso único | Renovação concorrente desconecta a conta | Lock por conexão e gravação atômica |
 | Revogação pelo estabelecimento | Cobranças falham ou ficam sem conciliação | Webhook `mp-connect`, status de reconexão, bloqueio de novas cobranças |
 | Conta diferente na reconexão | Consulta e recebimento em conta errada | Comparar `user_id`; aviso e bloqueio |
@@ -847,7 +1082,20 @@ Regras do contrato:
 
 ## 14. Plano de spikes
 
-### OAuth
+### Credenciais próprias — histórico
+
+Estes spikes registram a investigação anterior. Não fazem parte da execução do MVP.
+
+| ID | Spike | Critério |
+|---|---|---|
+| CR1 | Identidade da conta recebedora | `GET /users/me` coincide com o User ID esperado |
+| CR2 | Conta divergente ou resposta de produção | Operação interrompida; credencial com `live_mode=true` bloqueada. O bloqueio posterior à resposta não é suficiente como proteção preventiva |
+| CR3 | Credencial inválida | Resposta registrada; nenhuma cobrança criada com ela |
+| CR4 | Assinatura isolada por aplicação | Assinatura de outra aplicação recusada no endpoint da primeira |
+| CR5 | Substituição com cobrança aberta | Registrar se a cobrança continua consultável |
+| CR6 | Separação do billing | Nenhuma variável ou endpoint do billing usado |
+
+### OAuth — fluxo principal do MVP
 
 | ID | Spike | Critério |
 |---|---|---|
@@ -885,10 +1133,10 @@ Spikes CP1 a CP14 da seção 4.
 
 | Fase | Entrega | Gate |
 |---|---|---|
-| 0 | Aprovação deste discovery | Aprovação registrada |
+| 0 | Aprovação deste discovery, documentação e laboratório isolado | Aprovação registrada; laboratório preparado |
 | 1 | Spikes de OAuth, Checkout Pro e isolamento | API do Checkout Pro escolhida com evidência |
 | 2 | Base multiprovedor: restrições, contrato de provedor, seleção de provedor, provedor preferencial, generalização dos bloqueios | InfinitePay e InfiniteTap sem regressão |
-| 3 | OAuth: conexão, callback, tokens cifrados, renovação, desconexão, identificação da conta | Conta de teste conectada e isolada |
+| 3 | OAuth: conexão, callback, PKCE, tokens cifrados, renovação, desconexão e identificação da conta | Conta de teste conectada e isolada do billing |
 | 4 | Checkout Pro: criação, link no painel e na página pública, lote, expiração, substituição e cancelamento | Cobrança de teste gerada para comanda e lote |
 | 5 | Webhooks, consulta autenticada, inbox e conciliação | Pagamento Pix e cartão alocado uma única vez |
 | 6 | Financeiro: taxas efetivas, líquido, liberação, reembolso, reembolso parcial e chargeback | Pendências e bloqueios corretos; taxas da clínica preservadas |
@@ -943,7 +1191,20 @@ Cada fase segue o ciclo do projeto: implementação e testes do módulo, depois 
 
 ## 17. Configurações no Mercado Pago Developers
 
-Realizar somente após aprovação, pela responsável pelas contas. Este discovery não alterou configurações.
+A configuração de OAuth, URL de redirecionamento e PKCE faz parte do fluxo principal. O passo a passo manual está em [CONFIGURACAO_APLICACAO.md](../../experiments/mercadopago-recebe-poc/docs/CONFIGURACAO_APLICACAO.md).
+
+A aplicação **PetMi Recebe** foi criada com Checkout Pro e API de Orders. A configuração adicional de OAuth e webhook ainda não foi realizada.
+
+O passo a passo de configuração está em [CONFIGURACAO_APLICACAO.md](../../experiments/mercadopago-recebe-poc/docs/CONFIGURACAO_APLICACAO.md). A proposta de endereço HTTPS do laboratório está em [TUNEL_HTTPS.md](../../experiments/mercadopago-recebe-poc/docs/TUNEL_HTTPS.md).
+
+Caminhos locais do laboratório, na porta 8787:
+
+```text
+/oauth/callback
+/webhooks/mercadopago
+```
+
+O nome público depende do domínio atribuído ao túnel. As URLs públicas usam esses mesmos caminhos.
 
 1. Criar aplicação nova para **PetMi Recebe**, separada da aplicação de assinaturas do Hub.
 2. Selecionar pagamentos online e Checkout Pro.
@@ -980,14 +1241,48 @@ Estimativa para uma pessoa de engenharia, em dias úteis. Depende do resultado d
 | **Total do MVP Checkout Pro** | **27 a 41 dias** |
 | 8. Point físico, posterior | 8 a 12 dias |
 
+### Estimativa revisada após a aprovação
+
+A revisão considera o reaproveitamento do add-on, dos intents, da inbox, da alocação, da criptografia, dos bloqueios existentes, do painel **Cobrar — Comanda** e da validação HMAC.
+
+| Etapa | Estimativa revisada |
+|---|---|
+| Laboratório | 3 a 5 dias |
+| Generalização do Recebe | 3 a 5 dias |
+| OAuth | 3 a 5 dias |
+| Checkout | 4 a 5 dias |
+| Conciliação | 3 a 4 dias |
+| Taxas efetivas | 2 a 3 dias |
+| Estornos | 2 a 3 dias |
+| Homologação | 3 a 4 dias |
+| **Total do MVP Checkout Pro** | **23 a 34 dias** |
+
+### Estimativa histórica com credenciais próprias
+
+Este modelo não foi adotado. A tabela permanece como registro da comparação.
+
+| Etapa | Estimativa proposta |
+|---|---|
+| Laboratório | 2 a 4 dias |
+| Generalização do Recebe | 3 a 5 dias |
+| Configuração com credenciais próprias | 3 a 4 dias |
+| Checkout | 4 a 5 dias |
+| Conciliação | 3 a 5 dias |
+| Taxas efetivas | 2 a 3 dias |
+| Estornos | 2 a 3 dias |
+| Homologação | 3 a 4 dias |
+| **Total do MVP Checkout Pro** | **22 a 33 dias** |
+
+Detalhes em [PLANO_INCREMENTAL.md](../../experiments/mercadopago-recebe-poc/docs/PLANO_INCREMENTAL.md).
+
 ## 19. Branch e SHA recomendados como base
 
 | Item | Recomendação |
 |---|---|
 | Base | `staging` |
 | SHA | `d243841d9ab67ae5881f898256cb2a2fd1c0fc51` |
-| Branch futura de implementação | `feat/hub-recebe-mercadopago`, criada a partir desse SHA somente após aprovação |
-| Documento | Criado no diretório de trabalho, sem commit |
+| Branch de implementação | `feat/hub-recebe-mercadopago`, aprovada, baseada nesse SHA |
+| Documento | Registrado no commit `3d7907d0` e atualizado com a aprovação |
 
 Motivos:
 
@@ -1002,20 +1297,24 @@ Cuidados durante a homologação do InfiniteTap:
 - Migrations do Mercado Pago devem usar numeração posterior às migrations que entrarem durante a homologação.
 - Alterações nas funções da migration 225 devem manter os testes de concorrência do InfiniteTap.
 
-Arquivos locais fora deste discovery, já presentes antes dele e não alterados: `packages/hub-ui/node_modules/.vite/vitest/results.json` modificado e `backend/scripts/seed-prod-pilot-r1-proposal.ts` não rastreado.
+O commit local `8bb00f94` da branch `staging`, com a mensagem `checkpoint before checking out feat/hub-recebe-mercadopago`, contém `backend/scripts/seed-prod-pilot-r1-proposal.ts` e a alteração de `packages/hub-ui/node_modules/.vite/vitest/results.json`. Esse commit não foi enviado ao remoto e não faz parte desta fase.
 
 ## 20. Pendências para aprovação
 
-1. Aprovar as decisões propostas de produto.
-2. Autorizar os spikes da fase 1, com aplicação e contas de teste do Mercado Pago.
-3. Definir se a troca de provedor em cobrança aberta exige cancelamento confirmado no provedor anterior.
-4. Definir o tratamento de boleto e saldo em conta Mercado Pago: excluir do checkout ou registrar para revisão.
-5. Definir se reembolso iniciado pelo Hub entra no MVP.
-6. Definir se a mesma conta Mercado Pago pode ser conectada a mais de um estabelecimento.
-7. Definir se o provedor preferencial pode variar por unidade.
-8. Aprovar a branch e o SHA de base.
+| # | Pendência | Situação após esta aprovação |
+|---|---|---|
+| 1 | Aprovar as decisões propostas de produto | Resolvida. As decisões de produto listadas na aprovação foram aprovadas, com as ressalvas da Fase 0. |
+| 2 | Autorizar os spikes da fase 1, com aplicação e contas de teste do Mercado Pago | Parcialmente resolvida. A criação do laboratório isolado e a preparação dos spikes estão autorizadas. A execução dos spikes aguarda a configuração da aplicação nova e das contas de teste. Cobranças reais continuam sem autorização. |
+| 3 | Definir se a troca de provedor em cobrança aberta exige cancelamento confirmado no provedor anterior | Pendente de decisão. |
+| 4 | Definir o tratamento de boleto e saldo em conta Mercado Pago: excluir do checkout ou registrar para revisão | Pendente de decisão. A documentação de Preferences informa que dinheiro em conta não pode ser excluído; boleto pode ser excluído pelo tipo `ticket`. |
+| 5 | Definir se reembolso iniciado pelo Hub entra no MVP | Pendente de decisão. O spike CP10 verifica o reembolso pela API no laboratório, sem definir se o Hub iniciará reembolsos. |
+| 6 | Definir se a mesma conta Mercado Pago pode ser conectada a mais de um estabelecimento | Pendente de decisão. |
+| 7 | Definir se o provedor preferencial pode variar por unidade | Pendente de decisão. O suporte a provedor preferencial foi aprovado, sem definir variação por unidade. |
+| 8 | Aprovar a branch e o SHA de base | Resolvida. Aprovada a branch `feat/hub-recebe-mercadopago`, baseada no SHA `d243841d9ab67ae5881f898256cb2a2fd1c0fc51`. |
+| 9 | Decidir se o MVP adota credenciais próprias por estabelecimento | Resolvida. O MVP segue com OAuth centralizado e PKCE. A investigação sobre credenciais próprias permanece como documentação histórica, sem oferta em produção. |
+| 10 | Autorizar a implementação definitiva no Hub | Pendente. A implementação definitiva continua sem autorização. |
 
-A implementação aguarda a aprovação deste discovery.
+A integração definitiva continua aguardando autorização posterior.
 
 ## Fontes oficiais consultadas
 
