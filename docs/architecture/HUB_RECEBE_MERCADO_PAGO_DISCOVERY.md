@@ -1,6 +1,6 @@
 # Discovery — PetMi Recebe + Mercado Pago
 
-**Status:** discovery aprovado quanto às decisões de produto, com as ressalvas da Fase 0. A0 do plano de implementação foi aprovada. Somente a fase A1 está autorizada, na branch `feat/hub-recebe-mercadopago`. A2 a A9 continuam sem autorização. O plano está em [HUB_RECEBE_MERCADO_PAGO_IMPLEMENTATION_PLAN.md](./HUB_RECEBE_MERCADO_PAGO_IMPLEMENTATION_PLAN.md). A experimentação financeira do laboratório está pausada. O `service_error` do checkout permanece pendência de homologação externa.
+**Status:** discovery aprovado quanto às decisões de produto, com as ressalvas da Fase 0. A1 foi aprovada no checkpoint `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 foram aprovadas para commit na branch `feat/hub-recebe-mercadopago`, com ressalva de homologação PostgreSQL no schema real do Hub. A3 fica autorizada após esse checkpoint. A4 a A9 continuam sem autorização. O plano está em [HUB_RECEBE_MERCADO_PAGO_IMPLEMENTATION_PLAN.md](./HUB_RECEBE_MERCADO_PAGO_IMPLEMENTATION_PLAN.md). A experimentação financeira do laboratório está pausada. O `service_error` do checkout permanece pendência de homologação externa. Os testes PostgreSQL da A1 usaram schemas simplificados em cluster temporário e não equivalem à homologação no schema real do Hub.
 
 **Decisão definitiva, 22/12/2026:** o MVP segue com **OAuth centralizado e PKCE**. A economia estimada do modelo de credenciais próprias não justifica a incerteza contratual nem a complexidade adicional de configuração para os clientes. A investigação sobre credenciais próprias fica preservada como documentação histórica e esse modelo não será oferecido em produção. Detalhes na seção [Decisão definitiva e histórico das credenciais próprias](#decisão-definitiva-e-histórico-das-credenciais-próprias).
   95|
@@ -548,6 +548,7 @@ Fluxo documentado: authorization code.
 - A referência de `/oauth/token` informa que o refresh token só pode ser usado uma vez. A renovação devolve novo access token e novo refresh token.
 - Duas renovações simultâneas podem invalidar a conexão.
 - Proteção proposta: lock por conexão, por exemplo lock consultivo ou linha com lease, leitura do token atual dentro do lock, chamada de renovação e gravação atômica dos dois tokens novos.
+- A2.1: o lease é adquirido antes de escolher a versão usada na renovação; a configuração é relida depois do lease; a persistência ocorre numa RPC transacional com blobs já cifrados; evento antigo de `application.deauthorized` não invalida conexão mais recente.
 - Quem chegar depois usa os tokens já renovados.
 - Falha definitiva de renovação marca a conexão como `reauthorization_required` e impede novas cobranças. Cobranças já criadas continuam em conciliação e pendência, sem usar token da plataforma.
 - Intents antigos apontam para uma versão de configuração. O token usado na consulta deve ser o token vigente da mesma conta recebedora, identificado pelo `user_id` gravado no intent. Token antigo copiado em versão histórica pode estar inválido após renovação.

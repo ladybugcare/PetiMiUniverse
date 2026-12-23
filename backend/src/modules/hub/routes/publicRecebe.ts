@@ -6,6 +6,10 @@ import {
   postPublicInfinitePayWebhook,
 } from '../recebe/recebeController.js';
 import {
+  getPublicRecebeMercadoPagoOAuthCallback,
+  postPublicRecebeMercadoPagoWebhook,
+} from '../recebe/recebeMercadoPagoController.js';
+import {
   claimPublicTapHandoff,
   previewPublicTapHandoff,
   recordPublicTapReturn,
@@ -17,6 +21,8 @@ const router = Router();
 router.post('/recebe/infinitepay/webhook', publicBillingLinkLimiter, postPublicInfinitePayWebhook);
 router.get('/recebe/infinitepay/redirect', publicBillingLinkLimiter, postPublicInfinitePayRedirect);
 router.post('/recebe/infinitepay/redirect', publicBillingLinkLimiter, postPublicInfinitePayRedirect);
+router.get('/recebe/mercadopago/oauth/callback', publicBillingLinkLimiter, getPublicRecebeMercadoPagoOAuthCallback);
+router.post('/recebe/mercadopago/webhook', publicBillingLinkLimiter, postPublicRecebeMercadoPagoWebhook);
 
 function noStore(res: Response) {
   res.setHeader('Cache-Control', 'no-store');

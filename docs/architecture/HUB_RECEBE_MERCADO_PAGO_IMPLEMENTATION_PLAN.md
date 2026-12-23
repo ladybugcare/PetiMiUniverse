@@ -1,6 +1,6 @@
 # Plano de implementação — Mercado Pago no PetMi Recebe
 
-**Status:** A1 aprovada em 22/12/2026. O commit da A1 é o checkpoint independente. A2 a A9 continuam sem autorização até nova aprovação.  
+**Status:** A1 aprovada. Checkpoint independente: `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 aprovadas para commit, com ressalva de homologação PostgreSQL no schema real do Hub. A3 autorizada após o checkpoint da A2. A4 a A9 continuam sem autorização.  
 **Data:** 22/12/2026.  
 **Branch:** `feat/hub-recebe-mercadopago`.  
 **Discovery:** [HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md](./HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md).  
@@ -129,7 +129,7 @@ Cada fase de produto fecha com testes do módulo. Smoke E2E filtrado, deploy de 
 |---|---|---|---|
 | A0 | Aprovação deste plano | Discovery e laboratório preservados | Aprovação registrada. Sem código de produto. |
 | A1 | Base multiprovedor, flag Mercado Pago desligada no backend e proteções estruturais de recebível compartilhado | A0 | InfinitePay e InfiniteTap sem regressão. Mercado Pago indisponível com a flag desligada. |
-| A2 | OAuth, PKCE, cofre, renovação e revogação | A1 | Conexão só com mock ou conta de teste. Isolada do billing. |
+| A2 | OAuth, PKCE, cofre, renovação e revogação | A1 | Conexão só com mock. Isolada do billing. Cobrança continua bloqueada. A2.1 corrige renovação, persistência atômica, eventos e desconexão. Aprovada para commit, com homologação PostgreSQL pendente. |
 | A3 | Isolamento por estabelecimento e unidade; interface de conexão | A2 | Clínica A não lê token, intent nem webhook da clínica B. |
 | A4 | Adapter Orders, link no drawer e na página pública | A1, A3 | Link gerado com fixture. Checkout externo continua bloqueado pela flag. |
 | A5 | Cenários completos de concorrência, idempotência e regressão financeira | A1, A4 | Nenhuma origem, lote, Tap ou baixa manual gera duas cobranças ativas sobre o mesmo recebível. |
@@ -187,6 +187,29 @@ A5 continua responsável pelos cenários completos de concorrência, idempotênc
 - Client ID, client secret e segredo de webhook próprios da aplicação PetMi Recebe.
 
 **Aceite:** testes com fixture cobrem state inválido, PKCE, renovação concorrente, revogação e recusa de token do billing. Nenhuma credencial real é gravada.
+
+### A2 — evidências desta entrega
+
+- Checkpoint A1: `0107c7656d8857cce14b438ae9e1184dc1a479dd`.
+- Flag de conexão: `HUB_RECEBE_MERCADOPAGO_OAUTH_ENABLED`, fail-closed e independente de `HUB_RECEBE_MERCADOPAGO_ENABLED`.
+- Credenciais próprias: `HUB_RECEBE_MP_CLIENT_ID`, `HUB_RECEBE_MP_CLIENT_SECRET`, `HUB_RECEBE_MP_REDIRECT_URI`, `HUB_RECEBE_MP_WEBHOOK_SECRET`, `HUB_RECEBE_MP_ENVIRONMENT`. Sem fallback para o billing.
+- Callback: `/api/public/recebe/mercadopago/oauth/callback`.
+- Webhook A2: `/api/public/recebe/mercadopago/webhook` trata só `mp-connect`. Pagamentos ficam para A6.
+- Troca silenciosa de conta na reconexão permanece bloqueada. A confirmação visual fica para A3.
+- Mesma conta Mercado Pago em duas clínicas continua pendência de produto. O lookup de webhook devolve nulo se houver mais de uma conexão.
+
+### A2.1 — correções desta entrega
+
+- A revisão da A2 foi aceita. Somente as correções da A2.1 foram autorizadas. O commit definitivo da A2 ainda aguarda aprovação.
+- Renovação: o lease é adquirido antes da leitura da versão usada; a configuração é relida depois do lease; token já rotacionado não é renovado de novo; escritor obsoleto e lease expirado recusam persistência; renovação em andamento não sobrescreve reconexão nem desconexão posterior.
+- Persistência: a RPC `hub_recebe_mp_rotate_oauth_credentials` grava versão, blobs cifrados e versão ativa na mesma transação. A RPC não recebe token em texto puro. Rotação remota sem persistência local continua em `reconnect_required`.
+- Eventos `mp-connect`: processamento idempotente por `notification_id`. Evento antigo de `application.deauthorized` não invalida conexão mais recente. Ordem ou autenticidade indeterminada vai para `verification_required`. `application.authorized` isolado não marca a conta como conectada.
+- Ciclo de vida interno: desativação (`charges_disabled`) impede novas cobranças e preserva credenciais de conciliação; desconexão definitiva exige ausência de operação financeira pendente e remove segredos OAuth de todas as versões; revogação externa impede novas cobranças e sinaliza conciliação manual. A interface fica para A3.
+- Infraestrutura: o desenvolvimento usa o banco de staging. Os testes PostgreSQL da A1 usaram schemas simplificados em cluster temporário local e **não** equivalem à homologação no schema real do Hub. Nesta etapa não houve instalação de ferramenta, cluster temporário, Docker nem aplicação de migration.
+- Jest Recebe + billing: 24 suítes PASS, 144 testes PASS, 20 testes PostgreSQL skipped sem URL local. `tsc --noEmit` PASS.
+- Validado com mocks e revisão estática: renovação, lease, escritor obsoleto, eventos, desativação, desconexão e isolamento do billing.
+- Ainda depende de PostgreSQL real no schema do Hub: atomicidade da RPC, grants/`search_path`, constraints 227–233 e concorrência com lock `FOR UPDATE`.
+- Migrations 227–233 propostas e não aplicadas em ambiente remoto.
 
 ### A3 — Isolamento e interface de conexão
 
@@ -269,13 +292,17 @@ Não autorizado. Quando for aprovado: um estabelecimento autorizado, cobrança d
 
 A numeração é conferida no início de cada fase. A sequência antiga 227–236 **não** fica reservada como definitiva.
 
-Migrations propostas na A1, ainda não aplicadas em staging nem em produção:
+Migrations propostas, ainda não aplicadas em staging nem em produção:
 
 | Nº | Conteúdo | Fase |
 |---|---|---|
 | 227 | `provider` aceitar `mercadopago`, preservando linhas `infinitepay` | A1 |
 | 228 | Bloqueio de cobrança cruzada entre origens para todos os provedores | A1 |
 | 229 | Alocação recusa método desconhecido; nota padrão segue o provedor | A1 |
+| 230 | Segredos OAuth com finalidades `api_key`, `oauth_access_token` e `oauth_refresh_token`; chave `(config_version_id, purpose)` | A2 |
+| 231 | States OAuth de uso único e lease de renovação, já com RLS e grants restritos | A2 |
+| 232 | Estados internos da conexão Mercado Pago, inclusive `charges_disabled` e `verification_required` | A2 |
+| 233 | RPC atômica de rotação OAuth, época da conexão e eventos `mp-connect` idempotentes | A2.1 |
 
 As fases seguintes criarão migrations incrementais com o próximo número livre na data da implementação.
 
@@ -312,13 +339,14 @@ Durante cada fase: testes do módulo. Playwright só filtrado, em chat de smoke.
 
 ## Fora desta etapa
 
-- Implementação de código de produto.
+- A3 e fases seguintes, até nova aprovação.
 - Nova Order ou Preference no laboratório.
-- Uso de credencial real.
+- Uso de credencial real ou OAuth externo.
 - Alteração da aplicação, do modelo de integração ou do billing.
 - Migration, deploy de staging ou de produção.
 - Point físico e pagamento por aproximação do Mercado Pago.
 - Piloto com estabelecimento real.
+- Alteração do laboratório.
 
 ## Pendências que não bloqueiam A1
 
@@ -337,8 +365,10 @@ Durante cada fase: testes do módulo. Playwright só filtrado, em chat de smoke.
 - Verificar cobranças históricas simultâneas sobre recebíveis compartilhados antes da aplicação da migration 228.
 - Planejar a ordem de aplicação da migration 229 e do deploy do backend, para evitar classificação incorreta de métodos por versões antigas.
 - Manter a matriz completa de concorrência multiprovedor como gate da A5.
-- As migrations 227, 228 e 229 permanecem sem aplicação remota.
+- Os testes PostgreSQL da A1 usaram schemas simplificados em cluster temporário e não homologam o schema real do Hub.
+- As migrations 227, 228, 229, 230, 231, 232 e 233 permanecem sem aplicação remota.
+- A RPC 233, os grants e o lock transacional ainda precisam de validação no PostgreSQL real do Hub, sem cluster improvisado.
 
 ## Aprovação
 
-A1 foi aprovada com base nas evidências apresentadas. O SHA da A1 será o checkpoint independente. A2 só começa depois desse registro. A8, A9, migration em staging ou produção e nova experimentação financeira no laboratório continuam sem autorização.
+A1 foi aprovada e registrada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 foram aprovadas para commit, com ressalva explícita de que a homologação PostgreSQL no schema real do Hub permanece gate obrigatório futuro. A3 fica autorizada somente depois desse checkpoint. A4 a A9, migration em staging ou produção e nova experimentação financeira no laboratório continuam sem autorização.

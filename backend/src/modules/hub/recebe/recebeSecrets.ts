@@ -43,21 +43,21 @@ export type EncryptedSecretBlob = {
   api_key_last4: string;
 };
 
-export function encryptApiKey(opts: {
-  apiKey: string;
+export function encryptRecebeSecret(opts: {
+  plaintext: string;
   clinicId: string;
   configVersionId: string;
   provider: string;
+  purpose: string;
 }): EncryptedSecretBlob {
-  const plaintext = opts.apiKey.trim();
-  if (!plaintext.startsWith('inchk_')) {
-    throw new Error('API Key InfinitePay inválida (esperado prefixo inchk_)');
-  }
+  const plaintext = opts.plaintext.trim();
+  if (!plaintext) throw new Error('Segredo Recebe vazio');
   const { key, keyId } = getKek();
   const aad = buildRecebeSecretAad({
     clinicId: opts.clinicId,
     configVersionId: opts.configVersionId,
     provider: opts.provider,
+    purpose: opts.purpose,
   });
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, nonce);
@@ -73,6 +73,35 @@ export function encryptApiKey(opts: {
     aad,
     api_key_last4: plaintext.slice(-4),
   };
+}
+
+export function encryptApiKey(opts: {
+  apiKey: string;
+  clinicId: string;
+  configVersionId: string;
+  provider: string;
+}): EncryptedSecretBlob {
+  const plaintext = opts.apiKey.trim();
+  if (!plaintext.startsWith('inchk_')) {
+    throw new Error('API Key InfinitePay inválida (esperado prefixo inchk_)');
+  }
+  return encryptRecebeSecret({
+    plaintext,
+    clinicId: opts.clinicId,
+    configVersionId: opts.configVersionId,
+    provider: opts.provider,
+    purpose: 'api_key',
+  });
+}
+
+export function decryptRecebeSecret(blob: {
+  kek_key_id: string;
+  nonce_b64: string;
+  auth_tag_b64: string;
+  ciphertext_b64: string;
+  aad: string;
+}): string {
+  return decryptApiKey(blob);
 }
 
 export function decryptApiKey(blob: {

@@ -60,6 +60,7 @@ export async function loadApiKeyForVersion(opts: {
     .select('*')
     .eq('config_version_id', opts.configVersionId)
     .eq('clinic_id', opts.clinicId)
+    .eq('purpose', 'api_key')
     .maybeSingle();
   if (error || !secret) throw new Error('Credencial do provedor não encontrada para esta versão');
   const apiKey = decryptApiKey(secret);

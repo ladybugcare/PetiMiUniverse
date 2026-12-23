@@ -27,7 +27,7 @@ export function isRecebeMercadoPagoFeatureEnabled(env: NodeJS.ProcessEnv = proce
   return evaluateRecebeMercadoPagoFeatureFlag(env).enabled;
 }
 
-/** A1: mesmo com a flag ligada, cobrança e conexão Mercado Pago ainda não existem. */
+/** A2: mesmo com conexão OAuth e flag de cobrança, a criação de cobrança permanece bloqueada. */
 export function assertRecebeMercadoPagoUnavailable(): never {
   if (!isRecebeMercadoPagoFeatureEnabled()) {
     throw Object.assign(new Error('Mercado Pago não está habilitado neste ambiente'), {

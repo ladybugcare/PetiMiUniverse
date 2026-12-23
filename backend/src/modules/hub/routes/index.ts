@@ -203,6 +203,11 @@ import {
   putInfinitePayConfig,
 } from '../recebe/recebeController.js';
 import {
+  getRecebeMercadoPagoConnection,
+  postRecebeMercadoPagoDisconnect,
+  postRecebeMercadoPagoOAuthStart,
+} from '../recebe/recebeMercadoPagoController.js';
+import {
   listHubAppointments,
   getHubAppointmentsStatsByServiceGroup,
   listHubSeriesEndingSoon,
@@ -690,6 +695,24 @@ router.put(
   authenticateUser,
   requirePermission('hub.recebe.manage'),
   putInfinitePayConfig,
+);
+router.post(
+  '/recebe/mercadopago/oauth/start',
+  authenticateUser,
+  requirePermission('hub.recebe.manage'),
+  postRecebeMercadoPagoOAuthStart,
+);
+router.get(
+  '/recebe/mercadopago/connection',
+  authenticateUser,
+  requirePermission('hub.recebe.read'),
+  getRecebeMercadoPagoConnection,
+);
+router.post(
+  '/recebe/mercadopago/disconnect',
+  authenticateUser,
+  requirePermission('hub.recebe.manage'),
+  postRecebeMercadoPagoDisconnect,
 );
 router.post('/recebe/intents', authenticateUser, requirePermission('hub.recebe.create'), postRecebeIntent);
 router.post(

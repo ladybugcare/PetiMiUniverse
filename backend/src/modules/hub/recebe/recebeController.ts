@@ -27,6 +27,8 @@ import {
   assertRecebeMercadoPagoUnavailable,
   isRecebeMercadoPagoFeatureEnabled,
 } from './recebeMercadoPagoFeatureFlag.js';
+import { isRecebeMercadoPagoOAuthFeatureEnabled } from './recebeMercadoPagoOAuthFlag.js';
+import { getRecebeMercadoPagoPublicConnection } from './recebeMercadoPagoController.js';
 import { isTutorPaymentProviderId } from './providers/types.js';
 import { maskApiKeyLast4 } from './recebeSecrets.js';
 import { createTapIntent, cancelTapIntent } from './recebeTapIntentService.js';
@@ -55,6 +57,7 @@ export const getRecebeStatus = asyncHandler(async (req: Request, res: Response) 
       .from('hub_tutor_payment_provider_secrets')
       .select('api_key_last4')
       .eq('config_version_id', config.current_version_id)
+      .eq('purpose', 'api_key')
       .maybeSingle();
     last4 = secret?.api_key_last4 ?? null;
   }
@@ -62,6 +65,21 @@ export const getRecebeStatus = asyncHandler(async (req: Request, res: Response) 
   const tapEnvEnabled = isRecebeTapFeatureEnabled();
   const tapClinicEnabled = publicConfig?.infinite_tap_enabled === true;
   const mercadoPagoEnabled = isRecebeMercadoPagoFeatureEnabled();
+  const mercadoPagoOAuthEnabled = isRecebeMercadoPagoOAuthFeatureEnabled();
+  let mercadoPagoConnection = {
+    status: 'not_connected',
+    account_nickname: null as string | null,
+    user_id_suffix: null as string | null,
+    live_mode: null as boolean | null,
+    scopes: [] as string[],
+    connected_at: null as string | null,
+    charges_available: false as const,
+  };
+  try {
+    mercadoPagoConnection = await getRecebeMercadoPagoPublicConnection(clinicId);
+  } catch {
+    // Status do Recebe não depende da conexão Mercado Pago.
+  }
   res.json({
     addon,
     config: publicConfig,
@@ -69,7 +87,9 @@ export const getRecebeStatus = asyncHandler(async (req: Request, res: Response) 
     tap_enabled: tapEnvEnabled && tapClinicEnabled && publicConfig?.status === 'ready',
     mercadopago: {
       feature_enabled: mercadoPagoEnabled,
+      oauth_feature_enabled: mercadoPagoOAuthEnabled,
       available: false,
+      connection: mercadoPagoConnection,
     },
   });
 });
