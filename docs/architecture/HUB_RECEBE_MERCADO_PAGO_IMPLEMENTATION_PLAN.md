@@ -1,7 +1,7 @@
 # Plano de implementação — Mercado Pago no PetMi Recebe
 
-**Status:** A1 aprovada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`, com ressalva de homologação PostgreSQL no schema real do Hub. A3 e A3.1 aprovadas para commit, incluindo a unicidade da conta Mercado Pago. A4 a A9 continuam sem autorização.  
-**Data:** 22/12/2026.  
+**Status:** A1 aprovada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`, com ressalva de homologação PostgreSQL no schema real do Hub. A3 e A3.1 no SHA `cde7fc0cec7c6715cc9605050b7e91c9a4c50251`. H1 e H1.1 atualizam as pré-checagens de staging. A4 a A9 continuam sem autorização.  
+**Data:** 23/12/2026.  
 **Branch:** `feat/hub-recebe-mercadopago`.  
 **Discovery:** [HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md](./HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md).  
 **Laboratório:** [experiments/mercadopago-recebe-poc](../../experiments/mercadopago-recebe-poc/README.md).  
@@ -231,7 +231,7 @@ A5 continua responsável pelos cenários completos de concorrência, idempotênc
 - `hub.recebe.manage` continua obrigatório nas ações sensíveis. `hub.recebe.create` não conecta conta.
 - A flag de conexão permanece independente da flag de cobrança. Mercado Pago continua indisponível para criar cobrança.
 - A regra de unicidade da conta Mercado Pago foi aprovada e implementada no código da A3, ainda sem aplicação remota da migration 234.
-- Jest Recebe + billing: 26 suítes PASS, 166 testes PASS, 20 testes PostgreSQL skipped. Vitest Recebe: 11 PASS. Vitest hub-ui completo: 759 PASS e 2 falhas pré-existentes em `comandaListPreview.test.ts`. `tsc --noEmit` do backend: PASS. Os arquivos da A3 não aparecem nos erros pré-existentes do `tsc` do hub-web.
+- Jest Recebe + billing: 26 suítes PASS, 166 testes PASS, 20 testes PostgreSQL skipped. Vitest Recebe: 11 PASS. Vitest hub-ui completo: 759 PASS e 2 falhas pré-existentes em `comandaListPreview.test.ts`. `tsc --noEmit` do backend: PASS. A H1 encontrou uso de `dirty` antes da declaração em `HubRecebeSettingsPage.tsx`. A H1.1 corrige essa ordem.
 - A migration 234 de unicidade foi criada e permanece sem aplicação remota, junto com 227–233.
 - Testes A3 cobrem sucesso, cancelamento, erro de callback, reconexão, revogação, verificação, desativação com pendência, desconexão permitida e bloqueada, grant ausente, isolamento, InfinitePay, flags e ausência de credencial na visão pública.
 
@@ -265,7 +265,7 @@ A implementação financeira completa permanece nas fases A4–A6. O contrato de
 
 ### A3 — plano de homologação controlada em staging
 
-Este plano **não** deve ser executado sem autorização específica. A H1 cobre só pré-checagens somente leitura.
+Este plano **não** deve ser executado sem autorização específica. A H1 e a H1.1 cobrem pré-checagens somente leitura, o registro dos acessos e a preparação fail-closed.
 
 1. **SHA efetivo.** Confirmar branch `feat/hub-recebe-mercadopago` e o SHA aprovado. Staging API só com `./scripts/hub-staging-api-deploy.sh deploy <sha>`. Conferir `commitHash` e health. Não usar `railway up`.
 2. **Migrations.** Ordem: 227, 228, 229, 230, 231, 232, 233, 234. A 234 depende de 227, 232 e 233. Nenhuma delas está aplicada remotamente nesta entrega.
@@ -278,6 +278,142 @@ Este plano **não** deve ser executado sem autorização específica. A H1 cobre
 9. **Regressão InfinitePay e InfiniteTap.** Link, aproximação, drawer e webhook InfinitePay inalterados. Flag de cobrança Mercado Pago permanece desligada.
 10. **Rollback.** Desligar flags `HUB_RECEBE_MERCADOPAGO_OAUTH_ENABLED` e `HUB_RECEBE_MERCADOPAGO_ENABLED`. Reverter 234: dropar o índice e restaurar a RPC da 233. Não apagar histórico financeiro.
 11. **Mercado Pago bloqueado para cobranças.** Mesmo com conta conectada, `HUB_RECEBE_MERCADOPAGO_ENABLED` permanece falso. Nenhuma Order, Preference ou chamada financeira.
+
+### H1 / H1.1 — evidências de pré-checagem em staging
+
+Consultas somente leitura. Nenhuma migration, merge, push, deploy, flag ou secret foi alterado.
+
+**Acessos existentes, sem registrar credencial**
+
+- Railway: sessão local da CLI em `~/.railway` e `./scripts/hub-staging-api-deploy.sh status`. O script entra em `backend/`, lista o deploy de `staging`/`backend` e confere health.
+- GitHub/Vercel: `gh api` de deployments e status, com o acesso existente ao keyring. A CLI global da Vercel não é requisito.
+- Supabase: projeto de staging identificado de forma explícita como `afstcbhcbrkvbihtjbww`. O vínculo padrão do diretório aponta para produção `jmfvoabsjxjjrxuzhxzh` e não autoriza escrita.
+
+**SHAs conferidos em 23/12/2026**
+
+- Branch `feat/hub-recebe-mercadopago`: `cde7fc0cec7c6715cc9605050b7e91c9a4c50251` até o patch do `dirty`.
+- `origin/staging`: `3d7907d00e40de5467adcbcff1f14da28e50eb41`.
+- API Railway staging: `0a3c75a0b4681807a2cf17fac90bfb613857583c`, health 200.
+- Hub Vercel Preview de `origin/staging`: `3d7907d00e40de5467adcbcff1f14da28e50eb41`, status `success`.
+
+**Flags no Railway staging**
+
+- `HUB_RECEBE_ENABLED=true`
+- `HUB_RECEBE_TAP_ENABLED=true`
+- `HUB_RECEBE_MERCADOPAGO_ENABLED`, `HUB_RECEBE_MERCADOPAGO_OAUTH_ENABLED` e `HUB_RECEBE_MP_*` ausentes, com comportamento fail-closed.
+
+**Banco de staging**
+
+- Identidade confirmada: `afstcbhcbrkvbihtjbww`.
+- Migrations `227`–`234` livres e não aplicadas. `223`–`226` existem no schema, mesmo fora de `supabase_migrations.schema_migrations`.
+- Sem config Mercado Pago. InfinitePay permanece o único provedor. Cofre ainda com PK em `config_version_id` e `purpose = api_key`.
+- Zero intents abertos. Três recebíveis tiveram mais de um intent ao longo do tempo, sem par simultâneo na janela conferida. Repetir imediatamente antes da `228`.
+
+**Backup**
+
+- Backup físico diário ativo. Último backup conferido: `2026-12-23T13:41:20.746Z`, status `COMPLETED`.
+- PITR desativado. WAL-G ativo.
+- Depois desse backup, a rechecagem somente leitura encontrou 0 atualizações de intents, 0 pagamentos novos, 0 transações novas e 0 atualizações de config do Recebe. Outros módulos de desenvolvimento paralelo ainda podem ter escrito depois desse horário.
+- Não houve backup adicional, restore nem contratação nesta etapa.
+
+**Validação local da H1.1**
+
+- `dirty` declarado antes do `useEffect` que abre o card da InfinitePay.
+- Renderização do componente real `HubRecebeSettingsPage`: 1 teste PASS, com InfinitePay, Mercado Pago e sem credencial na tela.
+- Jest Recebe + billing: 28 suítes PASS, 179 testes PASS. PostgreSQL skipped.
+- Vitest hub-ui: 760 PASS e 2 falhas pré-existentes em `comandaListPreview.test.ts`.
+- `tsc --noEmit` do backend: PASS.
+- `tsc --noEmit` do hub-web: 111 erros pré-existentes. Os 2 erros do `dirty` saíram.
+- `vite build` do Hub: PASS.
+- Guarda fail-closed: parse e identidade viva confirmaram `afstcbhcbrkvbihtjbww`. Produção, destino ausente e referência divergente abortam.
+- O vínculo `supabase/.temp/project-ref` permanece em `jmfvoabsjxjjrxuzhxzh`.
+
+### Proteção fail-closed para migrations futuras
+
+Antes de qualquer escrita:
+
+1. Exigir URL explícita do destino. Não usar só `supabase/.temp/project-ref` nem o nome do ambiente.
+2. Abortar se a URL estiver ausente, se a referência não puder ser extraída, se a referência efetiva divergir de `afstcbhcbrkvbihtjbww` ou se `jmfvoabsjxjjrxuzhxzh` aparecer no destino.
+3. Confirmar a identidade efetiva da sessão somente leitura. `current_database()` sozinho não distingue staging de produção.
+4. Só então autorizar a migration, e ainda assim somente com autorização específica.
+
+O verificador preparado é `./scripts/hub-recebe-assert-staging-db.sh`. Ele não aplica SQL de migration e não altera o vínculo atual do Supabase.
+
+### Recuperação prevista para 227–234
+
+Staging possui backup físico diário. PITR está desativado. Sem PITR, a recuperação volta ao backup físico e perde tudo o que foi gravado depois dele.
+
+Horário do último backup conferido: `2026-12-23T13:41:20.746Z`. Imediatamente antes da H2, reler esse horário.
+
+Alterações após o backup: na rechecagem da H1.1, as tabelas financeiras do Recebe não tinham escrita posterior. Isso não congela o banco. Desenvolvimento paralelo usa o mesmo staging.
+
+Backup adicional imediatamente anterior à intervenção: possível com os recursos já existentes do projeto, somente se autorizado. Nesta etapa não houve backup, restore nem mudança de configuração.
+
+Falha parcial, sem perda de histórico financeiro:
+
+1. Parar a sequência na migration que falhou.
+2. Reverter na ordem inversa, usando o rollback do cabeçalho de cada arquivo.
+3. `234`: dropar `uniq_hub_recebe_mp_user_occupying` e restaurar a RPC da `233`.
+4. `233`–`231`: remover RPC, eventos, states e leases só se ainda não houver conexão Mercado Pago operacional.
+5. `230`: restaurar PK `(config_version_id)` só se não houver segredo OAuth.
+6. `229`: reaplicar o bloco G da `205`.
+7. `228`: restaurar `hub_recebe_guard_intent_insert` da `225` e os privilégios da `226`.
+8. `227`: recriar CHECK só `infinitepay` apenas se não houver linha `mercadopago`.
+9. Não apagar intents, transações, secrets históricos nem ledger.
+
+Se o rollback pontual não bastar, o restore físico é o último recurso e exige autorização, porque descarta escritas posteriores ao backup, inclusive de outros módulos.
+
+Desenvolvimento paralelo: anunciar a janela. Pausar escrita local e de staging durante as migrations. Preservar InfiniteTap, InfinitePay e billing SaaS.
+
+### H2 / H3 — plano definitivo, ainda sem execução
+
+**NO-GO agora.** Qualquer escrita em staging depende de autorização específica. A4 continua sem início.
+
+**Integração das branches**
+
+- Não usar o commit local `8bb00f94`.
+- A feature está à frente de `origin/staging` e sem conflito de merge com esse SHA.
+- Fast-forward de `staging` até o SHA candidato, só depois de autorização de merge/push.
+- Não promover para `main` nesta fatia.
+- Preservar InfiniteTap já presente em staging.
+
+**SHA candidato**
+
+O patch do `dirty` precisa estar no SHA candidato. Sem ele, o Hub publicado derruba a página Petmi Recebe. O checkpoint atual da H1.1 está no working tree sobre `cde7fc0c` e ainda não foi commitado. A API e o Hub devem publicar o mesmo SHA depois desse commit.
+
+**Ordem, cada passo com autorização**
+
+1. Rodar `./scripts/hub-recebe-assert-staging-db.sh` com URL explícita de staging. Abortar se o destino falhar.
+2. Reler o último backup físico e, se autorizado, pedir backup adicional pelos recursos existentes.
+3. Repetir a pré-checagem somente leitura de intents abertos e sobreposição de recebíveis.
+4. Aplicar `227`, `228`, `229`, `230`, `231`, `232`, `233`, `234`, nessa ordem, no projeto `afstcbhcbrkvbihtjbww`.
+5. Conferir objetos, grants e CHECK. A `229` entra junto com o backend que já recusa método desconhecido.
+6. Publicar a API com `./scripts/hub-staging-api-deploy.sh deploy <sha>`, flags Mercado Pago ausentes ou diferentes de `true`.
+7. Publicar o Hub pelo push em `staging`. Conferir SHA por `gh`, sem depender da CLI Vercel.
+8. Recarregar o schema e conferir health, SHA, InfinitePay e InfiniteTap.
+
+**Compatibilidade na transição**
+
+O backend publicado continua gravando só InfinitePay. A `227` amplia o CHECK e permanece compatível. A `230` troca a PK do cofre; o backend antigo segue válido enquanto houver um `api_key` por versão. Se o schema novo e o processo antigo divergirem, manter InfinitePay, deixar as flags Mercado Pago fail-closed e reverter só o objeto incompatível.
+
+**Testes, descritos para aprovação antes de qualquer escrita**
+
+- PostgreSQL no schema real: grants da RPC, lock, unicidade concorrente e rollback da clínica perdedora. Sem banco temporário e sem pagamento real.
+- RBAC autenticado: `hub.recebe.read` lê, `hub.recebe.manage` gerencia, `hub.recebe.create` não conecta. Isolamento entre duas clínicas de homologação.
+- RPC de rotação e unicidade: mesma conta em dois estabelecimentos; reconexão na origem; conta desativada continua ocupando o vínculo.
+- Regressão InfinitePay, InfiniteTap e billing SaaS, com cobrança Mercado Pago bloqueada.
+- Nenhum OAuth externo, Order, Preference ou cobrança com dado real nesta homologação de schema.
+
+**GO somente se**
+
+- Patch do `dirty` no SHA candidato.
+- Guarda fail-closed confirmou `afstcbhcbrkvbihtjbww`.
+- SHA da API e do Hub iguais ao candidato.
+- Migrations `227`–`234` aplicadas e conferidas.
+- Flags Mercado Pago fail-closed.
+- InfinitePay, InfiniteTap e billing intactos.
+- Unicidade e RPC homologadas no schema real.
+- Zero cobrança Mercado Pago.
 
 ### A4 — Adapter Orders e links
 
@@ -431,4 +567,4 @@ Durante cada fase: testes do módulo. Playwright só filtrado, em chat de smoke.
 
 ## Aprovação
 
-A1 foi aprovada e registrada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 foram aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`, com ressalva explícita de que a homologação PostgreSQL no schema real do Hub permanece gate obrigatório futuro. A3 e A3.1 foram aprovadas para commit, incluindo a unicidade da conta Mercado Pago. A4 a A9, migration em staging ou produção e nova experimentação financeira no laboratório continuam sem autorização.
+A1 foi aprovada e registrada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 foram aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`, com ressalva explícita de que a homologação PostgreSQL no schema real do Hub permanece gate obrigatório futuro. A3 e A3.1 foram registradas no SHA `cde7fc0cec7c6715cc9605050b7e91c9a4c50251`. A H1.1 corrige o `dirty` e prepara a homologação. A4 a A9, migration em staging ou produção e nova experimentação financeira no laboratório continuam sem autorização.

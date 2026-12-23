@@ -226,6 +226,14 @@ const HubRecebeSettingsPage: React.FC = () => {
     setProvidersReady(true);
   }, [loading, loadError, providersReady, configReady, mpConnection]);
 
+  const hasKeySaved = Boolean(masked);
+  const dirty =
+    handle.trim() !== savedHandle.trim() ||
+    validHours !== savedValidHours ||
+    tapEnabled !== savedTapEnabled ||
+    onlyDigits(docNumber) !== onlyDigits(savedDocNumber) ||
+    apiKey.trim().length > 0;
+
   useEffect(() => {
     if (dirty) setInfinitePayOpen(true);
   }, [dirty]);
@@ -239,14 +247,6 @@ const HubRecebeSettingsPage: React.FC = () => {
     !loadError &&
     featureEnabled !== false &&
     !['unavailable', 'canceled', 'suspended'].includes(productStatus);
-
-  const hasKeySaved = Boolean(masked);
-  const dirty =
-    handle.trim() !== savedHandle.trim() ||
-    validHours !== savedValidHours ||
-    tapEnabled !== savedTapEnabled ||
-    onlyDigits(docNumber) !== onlyDigits(savedDocNumber) ||
-    apiKey.trim().length > 0;
 
   const hoursError = linkHoursError(validHours);
   const docError = documentInputError(docNumber);

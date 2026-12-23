@@ -156,6 +156,10 @@ describe('hubRecebeMercadoPagoUi', () => {
     expect(page).toContain('Conta da clínica');
     expect(page).toContain('Não salvo');
     expect(page).toContain('Gerencie suas contas e formas de recebimento.');
+    const dirtyDecl = page.indexOf('const dirty =');
+    const dirtyEffect = page.indexOf('if (dirty) setInfinitePayOpen(true);');
+    expect(dirtyDecl).toBeGreaterThan(-1);
+    expect(dirtyEffect).toBeGreaterThan(dirtyDecl);
     expect(page).toContain('Reconectar conta');
     expect(page).toContain('Desconectar conta');
     expect(page).toContain('Abrir');
