@@ -283,7 +283,7 @@ describe('A3 conexão Mercado Pago e isolamento', () => {
     const { service } = harness();
     await connect(service);
     process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'true';
-    expect(getTutorPaymentProvider('mercadopago').id).toBe('mercadopago');
+    expect(() => getTutorPaymentProvider('mercadopago')).toThrow(/confirmação e a conciliação/);
     process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'false';
   });
 

@@ -1542,6 +1542,25 @@ export const postHubFinanceReceivablePayment = async (req: Request, res: Respons
     if (rec.status === 'cancelled' || rec.status === 'refunded') {
       return res.status(409).json({ error: 'Recebível não aceita pagamentos neste estado' });
     }
+    try {
+      const { assertNoUnresolvedMercadoPagoChargeForReceivable } = await import(
+        './recebe/recebeMercadoPagoIntegrity.js'
+      );
+      await assertNoUnresolvedMercadoPagoChargeForReceivable({
+        clinicId: clinic_id,
+        receivableId,
+      });
+    } catch (error) {
+      const err = error as Error & { status?: number; code?: string; intent_id?: string };
+      if (err.code === 'RECEBE_MP_CHARGE_OPEN') {
+        return res.status(err.status || 409).json({
+          error: err.message,
+          code: err.code,
+          intent_id: err.intent_id,
+        });
+      }
+      throw error;
+    }
 
     const cashCheck = await validatePaymentCashSession({
       clinicId: clinic_id,

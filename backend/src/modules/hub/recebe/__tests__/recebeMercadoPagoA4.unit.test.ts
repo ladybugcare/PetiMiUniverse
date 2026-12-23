@@ -144,6 +144,7 @@ describe('Recebe A4 — adapter Orders e checkout', () => {
   beforeEach(() => {
     process.env.HUB_RECEBE_ENABLED = 'true';
     process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'true';
+    process.env.HUB_RECEBE_MERCADOPAGO_TEST_PIPELINE = 'true';
     process.env.HUB_TUTOR_PAYMENT_SECRETS_KEK = 'test-kek-recebe-secrets-32chars-min!!';
     process.env.HUB_TUTOR_PAYMENT_SECRETS_KEK_ID = 'test-v1';
     process.env.MERCADOPAGO_ACCESS_TOKEN = 'billing-access-token-must-not-be-used';
@@ -412,6 +413,7 @@ describe('Recebe A4 — adapter Orders e checkout', () => {
     expect(disabled.eligible_providers).not.toContain('mercadopago');
 
     process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'true';
+    process.env.HUB_RECEBE_MERCADOPAGO_TEST_PIPELINE = 'true';
     seed({ infinitePay: true });
     const both = await evaluateRecebeCheckoutEligibility({ clinicId: CLINIC_A, grantAlreadyAsserted: true });
     expect(both.eligible_providers).toEqual(expect.arrayContaining(['infinitepay', 'mercadopago']));

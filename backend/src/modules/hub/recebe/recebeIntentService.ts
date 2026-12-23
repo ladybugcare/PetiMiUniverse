@@ -175,7 +175,8 @@ export async function supersedeOpenIntentsForSource(opts: {
     .eq('clinic_id', opts.clinicId)
     .eq('source_type', opts.sourceType)
     .eq('source_id', opts.sourceId)
-    .in('status', ['open', 'creating', 'creation_unknown']);
+    .in('status', ['open', 'creating', 'creation_unknown'])
+    .neq('provider', 'mercadopago');
 }
 
 async function appendIntentEvent(opts: {
@@ -379,6 +380,9 @@ export async function createOrReusePaymentIntent(opts: {
       ),
       { status: 409, code: 'RECEBE_PROVIDER_OPEN' },
     );
+  }
+  if (opts.provider === 'mercadopago') {
+    assertRecebeMercadoPagoChargeEnabled();
   }
   const eligibility = await evaluateRecebeCheckoutEligibility({
     clinicId: opts.clinicId,

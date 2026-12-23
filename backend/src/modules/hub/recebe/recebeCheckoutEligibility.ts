@@ -1,7 +1,11 @@
 import { isRecebeFeatureEnabled } from './recebeFeatureFlag.js';
 import { getRecebeGrant, isRecebeGrantActiveForCreate } from './recebeEntitlements.js';
 import { getClinicInfinitePayConfig, getClinicProviderConfig } from './recebeConfigService.js';
-import { isRecebeMercadoPagoFeatureEnabled } from './recebeMercadoPagoFeatureFlag.js';
+import {
+  isRecebeMercadoPagoCheckoutEnabled,
+  isRecebeMercadoPagoFeatureEnabled,
+  isRecebeMercadoPagoFinancialPipelineReady,
+} from './recebeMercadoPagoFeatureFlag.js';
 import { createSupabaseRecebeMercadoPagoStore } from './recebeMercadoPagoStore.js';
 import type { TutorPaymentProviderId } from './providers/types.js';
 
@@ -80,6 +84,7 @@ export async function evaluateRecebeCheckoutEligibility(opts: {
   const infinitePayEligible = grantActive && infinitePayReady;
 
   const mpFlag = isRecebeMercadoPagoFeatureEnabled();
+  const mpCheckout = isRecebeMercadoPagoCheckoutEnabled();
   const mpConfig =
     (await getClinicProviderConfig(opts.clinicId, 'mercadopago', opts.unitId)) ||
     (await createSupabaseRecebeMercadoPagoStore().getConfig(opts.clinicId, null));
@@ -100,6 +105,7 @@ export async function evaluateRecebeCheckoutEligibility(opts: {
   let mpEligibilityReason: RecebeCheckoutProviderEligibility['reason'] = null;
   if (!grantActive) mpEligibilityReason = 'entitlement';
   else if (!mpFlag) mpEligibilityReason = 'flag_disabled';
+  else if (!mpCheckout || !isRecebeMercadoPagoFinancialPipelineReady()) mpEligibilityReason = 'unavailable';
   else if (!mpConfig || mpStatus !== 'connected') mpEligibilityReason = mpReason(mpStatus);
   else if (!mpHasCredentials) mpEligibilityReason = 'credential_expired';
   else mpEligible = true;

@@ -180,6 +180,36 @@ describe('prepareComandaReceivablesForRecebe', () => {
     expect(keys[0]).toBe(keys[1]);
   });
 
+  it('não fatura itens novos enquanto a cobrança Mercado Pago expired ainda pode ser paga', async () => {
+    seed({
+      hub_payment_intents: [
+        {
+          id: INTENT,
+          clinic_id: CLINIC,
+          source_type: 'comanda',
+          source_id: COMANDA,
+          channel: 'checkout_link',
+          provider: 'mercadopago',
+          status: 'expired',
+          amount_cents: 8000,
+          created_at: '2026-12-20',
+        },
+      ],
+      hub_payment_intent_allocations: [
+        { intent_id: INTENT, clinic_id: CLINIC, receivable_id: REC_OLD, sort_order: 0 },
+      ],
+      hub_receivables: [
+        { id: REC_OLD, clinic_id: CLINIC, comanda_id: COMANDA, status: 'pending', created_at: '2026-12-01' },
+        { id: REC_NEW, clinic_id: CLINIC, comanda_id: COMANDA, status: 'pending', created_at: '2026-12-20' },
+      ],
+    });
+
+    const out = await prepareComandaReceivablesForRecebe({ clinicId: CLINIC, comandaId: COMANDA });
+    expect(settleMock).not.toHaveBeenCalled();
+    expect(out.receivable_ids).toEqual([REC_OLD]);
+    expect(out.reused_open_intent).toBe(true);
+  });
+
   it('recusa preparar nova cobrança enquanto houver pagamento pendente de regularização', async () => {
     seed({});
     unresolvedMock.mockRejectedValue(

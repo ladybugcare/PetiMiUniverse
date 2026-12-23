@@ -711,7 +711,7 @@ export function createSupabaseRecebeMercadoPagoStore(): RecebeMercadoPagoStore {
       if (error) throw error;
       return (data || []).map((row) => ({
         id: String(row.id),
-        pending: ['draft', 'creating', 'creation_unknown', 'open'].includes(String(row.status)),
+        pending: ['draft', 'creating', 'creation_unknown', 'open', 'expired'].includes(String(row.status)),
       }));
     },
 

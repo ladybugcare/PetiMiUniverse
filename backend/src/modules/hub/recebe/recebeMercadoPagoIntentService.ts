@@ -6,6 +6,7 @@ import { formatMercadoPagoAmountFromCents } from './providers/mercadoPagoOrdersP
 import type { InfinitePayCheckoutItem } from './recebeIntentService.js';
 
 const UNRESOLVED_MP_STATUSES = new Set(['open', 'creating', 'creation_unknown', 'expired']);
+const STALE_CREATING_MS = 90_000;
 
 function fail(message: string, status: number, code: string, extra?: Record<string, unknown>): never {
   throw Object.assign(new Error(message), { status, code, ...extra });
@@ -179,7 +180,18 @@ export async function createMercadoPagoCheckoutIntent(opts: {
       return recoverMercadoPagoCreationUnknown(existing);
     }
     if (existing.status === 'creating') {
-      fail('Já existe uma criação de link em andamento', 409, 'RECEBE_CREATION_IN_PROGRESS');
+      const updatedAt = Date.parse(String(existing.updated_at || existing.created_at || ''));
+      const stale = Number.isFinite(updatedAt) && Date.now() - updatedAt >= STALE_CREATING_MS;
+      if (!stale) {
+        fail('Já existe uma criação de link em andamento', 409, 'RECEBE_CREATION_IN_PROGRESS');
+      }
+      await supabaseAdmin
+        .from('hub_payment_intents')
+        .update({ status: 'creation_unknown', updated_at: new Date().toISOString() })
+        .eq('id', existing.id)
+        .eq('clinic_id', opts.clinicId)
+        .eq('status', 'creating');
+      return recoverMercadoPagoCreationUnknown({ ...existing, status: 'creation_unknown' });
     }
     if (
       existing.status === 'open' &&
@@ -253,7 +265,13 @@ export async function createMercadoPagoCheckoutIntent(opts: {
     })
     .select('*')
     .single();
-  if (insertError) throw insertError;
+  if (insertError) {
+    const code = String((insertError as { code?: string }).code || '');
+    if (code === '23505') {
+      fail('Já existe uma criação de link em andamento', 409, 'RECEBE_CREATION_IN_PROGRESS');
+    }
+    throw insertError;
+  }
 
   await supabaseAdmin.from('hub_payment_intent_allocations').insert(
     opts.allocations.map((allocation) => ({
@@ -265,10 +283,19 @@ export async function createMercadoPagoCheckoutIntent(opts: {
     })),
   );
 
+  const latestCreds = await loadRecebeMercadoPagoChargeCredentials({
+    clinicId: opts.clinicId,
+    unitId: opts.unitId,
+    purpose: 'create',
+    expectedConfigId: creds.configId,
+    expectedMpUserId: creds.mpUserId,
+  });
+
   const adapter = getMercadoPagoCheckoutAdapter();
+  let createdOrderId: string | null = null;
   try {
     const created = await adapter.createOrder({
-      accessToken: creds.accessToken,
+      accessToken: latestCreds.accessToken,
       idempotencyKey,
       amountCents: opts.amountCents,
       currency: 'BRL',
@@ -276,8 +303,9 @@ export async function createMercadoPagoCheckoutIntent(opts: {
       description: opts.description,
       items: mpItems,
       payerEmail,
-      expectedUserId: creds.mpUserId,
+      expectedUserId: latestCreds.mpUserId,
     });
+    createdOrderId = created.orderId;
 
     const { data: updated, error } = await supabaseAdmin
       .from('hub_payment_intents')
@@ -310,18 +338,32 @@ export async function createMercadoPagoCheckoutIntent(opts: {
   } catch (error) {
     const err = error as Error & { status?: number; code?: string };
     const ambiguous =
-      err.code === 'CREATION_UNKNOWN' || !err.status || err.status >= 500 || err.status === 408;
+      Boolean(createdOrderId) ||
+      err.code === 'CREATION_UNKNOWN' ||
+      !err.status ||
+      err.status >= 500 ||
+      err.status === 408;
     if (ambiguous) {
       await supabaseAdmin
         .from('hub_payment_intents')
-        .update({ status: 'creation_unknown', updated_at: new Date().toISOString() })
+        .update({
+          status: 'creation_unknown',
+          ...(createdOrderId
+            ? {
+                provider_order_id: createdOrderId,
+                checkout_slug: createdOrderId,
+                provider_external_reference: orderNsu,
+              }
+            : {}),
+          updated_at: new Date().toISOString(),
+        })
         .eq('id', intentId)
         .eq('clinic_id', opts.clinicId);
       await appendIntentEvent({
         clinicId: opts.clinicId,
         intentId,
         eventType: 'creation_unknown',
-        details: { reason: 'timeout_or_ambiguous' },
+        details: { reason: createdOrderId ? 'persist_after_provider' : 'timeout_or_ambiguous' },
       });
       fail(
         'Não foi possível confirmar se a cobrança foi criada. Tente de novo em instantes.',

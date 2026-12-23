@@ -162,10 +162,12 @@ function publicProviderError(status: number): { message: string; code: string; d
       definitive: false,
     };
   }
+  // Sem homologação do replay, 4xx que não seja credencial também permanece ambíguo:
+  // o Hub não assume que a Order deixou de existir só porque a resposta foi recusada.
   return {
-    message: 'Não foi possível criar a cobrança no Mercado Pago.',
-    code: 'RECEBE_MP_ORDER_REJECTED',
-    definitive: true,
+    message: 'Não foi possível confirmar se a cobrança foi criada. Tente de novo em instantes.',
+    code: 'CREATION_UNKNOWN',
+    definitive: false,
   };
 }
 

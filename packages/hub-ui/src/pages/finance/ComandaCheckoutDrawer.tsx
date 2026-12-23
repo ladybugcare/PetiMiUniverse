@@ -1407,7 +1407,9 @@ export function ComandaCheckoutDrawer({
                   checkoutLocked ||
                   financeHandoffFollowUp ||
                   financeReceivableOnlyBlocked ||
-                  (settleAvailable && !!preview?.active_payment_link && !ackPaymentLink) ||
+                  (settleAvailable &&
+                    !!preview?.active_payment_link &&
+                    (preview.active_payment_link.provider === 'mercadopago' || !ackPaymentLink)) ||
                   (!settleAvailable && legacyMixedBalanceBlocked && action === 'receive_now')
                 }
               >
@@ -1625,6 +1627,29 @@ export function ComandaCheckoutDrawer({
                           . Confirme no painel de aproximação se o pagamento já ocorreu antes de
                           registrar aqui, para não duplicar a cobrança.
                         </>
+                      ) : preview.active_payment_link.provider === 'mercadopago' ? (
+                        <>
+                          Há uma cobrança Mercado Pago ainda pagável (
+                          {preview.active_payment_link.status}) no valor de{' '}
+                          <strong>
+                            {formatBrl((preview.active_payment_link.amount_cents ?? 0) / 100)}
+                          </strong>
+                          {preview.active_payment_link.checkout_url ? (
+                            <>
+                              {' '}
+                              —{' '}
+                              <a
+                                href={preview.active_payment_link.checkout_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                abrir checkout
+                              </a>
+                            </>
+                          ) : null}
+                          . O Hub não invalida essa Order. O recebimento manual fica bloqueado até a
+                          cobrança ser resolvida.
+                        </>
                       ) : (
                         <>
                           Há um link de pagamento ativo ({preview.active_payment_link.status}) no valor
@@ -1650,6 +1675,7 @@ export function ComandaCheckoutDrawer({
                         </>
                       )}
                     </p>
+                    {preview.active_payment_link.provider === 'mercadopago' ? null : (
                     <label className="hub-checkout-drawer__choice">
                       <input
                         type="checkbox"
@@ -1662,6 +1688,7 @@ export function ComandaCheckoutDrawer({
                           : 'Reconheço o link ativo e quero prosseguir com a liquidação.'}
                       </span>
                     </label>
+                    )}
                   </section>
                 )}
 

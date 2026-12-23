@@ -9,10 +9,13 @@ import { ledgerNoteForProvider } from '../providers/types.js';
 
 describe('evaluateRecebeMercadoPagoFeatureFlag', () => {
   const original = process.env.HUB_RECEBE_MERCADOPAGO_ENABLED;
+  const originalPipeline = process.env.HUB_RECEBE_MERCADOPAGO_TEST_PIPELINE;
 
   afterEach(() => {
     if (original === undefined) delete process.env.HUB_RECEBE_MERCADOPAGO_ENABLED;
     else process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = original;
+    if (originalPipeline === undefined) delete process.env.HUB_RECEBE_MERCADOPAGO_TEST_PIPELINE;
+    else process.env.HUB_RECEBE_MERCADOPAGO_TEST_PIPELINE = originalPipeline;
   });
 
   it('fail-closed sem env', () => {
@@ -32,9 +35,45 @@ describe('evaluateRecebeMercadoPagoFeatureFlag', () => {
     expect(() => assertRecebeMercadoPagoChargeEnabled()).toThrow(/não está habilitado/);
   });
 
-  it('com a flag ligada, a factory devolve o adapter Orders', () => {
+  it('a flag de cobrança sozinha não libera o adapter Orders', () => {
     process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'true';
+    delete process.env.HUB_RECEBE_MERCADOPAGO_TEST_PIPELINE;
+    expect(() => getTutorPaymentProvider('mercadopago')).toThrow(/confirmação e a conciliação/);
+    expect(() => assertRecebeMercadoPagoChargeEnabled()).toThrow(
+      /RECEBE_MERCADOPAGO_FINANCIAL_PIPELINE_UNAVAILABLE|confirmação e a conciliação/,
+    );
+  });
+
+  it('em teste isolado, flag e pipeline liberam o adapter mockado', () => {
+    process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'true';
+    process.env.HUB_RECEBE_MERCADOPAGO_TEST_PIPELINE = 'true';
     expect(getTutorPaymentProvider('mercadopago').id).toBe('mercadopago');
+  });
+
+  it('pipeline de teste não libera cobrança fora do Jest', async () => {
+    const { isRecebeMercadoPagoFinancialPipelineReady, isRecebeMercadoPagoCheckoutEnabled } = await import(
+      '../recebeMercadoPagoFeatureFlag.js'
+    );
+    expect(
+      isRecebeMercadoPagoFinancialPipelineReady({
+        NODE_ENV: 'production',
+        HUB_RECEBE_MERCADOPAGO_ENABLED: 'true',
+        HUB_RECEBE_MERCADOPAGO_TEST_PIPELINE: 'true',
+      }),
+    ).toBe(false);
+    expect(
+      isRecebeMercadoPagoCheckoutEnabled({
+        NODE_ENV: 'staging',
+        HUB_RECEBE_MERCADOPAGO_ENABLED: 'true',
+        HUB_RECEBE_MERCADOPAGO_TEST_PIPELINE: 'true',
+      }),
+    ).toBe(false);
+    expect(
+      isRecebeMercadoPagoFinancialPipelineReady({
+        NODE_ENV: 'test',
+        HUB_RECEBE_MERCADOPAGO_TEST_PIPELINE: 'true',
+      }),
+    ).toBe(false);
   });
 
   it('confirmação de pagamento permanece bloqueada mesmo com a flag de cobrança ligada', () => {

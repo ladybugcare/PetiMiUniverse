@@ -83,6 +83,20 @@ describe('closeCashSession / auto-close com handoff falho', () => {
     });
   });
 
+  it('fecha o caixa sem liquidar cobrança Recebe pendente', async () => {
+    const result = await closeCashSession({
+      sessionId: CASH_SESSION_ID,
+      clinicId: TEST_CLINIC_ID,
+      closingBalance: 100,
+      autoClosed: true,
+      abortOnHandoffErrors: false,
+    });
+    expect(result.cash_session.status).toBe('closed');
+    expect(leavePendingMock).toHaveBeenCalledTimes(1);
+    expect(getMockSupabaseClient()._state.tables.hub_payment_intents ?? []).toEqual([]);
+    expect(getMockSupabaseClient()._state.tables.hub_payments ?? []).toEqual([]);
+  });
+
   it('fecha manualmente mesmo com erros de handoff e devolve auto_handoff_errors', async () => {
     const result = await closeCashSession({
       sessionId: CASH_SESSION_ID,

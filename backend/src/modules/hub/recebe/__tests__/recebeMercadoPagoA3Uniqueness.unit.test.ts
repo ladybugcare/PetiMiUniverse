@@ -250,7 +250,7 @@ describe('A3 unicidade da conta Mercado Pago', () => {
   it('isolamento, InfinitePay, InfiniteTap e billing SaaS permanecem intactos', () => {
     expect(getTutorPaymentProvider('infinitepay').id).toBe('infinitepay');
     process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'true';
-    expect(getTutorPaymentProvider('mercadopago').id).toBe('mercadopago');
+    expect(() => getTutorPaymentProvider('mercadopago')).toThrow(/confirmação e a conciliação/);
     process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'false';
     const billing = readFileSync(path.resolve(__dirname, '../../hubMercadoPago.ts'), 'utf8');
     const tap = readFileSync(path.resolve(__dirname, '../recebeController.ts'), 'utf8');

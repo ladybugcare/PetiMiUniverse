@@ -113,7 +113,8 @@ async function listOpenIntentIdsForComanda(clinicId: string, comandaId: string):
     .eq('clinic_id', clinicId)
     .eq('source_type', 'comanda')
     .eq('source_id', comandaId)
-    .in('status', ['open', 'creating', 'creation_unknown']);
+    .in('status', ['open', 'creating', 'creation_unknown'])
+    .neq('provider', 'mercadopago');
   return (data ?? []).map((r) => String(r.id));
 }
 
@@ -314,6 +315,22 @@ export async function settleComanda(input: SettleComandaInput): Promise<SettleCo
       'ACTIVE_PAYMENT_LINK',
       { preview },
     );
+  }
+  if (input.mode === 'receive') {
+    const { assertNoUnresolvedMercadoPagoChargeForComanda } = await import(
+      './recebe/recebeMercadoPagoIntegrity.js'
+    );
+    try {
+      await assertNoUnresolvedMercadoPagoChargeForComanda({
+        clinicId: input.clinicId,
+        comandaId: input.comandaId,
+      });
+    } catch (error) {
+      const err = error as Error & { status?: number; code?: string };
+      throw new SettlementError(err.message, err.status || 409, err.code || 'RECEBE_MP_CHARGE_OPEN', {
+        preview,
+      });
+    }
   }
 
   if (input.mode === 'receive' && !preview.allow_by_pet) {

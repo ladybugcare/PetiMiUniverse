@@ -94,7 +94,7 @@ async function loadActivePaymentLink(
 ): Promise<SettlementActivePaymentLink | null> {
   const { data } = await supabaseAdmin
     .from('hub_payment_intents')
-    .select('id, channel, checkout_url, amount_cents, valid_until, status')
+    .select('id, channel, checkout_url, amount_cents, valid_until, status, provider')
     .eq('clinic_id', clinicId)
     .eq('source_type', 'comanda')
     .eq('source_id', comandaId)
@@ -102,14 +102,28 @@ async function loadActivePaymentLink(
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (!data) return null;
+  if (data) {
+    return {
+      intent_id: String(data.id),
+      checkout_url: (data.checkout_url as string | null) ?? null,
+      amount_cents: Number(data.amount_cents ?? 0),
+      valid_until: (data.valid_until as string | null) ?? null,
+      status: String(data.status),
+      channel: String(data.channel || 'checkout_link'),
+      provider: (data.provider as string | null) ?? null,
+    };
+  }
+  const { findUnresolvedMercadoPagoIntentForComanda } = await import('./recebe/recebeMercadoPagoIntegrity.js');
+  const mercadoPago = await findUnresolvedMercadoPagoIntentForComanda({ clinicId, comandaId });
+  if (!mercadoPago) return null;
   return {
-    intent_id: String(data.id),
-    checkout_url: (data.checkout_url as string | null) ?? null,
-    amount_cents: Number(data.amount_cents ?? 0),
-    valid_until: (data.valid_until as string | null) ?? null,
-    status: String(data.status),
-    channel: String(data.channel || 'checkout_link'),
+    intent_id: String(mercadoPago.id),
+    checkout_url: (mercadoPago.checkout_url as string | null) ?? null,
+    amount_cents: Number(mercadoPago.amount_cents ?? 0),
+    valid_until: (mercadoPago.valid_until as string | null) ?? null,
+    status: String(mercadoPago.status),
+    channel: String(mercadoPago.channel || 'checkout_link'),
+    provider: 'mercadopago',
   };
 }
 

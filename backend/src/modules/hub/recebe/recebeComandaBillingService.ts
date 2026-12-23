@@ -56,7 +56,7 @@ function todayYmd(): string {
 async function loadOpenIntent(clinicId: string, comandaId: string) {
   const { data, error } = await supabaseAdmin
     .from('hub_payment_intents')
-    .select('id, channel, status, amount_cents')
+    .select('id, channel, status, amount_cents, provider')
     .eq('clinic_id', clinicId)
     .eq('source_type', 'comanda')
     .eq('source_id', comandaId)
@@ -65,7 +65,21 @@ async function loadOpenIntent(clinicId: string, comandaId: string) {
     .limit(1)
     .maybeSingle();
   if (error) throw error;
-  return data;
+  if (data) return data;
+
+  const { data: expiredMp, error: expiredErr } = await supabaseAdmin
+    .from('hub_payment_intents')
+    .select('id, channel, status, amount_cents, provider')
+    .eq('clinic_id', clinicId)
+    .eq('source_type', 'comanda')
+    .eq('source_id', comandaId)
+    .eq('provider', 'mercadopago')
+    .eq('status', 'expired')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (expiredErr) throw expiredErr;
+  return expiredMp;
 }
 
 async function loadIntentReceivableIds(clinicId: string, intentId: string): Promise<string[]> {
