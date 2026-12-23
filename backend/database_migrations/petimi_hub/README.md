@@ -429,6 +429,8 @@ Cada arquivo `.sql` tem **prefixo numérico** (`001_`, `009a_`, `050b_`, …) ig
 
 223. **`223_hub_recebe_infinite_tap.sql`** — Canal InfiniteTap no Petmi Recebe: `channel` inclui `infinite_tap`, `slug` nullable, `capture_method` inclui `debit_card`, inbox `tap_return`/`tap_manual_confirm`, tabela `hub_payment_tap_handoffs`. Executar depois de 203.
 
+240. **`240_hub_audit_logs_rls_hardening.sql`** — Hotfix P0: RLS em `audit_logs`, revoke de `PUBLIC`/`anon`/`authenticated`, `SELECT`/`INSERT` só para `service_role`. Não usar `239` (reservada localmente para H15). Em produção, aplicar este SQL de forma independente, sem promover `224`–`239`. Não desligar RLS nem restaurar `GRANT ALL` como rollback.
+
 ### Fiscal — rascunhos aguardando aprovação (`pending_approval_fiscal/`)
 
 > **NÃO APLICAR** até GO formal de `ADR-F02` / `ADR-F03`. Numeração reservada **195–198** para não colidir com G-03 (194/199).

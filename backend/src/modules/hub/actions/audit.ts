@@ -30,6 +30,10 @@ export async function auditActionExecution(opts: {
       },
     });
   } catch (e) {
-    console.warn('[actions] audit failed', e);
+    console.error('AUDIT_LOG_WRITE_FAILED', {
+      action: `action.${actionId}.${result.status}`,
+      clinic_id: context.clinicId,
+      message: (e as Error)?.message,
+    });
   }
 }

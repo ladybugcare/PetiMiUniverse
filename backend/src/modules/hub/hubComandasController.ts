@@ -8751,6 +8751,12 @@ export const postHubComandaAddItems = async (req: Request, res: Response) => {
       entity_id: comandaId,
       new_values: { count: items.length, ...(extrasOnly ? { extras_after_paid: true } : {}) },
       ...meta,
+    }).catch((err) => {
+      console.error('AUDIT_LOG_WRITE_FAILED', {
+        action: 'comanda_add_items',
+        clinic_id,
+        message: (err as Error)?.message,
+      });
     });
 
     const detail = await getHubComandaDetailPayload(comandaId, clinic_id);
@@ -9202,6 +9208,12 @@ export const deleteHubComandaItem = async (req: Request, res: Response) => {
       entity_id: comandaId,
       new_values: { item_id: itemId },
       ...meta,
+    }).catch((err) => {
+      console.error('AUDIT_LOG_WRITE_FAILED', {
+        action: 'comanda_remove_item',
+        clinic_id,
+        message: (err as Error)?.message,
+      });
     });
 
     const detail = await getHubComandaDetailPayload(comandaId, clinic_id);
@@ -9397,6 +9409,12 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
         entity_type: 'hub_comandas',
         new_values: { comanda_ids, action, results },
         ...meta,
+      }).catch((err) => {
+        console.error('AUDIT_LOG_WRITE_FAILED', {
+          action: 'comanda_checkout_bulk',
+          clinic_id,
+          message: (err as Error)?.message,
+        });
       });
       const hasErrors = results.some(
         (r) => r.error && !isSkippableLeavePendingHandoffError(r.error),
@@ -9439,6 +9457,12 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
           entity_type: 'hub_comandas',
           new_values: { comanda_ids, action: 'receive_now', settle: true, results },
           ...meta,
+        }).catch((err) => {
+          console.error('AUDIT_LOG_WRITE_FAILED', {
+            action: 'comanda_checkout_bulk',
+            clinic_id,
+            message: (err as Error)?.message,
+          });
         });
         const hasErrors = results.some((r) => r.error);
         return res.status(hasErrors ? 207 : 201).json({ results, partial_errors: hasErrors });
@@ -9758,6 +9782,12 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
       entity_type: 'hub_comandas',
       new_values: { comanda_ids, results },
       ...meta,
+    }).catch((err) => {
+      console.error('AUDIT_LOG_WRITE_FAILED', {
+        action: 'comanda_checkout_bulk',
+        clinic_id,
+        message: (err as Error)?.message,
+      });
     });
 
     const hasErrors = results.some((r) => r.error);

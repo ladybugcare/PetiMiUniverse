@@ -542,7 +542,7 @@ export const getSystemGrowthTrends = async (req: Request, res: Response) => {
 export const getRecentActivity = async (req: Request, res: Response) => {
   try {
     const user = req.user;
-    const userRole = (user as any)?.user_metadata?.role || (user as any)?.role;
+    const userRole = String((user as { role?: string } | undefined)?.role ?? '').toLowerCase();
 
     if (userRole !== 'admin') {
       return res.status(403).json({ error: 'Acesso negado. Apenas administradores podem acessar esta rota.' });
@@ -661,6 +661,10 @@ export const getRecentActivity = async (req: Request, res: Response) => {
       .select('*')
       .order('created_at', { ascending: false })
       .limit(limitNum);
+
+    if (auditError) {
+      console.error('AUDIT_LOG_READ_FAILED', { message: auditError.message });
+    }
 
     if (!auditError && auditLogs) {
       auditLogs.forEach((log: any) => {

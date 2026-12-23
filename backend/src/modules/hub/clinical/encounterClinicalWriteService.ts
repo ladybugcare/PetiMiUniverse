@@ -205,19 +205,27 @@ export async function writeClinicalEncounter(opts: {
     };
   }
 
-  await createAuditLog({
-    user_id: opts.actorUserId ?? 'system',
-    clinic_id: opts.clinicId,
-    unit_id: (row.unit_id as string | null) ?? undefined,
-    action: 'encounter.clinical_write',
-    entity_type: 'hub_encounter',
-    entity_id: opts.encounterId,
-    new_values: {
-      source: opts.source,
-      clinical_revision: currentRevision + 1,
-      changed_paths: applied.changedPaths,
-    },
-  });
+  try {
+    await createAuditLog({
+      user_id: opts.actorUserId ?? 'system',
+      clinic_id: opts.clinicId,
+      unit_id: (row.unit_id as string | null) ?? undefined,
+      action: 'encounter.clinical_write',
+      entity_type: 'hub_encounter',
+      entity_id: opts.encounterId,
+      new_values: {
+        source: opts.source,
+        clinical_revision: currentRevision + 1,
+        changed_paths: applied.changedPaths,
+      },
+    });
+  } catch (e) {
+    console.error('AUDIT_LOG_WRITE_FAILED', {
+      action: 'encounter.clinical_write',
+      clinic_id: opts.clinicId,
+      message: (e as Error)?.message,
+    });
+  }
 
   return {
     ok: true,
