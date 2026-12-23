@@ -83,6 +83,7 @@ import {
   netAtSaleFromHeader,
   round2Report,
 } from './hubReportCommercialNet';
+import { loadSalesDetailReport } from './hubSalesDetailReport';
 import { applyQuoteDiscount, quoteDiscountAmount } from './hubQuoteDiscount';
 import { getOrCreateHubClinicSettings } from './hubClinicSettingsController';
 import {
@@ -7333,6 +7334,29 @@ export const getHubFinanceMovementBySectorReport = async (req: Request, res: Res
     });
   } catch (e: unknown) {
     console.error('getHubFinanceMovementBySectorReport', e);
+    return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
+  }
+};
+
+/**
+ * Descritivo de vendas: cada linha cobrada no período, com cliente, pet, item e valor.
+ */
+export const getHubFinanceSalesDetailReport = async (req: Request, res: Response) => {
+  try {
+    const parsed = await parsePeriodQueryAuthorized(req);
+    if (!parsed.ok) return res.status(parsed.status).json({ error: parsed.error });
+    const { clinic_id, unit_id, fromYmd, toYmd } = parsed;
+
+    const loaded = await loadSalesDetailReport({
+      clinicId: clinic_id,
+      unitId: unit_id,
+      fromYmd,
+      toYmd,
+    });
+    if (!loaded.ok) return res.status(500).json({ error: loaded.error });
+    return res.json(loaded.report);
+  } catch (e: unknown) {
+    console.error('getHubFinanceSalesDetailReport', e);
     return res.status(500).json({ error: (e as Error)?.message || 'Erro interno' });
   }
 };

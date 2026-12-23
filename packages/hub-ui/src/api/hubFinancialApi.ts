@@ -629,6 +629,34 @@ export type HubFinanceMovementBySectorReport = {
   notes?: string;
 };
 
+export type HubFinanceSalesDetailReport = {
+  period: { from: string; to: string };
+  competence?: { sales: string };
+  summary: {
+    receivables_count: number;
+    lines_count: number;
+    quantity: number;
+    total: number;
+    truncated?: boolean;
+  };
+  items: Array<{
+    line_id: string;
+    receivable_id: string;
+    sale_date: string | null;
+    sold_at: string;
+    guardian_id: string | null;
+    guardian_name: string | null;
+    pet_id: string | null;
+    pet_name: string | null;
+    description: string;
+    line_kind: string | null;
+    quantity: number;
+    line_total: number;
+    status: string;
+  }>;
+  notes?: string;
+};
+
 export type HubFinanceProductSalesReport = {
   period: { from: string; to: string };
   competence?: { sales: string; returns: string };
@@ -1714,6 +1742,18 @@ export const hubFinancialApi = {
     return apiRequest(
       `${base}/reports/movement-by-sector?${q}`,
     ) as Promise<HubFinanceMovementBySectorReport>;
+  },
+
+  async getSalesDetailReport(
+    clinicId: string,
+    unitId: string,
+    opts?: { days?: number; from?: string; to?: string }
+  ): Promise<HubFinanceSalesDetailReport> {
+    const q = new URLSearchParams({ clinic_id: clinicId, unit_id: unitId });
+    if (opts?.days != null) q.set('days', String(opts.days));
+    if (opts?.from) q.set('from', opts.from);
+    if (opts?.to) q.set('to', opts.to);
+    return apiRequest(`${base}/reports/sales-detail?${q}`) as Promise<HubFinanceSalesDetailReport>;
   },
 
   async getAgingReport(clinicId: string, unitId: string, opts?: { as_of?: string }): Promise<HubFinanceAgingReport> {
