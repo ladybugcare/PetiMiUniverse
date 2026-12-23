@@ -64,7 +64,7 @@ export type HubRecebeMercadoPagoConnection = {
   status: string;
   account_nickname: string | null;
   user_id_suffix: string | null;
-  charges_available: false;
+  charges_available: boolean;
   verification_required?: boolean;
   manual_reconciliation_required?: boolean;
   pending_operations?: boolean;
@@ -74,8 +74,23 @@ export type HubRecebeMercadoPagoConnection = {
 export type HubRecebeMercadoPagoStatus = {
   feature_enabled: boolean;
   oauth_feature_enabled: boolean;
-  available: false;
+  available: boolean;
   connection: HubRecebeMercadoPagoConnection;
+};
+
+export type HubRecebeCheckoutProvider = {
+  id: 'infinitepay' | 'mercadopago';
+  name: string;
+  eligible: boolean;
+  configured: boolean;
+  status: string;
+  reason?: string | null;
+  message?: string | null;
+};
+
+export type HubRecebeCheckoutEligibility = {
+  eligible_providers: Array<'infinitepay' | 'mercadopago'>;
+  providers: HubRecebeCheckoutProvider[];
 };
 
 export type HubRecebeProviderStatus = {
@@ -86,6 +101,8 @@ export type HubRecebeProviderStatus = {
   charges_available?: boolean;
   oauth_feature_enabled?: boolean;
   charge_feature_enabled?: boolean;
+  unavailable_reason?: string | null;
+  unavailable_message?: string | null;
 };
 
 export const hubRecebeApi = {
@@ -109,6 +126,7 @@ export const hubRecebeApi = {
         doc_number?: string | null;
       } | null;
       mercadopago?: HubRecebeMercadoPagoStatus;
+      checkout?: HubRecebeCheckoutEligibility;
       providers?: HubRecebeProviderStatus[];
     }>;
   },
@@ -182,6 +200,7 @@ export const hubRecebeApi = {
     description?: string;
     guardian_id?: string | null;
     force_new?: boolean;
+    provider?: 'infinitepay' | 'mercadopago';
     customer?: { name?: string; email?: string; phone_number?: string };
   }) {
     return apiRequest('/api/hub/recebe/intents', {

@@ -5,7 +5,7 @@ import { getInfinitePayCheckoutAdapter } from './providers/getTutorPaymentProvid
 import { isTutorPaymentProviderId, type TutorPaymentProviderId } from './providers/types.js';
 import { allocateProviderTransaction } from './recebeAllocateService.js';
 import { openPaymentException } from './recebeExceptions.js';
-import { assertRecebeMercadoPagoUnavailable } from './recebeMercadoPagoFeatureFlag.js';
+import { assertRecebeMercadoPagoPaymentConfirmationUnavailable } from './recebeMercadoPagoFeatureFlag.js';
 
 function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
@@ -139,7 +139,7 @@ export async function processInboxItem(inboxId: string, leaseOwner = 'worker') {
     }
     const inboxProvider = isTutorPaymentProviderId(row.provider) ? row.provider : 'infinitepay';
     if (inboxProvider === 'mercadopago') {
-      assertRecebeMercadoPagoUnavailable();
+      assertRecebeMercadoPagoPaymentConfirmationUnavailable();
     }
     if (eventType === 'settled') {
       await handleSettledEvent(payload, inboxProvider, row.clinic_id ? String(row.clinic_id) : null);
@@ -226,7 +226,7 @@ export async function confirmAndRecordTransaction(
 ) {
   const providerId = context?.provider ?? 'infinitepay';
   if (providerId === 'mercadopago') {
-    assertRecebeMercadoPagoUnavailable();
+    assertRecebeMercadoPagoPaymentConfirmationUnavailable();
   }
 
   const orderNsu = String(payload.order_nsu || payload.orderNsu || '').trim();

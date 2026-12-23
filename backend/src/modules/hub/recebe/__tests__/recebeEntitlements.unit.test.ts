@@ -1,4 +1,8 @@
-import { deriveRecebeProductStatus, type RecebeAddonGrant } from '../recebeEntitlements.js';
+import {
+  combineRecebeOperationalConfigStatus,
+  deriveRecebeProductStatus,
+  type RecebeAddonGrant,
+} from '../recebeEntitlements.js';
 
 function grant(partial: Partial<RecebeAddonGrant>): RecebeAddonGrant {
   return {
@@ -57,5 +61,36 @@ describe('deriveRecebeProductStatus', () => {
         featureEnabled: true,
       }),
     ).toBe('active_awaiting_config');
+  });
+
+  it('só Mercado Pago conectado configura o produto sem InfinitePay', () => {
+    expect(
+      combineRecebeOperationalConfigStatus([
+        { provider: 'mercadopago', status: 'ready', connection_status: 'connected' },
+      ]),
+    ).toBe('ready');
+    expect(
+      deriveRecebeProductStatus({
+        grant: grant({}),
+        configStatus: combineRecebeOperationalConfigStatus([
+          { provider: 'mercadopago', status: 'ready', connection_status: 'connected' },
+        ]),
+        featureEnabled: true,
+      }),
+    ).toBe('active_configured');
+  });
+
+  it('InfinitePay pronta continua configurando o produto', () => {
+    expect(
+      combineRecebeOperationalConfigStatus([{ provider: 'infinitepay', status: 'ready' }]),
+    ).toBe('ready');
+  });
+
+  it('conexão Mercado Pago indisponível não configura o produto sozinha', () => {
+    expect(
+      combineRecebeOperationalConfigStatus([
+        { provider: 'mercadopago', status: 'incomplete', connection_status: 'not_connected' },
+      ]),
+    ).toBe('incomplete');
   });
 });

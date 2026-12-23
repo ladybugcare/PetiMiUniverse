@@ -35,10 +35,12 @@ import {
   waMeUrlWithText,
 } from './hubComandaShareUtils';
 import {
+  eligibleCheckoutProviders,
   ensureRecebeBundleLink,
   ensureRecebeComandaLink,
   type RecebeLinkCustomer,
 } from './recebeLinkActions';
+import { CheckoutProviderSelector, type CheckoutLinkProvider } from './CheckoutProviderSelector';
 import {
   TAP_CANCEL_COPY,
   isHubMobileViewport,
@@ -175,6 +177,9 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [tapEnabled, setTapEnabled] = useState(false);
+  const [eligibleProviders, setEligibleProviders] = useState<CheckoutLinkProvider[]>([]);
+  const [selectedProvider, setSelectedProvider] = useState<CheckoutLinkProvider | null>(null);
+  const [providerUnavailableMessage, setProviderUnavailableMessage] = useState<string | null>(null);
   const [mode, setMode] = useState<'link' | 'tap'>('link');
   const [tapMethod, setTapMethod] = useState<'credit' | 'debit'>('credit');
   const [tapInstallments, setTapInstallments] = useState(1);
@@ -271,6 +276,18 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
     try {
       const status = await hubRecebeApi.getStatus(clinicId);
       setTapEnabled(Boolean(status.tap_enabled));
+      const eligible = eligibleCheckoutProviders(status);
+      setEligibleProviders(eligible);
+      setProviderUnavailableMessage(
+        status.checkout?.providers.find((provider) => provider.id === 'mercadopago')?.message ||
+          (eligible.length === 0
+            ? 'Nenhum provedor de link está disponível. A cobrança manual continua disponível.'
+            : null),
+      );
+      setSelectedProvider((current) => {
+        if (current && eligible.includes(current)) return current;
+        return eligible.length === 1 ? eligible[0]! : null;
+      });
       const { intents } = await hubRecebeApi.listIntents(clinicId, sourceType, sourceId);
       const openTap = intents.find((i) => i.status === 'open' && i.channel === 'infinite_tap') || null;
       const latestTap =
@@ -303,6 +320,9 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
         intents.find((i) => i.status === 'open') ||
         null;
       applyIntent(openIntent);
+      if (openIntent?.provider === 'infinitepay' || openIntent?.provider === 'mercadopago') {
+        setSelectedProvider(openIntent.provider);
+      }
       if (recoverableTap) {
         setMode('tap');
         const tapStatus = await pollTap(recoverableTap.id);
@@ -418,6 +438,21 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
 
   const onGenerate = async (forceNew = false) => {
     if (!canCreate) return;
+    if (eligibleProviders.length === 0) {
+      showError(providerUnavailableMessage || 'Nenhum provedor de link está disponível. A cobrança manual continua disponível.');
+      return;
+    }
+    if (eligibleProviders.length > 1 && !selectedProvider) {
+      showError('Escolha o provedor para gerar o link ao tutor');
+      return;
+    }
+    if (forceNew && intent?.provider === 'mercadopago') {
+      showError(
+        'A cobrança Mercado Pago continua pagável no provedor. Não é possível substituir este link sem um mecanismo comprovado de invalidação.',
+      );
+      return;
+    }
+    const provider = selectedProvider ?? eligibleProviders[0];
     setBusy(true);
     try {
       const res =
@@ -430,6 +465,7 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
               guardianId,
               customer,
               forceNew,
+              provider,
             })
           : await ensureRecebeComandaLink({
               clinicId,
@@ -439,6 +475,7 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
               guardianId,
               customer,
               forceNew,
+              provider,
               saleDate,
               saleDateReason,
               grouping,
@@ -575,6 +612,12 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
 
   const onCancel = async () => {
     if (!intent?.id || !canCreate) return;
+    if (intent.provider === 'mercadopago') {
+      showError(
+        'A cobrança Mercado Pago continua pagável no provedor. O Hub não cancela nem substitui este link sem um mecanismo comprovado de invalidação.',
+      );
+      return;
+    }
     if (!confirmCancel) {
       setConfirmCancel(true);
       return;
@@ -1343,12 +1386,32 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                 <p style={{ margin: '4px 0 0', fontSize: 12, color: '#7a6060', lineHeight: 1.45 }}>
                   {intent
                     ? `${amountLabel} · válido até ${new Date(intent.valid_until).toLocaleString('pt-BR')}`
-                    : 'Gere o link para cobrar o tutor no checkout InfinitePay.'}
+                    : 'Gere o link para cobrar o tutor no checkout do provedor escolhido.'}
                 </p>
                 {embedded ? (
                   <p style={{ margin: '4px 0 0', fontSize: 12, color: '#7a6060' }}>
-                    Provedor: InfinitePay · Petmi Recebe
+                    Provedor:{' '}
+                    {intent?.provider === 'mercadopago'
+                      ? 'Mercado Pago'
+                      : selectedProvider === 'mercadopago'
+                        ? 'Mercado Pago'
+                        : 'InfinitePay'}{' '}
+                    · Petmi Recebe
                   </p>
+                ) : null}
+                {mode === 'link' && !isActive ? (
+                  <div style={{ marginTop: 8 }}>
+                    <CheckoutProviderSelector
+                      eligible={eligibleProviders.map((id) => ({
+                        id,
+                        name: id === 'mercadopago' ? 'Mercado Pago' : 'InfinitePay',
+                      }))}
+                      value={selectedProvider}
+                      onChange={setSelectedProvider}
+                      disabled={busy || Boolean(intent && ['open', 'creating', 'creation_unknown'].includes(String(intent.status)))}
+                      unavailableMessage={providerUnavailableMessage}
+                    />
+                  </div>
                 ) : null}
                 {!isActive && linkRefreshNotice ? (
                   <p style={{ margin: '8px 0 0', fontSize: 12, color: '#5c4540' }} role="status">
@@ -1386,7 +1449,7 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                       <ExternalLink size={16} />
                       Abrir checkout
                     </a>
-                    {canCreate ? (
+                    {canCreate && intent?.provider !== 'mercadopago' ? (
                       <button
                         type="button"
                         className="hub-clientes__btn hub-clientes__btn--secondary"
@@ -1404,6 +1467,12 @@ export const RecebePaymentSidePanel = forwardRef<RecebePaymentHandle, Props>(fun
                       >
                         Gerar novo link
                       </button>
+                    ) : null}
+                    {intent?.provider === 'mercadopago' ? (
+                      <p style={{ margin: 0, fontSize: 12, color: '#92400e' }} role="status">
+                        Esta cobrança Mercado Pago permanece ativa. O Hub ainda não confirma pagamento pelo retorno do
+                        checkout e não substitui o link enquanto a cobrança anterior puder ser paga.
+                      </p>
                     ) : null}
                   </div>
                   {linkRefreshNotice ? (

@@ -1,6 +1,6 @@
 # Plano de implementação — Mercado Pago no PetMi Recebe
 
-**Status:** A1 aprovada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`. A3 e A3.1 no SHA `cde7fc0cec7c6715cc9605050b7e91c9a4c50251`. H1 e H1.1 atualizam as pré-checagens de staging. H2 publicou o SHA `a9cf70f5febf76e001cf67214c6f90c1c4e83b10` em staging. A H3 foi aprovada e encerrada formalmente. A migration 235 e a correção de `handle_user_delete()` ficam em commit independente da integração Mercado Pago. A4 está autorizada. A5 a A9 continuam sem autorização.  
+**Status:** A1 aprovada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`. A3 e A3.1 no SHA `cde7fc0cec7c6715cc9605050b7e91c9a4c50251`. H1 e H1.1 atualizam as pré-checagens de staging. H2 publicou o SHA `a9cf70f5febf76e001cf67214c6f90c1c4e83b10` em staging. A H3 foi aprovada e encerrada formalmente no commit `2b05ef043c04f06e8c127c664114a70cebd25957`. A A4 foi aprovada oficialmente. A A5 está autorizada. A6 a A9 continuam sem autorização. O Mercado Pago não está homologado para pagamentos reais.  
 **Data:** 23/12/2026.  
 **Branch:** `feat/hub-recebe-mercadopago`.  
 **Discovery:** [HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md](./HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md).  
@@ -428,6 +428,27 @@ Pendência de produto, sem bloquear o adapter mockado: `payer.email` é obrigat�
 
 **Aceite:** fixture cria link de comanda e de lote. Flag do Mercado Pago desligada impede a chamada externa.
 
+### A4 — encerrada localmente, migration 236 ainda não aplicada
+
+A A4 foi aprovada oficialmente. A implementação usa o contrato de Orders validado no laboratório: `POST /v1/orders`, `GET /v1/orders/{id}`, `X-Idempotency-Key`, `type=online`, `processing_mode=manual`, `checkout_url` devolvida pelo provedor, `currency` na resposta, sem `marketplace_fee` e sem Preferences. O laboratório comprovou criação sem `payer.email`; o Hub não inventa e-mail. A página pública aponta para o checkout do provedor da cobrança e mostra o nome correspondente.
+
+A migration `236_hub_recebe_mp_order_fields.sql` adiciona `provider_order_id` e `provider_external_reference`. Ainda não foi aplicada.
+
+Cancelamento externo de Order não foi homologado no laboratório. Por isso a A4 não invalida a cobrança no Mercado Pago, não trata expiração local como prova de impagabilidade e bloqueia troca de provedor, novo link e cancelamento local enquanto a Order puder continuar pagável.
+
+A criação da Order não confirma pagamento e não liquida comanda nem recebível. Inbox e confirmação de pagamento Mercado Pago permanecem bloqueados mesmo com a flag de cobrança ligada. Webhook, conciliação e matriz completa de concorrência ficam para A5 e A6. Replay de idempotência e cancelamento externo continuam sem evidência de laboratório.
+
+`product_status` passa a considerar InfinitePay e Mercado Pago na configuração operacional do produto. A elegibilidade efetiva continua em `checkout.eligible_providers` e não depende só desse status. Lista vazia de elegíveis não reabilita InfinitePay. Pedido de cobrança sem provedor explícito escolhe o provedor elegível no backend; não assume InfinitePay. Recovery de `creation_unknown` consulta a Order quando o id existe e não reenvia o POST enquanto o replay externo não estiver homologado. A homologação externa desse replay permanece pendente.
+
+Resultados finais da A4, locais e com mocks:
+
+- Jest focado: 160 PASS / 0 FAIL, incluindo adapter Orders, A4, InfinitePay, InfiniteTap e billing SaaS.
+- Vitest do checkout unificado e do drawer real: 14 PASS / 0 FAIL.
+- Typecheck do backend: PASS.
+- Typecheck do hub-web: 111 erros preexistentes em 66 arquivos, sem regressão nova da A4.
+- Build do Hub: PASS.
+- Sem OAuth externo, Order real, flag remota, migration aplicada, push ou deploy.
+
 ### A5 — Idempotência e duplicidade
 
 Reusar e ampliar os bloqueios atuais:
@@ -677,4 +698,4 @@ Levar a correção de `handle_user_delete()` para produção exige avaliação f
 
 ## Aprovação
 
-A1 foi aprovada e registrada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 foram aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`. A3 e A3.1 foram registradas no SHA `cde7fc0cec7c6715cc9605050b7e91c9a4c50251`. A H2 publicou `a9cf70f5febf76e001cf67214c6f90c1c4e83b10` em staging. A H3 foi aprovada e encerrada formalmente, com homologação visual manual, migration 235 em staging, limpeza das fixtures e baseline financeiro preservado. A A4 está autorizada. A5 a A9, deploy de aplicação e experimentação financeira no laboratório continuam sem autorização.
+A1 foi aprovada e registrada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 foram aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`. A3 e A3.1 foram registradas no SHA `cde7fc0cec7c6715cc9605050b7e91c9a4c50251`. A H2 publicou `a9cf70f5febf76e001cf67214c6f90c1c4e83b10` em staging. A H3 foi aprovada e encerrada formalmente no commit `2b05ef043c04f06e8c127c664114a70cebd25957`. A A4 foi aprovada oficialmente. A A5 está autorizada. A6 a A9, deploy de aplicação e experimentação financeira no laboratório continuam sem autorização. O Mercado Pago não está homologado para pagamentos reais.

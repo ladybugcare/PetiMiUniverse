@@ -35,7 +35,7 @@ describe('recebeLinkActions', () => {
         grant_status: 'active',
         feature_enabled: true,
       },
-      config: null,
+      config: { status: 'ready' },
     });
     await expect(isRecebeConfigured('c1')).resolves.toBe(true);
 
@@ -47,6 +47,42 @@ describe('recebeLinkActions', () => {
         feature_enabled: true,
       },
       config: null,
+      checkout: { eligible_providers: ['mercadopago'], providers: [] },
+    });
+    await expect(isRecebeConfigured('c1')).resolves.toBe(true);
+
+    vi.mocked(hubRecebeApi.getStatus).mockResolvedValue({
+      addon: {
+        slug: 'petmi_recebe',
+        product_status: 'active_awaiting_config',
+        grant_status: 'active',
+        feature_enabled: true,
+      },
+      config: null,
+    });
+    await expect(isRecebeConfigured('c1')).resolves.toBe(false);
+
+    vi.mocked(hubRecebeApi.getStatus).mockResolvedValue({
+      addon: {
+        slug: 'petmi_recebe',
+        product_status: 'active_configured',
+        grant_status: 'active',
+        feature_enabled: true,
+      },
+      config: { status: 'ready' },
+      checkout: { eligible_providers: [], providers: [] },
+    });
+    await expect(isRecebeConfigured('c1')).resolves.toBe(false);
+
+    vi.mocked(hubRecebeApi.getStatus).mockResolvedValue({
+      addon: {
+        slug: 'petmi_recebe',
+        product_status: 'active_configured',
+        grant_status: 'active',
+        feature_enabled: false,
+      },
+      config: { status: 'ready' },
+      checkout: { eligible_providers: [], providers: [] },
     });
     await expect(isRecebeConfigured('c1')).resolves.toBe(false);
   });

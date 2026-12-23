@@ -17,6 +17,7 @@ export type EnsureRecebeComandaLinkInput = {
   dueDate?: string;
   /** Força novo checkout InfinitePay (ex.: atualizar descritivo/itens). */
   forceNew?: boolean;
+  provider?: 'infinitepay' | 'mercadopago';
   saleDate?: string | null;
   saleDateReason?: string | null;
   grouping?: 'all' | 'by_pet';
@@ -39,6 +40,7 @@ export type EnsureRecebeBundleLinkInput = {
   guardianId?: string | null;
   customer?: RecebeLinkCustomer;
   forceNew?: boolean;
+  provider?: 'infinitepay' | 'mercadopago';
 };
 
 function ymdLocalToday(): string {
@@ -49,10 +51,22 @@ function ymdLocalToday(): string {
   return `${y}-${m}-${day}`;
 }
 
-/** Status do add-on pronto para gerar links InfinitePay. */
+export function eligibleCheckoutProviders(
+  status: Awaited<ReturnType<typeof hubRecebeApi.getStatus>>,
+): Array<'infinitepay' | 'mercadopago'> {
+  if (Array.isArray(status.checkout?.eligible_providers)) {
+    return status.checkout.eligible_providers;
+  }
+  // Campo ausente: fallback legado só para InfinitePay já configurada.
+  return status.addon.product_status === 'active_configured' && status.config?.status === 'ready'
+    ? ['infinitepay']
+    : [];
+}
+
+/** Status do add-on pronto para gerar links de checkout. */
 export async function isRecebeConfigured(clinicId: string): Promise<boolean> {
   const status = await hubRecebeApi.getStatus(clinicId);
-  return status.addon.product_status === 'active_configured';
+  return eligibleCheckoutProviders(status).length > 0;
 }
 
 /**
@@ -98,6 +112,7 @@ export async function ensureRecebeComandaLink(
     guardian_id: guardianId,
     customer,
     force_new: input.forceNew === true,
+    provider: input.provider,
   });
 
   const checkoutUrl = res.intent.checkout_url;
@@ -132,6 +147,7 @@ export async function ensureRecebeBundleLink(
     guardian_id: input.guardianId,
     customer: input.customer,
     force_new: input.forceNew === true,
+    provider: input.provider,
   });
 
   const checkoutUrl = res.intent.checkout_url;

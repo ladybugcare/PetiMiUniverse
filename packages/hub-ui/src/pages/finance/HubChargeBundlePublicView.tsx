@@ -41,6 +41,7 @@ export const HubChargeBundlePublicView: React.FC<HubChargeBundlePublicViewProps>
   const showPayCta = shouldShowPublicPayCta(balanceDue, payload.payment_checkout_url);
   const amountLabel = brl(balanceDue);
   const checkoutUrl = payload.payment_checkout_url ?? '';
+  const providerLabel = payload.payment_provider === 'mercadopago' ? 'Mercado Pago' : 'InfinitePay';
   const rootClass = ['hub-public-quote', showPayCta ? 'hub-public-quote--pay-ready' : '']
     .filter(Boolean)
     .join(' ');
@@ -177,7 +178,7 @@ export const HubChargeBundlePublicView: React.FC<HubChargeBundlePublicViewProps>
             </div>
           ) : null}
           {showPayCta ? (
-            <HubPublicPayCta checkoutUrl={checkoutUrl} amountLabel={amountLabel} providerLabel="InfinitePay" />
+            <HubPublicPayCta checkoutUrl={checkoutUrl} amountLabel={amountLabel} providerLabel={providerLabel} />
           ) : null}
         </footer>
         {showPayCta ? <div className="hub-public-quote__pay-bar-spacer" aria-hidden /> : null}
@@ -187,7 +188,7 @@ export const HubChargeBundlePublicView: React.FC<HubChargeBundlePublicViewProps>
         <HubPublicPayCta
           checkoutUrl={checkoutUrl}
           amountLabel={amountLabel}
-          providerLabel="InfinitePay"
+          providerLabel={providerLabel}
           variant="bar"
         />
       ) : null}

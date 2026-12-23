@@ -166,9 +166,11 @@ export async function upsertRecebeGrant(opts: {
   return grant;
 }
 
+export type RecebeOperationalConfigStatus = 'incomplete' | 'ready' | 'error' | 'disabled' | null;
+
 export function deriveRecebeProductStatus(opts: {
   grant: RecebeAddonGrant | null;
-  configStatus: 'incomplete' | 'ready' | 'error' | 'disabled' | null;
+  configStatus: RecebeOperationalConfigStatus;
   featureEnabled: boolean;
 }): RecebeDerivedStatus {
   if (!opts.featureEnabled) return 'unavailable';
@@ -181,6 +183,56 @@ export function deriveRecebeProductStatus(opts: {
   return 'active_awaiting_config';
 }
 
+/** Configuração operacional de um provedor. Não autoriza cobrança. */
+export function operationalStatusForProvider(row: {
+  provider?: string | null;
+  status?: string | null;
+  connection_status?: string | null;
+} | null | undefined): RecebeOperationalConfigStatus {
+  if (!row) return 'incomplete';
+  if (row.provider === 'mercadopago') {
+    const connection = String(row.connection_status || '');
+    if (connection === 'connected' || connection === 'renewal_required' || connection === 'charges_disabled') {
+      return 'ready';
+    }
+    if (
+      connection === 'reconnect_required' ||
+      connection === 'revoked' ||
+      connection === 'verification_required' ||
+      row.status === 'error'
+    ) {
+      return 'error';
+    }
+    if (connection === 'disconnected' || row.status === 'disabled') return 'disabled';
+    return 'incomplete';
+  }
+  const status = String(row.status || 'incomplete');
+  if (status === 'ready' || status === 'error' || status === 'disabled' || status === 'incomplete') {
+    return status;
+  }
+  return 'incomplete';
+}
+
+/**
+ * Configuração operacional do produto: pronta se qualquer provedor suportado
+ * estiver operacionalmente configurado. Independente de permissão do usuário
+ * e da elegibilidade efetiva para novas cobranças.
+ */
+export function combineRecebeOperationalConfigStatus(
+  rows: Array<{
+    provider?: string | null;
+    status?: string | null;
+    connection_status?: string | null;
+  }>,
+): RecebeOperationalConfigStatus {
+  const infinitePay = operationalStatusForProvider(rows.find((row) => row.provider === 'infinitepay'));
+  const mercadoPago = operationalStatusForProvider(rows.find((row) => row.provider === 'mercadopago'));
+  if (infinitePay === 'ready' || mercadoPago === 'ready') return 'ready';
+  if (infinitePay === 'error' || mercadoPago === 'error') return 'error';
+  if (infinitePay === 'disabled' && mercadoPago === 'disabled') return 'disabled';
+  return 'incomplete';
+}
+
 export async function buildRecebeSessionAddon(clinicId: string): Promise<{
   slug: 'recebe';
   product_status: RecebeDerivedStatus;
@@ -190,16 +242,14 @@ export async function buildRecebeSessionAddon(clinicId: string): Promise<{
 }> {
   const featureEnabled = isRecebeFeatureEnabled();
   const grant = await getRecebeGrant(clinicId);
-  let configStatus: 'incomplete' | 'ready' | 'error' | 'disabled' | null = null;
+  let configStatus: RecebeOperationalConfigStatus = null;
   if (grant && featureEnabled) {
     const { data } = await supabaseAdmin
       .from('hub_tutor_payment_provider_configs')
-      .select('status, provider')
+      .select('status, provider, connection_status')
       .eq('clinic_id', clinicId)
       .is('unit_id', null);
-    const rows = data || [];
-    const infinitePay = rows.find((row) => row.provider === 'infinitepay');
-    configStatus = (infinitePay?.status as typeof configStatus) ?? 'incomplete';
+    configStatus = combineRecebeOperationalConfigStatus(data || []);
   }
   return {
     slug: 'recebe',

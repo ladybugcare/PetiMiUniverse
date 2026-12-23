@@ -116,6 +116,22 @@ describe('buildPublicComandaResponse', () => {
     expect(body.paid_total).toBe(0);
     expect(body.balance_due).toBe(170);
     expect(body.payment_checkout_url).toBe('https://checkout.infinitepay.io/x');
+    expect(body.payment_provider).toBe('infinitepay');
+  });
+
+  it('expõe o provedor Mercado Pago sem credenciais', () => {
+    const body = buildPublicComandaResponse({
+      comanda: { id: 'c1', status: 'aberta' },
+      items: [],
+      pets: [],
+      paid_total: 0,
+      balance_due: 10,
+      clinicBranding: branding,
+      payment_checkout_url: 'https://www.mercadopago.com.br/checkout/v1/redirect?order_id=ORD1',
+      payment_provider: 'mercadopago',
+    });
+    expect(body.payment_provider).toBe('mercadopago');
+    expect(JSON.stringify(body)).not.toMatch(/access_token|oauth|secret/i);
   });
 
   it('mapa de pet sem avatar usa null (nunca inventa URL)', () => {

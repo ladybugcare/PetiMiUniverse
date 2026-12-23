@@ -60,6 +60,20 @@ export interface TutorPaymentProvider {
   readonly capabilities: readonly TutorPaymentCapability[];
 }
 
+export interface MercadoPagoCheckoutAdapter extends TutorPaymentProvider {
+  readonly id: 'mercadopago';
+  createOrder(input: import('./mercadoPagoOrdersProvider.js').MercadoPagoCreateOrderInput): Promise<
+    import('./mercadoPagoOrdersProvider.js').MercadoPagoOrderResult
+  >;
+  getOrder(input: {
+    accessToken: string;
+    orderId: string;
+    amountCents?: number;
+    externalReference?: string;
+    expectedUserId?: string | null;
+  }): Promise<import('./mercadoPagoOrdersProvider.js').MercadoPagoOrderResult>;
+}
+
 export interface InfinitePayCheckoutAdapter extends TutorPaymentProvider {
   readonly id: 'infinitepay';
   createCheckoutLink(input: CreateCheckoutLinkInput): Promise<CreateCheckoutLinkResult>;

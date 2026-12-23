@@ -30,8 +30,9 @@ export type HubComandaPublicPayload = {
   pets?: HubPublicComandaPet[];
   paid_total?: number;
   balance_due?: number;
-  /** Checkout InfinitePay (Petmi Recebe) — complementar ao resumo; não substitui a página. */
+  /** Checkout Petmi Recebe — complementar ao resumo; não substitui a página. */
   payment_checkout_url?: string | null;
+  payment_provider?: 'infinitepay' | 'mercadopago' | null;
 };
 
 function formatOpenedAtPt(iso: unknown): string {
@@ -89,6 +90,7 @@ export const HubComandaPublicView: React.FC<HubComandaPublicViewProps> = ({ payl
   const paidTotal = Number(payload.paid_total ?? 0);
   const status = String(comanda.status ?? '');
   const checkoutUrl = payload.payment_checkout_url ?? '';
+  const providerLabel = payload.payment_provider === 'mercadopago' ? 'Mercado Pago' : 'InfinitePay';
   const payUi = derivePublicPayUiState({
     status,
     balanceDue,
@@ -199,6 +201,7 @@ export const HubComandaPublicView: React.FC<HubComandaPublicViewProps> = ({ payl
             amountCaption={amountCaption}
             showPayCta={showPayCta}
             checkoutUrl={checkoutUrl}
+            providerLabel={providerLabel}
             message={payMessage}
           />
         </div>
@@ -238,7 +241,12 @@ export const HubComandaPublicView: React.FC<HubComandaPublicViewProps> = ({ payl
       </div>
 
       {showPayCta && stickyVisible ? (
-        <HubPublicPayCta checkoutUrl={checkoutUrl} amountLabel={brl(balanceDue)} variant="bar" />
+        <HubPublicPayCta
+          checkoutUrl={checkoutUrl}
+          amountLabel={brl(balanceDue)}
+          providerLabel={providerLabel}
+          variant="bar"
+        />
       ) : null}
     </div>
   );

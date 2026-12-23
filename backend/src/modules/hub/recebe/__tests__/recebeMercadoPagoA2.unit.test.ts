@@ -367,7 +367,7 @@ describe('A2 OAuth e credenciais Mercado Pago', () => {
     const h = harness();
     await connect(h.service);
     process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'true';
-    expect(() => getTutorPaymentProvider('mercadopago')).toThrow(/ainda não está disponível/);
+    expect(getTutorPaymentProvider('mercadopago').id).toBe('mercadopago');
     process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'false';
     expect(() => getTutorPaymentProvider('mercadopago')).toThrow(/não está habilitado/);
   });

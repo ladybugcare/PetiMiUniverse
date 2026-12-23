@@ -27,16 +27,27 @@ export function isRecebeMercadoPagoFeatureEnabled(env: NodeJS.ProcessEnv = proce
   return evaluateRecebeMercadoPagoFeatureFlag(env).enabled;
 }
 
-/** A2: mesmo com conexão OAuth e flag de cobrança, a criação de cobrança permanece bloqueada. */
-export function assertRecebeMercadoPagoUnavailable(): never {
+export function assertRecebeMercadoPagoChargeEnabled(): void {
   if (!isRecebeMercadoPagoFeatureEnabled()) {
     throw Object.assign(new Error('Mercado Pago não está habilitado neste ambiente'), {
       status: 403,
       code: 'RECEBE_MERCADOPAGO_DISABLED',
     });
   }
-  throw Object.assign(new Error('Mercado Pago ainda não está disponível para cobrança'), {
-    status: 409,
-    code: 'RECEBE_MERCADOPAGO_UNAVAILABLE',
-  });
+}
+
+/** Compatível com os pontos que ainda recusam Mercado Pago só pela flag. */
+export function assertRecebeMercadoPagoUnavailable(): void {
+  assertRecebeMercadoPagoChargeEnabled();
+}
+
+/**
+ * A4 cria o link. Confirmação autoritativa, webhook de pagamento e conciliação
+ * ficam para A6. A flag de cobrança não libera liquidação.
+ */
+export function assertRecebeMercadoPagoPaymentConfirmationUnavailable(): never {
+  throw Object.assign(
+    new Error('A confirmação de pagamento Mercado Pago ainda não está disponível'),
+    { status: 409, code: 'RECEBE_MERCADOPAGO_PAYMENT_UNAVAILABLE' },
+  );
 }

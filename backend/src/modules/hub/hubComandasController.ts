@@ -4734,6 +4734,7 @@ export const getPublicComanda = async (req: Request, res: Response) => {
     const clinicBranding = await resolveClinicPublicBranding(clinicId);
 
     let payment_checkout_url: string | null = null;
+    let payment_provider: 'infinitepay' | 'mercadopago' | null = null;
     try {
       const { data: intent } = await supabaseAdmin
         .from('hub_payment_intents')
@@ -4747,6 +4748,11 @@ export const getPublicComanda = async (req: Request, res: Response) => {
         .limit(1)
         .maybeSingle();
       payment_checkout_url = resolvePublicCheckoutUrl(intent);
+      payment_provider = payment_checkout_url
+        ? intent?.provider === 'mercadopago'
+          ? 'mercadopago'
+          : 'infinitepay'
+        : null;
     } catch {
       /* tabela pode não existir ainda */
     }
@@ -4760,6 +4766,7 @@ export const getPublicComanda = async (req: Request, res: Response) => {
         balance_due: detail.balance_due,
         clinicBranding,
         payment_checkout_url,
+        payment_provider,
       }),
     );
   } catch (e: unknown) {

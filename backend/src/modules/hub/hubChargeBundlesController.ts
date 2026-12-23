@@ -268,6 +268,7 @@ export const getPublicChargeBundle = async (req: Request, res: Response) => {
     >;
 
     let payment_checkout_url: string | null = null;
+    let payment_provider: 'infinitepay' | 'mercadopago' | null = null;
     try {
       const { data: intent } = await supabaseAdmin
         .from('hub_payment_intents')
@@ -281,6 +282,11 @@ export const getPublicChargeBundle = async (req: Request, res: Response) => {
         .limit(1)
         .maybeSingle();
       payment_checkout_url = resolvePublicCheckoutUrl(intent);
+      payment_provider = payment_checkout_url
+        ? intent?.provider === 'mercadopago'
+          ? 'mercadopago'
+          : 'infinitepay'
+        : null;
     } catch {
       /* migration Recebe pode ainda não existir */
     }
@@ -305,6 +311,7 @@ export const getPublicChargeBundle = async (req: Request, res: Response) => {
         items,
       },
       payment_checkout_url,
+      payment_provider,
     });
   } catch (e: unknown) {
     console.error('getPublicChargeBundle', e);

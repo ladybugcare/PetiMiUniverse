@@ -37,6 +37,7 @@ export function buildPublicComandaResponse(opts: {
   balance_due: number;
   clinicBranding: ClinicPublicBranding;
   payment_checkout_url: string | null;
+  payment_provider?: 'infinitepay' | 'mercadopago' | null;
 }) {
   const c = opts.comanda;
   const guardianRaw = c.guardian as Record<string, unknown> | null | undefined;
@@ -69,6 +70,7 @@ export function buildPublicComandaResponse(opts: {
     paid_total: opts.paid_total,
     balance_due: opts.balance_due,
     payment_checkout_url: opts.payment_checkout_url,
+    payment_provider: opts.payment_checkout_url ? opts.payment_provider ?? 'infinitepay' : null,
   };
 }
 

@@ -401,13 +401,20 @@ export function ComandaCheckoutDrawer({
       try {
         const status = await hubRecebeApi.getStatus(clinicId);
         if (cancelled) return;
+        const eligibleProviders = Array.isArray(status.checkout?.eligible_providers)
+          ? status.checkout.eligible_providers
+          : status.addon.product_status === 'active_configured' && status.config?.status === 'ready'
+            ? (['infinitepay'] as const)
+            : [];
         const configured =
-          canRecebeCreate &&
-          status.addon.product_status === 'active_configured' &&
-          status.addon.feature_enabled !== false &&
-          status.config?.status === 'ready';
+          canRecebeCreate && status.addon.feature_enabled !== false && eligibleProviders.length > 0;
         setLinkAvailable(configured);
-        setTapAvailable(configured && Boolean(status.tap_enabled));
+        setTapAvailable(
+          canRecebeCreate &&
+            status.addon.feature_enabled !== false &&
+            status.config?.status === 'ready' &&
+            Boolean(status.tap_enabled),
+        );
       } catch {
         if (!cancelled) {
           setLinkAvailable(false);

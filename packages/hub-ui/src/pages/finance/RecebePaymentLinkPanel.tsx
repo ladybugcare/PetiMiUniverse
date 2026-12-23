@@ -10,6 +10,7 @@ import {
   waMeUrlWithText,
 } from './hubComandaShareUtils';
 import {
+  eligibleCheckoutProviders,
   ensureRecebeBundleLink,
   ensureRecebeComandaLink,
 } from './recebeLinkActions';
@@ -67,7 +68,7 @@ export const RecebePaymentLinkPanel: React.FC<Props> = ({
     setLoading(true);
     try {
       const status = await hubRecebeApi.getStatus(clinicId);
-      const isReady = status.addon.product_status === 'active_configured';
+      const isReady = eligibleCheckoutProviders(status).length > 0;
       setReady(isReady);
       if (!isReady) {
         setIntent(null);

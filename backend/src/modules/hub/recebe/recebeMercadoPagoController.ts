@@ -2,9 +2,10 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../../../middleware/errorHandler.js';
 import { ValidationError } from '../../../utils/errors.js';
-import { createHttpRecebeMercadoPagoOAuthClient } from './recebeMercadoPagoOAuthClient.js';
-import { createRecebeMercadoPagoConnectionService } from './recebeMercadoPagoConnectionService.js';
-import { createSupabaseRecebeMercadoPagoStore } from './recebeMercadoPagoStore.js';
+import {
+  createDefaultRecebeMercadoPagoConnectionService,
+  createRecebeMercadoPagoReadService,
+} from './recebeMercadoPagoRuntime.js';
 import {
   isValidRecebeMercadoPagoSignature,
   parseRecebeMpConnectNotification,
@@ -28,27 +29,11 @@ function sendError(res: Response, error: unknown) {
 }
 
 function defaultService() {
-  return createRecebeMercadoPagoConnectionService({
-    store: createSupabaseRecebeMercadoPagoStore(),
-    client: createHttpRecebeMercadoPagoOAuthClient(),
-  });
+  return createDefaultRecebeMercadoPagoConnectionService();
 }
 
 function connectionService() {
-  return createRecebeMercadoPagoConnectionService({
-    store: createSupabaseRecebeMercadoPagoStore(),
-    client: {
-      async exchangeAuthorizationCode() {
-        throw new Error('Cliente OAuth HTTP não é necessário nesta operação');
-      },
-      async refreshTokens() {
-        throw new Error('Cliente OAuth HTTP não é necessário nesta operação');
-      },
-      async getCurrentUser() {
-        throw new Error('Cliente OAuth HTTP não é necessário nesta operação');
-      },
-    },
-  });
+  return createRecebeMercadoPagoReadService();
 }
 
 export async function getRecebeMercadoPagoPublicConnection(clinicId: string) {

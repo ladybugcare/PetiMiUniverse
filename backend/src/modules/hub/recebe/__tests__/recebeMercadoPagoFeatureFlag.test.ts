@@ -1,4 +1,6 @@
 import {
+  assertRecebeMercadoPagoChargeEnabled,
+  assertRecebeMercadoPagoPaymentConfirmationUnavailable,
   assertRecebeMercadoPagoUnavailable,
   evaluateRecebeMercadoPagoFeatureFlag,
 } from '../recebeMercadoPagoFeatureFlag.js';
@@ -27,11 +29,19 @@ describe('evaluateRecebeMercadoPagoFeatureFlag', () => {
     delete process.env.HUB_RECEBE_MERCADOPAGO_ENABLED;
     expect(() => getTutorPaymentProvider('mercadopago')).toThrow(/não está habilitado/);
     expect(() => assertRecebeMercadoPagoUnavailable()).toThrow(/não está habilitado/);
+    expect(() => assertRecebeMercadoPagoChargeEnabled()).toThrow(/não está habilitado/);
   });
 
-  it('mesmo com a flag ligada, A1 ainda não disponibiliza cobrança', () => {
+  it('com a flag ligada, a factory devolve o adapter Orders', () => {
     process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'true';
-    expect(() => getTutorPaymentProvider('mercadopago')).toThrow(/ainda não está disponível/);
+    expect(getTutorPaymentProvider('mercadopago').id).toBe('mercadopago');
+  });
+
+  it('confirmação de pagamento permanece bloqueada mesmo com a flag de cobrança ligada', () => {
+    process.env.HUB_RECEBE_MERCADOPAGO_ENABLED = 'true';
+    expect(() => assertRecebeMercadoPagoPaymentConfirmationUnavailable()).toThrow(
+      /confirmação de pagamento Mercado Pago ainda não está disponível/,
+    );
   });
 
   it('InfinitePay continua disponível na factory', () => {

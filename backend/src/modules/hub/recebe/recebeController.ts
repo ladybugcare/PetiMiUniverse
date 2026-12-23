@@ -24,9 +24,11 @@ import { listOpenExceptions, resolvePaymentException } from './recebeExceptions.
 import { isRecebeFeatureEnabled } from './recebeFeatureFlag.js';
 import { isRecebeTapFeatureEnabled } from './recebeTapFeatureFlag.js';
 import {
-  assertRecebeMercadoPagoUnavailable,
+  assertRecebeMercadoPagoChargeEnabled,
   isRecebeMercadoPagoFeatureEnabled,
 } from './recebeMercadoPagoFeatureFlag.js';
+import { checkPermission } from '../../../middleware/authMiddleware.js';
+import { evaluateRecebeCheckoutEligibility } from './recebeCheckoutEligibility.js';
 import { isRecebeMercadoPagoOAuthFeatureEnabled } from './recebeMercadoPagoOAuthFlag.js';
 import { getRecebeMercadoPagoPublicConnection } from './recebeMercadoPagoController.js';
 import {
@@ -77,6 +79,19 @@ export const getRecebeStatus = asyncHandler(async (req: Request, res: Response) 
     // Falha no Mercado Pago não pode derrubar a InfinitePay nem fingir conta não conectada.
     mercadoPagoConnection = unavailableRecebeMpConnectionView();
   }
+  let checkout: Awaited<ReturnType<typeof evaluateRecebeCheckoutEligibility>> = {
+    eligible_providers: [],
+    providers: [],
+  };
+  try {
+    const canCreate = req.user?.id
+      ? await checkPermission(req.user.id, clinicId, 'hub.recebe.create')
+      : false;
+    checkout = await evaluateRecebeCheckoutEligibility({ clinicId, canCreate });
+  } catch {
+    // Falha na elegibilidade não reabilita InfinitePay por configuração antiga.
+  }
+  const mercadoPagoEligible = checkout.eligible_providers.includes('mercadopago');
   res.json({
     addon,
     config: publicConfig,
@@ -85,26 +100,42 @@ export const getRecebeStatus = asyncHandler(async (req: Request, res: Response) 
     mercadopago: {
       feature_enabled: mercadoPagoEnabled,
       oauth_feature_enabled: mercadoPagoOAuthEnabled,
-      available: false,
-      connection: mercadoPagoConnection,
+      available: mercadoPagoEligible,
+      connection: {
+        ...mercadoPagoConnection,
+        charges_available: mercadoPagoEligible,
+      },
     },
-    providers: [
-      {
-        id: 'infinitepay',
-        name: 'InfinitePay',
-        configured: publicConfig?.status === 'ready',
-        status: publicConfig?.status || 'incomplete',
-      },
-      {
-        id: 'mercadopago',
-        name: 'Mercado Pago',
-        configured: mercadoPagoConnection.status === 'connected' || mercadoPagoConnection.status === 'charges_disabled',
-        status: mercadoPagoConnection.status,
-        charges_available: false,
-        oauth_feature_enabled: mercadoPagoOAuthEnabled,
-        charge_feature_enabled: mercadoPagoEnabled,
-      },
-    ],
+    checkout,
+    providers: checkout.providers.length
+      ? checkout.providers.map((provider) => ({
+          id: provider.id,
+          name: provider.name,
+          configured: provider.configured,
+          status: provider.status,
+          charges_available: provider.eligible,
+          oauth_feature_enabled: provider.id === 'mercadopago' ? mercadoPagoOAuthEnabled : undefined,
+          charge_feature_enabled: provider.id === 'mercadopago' ? mercadoPagoEnabled : undefined,
+          unavailable_reason: provider.reason,
+          unavailable_message: provider.message,
+        }))
+      : [
+          {
+            id: 'infinitepay',
+            name: 'InfinitePay',
+            configured: publicConfig?.status === 'ready',
+            status: publicConfig?.status || 'incomplete',
+          },
+          {
+            id: 'mercadopago',
+            name: 'Mercado Pago',
+            configured: mercadoPagoConnection.status === 'connected' || mercadoPagoConnection.status === 'charges_disabled',
+            status: mercadoPagoConnection.status,
+            charges_available: false,
+            oauth_feature_enabled: mercadoPagoOAuthEnabled,
+            charge_feature_enabled: mercadoPagoEnabled,
+          },
+        ],
   });
 });
 
@@ -173,16 +204,17 @@ export const postRecebeIntent = asyncHandler(async (req: Request, res: Response)
   try {
     await assertRecebeCreateAccess(parsed.data.clinic_id);
     if (parsed.data.provider === 'mercadopago') {
-      assertRecebeMercadoPagoUnavailable();
+      assertRecebeMercadoPagoChargeEnabled();
     }
     const out = await createOrReusePaymentIntent({
       clinicId: parsed.data.clinic_id,
       sourceType: parsed.data.source_type,
       sourceId: parsed.data.source_id,
       receivableIds: parsed.data.receivable_ids,
-      provider: parsed.data.provider && isTutorPaymentProviderId(parsed.data.provider)
-        ? parsed.data.provider
-        : 'infinitepay',
+      provider:
+        parsed.data.provider && isTutorPaymentProviderId(parsed.data.provider)
+          ? parsed.data.provider
+          : undefined,
       description:
         parsed.data.description ||
         (parsed.data.source_type === 'comanda' ? 'Cobrança comanda' : 'Cobrança lote'),
@@ -755,6 +787,7 @@ function publicIntent(intent: Record<string, unknown>) {
     valid_until: intent.valid_until,
     order_nsu: intent.order_nsu,
     created_at: intent.created_at,
+    provider_order_id: intent.provider_order_id ?? intent.checkout_slug ?? null,
   };
 }
 

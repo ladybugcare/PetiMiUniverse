@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isRecebeFeatureEnabled } from './recebeFeatureFlag.js';
+import { isRecebeMercadoPagoFeatureEnabled } from './recebeMercadoPagoFeatureFlag.js';
 import { getRecebeGrant } from './recebeEntitlements.js';
 import {
   assertNoBillingCredentialFallback,
@@ -39,7 +40,7 @@ export type RecebeMpConnectionPublicView = {
   status: RecebeMpConnectionPublicStatus;
   account_nickname: string | null;
   user_id_suffix: string | null;
-  charges_available: false;
+  charges_available: boolean;
   verification_required: boolean;
   manual_reconciliation_required: boolean;
   pending_operations: boolean;
@@ -97,7 +98,7 @@ function publicView(
     status,
     account_nickname: pc.nickname ?? null,
     user_id_suffix: suffixOf(pc.mp_user_id),
-    charges_available: false,
+    charges_available: isRecebeMercadoPagoFeatureEnabled() && status === 'connected',
     verification_required: config?.verification_required === true || status === 'verification_required',
     manual_reconciliation_required: config?.manual_reconciliation_required === true,
     pending_operations: pendingOperations,

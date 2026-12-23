@@ -7,7 +7,17 @@ import {
 } from './recebeConfigService.js';
 import { getInfinitePayCheckoutAdapter } from './providers/getTutorPaymentProvider.js';
 import { isTutorPaymentProviderId, type TutorPaymentProviderId } from './providers/types.js';
-import { assertRecebeMercadoPagoUnavailable } from './recebeMercadoPagoFeatureFlag.js';
+import { assertRecebeMercadoPagoChargeEnabled } from './recebeMercadoPagoFeatureFlag.js';
+import {
+  evaluateRecebeCheckoutEligibility,
+  pickAutomaticCheckoutProvider,
+} from './recebeCheckoutEligibility.js';
+import {
+  createMercadoPagoCheckoutIntent,
+  findUnresolvedMercadoPagoIntent,
+  mercadoPagoIntentBlocksReplacement,
+  recoverMercadoPagoCreationUnknown,
+} from './recebeMercadoPagoIntentService.js';
 import { fetchPostedAndLineRefundByReceivableIds } from '../hubFinanceLedger.js';
 import {
   assertNoUnresolvedPaymentForSource,
@@ -292,6 +302,15 @@ export async function cancelLocalRecebeIntent(opts: {
     throw Object.assign(new Error(`Status ${status} não permite cancelamento`), { status: 409 });
   }
 
+  if (mercadoPagoIntentBlocksReplacement(intent) || String(intent.provider) === 'mercadopago') {
+    throw Object.assign(
+      new Error(
+        'A cobrança Mercado Pago continua pagável no provedor. O Hub não cancela nem substitui este link sem um mecanismo comprovado de invalidação.',
+      ),
+      { status: 409, code: 'RECEBE_MP_CANCEL_UNPROVEN' },
+    );
+  }
+
   if (String(intent.channel) === 'infinite_tap') {
     const { data: txn } = await supabaseAdmin
       .from('hub_payment_provider_transactions')
@@ -347,15 +366,35 @@ export async function createOrReusePaymentIntent(opts: {
   provider?: TutorPaymentProviderId;
 }) {
   await assertRecebeCreateAccess(opts.clinicId);
-  const requestedProvider = opts.provider ?? 'infinitepay';
+  await expireOpenIntentsLazy(opts.clinicId).catch(() => undefined);
+  const unresolvedMpEarly = await findUnresolvedMercadoPagoIntent({
+    clinicId: opts.clinicId,
+    sourceType: opts.sourceType,
+    sourceId: opts.sourceId,
+  });
+  if (unresolvedMpEarly && opts.provider && opts.provider !== 'mercadopago') {
+    throw Object.assign(
+      new Error(
+        'Há uma cobrança Mercado Pago ainda ativa nesta origem. Não é possível gerar outra nem trocar de provedor enquanto ela não for resolvida.',
+      ),
+      { status: 409, code: 'RECEBE_PROVIDER_OPEN' },
+    );
+  }
+  const eligibility = await evaluateRecebeCheckoutEligibility({
+    clinicId: opts.clinicId,
+    unitId: opts.unitId,
+    grantAlreadyAsserted: true,
+  });
+  const requestedProvider = pickAutomaticCheckoutProvider(
+    eligibility,
+    opts.provider ?? (eligibility.eligible_providers.includes('infinitepay') ? 'infinitepay' : null),
+  );
   if (!isTutorPaymentProviderId(requestedProvider)) {
     throw Object.assign(new Error('Provedor de cobrança inválido'), { status: 400 });
   }
   if (requestedProvider === 'mercadopago') {
-    assertRecebeMercadoPagoUnavailable();
+    assertRecebeMercadoPagoChargeEnabled();
   }
-  // Expira links vencidos antes de reutilizar/criar.
-  await expireOpenIntentsLazy(opts.clinicId).catch(() => undefined);
 
   if (!opts.receivableIds.length) {
     throw Object.assign(new Error('Nenhum recebível para cobrar'), { status: 400 });
@@ -455,7 +494,21 @@ export async function createOrReusePaymentIntent(opts: {
     .limit(1)
     .maybeSingle();
 
-  if (existingOpen && String(existingOpen.provider || 'infinitepay') !== 'infinitepay') {
+  const unresolvedMp = await findUnresolvedMercadoPagoIntent({
+    clinicId: opts.clinicId,
+    sourceType: opts.sourceType,
+    sourceId: opts.sourceId,
+  });
+  if (unresolvedMp && requestedProvider !== 'mercadopago') {
+    throw Object.assign(
+      new Error(
+        'Há uma cobrança Mercado Pago ainda ativa nesta origem. Não é possível gerar outra nem trocar de provedor enquanto ela não for resolvida.',
+      ),
+      { status: 409, code: 'RECEBE_PROVIDER_OPEN' },
+    );
+  }
+
+  if (existingOpen && String(existingOpen.provider || 'infinitepay') !== requestedProvider) {
     throw Object.assign(new Error('Já existe uma cobrança aberta de outro provedor nesta origem'), {
       status: 409,
       code: 'RECEBE_PROVIDER_OPEN',
@@ -466,6 +519,34 @@ export async function createOrReusePaymentIntent(opts: {
     throw Object.assign(
       new Error('Há uma cobrança por aproximação em andamento. Cancele-a antes de gerar o link.'),
       { status: 409, code: 'RECEBE_TAP_OPEN' },
+    );
+  }
+
+  if (requestedProvider === 'mercadopago') {
+    return createMercadoPagoCheckoutIntent({
+      clinicId: opts.clinicId,
+      unitId: opts.unitId ?? openRecs[0]?.unit_id ?? null,
+      guardianId: opts.guardianId ?? openRecs[0]?.guardian_id ?? null,
+      sourceType: opts.sourceType,
+      sourceId: opts.sourceId,
+      amountCents,
+      fingerprint,
+      description: opts.description,
+      items: checkoutItems,
+      allocations,
+      customer: opts.customer,
+      actorUserId: opts.actorUserId,
+      existingOpen: (existingOpen as Record<string, unknown> | null) || unresolvedMp,
+      forceNew: opts.forceNew === true,
+    });
+  }
+
+  if (existingOpen && mercadoPagoIntentBlocksReplacement(existingOpen)) {
+    throw Object.assign(
+      new Error(
+        'Há uma cobrança Mercado Pago ainda ativa nesta origem. Não é possível gerar outra nem trocar de provedor enquanto ela não for resolvida.',
+      ),
+      { status: 409, code: 'RECEBE_PROVIDER_OPEN' },
     );
   }
 
@@ -491,6 +572,14 @@ export async function createOrReusePaymentIntent(opts: {
       .eq('id', existingOpen.id)
       .eq('clinic_id', opts.clinicId);
   } else if (existingOpen && opts.forceNew) {
+    if (String(existingOpen.provider) === 'mercadopago') {
+      throw Object.assign(
+        new Error(
+          'Não é possível substituir a cobrança anterior sem um mecanismo comprovado de invalidação no provedor.',
+        ),
+        { status: 409, code: 'RECEBE_PROVIDER_OPEN' },
+      );
+    }
     await supersedeOpenIntentsForSource({
       clinicId: opts.clinicId,
       sourceType: opts.sourceType,
@@ -683,8 +772,11 @@ async function recoverCreationUnknown(intent: Record<string, unknown>) {
   const clinicId = String(intent.clinic_id);
   const versionId = String(intent.provider_config_version_id || '');
   if (!versionId) throw Object.assign(new Error('Intent sem config version'), { status: 409 });
+  if (String(intent.provider || 'infinitepay') === 'mercadopago') {
+    return recoverMercadoPagoCreationUnknown(intent);
+  }
   if (String(intent.provider || 'infinitepay') !== 'infinitepay') {
-    assertRecebeMercadoPagoUnavailable();
+    throw Object.assign(new Error('Provedor de cobrança inválido'), { status: 400 });
   }
   const creds = await loadApiKeyForVersion({ clinicId, configVersionId: versionId });
   // Reenvia o MESMO request_payload persistido — sem novo fingerprint / payload
@@ -734,6 +826,7 @@ export async function expireOpenIntentsLazy(clinicId: string, intentId?: string)
     .update({ status: 'expired', updated_at: new Date().toISOString() })
     .eq('clinic_id', clinicId)
     .eq('status', 'open')
+    .neq('provider', 'mercadopago')
     .lt('valid_until', new Date().toISOString());
   if (intentId) q = q.eq('id', intentId);
   await q;

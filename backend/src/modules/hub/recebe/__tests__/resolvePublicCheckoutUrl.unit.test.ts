@@ -50,6 +50,20 @@ describe('resolvePublicCheckoutUrl', () => {
     ).toBeNull();
   });
 
+  it('mantém o link Mercado Pago aberto mesmo depois da validade local', () => {
+    expect(
+      resolvePublicCheckoutUrl(
+        {
+          checkout_url: 'https://www.mercadopago.com.br/checkout/v1/redirect?order_id=ORD1',
+          valid_until: '2026-06-14T12:00:00.000Z',
+          provider: 'mercadopago',
+          status: 'open',
+        },
+        now,
+      ),
+    ).toBe('https://www.mercadopago.com.br/checkout/v1/redirect?order_id=ORD1');
+  });
+
   it('retorna null quando valid_until é exatamente agora', () => {
     expect(
       resolvePublicCheckoutUrl(
