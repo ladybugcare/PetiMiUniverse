@@ -8523,7 +8523,7 @@ export const postHubComandaAddItems = async (req: Request, res: Response) => {
 
     const { data: comanda, error: cErr } = await supabaseAdmin
       .from('hub_comandas')
-      .select('id, status, clinic_id, pet_id, guardian_id')
+      .select('id, status, clinic_id, unit_id, pet_id, guardian_id')
       .eq('id', comandaId)
       .eq('clinic_id', clinic_id)
       .is('deleted_at', null)
@@ -8746,6 +8746,7 @@ export const postHubComandaAddItems = async (req: Request, res: Response) => {
     void createAuditLog({
       user_id: userId ?? '',
       clinic_id,
+      unit_id: (comanda.unit_id as string | null) ?? undefined,
       action: 'comanda_add_items',
       entity_type: 'hub_comandas',
       entity_id: comandaId,
@@ -9199,10 +9200,17 @@ export const deleteHubComandaItem = async (req: Request, res: Response) => {
       source: 'manual',
     });
 
+    const { data: comandaUnitRow } = await supabaseAdmin
+      .from('hub_comandas')
+      .select('unit_id')
+      .eq('id', comandaId)
+      .eq('clinic_id', clinic_id)
+      .maybeSingle();
     const meta = extractRequestMetadata(req);
     void createAuditLog({
       user_id: userId ?? '',
       clinic_id,
+      unit_id: ((comandaUnitRow as { unit_id?: string | null } | null)?.unit_id as string | null) ?? undefined,
       action: 'comanda_remove_item',
       entity_type: 'hub_comandas',
       entity_id: comandaId,
@@ -9402,9 +9410,11 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
         });
       }
       const meta = extractRequestMetadata(req);
+      const bulkUnitIds = [...new Set((comandas ?? []).map((row) => (row as { unit_id?: string | null }).unit_id).filter(Boolean))];
       void createAuditLog({
         user_id: userId ?? '',
         clinic_id,
+        unit_id: bulkUnitIds.length === 1 ? String(bulkUnitIds[0]) : undefined,
         action: 'comanda_checkout_bulk',
         entity_type: 'hub_comandas',
         new_values: { comanda_ids, action, results },
@@ -9450,9 +9460,11 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
           results.push(row);
         }
         const meta = extractRequestMetadata(req);
+        const bulkUnitIds = [...new Set((comandas ?? []).map((row) => (row as { unit_id?: string | null }).unit_id).filter(Boolean))];
         void createAuditLog({
           user_id: userId ?? '',
           clinic_id,
+          unit_id: bulkUnitIds.length === 1 ? String(bulkUnitIds[0]) : undefined,
           action: 'comanda_checkout_bulk',
           entity_type: 'hub_comandas',
           new_values: { comanda_ids, action: 'receive_now', settle: true, results },
@@ -9775,9 +9787,11 @@ export const postHubComandaCheckoutBulk = async (req: Request, res: Response) =>
     }
 
     const meta = extractRequestMetadata(req);
+    const bulkUnitIds = [...new Set((comandas ?? []).map((row) => (row as { unit_id?: string | null }).unit_id).filter(Boolean))];
     void createAuditLog({
       user_id: userId ?? '',
       clinic_id,
+      unit_id: bulkUnitIds.length === 1 ? String(bulkUnitIds[0]) : undefined,
       action: 'comanda_checkout_bulk',
       entity_type: 'hub_comandas',
       new_values: { comanda_ids, results },
