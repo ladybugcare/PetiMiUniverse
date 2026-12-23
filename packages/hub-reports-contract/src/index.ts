@@ -12,6 +12,7 @@ export type HubReportId =
   | 'finance-overview'
   | 'pending-payments'
   | 'sales-adjustments'
+  | 'sales-detail'
   | 'product-sales'
   | 'movement-by-sector'
   | 'my-commissions'
@@ -111,6 +112,18 @@ export const HUB_REPORTS: readonly HubReportDefinition[] = [
     requiresUnit: true,
     periodFilter: 'standard',
     operations: { exportPdf: true, schedule: true },
+  },
+  {
+    id: 'sales-detail',
+    category: 'financeiro',
+    title: 'Descritivo de vendas',
+    description:
+      'Lista linha a linha o que foi vendido no período: data, cliente, pet, item, quantidade e valor.',
+    permissionsAny: ['hub.financial.read'],
+    unitMode: 'required',
+    requiresUnit: true,
+    periodFilter: 'standard',
+    operations: { exportPdf: true, schedule: false },
   },
   {
     id: 'product-sales',
@@ -395,6 +408,7 @@ export const CLIENT_CONTROLLED_PDF_REPORT_IDS: readonly HubReportId[] = [
   'finance-overview',
   'pending-payments',
   'sales-adjustments',
+  'sales-detail',
   'product-sales',
   'movement-by-sector',
   'commissions',

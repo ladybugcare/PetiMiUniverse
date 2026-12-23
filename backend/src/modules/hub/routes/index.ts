@@ -478,6 +478,7 @@ import {
   getHubFinanceTopServicesReport,
   getHubFinanceProductSalesReport,
   getHubFinanceMovementBySectorReport,
+  getHubFinanceSalesDetailReport,
   getHubFinanceAgingReport,
   getHubFinanceSalesAdjustmentsReport,
   getHubFinanceCommissionsReport,
@@ -2682,6 +2683,12 @@ router.get(
   authenticateUser,
   requirePermission('hub.financial.read'),
   getHubFinanceMovementBySectorReport
+);
+router.get(
+  '/finance/reports/sales-detail',
+  authenticateUser,
+  requirePermission('hub.financial.read'),
+  getHubFinanceSalesDetailReport
 );
 router.get(
   '/finance/reports/aging',

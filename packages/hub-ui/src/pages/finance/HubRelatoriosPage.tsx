@@ -7,6 +7,7 @@ import { HubRelatoriosEmailSchedules } from './HubRelatoriosEmailSchedules';
 import { HubRelatoriosFinanceOverview } from './HubRelatoriosFinanceOverview';
 import { HubRelatoriosPendingPayments } from './HubRelatoriosPendingPayments';
 import { HubRelatoriosSalesAdjustments } from './HubRelatoriosSalesAdjustments';
+import { HubRelatoriosSalesDetail } from './HubRelatoriosSalesDetail';
 import { HubRelatoriosProductSales } from './HubRelatoriosProductSales';
 import { HubRelatoriosMovementBySector } from './HubRelatoriosMovementBySector';
 import { HubRelatoriosCommissions } from './HubRelatoriosCommissions';
@@ -43,6 +44,7 @@ import {
   parseReportPeriodFromSearch,
   type HubReportPeriod,
 } from './hubRelatoriosPeriod';
+import { todayYmd } from '../../utils/hubCalendar';
 import { useSelectedUnitId } from '../../utils/useSelectedUnitId';
 import '../clientes/clientes.css';
 import '../servicos/servicos-page.css';
@@ -108,7 +110,13 @@ const HubRelatoriosPage: React.FC = () => {
             next.set('days', String([7, 14, 30, 60].includes(d) ? d : 30));
           } else if (def?.periodFilter === 'standard') {
             if (!next.get('from') && !next.get('to') && !next.get('days')) {
-              next.set('days', '30');
+              if (id === 'sales-detail') {
+                const today = todayYmd();
+                next.set('from', today);
+                next.set('to', today);
+              } else {
+                next.set('days', '30');
+              }
             }
           }
         } else {
@@ -231,6 +239,10 @@ const HubRelatoriosPage: React.FC = () => {
 
             {!periodInvalid && activeReport.id === 'sales-adjustments' && unitId ? (
               <HubRelatoriosSalesAdjustments clinicId={clinicId} unitId={unitId} period={period} />
+            ) : null}
+
+            {!periodInvalid && activeReport.id === 'sales-detail' && unitId ? (
+              <HubRelatoriosSalesDetail clinicId={clinicId} unitId={unitId} period={period} />
             ) : null}
 
             {!periodInvalid && activeReport.id === 'product-sales' && unitId ? (
