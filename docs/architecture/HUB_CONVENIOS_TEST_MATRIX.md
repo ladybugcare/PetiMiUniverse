@@ -15,7 +15,7 @@ Camadas: **U** unitário · **PG** integração PostgreSQL · **C** contrato API
 | Gate | Quando | GO | NO-GO |
 |------|--------|----|-------|
 | G0 | Fim da Fase 0 | Docs revisados e aprovados; D01–D08 registrados | Qualquer código/schema alterado na Fase 0 |
-| G1A | Fase 1A | Aceite da 1A no roadmap | Dedupe ainda por tipo; histórico reescrito. Resultado local em 23/12/2026: GO técnico local; staging não homologado |
+| G1A | Fase 1A | Aceite da 1A no roadmap | Dedupe ainda por tipo; histórico reescrito. Resultado local em 23/12/2026 após 1A.3: GO técnico local; staging não homologado |
 | G1B | Fase 1B | Faturar/caixa sem executor; comissão única no backfill | Qualquer bloqueio financeiro por executor |
 | G1C | Fase 1C | Fórmulas canônicas iguais nos consumidores particulares | Lista ≠ detalhe; bundle ignora refund |
 | G2 | Fase 2 | Unique por parcela; particular = 100% tutor | Índice 182 removido sem substituto |
@@ -109,7 +109,41 @@ Branch `fix/hub-operational-service-dedupe`, base `4ab17e68`. Sem push, sem stag
 | `comandaSettle.pg.integration.test.ts` | não executado: aponta para staging QA compartilhado |
 | Playwright / E2E | não executado nesta fatia |
 
-Homologação manual em staging permanece pendente de autorização. Roteiro: cenários A–K do pedido da 1A, em clínica particular, sem re-sync destrutivo de comandas históricas ambíguas.
+Homologação manual em staging permanece pendente de autorização. Roteiro da 1A: cenários A–K, em clínica particular.
+
+## Resultado local da Fase 1A.3 (23/12/2026)
+
+Branch `fix/hub-operational-service-dedupe`, SHA inicial `56ddbe8d`. Sem push, sem staging, sem migration.
+
+| Suíte | Resultado |
+|-------|-----------|
+| `operationalServiceDedupe.historical.test.ts` | PASS |
+| `operationalServiceDedupe.characterization.test.ts` / `.integration.test.ts` | PASS |
+| `hubOperationalServiceIdentity.test.ts` | PASS |
+| `operationalServiceDedupe.appointmentRewrite.test.ts` | PASS |
+| `operationalServiceDedupe.surgeryResync.test.ts` | PASS |
+| `operationalServiceDedupe.pg.integration.test.ts` (`HUB_1A_PG_IT=1`, `127.0.0.1:55441`) | PASS |
+| `operationalServiceDedupe.pg.sync.integration.test.ts` (PostgreSQL descartável) | PASS (7): replace recria IDs no RPC cru; G-04 sem hash duplica origem na corrida; hash+retry deixa 1 origem; duas origens distintas preservadas; item faturado não some; retry da mesma chave é idempotente |
+| Merge, sync de comanda, mirror, cancelamento, internação (billing) | PASS |
+| Comissão e estoque (mesmas suítes da 1A) | PASS |
+| `hubSurgeryFromAppointment.integration.test.ts` | PASS após fixture de entitlement beta e datas futuras (o 403/409 era setup de teste) |
+| `hubAppointmentsBatch.integration.test.ts` | PASS após fixture de entitlement beta |
+| `tsc --noEmit` e `npm run build` | PASS |
+| `comandaSettle.pg.integration.test.ts` | não executado: aponta para staging QA compartilhado |
+| Playwright / E2E | não executado nesta fatia |
+
+### Roteiro de homologação em staging (quando autorizado)
+
+1. Clínica particular: dois curativos no mesmo atendimento geram duas cobranças; re-sync não cria terceira.
+2. Consulta que adota a linha da agenda continua uma cobrança só.
+3. Editar horário, pet ou preço sem mudar a lista de serviços: IDs da agenda e adoção clínica permanecem.
+4. Incluir ou remover serviço depois da adoção: conferir se a comanda não duplica; revisão humana se o vínculo clínico zerar.
+5. Comanda histórica com duas linhas do mesmo tipo e uma linha clínica sem vínculo: sync não aumenta o total.
+6. Comanda parcialmente faturada: item faturado permanece; item manual permanece.
+7. Duas syncs simultâneas da mesma origem: uma representação ativa.
+8. Sync simultânea com faturamento: sem item perdido e sem cobertura inconsistente.
+9. Ficha cirúrgica já criada: re-sync só atualiza cabeçalho; linha clínica editada não é sobrescrita.
+10. Segunda clínica: isolamento; nenhum dado da clínica A na B.
 
 ---
 

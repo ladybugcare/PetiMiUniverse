@@ -230,3 +230,4 @@ Correções 1A, 1B e 1C **não** dependem de E01–E06.
 | 23/12/2026 | D01–D08 registradas como aprovadas. Fase 0 documental aberta. |
 | 23/12/2026 | Fase 0 encerrada e aprovada. T01–T12 e E01–E06 permanecem abertas. Fase 1A autorizada só para implementação local da deduplicação. |
 | 23/12/2026 | T03 resolvida na implementação local da Fase 1A. T01–T02, T04–T12 e E01–E06 permanecem abertas. Fases 1B, 1C e 2 não iniciadas. |
+| 23/12/2026 | Fase 1A.3: ambiguidade histórica não empilha cobrança; IDs da agenda preservados quando a forma da lista não muda; sync da comanda usa hash de estado. Unique de origem não criado. Homologação em staging continua sem autorização. |

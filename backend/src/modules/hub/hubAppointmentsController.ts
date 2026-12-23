@@ -20,7 +20,7 @@ import {
   scheduleDeltaMs,
   shiftTimestampToDate,
 } from './hubSeriesSchedulePatch';
-import { replaceAppointmentServices } from './hubReplaceAppointmentServices';
+import { rewriteAppointmentServicesPreservingIds } from './hubReplaceAppointmentServices';
 import { canTransitionToNoShow } from './hubNoShowUtils';
 import { manualAppointmentStatusError } from './hubAppointmentManualStatus';
 import {
@@ -3690,7 +3690,7 @@ export const patchHubAppointment = async (req: Request, res: Response) => {
           sale_amount_applied: row.sale_amount_applied,
           pricing_variant: row.pricing_variant as unknown as Record<string, unknown> | null,
         }));
-        const { error: svcErr } = await replaceAppointmentServices(tid, svcInsert);
+        const { error: svcErr } = await rewriteAppointmentServicesPreservingIds(tid, svcInsert);
         if (svcErr) return res.status(500).json({ error: svcErr });
       } else if (shouldRefreshSnapshotsWithoutRewrite) {
         const { data: apRow } = await supabaseAdmin

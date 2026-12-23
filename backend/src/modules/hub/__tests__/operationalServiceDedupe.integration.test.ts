@@ -535,7 +535,110 @@ describe('1A caracterização — criação e sync', () => {
     await syncOpenComandasAfterEncounterChargeableChange(TEST_CLINIC_ID, ENCOUNTER_ID);
     const appointmentLines = comandaItems().filter((it) => it.origin_type === 'appointment_service');
     expect(appointmentLines).toHaveLength(2);
-    expect(comandaItems().some((it) => it.origin_id === '11111111-1111-4111-8111-1111111111c9')).toBe(true);
+    expect(comandaItems().some((it) => it.origin_id === '11111111-1111-4111-8111-1111111111c9')).toBe(false);
+    expect(comandaItems().reduce((s, it) => s + Number(it.line_total ?? 0), 0)).toBe(100);
+  });
+
+  it('H-faturada: linha clínica histórica já faturada não ganha espelho novo da agenda', async () => {
+    configureSupabaseMock({
+      tables: {
+        ...baseClinicTables(),
+        hub_appointment_services: [
+          {
+            id: APPT_CURATIVO_1,
+            appointment_id: APPOINTMENT_ID,
+            hub_service_type_id: CURATIVO_ID,
+            sale_amount_applied: 50,
+            order_index: 0,
+          },
+          {
+            id: APPT_CURATIVO_2,
+            appointment_id: APPOINTMENT_ID,
+            hub_service_type_id: CURATIVO_ID,
+            sale_amount_applied: 50,
+            order_index: 1,
+          },
+        ],
+        hub_encounter_services: [
+          {
+            id: '11111111-1111-4111-8111-1111111111c9',
+            clinic_id: TEST_CLINIC_ID,
+            hub_encounter_id: ENCOUNTER_ID,
+            hub_service_type_id: CURATIVO_ID,
+            hub_appointment_service_id: null,
+            service_name: 'Curativo',
+            quantity: 1,
+            unit_amount: 50,
+            billing_mode: 'charge',
+            price_status: 'confirmed',
+            deleted_at: null,
+            sort_order: 0,
+          },
+        ],
+        hub_comanda_items: [
+          {
+            id: 'item-enc-historico',
+            clinic_id: TEST_CLINIC_ID,
+            comanda_id: COMANDA_ID,
+            pet_id: TEST_PET_ID,
+            item_kind: 'service',
+            hub_service_type_id: CURATIVO_ID,
+            description: 'Curativo',
+            quantity: 1,
+            unit_amount: 50,
+            discount_amount: 0,
+            line_total: 50,
+            origin_type: 'encounter_service',
+            origin_id: '11111111-1111-4111-8111-1111111111c9',
+            sort_order: 0,
+          },
+          {
+            id: 'item-manual',
+            clinic_id: TEST_CLINIC_ID,
+            comanda_id: COMANDA_ID,
+            pet_id: TEST_PET_ID,
+            item_kind: 'service',
+            hub_service_type_id: null,
+            description: 'Item manual',
+            quantity: 1,
+            unit_amount: 20,
+            discount_amount: 0,
+            line_total: 20,
+            origin_type: 'manual',
+            origin_id: null,
+            sort_order: 1,
+          },
+        ],
+        hub_receivables: [
+          {
+            id: 'rec-historico',
+            clinic_id: TEST_CLINIC_ID,
+            comanda_id: COMANDA_ID,
+            status: 'pending',
+            final_amount: 50,
+            original_amount: 50,
+            deleted_at: null,
+          },
+        ],
+        hub_receivable_lines: [
+          {
+            id: 'rl-historico',
+            clinic_id: TEST_CLINIC_ID,
+            receivable_id: 'rec-historico',
+            comanda_id: COMANDA_ID,
+            comanda_item_id: 'item-enc-historico',
+            covers_comanda_item: true,
+            line_total: 50,
+          },
+        ],
+      },
+    });
+
+    await syncOpenComandasAfterEncounterChargeableChange(TEST_CLINIC_ID, ENCOUNTER_ID);
+    expect(comandaItems().some((it) => it.id === 'item-enc-historico')).toBe(true);
+    expect(comandaItems().some((it) => it.origin_type === 'appointment_service')).toBe(false);
+    expect(comandaItems().some((it) => it.origin_type === 'manual')).toBe(true);
+    expect(comandaItems().reduce((s, it) => s + Number(it.line_total ?? 0), 0)).toBe(70);
   });
 
   it('K: duas execuções do mesmo tipo geram origens distintas para comissão e estoque', async () => {

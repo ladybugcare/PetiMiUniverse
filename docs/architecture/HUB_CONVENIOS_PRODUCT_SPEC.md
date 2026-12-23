@@ -2,7 +2,7 @@
 
 Fonte de verdade de produto e experiência. Decisões: [HUB_CONVENIOS_DECISIONS.md](./HUB_CONVENIOS_DECISIONS.md). Arquitetura: [HUB_CONVENIOS_ARCHITECTURE.md](./HUB_CONVENIOS_ARCHITECTURE.md).
 
-**Status:** Fase 0 encerrada e aprovada. Esta especificação permanece a fonte de produto. A Fase 1A corrigiu localmente só a identidade operacional da execução (D03). Fases 1B, 1C e 2–8 continuam não autorizadas.
+**Status:** Fase 0 encerrada e aprovada. Esta especificação permanece a fonte de produto. A Fase 1A corrigiu localmente só a identidade operacional da execução (D03). A Fase 1A.3 estabilizou a sync histórica ambígua, a preservação de IDs da agenda na mesma forma e a concorrência da comanda. Fases 1B, 1C e 2–8 continuam não autorizadas.
 
 ---
 

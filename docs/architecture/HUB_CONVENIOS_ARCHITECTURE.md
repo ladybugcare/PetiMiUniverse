@@ -130,7 +130,9 @@ Regras implementadas:
 - re-sync da mesma origem não cria segundo item; o ID do item da comanda não sobrevive à sync, o ID de origem sim
 - unique atual de adoção (`uniq_hub_*_appt_svc`) permanece; corrida no unique retenta a próxima linha livre e, se não houver, grava execução sem adoção
 - pareamento histórico só ocorre quando resta exatamente uma linha da agenda e exatamente uma execução clínica sem vínculo para o mesmo tipo e pet; pareamento ambíguo não associa automaticamente
-- unique de origem na comanda **não** foi criado: não houve evidência de duplicata em banco compartilhado (sem acesso a staging/produção) e o schema atual ainda admite origem repetida; a proteção continua sendo rebuild + skip de origem faturada + RPC G-04
+- na Fase 1A.3, grupo histórico ambíguo não empilha espelho da agenda com linha clínica sem vínculo: as linhas da agenda permanecem e a linha clínica ambígua fica fora da comanda até revisão; se a linha clínica já estiver faturada, o espelho novo da agenda daquele tipo/pet não entra
+- unique de origem na comanda **não** foi criado. PostgreSQL local mostrou que o RPC G-04, sozinho e sem hash, pode repetir a mesma origem. A sync da aplicação passou a enviar `hub_comanda_settlement_state_hash` e a retentar em `BALANCE_CHANGED`. Unique continua desnecessário neste recorte se o caminho da aplicação for o único escritor de rebuild; compatibilidade de unique com duplicatas históricas em staging/produção não foi verificada
+- `hub_replace_appointment_services` continua delete+insert. No patch, se a lista mantém quantidade e tipo por `order_index`, os IDs são atualizados no lugar. Inclusão, remoção ou troca de tipo ainda recria IDs
 - `hub_appointment_services` não tem `clinic_id`; o isolamento segue o agendamento e o `clinic_id` dos chamadores
 
 Alternativas descartadas: dedupe só por tipo; identidade por nome, valor, posição no array ou timestamp; nova entidade global de execução.

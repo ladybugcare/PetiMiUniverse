@@ -66,3 +66,15 @@ Este bloco não substitui as auditorias acima. Registra a evidência local antes
 - testes do comportamento desejado falharam em B/C/D/E/H/J no merge e em D/B/C/E na integração; A e as proteções de adoção explícita / consulta+hemograma já passavam
 
 **Depois da correção**, a identidade passou a ser a linha de origem. Unique de adoção preservado. Sem migration. Sem backfill. Detalhe em [HUB_CONVENIOS_ARCHITECTURE.md](./HUB_CONVENIOS_ARCHITECTURE.md) §5 e [HUB_CONVENIOS_TEST_MATRIX.md](./HUB_CONVENIOS_TEST_MATRIX.md).
+
+## Caracterização da Fase 1A.3 (23/12/2026)
+
+Este bloco preserva a evidência da 1A e registra o fechamento dos riscos residuais. Base: `56ddbe8d`. Sem push, staging ou migration em banco compartilhado.
+
+**Antes da 1A.3**, no código de `56ddbe8d`:
+
+- merge ambíguo mantinha espelho da agenda **e** inseria a linha clínica sem vínculo (2 agendas + 1 clínica = 150; 2+2 = 200)
+- `hub_replace_appointment_services` recriava IDs mesmo com o mesmo serviço; FKs de adoção `ON DELETE SET NULL`
+- três chamadas concorrentes a `hub_apply_comanda_items_change` sem hash, com o mesmo `delete_id` obsoleto, gravaram 3 itens da mesma origem
+
+**Depois da 1A.3:** merge ambíguo não aumenta o total; linha clínica faturada sem vínculo não ganha espelho novo; IDs da agenda sobrevivem quando a forma da lista não muda; protocolo de hash+retry deixa uma origem ativa. Unique de origem na comanda não foi introduzido.

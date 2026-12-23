@@ -312,7 +312,12 @@ import {
   loadHospitalizationComandaItems,
   mergeHospitalizationItemsIntoSnapshot,
 } from './hubHospitalizationBilling';
-import { resolveAdoptedAppointmentServiceIds } from './hubOperationalServiceIdentity';
+import {
+  ambiguousUnlinkedClinicalIds,
+  appointmentOriginIdsBlockedByInvoicedUnlinkedClinical,
+  findAmbiguousUnlinkedGroups,
+  resolveAdoptedAppointmentServiceIds,
+} from './hubOperationalServiceIdentity';
 
 async function loadServiceGroupByIds(
   serviceTypeIds: string[],
@@ -2522,6 +2527,13 @@ export function applySurgeryServiceLinesToComandaItems(opts: {
     clinicalLines: surgSvcList,
     clinicalPetId: petId,
   });
+  const skipAmbiguousClinical = ambiguousUnlinkedClinicalIds(
+    findAmbiguousUnlinkedGroups({
+      items,
+      clinicalLines: surgSvcList,
+      clinicalPetId: petId,
+    }),
+  );
 
   let subtotal = 0;
   const kept: Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[] = [];
@@ -2545,6 +2557,7 @@ export function applySurgeryServiceLinesToComandaItems(opts: {
   for (const row of surgSvcList) {
     if (seenSurgerySvc.has(row.id)) continue;
     seenSurgerySvc.add(row.id);
+    if (skipAmbiguousClinical.has(row.id)) continue;
     const typeId = row.hub_service_type_id;
     const qty = Number(row.quantity ?? 1) || 1;
     const unit = Number(row.unit_amount ?? 0);
@@ -2640,6 +2653,13 @@ export function applyEncounterServiceLinesToComandaItems(opts: {
     clinicalLines: encSvcList,
     clinicalPetId: petId,
   });
+  const skipAmbiguousClinical = ambiguousUnlinkedClinicalIds(
+    findAmbiguousUnlinkedGroups({
+      items,
+      clinicalLines: encSvcList,
+      clinicalPetId: petId,
+    }),
+  );
 
   let subtotal = 0;
   const kept: Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[] = [];
@@ -2660,6 +2680,7 @@ export function applyEncounterServiceLinesToComandaItems(opts: {
   for (const row of encSvcList) {
     if (seenEncSvc.has(row.id)) continue;
     seenEncSvc.add(row.id);
+    if (skipAmbiguousClinical.has(row.id)) continue;
     const typeId = row.hub_service_type_id;
     const qty = Number(row.quantity ?? 1) || 1;
     const unit = Number(row.unit_amount ?? 0);
@@ -6282,11 +6303,74 @@ export async function loadComandaDesiredOriginLines(
   }
 }
 
+const SYNC_COMANDA_MAX_ATTEMPTS = 5;
+
+async function readComandaSettlementStateHash(clinicId: string, comandaId: string): Promise<string | null> {
+  try {
+    const hashRpc = await supabaseAdmin.rpc('hub_comanda_settlement_state_hash', {
+      p_clinic_id: clinicId,
+      p_comanda_id: comandaId,
+    });
+    if (!hashRpc.error && typeof hashRpc.data === 'string' && hashRpc.data.length > 0) {
+      return hashRpc.data;
+    }
+  } catch {
+    // RPC ausente no mock/legado: segue sem hash otimista.
+  }
+  return null;
+}
+
+async function loadClinicalAdoptionLookups(
+  clinicId: string,
+  originIds: string[],
+): Promise<Array<{ id: string; hub_service_type_id: string | null; hub_appointment_service_id: string | null }>> {
+  if (originIds.length === 0) return [];
+  const out: Array<{ id: string; hub_service_type_id: string | null; hub_appointment_service_id: string | null }> = [];
+  const { data: encRows, error: encErr } = await supabaseAdmin
+    .from('hub_encounter_services')
+    .select('id, hub_service_type_id, hub_appointment_service_id')
+    .eq('clinic_id', clinicId)
+    .in('id', originIds);
+  if (encErr && !isMissingPostgrestRelation(encErr)) throw new Error(encErr.message);
+  for (const row of encRows ?? []) {
+    out.push(row as { id: string; hub_service_type_id: string | null; hub_appointment_service_id: string | null });
+  }
+  const { data: surgRows, error: surgErr } = await supabaseAdmin
+    .from('hub_surgery_services')
+    .select('id, hub_service_type_id, hub_appointment_service_id')
+    .eq('clinic_id', clinicId)
+    .in('id', originIds);
+  if (surgErr && !isMissingPostgrestRelation(surgErr)) throw new Error(surgErr.message);
+  for (const row of surgRows ?? []) {
+    out.push(row as { id: string; hub_service_type_id: string | null; hub_appointment_service_id: string | null });
+  }
+  return out;
+}
+
 async function applySyncComandaFromOrigin(
   clinicId: string,
   comandaId: string,
   opts?: { actor_user_id?: string | null; edit_context?: 'caixa' | 'financeiro' | null },
 ) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < SYNC_COMANDA_MAX_ATTEMPTS; attempt++) {
+    try {
+      return await applySyncComandaFromOriginOnce(clinicId, comandaId, opts);
+    } catch (e: unknown) {
+      lastError = e;
+      const msg = String((e as Error)?.message ?? '');
+      if (!/BALANCE_CHANGED/.test(msg) || attempt === SYNC_COMANDA_MAX_ATTEMPTS - 1) throw e;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('BALANCE_CHANGED');
+}
+
+async function applySyncComandaFromOriginOnce(
+  clinicId: string,
+  comandaId: string,
+  opts?: { actor_user_id?: string | null; edit_context?: 'caixa' | 'financeiro' | null },
+) {
+  const expectedStateHash = await readComandaSettlementStateHash(clinicId, comandaId);
   const detail = await getHubComandaDetailPayload(comandaId, clinicId);
   const comanda = detail.comanda as Record<string, unknown>;
   if (String(comanda.status) !== 'aberta') {
@@ -6318,6 +6402,36 @@ async function applySyncComandaFromOrigin(
     if (!ot || !oid) return true;
     return !invoicedOriginKeys.has(`${ot}:${oid}`);
   });
+
+  const invoicedClinicalOriginIds = (detail.items as Record<string, unknown>[])
+    .filter((it) => invoiced.has(it.id as string))
+    .filter((it) => it.origin_type === 'encounter_service' || it.origin_type === 'surgery_service')
+    .map((it) => String(it.origin_id ?? ''))
+    .filter(Boolean);
+  if (invoicedClinicalOriginIds.length > 0) {
+    const clinicalLookups = await loadClinicalAdoptionLookups(clinicId, invoicedClinicalOriginIds);
+    const blockedAppt = appointmentOriginIdsBlockedByInvoicedUnlinkedClinical({
+      desiredAppointmentLines: desiredFiltered,
+      invoicedItems: (detail.items as Record<string, unknown>[])
+        .filter((it) => invoiced.has(it.id as string))
+        .map((it) => ({
+          origin_type: (it.origin_type as string | null) ?? null,
+          origin_id: (it.origin_id as string | null) ?? null,
+          hub_service_type_id: (it.hub_service_type_id as string | null) ?? null,
+          pet_id: (it.pet_id as string | null) ?? null,
+        })),
+      clinicalLines: clinicalLookups,
+      clinicalPetId: (comanda.pet_id as string | null) ?? null,
+    });
+    if (blockedAppt.size > 0) {
+      for (let i = desiredFiltered.length - 1; i >= 0; i--) {
+        const row = desiredFiltered[i]!;
+        if (row.origin_type === 'appointment_service' && row.origin_id && blockedAppt.has(row.origin_id)) {
+          desiredFiltered.splice(i, 1);
+        }
+      }
+    }
+  }
 
   // Diárias já faturadas + quantity maior (late checkout etc.): linha aberta de ajuste (não estorna se cair).
   const allItems = detail.items as Record<string, unknown>[];
@@ -6486,6 +6600,8 @@ async function applySyncComandaFromOrigin(
       .update(headerUpdate)
       .eq('id', comandaId)
       .eq('clinic_id', clinicId);
+    // O hash inclui desconto/totais do cabeçalho. Recarrega o plano no retry.
+    throw new Error('BALANCE_CHANGED');
   }
 
   // RPC atômica (G-04): delete + upsert + recálculo de totais sob lock. Fallback direto se RPC ausente.
@@ -6518,7 +6634,7 @@ async function applySyncComandaFromOrigin(
       p_payload_hash: syncPayloadHash,
       p_delete_ids: openIds,
       p_upserts: upsertPayload,
-      p_expected_state_hash: null,
+      p_expected_state_hash: expectedStateHash,
       p_actor_user_id: opts?.actor_user_id ?? null,
     });
     if (rpcSync.error) {
@@ -6528,6 +6644,7 @@ async function applySyncComandaFromOrigin(
         /could not find/i.test(msg);
       if (/COMANDA_ITEM_INVOICED/.test(msg)) throw new Error('COMANDA_ITEM_INVOICED');
       if (/COMANDA_NOT_OPEN/.test(msg)) throw new Error('COMANDA_NOT_OPEN');
+      if (/BALANCE_CHANGED/.test(msg)) throw new Error('BALANCE_CHANGED');
       if (!rpcMissing) throw new Error(msg);
       // Fallback legado: delete+insert direto + recompute totals.
       if (openIds.length) {

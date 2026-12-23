@@ -15,6 +15,7 @@ import {
   TEST_PET_ID,
   TEST_UNIT_ID,
 } from '../../../__tests__/helpers/mockAuth';
+import { betaClinicSubscription } from '../../../__tests__/helpers/fixtures/hubSubscription';
 
 const SURGERY_SERVICE_TYPE_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const CLINIC_SERVICE_TYPE_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1';
@@ -43,6 +44,7 @@ function baseTables() {
     units: [{ id: TEST_UNIT_ID, clinic_id: TEST_CLINIC_ID, name: 'Matriz', is_main: true }],
     hub_pets: [{ id: TEST_PET_ID, clinic_id: TEST_CLINIC_ID, size_tier: 'medio', deleted_at: null }],
     hub_guardians: [{ id: TEST_GUARDIAN_ID, clinic_id: TEST_CLINIC_ID, deleted_at: null }],
+    clinic_hub_subscriptions: [betaClinicSubscription(TEST_CLINIC_ID)],
     hub_pet_guardians: [{ id: 'link-1', pet_id: TEST_PET_ID, guardian_id: TEST_GUARDIAN_ID }],
     hub_appointments: [],
     hub_appointment_services: [],
@@ -58,8 +60,8 @@ function appointmentPayload(serviceTypeId: string) {
     hub_service_type_id: serviceTypeId,
     pet_id: TEST_PET_ID,
     guardian_id: TEST_GUARDIAN_ID,
-    starts_at: '2026-09-18T19:00:00.000Z',
-    ends_at: '2026-09-18T20:00:00.000Z',
+    starts_at: '2027-09-18T19:00:00.000Z',
+    ends_at: '2027-09-18T20:00:00.000Z',
     title: 'Piômetra',
     services: [{ hub_service_type_id: serviceTypeId, duration_minutes: 60 }],
   };
@@ -88,7 +90,7 @@ describe('Agendamento de cirurgia pela agenda', () => {
       guardian_id: TEST_GUARDIAN_ID,
       hub_appointment_id: res.body.appointment.id,
       status: 'scheduled',
-      scheduled_at: '2026-09-18T19:00:00.000Z',
+      scheduled_at: '2027-09-18T19:00:00.000Z',
       title: 'Piômetra',
     });
     expect(surgeries[0].hub_encounter_id ?? null).toBeNull();
@@ -144,13 +146,13 @@ describe('Agendamento de cirurgia pela agenda', () => {
       .patch(`/api/hub/appointments/${apptId}`)
       .send({
         clinic_id: TEST_CLINIC_ID,
-        starts_at: '2026-09-19T13:00:00.000Z',
-        ends_at: '2026-09-19T14:00:00.000Z',
+        starts_at: '2027-09-19T13:00:00.000Z',
+        ends_at: '2027-09-19T14:00:00.000Z',
       });
 
     expect(res.status).toBe(200);
     expect(surgeriesTable()).toHaveLength(1);
-    expect(surgeriesTable()[0]).toMatchObject({ scheduled_at: '2026-09-19T13:00:00.000Z' });
+    expect(surgeriesTable()[0]).toMatchObject({ scheduled_at: '2027-09-19T13:00:00.000Z' });
   });
 
   it('herda atendimento e caso ao abrir o atendimento pelo slot', async () => {
@@ -182,11 +184,11 @@ describe('Agendamento de cirurgia pela agenda', () => {
       .patch(`/api/hub/appointments/${apptId}`)
       .send({
         clinic_id: TEST_CLINIC_ID,
-        starts_at: '2026-09-19T13:00:00.000Z',
-        ends_at: '2026-09-19T14:00:00.000Z',
+        starts_at: '2027-09-19T13:00:00.000Z',
+        ends_at: '2027-09-19T14:00:00.000Z',
       });
 
-    expect(surgeriesTable()[0]).toMatchObject({ scheduled_at: '2026-09-18T19:00:00.000Z' });
+    expect(surgeriesTable()[0]).toMatchObject({ scheduled_at: '2027-09-18T19:00:00.000Z' });
   });
 
   it('ao concluir a cirurgia, encerra o slot da agenda', async () => {

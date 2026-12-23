@@ -276,7 +276,8 @@ describe('1A caracterização — merge da comanda', () => {
     });
     const appointmentLines = merged.items.filter((it) => it.origin_type === 'appointment_service');
     expect(appointmentLines).toHaveLength(2);
-    expect(merged.items.some((it) => it.origin_id === 'enc-historico')).toBe(true);
+    expect(merged.items.some((it) => it.origin_id === 'enc-historico')).toBe(false);
+    expect(merged.subtotal).toBe(100);
   });
 
   it('H2: um único par histórico 1:1 sem vínculo não duplica a cobrança', () => {

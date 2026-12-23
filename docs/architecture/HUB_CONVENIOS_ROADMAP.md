@@ -2,7 +2,7 @@
 
 Fonte de verdade de fases, gates e branches. Testes: [HUB_CONVENIOS_TEST_MATRIX.md](./HUB_CONVENIOS_TEST_MATRIX.md).
 
-**Nenhuma publicação está autorizada.** A Fase 0 foi encerrada e aprovada. A Fase 1A foi implementada localmente em `fix/hub-operational-service-dedupe`. Homologação em staging, push e deploy continuam sem autorização.
+**Nenhuma publicação está autorizada.** A Fase 0 foi encerrada e aprovada. A Fase 1A foi implementada localmente em `fix/hub-operational-service-dedupe`. A Fase 1A.3 fechou riscos residuais da deduplicação no mesmo branch. Homologação em staging, push e deploy continuam sem autorização.
 
 Loop do Hub: [HUB_DEV_LOOP.md](./HUB_DEV_LOOP.md). Não misturar produto, deploy e matriz E2E no mesmo chat.
 
@@ -31,7 +31,7 @@ Estado no início da Fase 0: `staging` = `origin/staging` = `efa3bdab`, working 
 
 ## Fase 1A — Deduplicação operacional
 
-Independente. Gate próprio. Implementação local concluída em `fix/hub-operational-service-dedupe`. Gate G1A: GO técnico local. Homologação em staging depende de autorização explícita.
+Independente. Gate próprio. Implementação local concluída em `fix/hub-operational-service-dedupe`. A Fase 1A.3 estabilizou os riscos da deduplicação. Gate G1A: GO técnico local após 1A.3. Homologação em staging depende de autorização explícita.
 
 Entregáveis locais: testes de caracterização; identidade canônica T03; correção dos três pontos; regressão particular.
 
@@ -212,12 +212,42 @@ Reverter o commit da Fase 1A. Não há migration para desfazer. Homologação e 
 
 ### Riscos residuais
 
+Registro original da 1A, preservado. A 1A.3 reclassificou estes itens na seção seguinte.
+
 - `hub_replace_appointment_services` apaga e reinsere linhas da agenda; os IDs não sobrevivem a essa troca.
 - Re-sync de ficha cirúrgica já existente atualiza só o cabeçalho; não reespelha linhas novas da agenda.
 - Pareamento histórico ambíguo não associa; uma sync posterior pode manter espelho da agenda e linha clínica sem vínculo.
 - Duplo lançamento sequencial do mesmo tipo, depois de esgotar as linhas da agenda, vira execução extra — o mesmo critério do cenário D.
 - Internação ainda remove espelho da agenda por tipo/grupo; fora do escopo da 1A.
 - Sem unique de origem na comanda; a idempotência depende do rebuild e do RPC G-04.
+
+## Fase 1A.3 — resultado local
+
+### Objetivo
+
+Fechar os riscos residuais da deduplicação antes de qualquer homologação em staging.
+
+### Correções
+
+- grupo histórico ambíguo não empilha cobrança; a linha clínica sem vínculo fica no atendimento e sai da comanda até revisão
+- linha clínica já faturada sem vínculo impede novo espelho da agenda do mesmo tipo/pet
+- patch da agenda preserva IDs quando quantidade e tipo por ordem não mudam
+- sync da comanda envia hash de estado e retenta em `BALANCE_CHANGED`
+
+### Rollback local
+
+Reverter o commit da 1A.3 e, se necessário, o da 1A (`56ddbe8d`). Não há migration. Homologação e produção não foram alteradas.
+
+### Riscos residuais após 1A.3
+
+- Inclusão, remoção ou troca de tipo na agenda ainda chama replace e recria IDs; a adoção clínica zera (`ON DELETE SET NULL`). Sem IDs no payload do patch, preservar identidade nesses casos exigiria mudança de contrato.
+- Linha clínica histórica sem vínculo em grupo ambíguo não entra na comanda até revisão humana — evita cobrança extra; pode deixar de faturar um extra clínico ainda não confirmado.
+- Linha clínica faturada sem vínculo segura o espelho da agenda daquele tipo/pet — evita segunda cobrança; um segundo serviço legítimo do mesmo tipo pode ficar para revisão.
+- RPC G-04 sem hash ainda pode repetir origem; o caminho da aplicação usa hash. Fallback legado sem RPC continua sem lock.
+- Unique de origem na comanda não foi criado: há evidência de corrida no RPC cru, mas o protocolo com hash bastou nos testes locais; duplicatas históricas em staging/produção não foram consultadas.
+- Re-sync de ficha cirúrgica existente continua só no cabeçalho, de propósito, para não sobrescrever o prontuário. Agenda, ficha e comanda podem divergir depois de inclusão/remoção posterior na agenda.
+- Internação ainda deduplica por tipo/grupo; fora da 1A, sem evidência de regressão desta fatia.
+- Duplo lançamento sequencial depois de esgotar as linhas da agenda continua execução extra.
 
 ---
 

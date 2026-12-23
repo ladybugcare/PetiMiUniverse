@@ -3,6 +3,7 @@
  * sequencial para mocks / ambientes sem a função.
  */
 import { supabaseAdmin } from '../../config/supabase';
+import { appointmentServicesShareExecutionShape } from './hubOperationalServiceIdentity';
 
 export type AppointmentServiceInsertRow = {
   appointment_id: string;
@@ -88,4 +89,58 @@ export async function replaceAppointmentServices(
   }
 
   return { error: rpcErrMsg || 'Erro ao substituir serviços do agendamento' };
+}
+
+/**
+ * Se a lista nova tem a mesma forma (quantidade e tipo por order_index), atualiza
+ * snapshots no mesmo ID. Inclusão, remoção ou troca de tipo continuam no replace.
+ * Não usa tipo/posição como identidade de cobrança: só evita recriar IDs quando
+ * a execução da agenda permanece a mesma.
+ */
+export async function rewriteAppointmentServicesPreservingIds(
+  appointmentId: string,
+  rows: AppointmentServiceInsertRow[],
+): Promise<{ error: string | null }> {
+  const { data, error } = await supabaseAdmin
+    .from('hub_appointment_services')
+    .select('id, order_index, hub_service_type_id')
+    .eq('appointment_id', appointmentId)
+    .order('order_index', { ascending: true });
+  if (error) return { error: error.message };
+
+  const existing = (data ?? []) as Array<{
+    id: string;
+    order_index: number;
+    hub_service_type_id: string;
+  }>;
+  if (
+    !appointmentServicesShareExecutionShape(
+      existing,
+      rows.map((row) => ({ order_index: row.order_index, hub_service_type_id: row.hub_service_type_id })),
+    )
+  ) {
+    return replaceAppointmentServices(appointmentId, rows);
+  }
+
+  const byOrder = new Map(existing.map((row) => [row.order_index, row]));
+  for (const row of rows) {
+    const current = byOrder.get(row.order_index);
+    if (!current) return replaceAppointmentServices(appointmentId, rows);
+    const { error: updErr } = await supabaseAdmin
+      .from('hub_appointment_services')
+      .update({
+        duration_minutes: row.duration_minutes,
+        pricing_porte_tier_applied: row.pricing_porte_tier_applied ?? null,
+        pricing_coat_type_applied: row.pricing_coat_type_applied ?? null,
+        cost_amount_applied: row.cost_amount_applied ?? null,
+        sale_amount_applied: row.sale_amount_applied ?? null,
+        pricing_variant: row.pricing_variant ?? null,
+        pricing_source: row.pricing_source ?? null,
+        special_price_id: row.special_price_id ?? null,
+      })
+      .eq('id', current.id)
+      .eq('appointment_id', appointmentId);
+    if (updErr) return { error: updErr.message };
+  }
+  return { error: null };
 }

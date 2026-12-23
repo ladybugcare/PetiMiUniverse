@@ -12,6 +12,7 @@ import {
   TEST_PET_ID,
   TEST_UNIT_ID,
 } from '../../../__tests__/helpers/mockAuth';
+import { betaClinicSubscription } from '../../../__tests__/helpers/fixtures/hubSubscription';
 import { TEST_HOTEL_SERVICE_TYPE_ID, hotelServiceType } from '../../../__tests__/helpers/fixtures/boarding';
 
 const TEST_PET_ID_2 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -45,6 +46,7 @@ describe('POST /api/hub/appointments/batch', () => {
         ],
         hub_pet_guardians: [{ id: 'link-1', pet_id: TEST_PET_ID, guardian_id: TEST_GUARDIAN_ID }],
         hub_guardians: [{ id: TEST_GUARDIAN_ID, clinic_id: TEST_CLINIC_ID, deleted_at: null }],
+        clinic_hub_subscriptions: [betaClinicSubscription(TEST_CLINIC_ID)],
       },
     });
   });
@@ -87,6 +89,7 @@ describe('POST /api/hub/appointments/batch', () => {
           { id: 'link-2', pet_id: TEST_PET_ID_2, guardian_id: TEST_GUARDIAN_ID },
         ],
         hub_guardians: [{ id: TEST_GUARDIAN_ID, clinic_id: TEST_CLINIC_ID, deleted_at: null }],
+        clinic_hub_subscriptions: [betaClinicSubscription(TEST_CLINIC_ID)],
       },
     });
 
