@@ -60,6 +60,13 @@ function mapRpcError(msg: string): SettlementError | null {
     return new SettlementError('Saldo de pacote insuficiente ou inativo', 409, 'PACKAGE_BALANCE_EXHAUSTED');
   }
   if (m.includes('Baixa manual bloqueada')) {
+    if (m.includes('Mercado Pago')) {
+      return new SettlementError(
+        'Há uma cobrança Mercado Pago ainda pagável nesta comanda. O Hub não invalida essa Order. Resolva a cobrança no provedor antes de receber localmente.',
+        409,
+        'RECEBE_MP_CHARGE_OPEN',
+      );
+    }
     return new SettlementError(
       'Baixa manual bloqueada: há cobrança por aproximação em andamento ou pagamento InfinitePay pendente nesta comanda. Regularize a cobrança antes de receber manualmente.',
       409,

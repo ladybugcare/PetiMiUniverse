@@ -1521,6 +1521,7 @@ function mapHubPostPaymentBusinessError(message: string): { error: string; statu
   if (/Valor inválido/i.test(message)) return { error: message, status: 400 };
   if (/não aceita pagamentos/i.test(message)) return { error: message, status: 409 };
   if (/Recebível não encontrado/i.test(message)) return { error: message, status: 404 };
+  if (/Baixa manual bloqueada/i.test(message)) return { error: message, status: 409 };
   return null;
 }
 
