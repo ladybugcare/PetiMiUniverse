@@ -40,7 +40,7 @@ Este diretório documenta a estratégia oficial para evoluir o monorepo **PetiMi
 | [HUB_SPECIAL_PRICES.md](./HUB_SPECIAL_PRICES.md) | Preços especiais (pet/tutor/plano) e aprovação financeira |
 | [HUB_CLINICAL_BILLABLE_SERVICES.md](./HUB_CLINICAL_BILLABLE_SERVICES.md) | Serviços cobráveis em cirurgia/internação + preço variável na comanda do atendimento |
 | [PETMI_CONNECT_PHASE2.md](./PETMI_CONNECT_PHASE2.md) | PetMi Connect Fase 2: MCP clínico, confirmação no ChatGPT e Hub como fonte única |
-| [HUB_CONVENIOS.md](./HUB_CONVENIOS.md) | Índice da gestão manual de convênios veterinários (Fase 0 aprovada; Fase 1A/1A.3 local; homologação e fases seguintes sob autorização) |
+| [HUB_CONVENIOS.md](./HUB_CONVENIOS.md) | Índice da gestão manual de convênios veterinários (Fase 0 aprovada; Fase 1A local; 1A.4 interrompida por mismatch de SHA em staging) |
 
 ## Princípios
 

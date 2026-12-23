@@ -2,7 +2,7 @@
 
 Fonte de verdade de fases, gates e branches. Testes: [HUB_CONVENIOS_TEST_MATRIX.md](./HUB_CONVENIOS_TEST_MATRIX.md).
 
-**Nenhuma publicação está autorizada.** A Fase 0 foi encerrada e aprovada. A Fase 1A foi implementada localmente em `fix/hub-operational-service-dedupe`. A Fase 1A.3 fechou riscos residuais da deduplicação no mesmo branch. Homologação em staging, push e deploy continuam sem autorização.
+**Produção permanece bloqueada.** A Fase 0 foi encerrada e aprovada. A Fase 1A/1A.3 está local em `fix/hub-operational-service-dedupe`. A Fase 1A.4 autorizou homologação em staging, mas a integração foi interrompida antes do push/deploy: a API publicada serve `ea510025` (`origin/main`) e `origin/staging` está em `efa3bdab`.
 
 Loop do Hub: [HUB_DEV_LOOP.md](./HUB_DEV_LOOP.md). Não misturar produto, deploy e matriz E2E no mesmo chat.
 
@@ -248,6 +248,21 @@ Reverter o commit da 1A.3 e, se necessário, o da 1A (`56ddbe8d`). Não há migr
 - Re-sync de ficha cirúrgica existente continua só no cabeçalho, de propósito, para não sobrescrever o prontuário. Agenda, ficha e comanda podem divergir depois de inclusão/remoção posterior na agenda.
 - Internação ainda deduplica por tipo/grupo; fora da 1A, sem evidência de regressão desta fatia.
 - Duplo lançamento sequencial depois de esgotar as linhas da agenda continua execução extra.
+
+## Fase 1A.4 — homologação interrompida
+
+A integração em staging **não** foi feita. Evidência de 23/12/2026:
+
+- `origin/staging` = `efa3bdab`
+- `origin/main` = `ea510025`
+- API staging (`/health/version`) = `ea510025`, `deployment_env=staging`
+- `main` e `staging` divergiram (merge-base `a6363752`)
+- Git staging contém Recebe/Mercado Pago; a API publicada contém o relatório de vendas e o autosave/impressão de `main`
+- Hub `hub-staging.petmi.app` responde 302 para SSO da Vercel; SHA do frontend não pôde ser lido sem bypass
+
+Publicar a fatia 1A sobre `origin/staging` e fazer deploy desse SHA substituiria o build hoje em execução e misturaria fluxos financeiros de Recebe com a base atualmente homologável. A 1A.4 pede interrupção nesse caso.
+
+G-04 no banco de staging: funções presentes; `EXECUTE` só para `postgres` e `service_role`. Fallback da sync só dispara se o RPC estiver ausente no cache/schema. A homologação H01–H16 não começou.
 
 ---
 

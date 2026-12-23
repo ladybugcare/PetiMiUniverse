@@ -15,7 +15,7 @@ Camadas: **U** unitário · **PG** integração PostgreSQL · **C** contrato API
 | Gate | Quando | GO | NO-GO |
 |------|--------|----|-------|
 | G0 | Fim da Fase 0 | Docs revisados e aprovados; D01–D08 registrados | Qualquer código/schema alterado na Fase 0 |
-| G1A | Fase 1A | Aceite da 1A no roadmap | Dedupe ainda por tipo; histórico reescrito. Resultado local em 23/12/2026 após 1A.3: GO técnico local; staging não homologado |
+| G1A | Fase 1A | Aceite da 1A no roadmap | Dedupe ainda por tipo; histórico reescrito. 1A.3: GO técnico local. 1A.4: homologação interrompida antes do push/deploy — API staging em `ea510025` (`main`), `origin/staging` em `efa3bdab` |
 | G1B | Fase 1B | Faturar/caixa sem executor; comissão única no backfill | Qualquer bloqueio financeiro por executor |
 | G1C | Fase 1C | Fórmulas canônicas iguais nos consumidores particulares | Lista ≠ detalhe; bundle ignora refund |
 | G2 | Fase 2 | Unique por parcela; particular = 100% tutor | Índice 182 removido sem substituto |
@@ -144,6 +144,18 @@ Branch `fix/hub-operational-service-dedupe`, SHA inicial `56ddbe8d`. Sem push, s
 8. Sync simultânea com faturamento: sem item perdido e sem cobertura inconsistente.
 9. Ficha cirúrgica já criada: re-sync só atualiza cabeçalho; linha clínica editada não é sobrescrita.
 10. Segunda clínica: isolamento; nenhum dado da clínica A na B.
+
+## Fase 1A.4 — homologação em staging (23/12/2026)
+
+**Interrompida antes do push/deploy.** H01–H16: BLOCKED.
+
+| Check | Resultado |
+|-------|-----------|
+| `origin/staging` | `efa3bdab` |
+| API staging `/health/version` | `ea510025` (`origin/main`), health live OK |
+| Hub staging | 302 SSO Vercel; SHA do frontend não confirmado |
+| G-04 no banco staging | presente; grants `postgres` + `service_role` |
+| Push / deploy / H01–H16 | não executados |
 
 ---
 
