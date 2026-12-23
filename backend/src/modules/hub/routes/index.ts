@@ -204,6 +204,7 @@ import {
 } from '../recebe/recebeController.js';
 import {
   getRecebeMercadoPagoConnection,
+  postRecebeMercadoPagoDeactivate,
   postRecebeMercadoPagoDisconnect,
   postRecebeMercadoPagoOAuthStart,
 } from '../recebe/recebeMercadoPagoController.js';
@@ -707,6 +708,12 @@ router.get(
   authenticateUser,
   requirePermission('hub.recebe.read'),
   getRecebeMercadoPagoConnection,
+);
+router.post(
+  '/recebe/mercadopago/deactivate',
+  authenticateUser,
+  requirePermission('hub.recebe.manage'),
+  postRecebeMercadoPagoDeactivate,
 );
 router.post(
   '/recebe/mercadopago/disconnect',

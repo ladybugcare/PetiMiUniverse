@@ -23,6 +23,11 @@
   gap: 16px;
 }
 
+.hub-recebe__body[hidden],
+.hub-recebe__help-body[hidden] {
+  display: none;
+}
+
 .hub-recebe__status {
   display: flex;
   align-items: flex-start;
@@ -432,10 +437,246 @@
   justify-content: space-between;
   flex-wrap: wrap;
   background: #fff;
+  margin: 0 -16px -16px;
+  border-radius: 0 0 12px 12px;
+}
+
+.hub-recebe__saved {
+  margin: 0;
+  font-size: 12px;
+  color: #047857;
 }
 
 .hub-recebe__savebar .hub-pm__actions {
   margin-left: auto;
+}
+
+.hub-recebe__provider-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hub-recebe__providers {
+  display: grid;
+  gap: 12px;
+}
+
+.hub-recebe__provider-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 0;
+  background: #faf8f6;
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+  font-family: inherit;
+}
+
+.hub-recebe__provider-toggle:hover {
+  background: #f6f1ed;
+}
+
+.hub-recebe__provider-toggle:focus-visible,
+.hub-recebe__help-toggle:focus-visible {
+  outline: 2px solid #c86a4d;
+  outline-offset: -2px;
+}
+
+.hub-recebe__provider-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hub-recebe__provider-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hub-recebe__provider-summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #7a6060;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-recebe__provider-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.hub-recebe__logo {
+  display: block;
+  height: 24px;
+  width: auto;
+  object-fit: contain;
+}
+
+.hub-recebe__logo--mercadopago {
+  height: 28px;
+}
+
+.hub-recebe__expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  color: #7a6060;
+}
+
+.hub-recebe__expand-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.hub-recebe__chevron {
+  flex-shrink: 0;
+  color: #7a6060;
+  transition: transform 0.15s ease;
+}
+
+.hub-recebe__chevron--open {
+  transform: rotate(180deg);
+}
+
+.hub-recebe__caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hub-recebe__cap {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #f4efeb;
+  color: #7a6060;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.hub-recebe__cap--ok {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.hub-recebe__section {
+  display: grid;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.hub-recebe__section-title,
+.hub-recebe__help-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #2d1e1c;
+}
+
+.hub-recebe__help-title {
+  margin-bottom: 8px;
+}
+
+.hub-recebe__account-card {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f0fdf6;
+  border: 1px solid #d1fae5;
+}
+
+.hub-recebe__account-kicker {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #047857;
+}
+
+.hub-recebe__account-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #2d1e1c;
+}
+
+.hub-recebe__btn-danger {
+  color: #b91c1c;
+  border-color: #fecaca;
+  background: #fff;
+}
+
+.hub-recebe__btn-danger:hover:not(:disabled) {
+  background: #fef2f2;
+}
+
+.hub-recebe__btn-danger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.hub-recebe__tap {
+  display: grid;
+  gap: 10px;
+}
+
+.hub-recebe__tap-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hub-recebe__help-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #f0ebe6;
+  border-radius: 8px;
+  background: #fff;
+  color: #2d1e1c;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.hub-recebe__help-body {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+@media (max-width: 720px) {
+  .hub-recebe__provider-toggle {
+    align-items: flex-start;
+  }
+
+  .hub-recebe__provider-badges {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 46%;
+  }
 }
 
 @media (max-width: 520px) {
@@ -443,8 +684,38 @@
     flex-wrap: wrap;
   }
 
-  .hub-recebe__savebar .hub-pm__actions,
-  .hub-recebe__savebar .hub-pm__actions .hub-clientes__btn {
+  .hub-recebe__provider-toggle {
+    flex-wrap: wrap;
+  }
+
+  .hub-recebe__provider-brand {
+    width: calc(100% - 72px);
+  }
+
+  .hub-recebe__provider-badges {
+    order: 3;
     width: 100%;
+    max-width: none;
+    justify-content: flex-start;
+  }
+
+  .hub-recebe__provider-toggle .hub-recebe__expand {
+    margin-left: auto;
+  }
+
+  .hub-recebe__savebar,
+  .hub-recebe__savebar .hub-pm__actions,
+  .hub-recebe__savebar .hub-pm__actions .hub-clientes__btn,
+  .hub-recebe__provider-actions,
+  .hub-recebe__provider-actions .hub-clientes__btn {
+    width: 100%;
+  }
+
+  .hub-recebe__logo--infinitepay {
+    height: 20px;
+  }
+
+  .hub-recebe__provider-summary {
+    white-space: normal;
   }
 }

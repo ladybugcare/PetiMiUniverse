@@ -29,6 +29,10 @@ import {
 } from './recebeMercadoPagoFeatureFlag.js';
 import { isRecebeMercadoPagoOAuthFeatureEnabled } from './recebeMercadoPagoOAuthFlag.js';
 import { getRecebeMercadoPagoPublicConnection } from './recebeMercadoPagoController.js';
+import {
+  unavailableRecebeMpConnectionView,
+  type RecebeMpConnectionPublicView,
+} from './recebeMercadoPagoConnectionService.js';
 import { isTutorPaymentProviderId } from './providers/types.js';
 import { maskApiKeyLast4 } from './recebeSecrets.js';
 import { createTapIntent, cancelTapIntent } from './recebeTapIntentService.js';
@@ -66,19 +70,12 @@ export const getRecebeStatus = asyncHandler(async (req: Request, res: Response) 
   const tapClinicEnabled = publicConfig?.infinite_tap_enabled === true;
   const mercadoPagoEnabled = isRecebeMercadoPagoFeatureEnabled();
   const mercadoPagoOAuthEnabled = isRecebeMercadoPagoOAuthFeatureEnabled();
-  let mercadoPagoConnection = {
-    status: 'not_connected',
-    account_nickname: null as string | null,
-    user_id_suffix: null as string | null,
-    live_mode: null as boolean | null,
-    scopes: [] as string[],
-    connected_at: null as string | null,
-    charges_available: false as const,
-  };
+  let mercadoPagoConnection: RecebeMpConnectionPublicView = unavailableRecebeMpConnectionView();
   try {
     mercadoPagoConnection = await getRecebeMercadoPagoPublicConnection(clinicId);
   } catch {
-    // Status do Recebe não depende da conexão Mercado Pago.
+    // Falha no Mercado Pago não pode derrubar a InfinitePay nem fingir conta não conectada.
+    mercadoPagoConnection = unavailableRecebeMpConnectionView();
   }
   res.json({
     addon,
@@ -91,6 +88,23 @@ export const getRecebeStatus = asyncHandler(async (req: Request, res: Response) 
       available: false,
       connection: mercadoPagoConnection,
     },
+    providers: [
+      {
+        id: 'infinitepay',
+        name: 'InfinitePay',
+        configured: publicConfig?.status === 'ready',
+        status: publicConfig?.status || 'incomplete',
+      },
+      {
+        id: 'mercadopago',
+        name: 'Mercado Pago',
+        configured: mercadoPagoConnection.status === 'connected' || mercadoPagoConnection.status === 'charges_disabled',
+        status: mercadoPagoConnection.status,
+        charges_available: false,
+        oauth_feature_enabled: mercadoPagoOAuthEnabled,
+        charge_feature_enabled: mercadoPagoEnabled,
+      },
+    ],
   });
 });
 

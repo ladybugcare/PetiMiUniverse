@@ -60,6 +60,34 @@ export type HubRecebeTapTransaction = {
   provider_status?: string;
 };
 
+export type HubRecebeMercadoPagoConnection = {
+  status: string;
+  account_nickname: string | null;
+  user_id_suffix: string | null;
+  charges_available: false;
+  verification_required?: boolean;
+  manual_reconciliation_required?: boolean;
+  pending_operations?: boolean;
+  disconnect_blocked?: boolean;
+};
+
+export type HubRecebeMercadoPagoStatus = {
+  feature_enabled: boolean;
+  oauth_feature_enabled: boolean;
+  available: false;
+  connection: HubRecebeMercadoPagoConnection;
+};
+
+export type HubRecebeProviderStatus = {
+  id: 'infinitepay' | 'mercadopago';
+  name: string;
+  configured: boolean;
+  status: string;
+  charges_available?: boolean;
+  oauth_feature_enabled?: boolean;
+  charge_feature_enabled?: boolean;
+};
+
 export const hubRecebeApi = {
   getStatus(clinicId: string) {
     return apiRequest(`/api/hub/recebe/status?clinic_id=${encodeURIComponent(clinicId)}`) as Promise<{
@@ -80,7 +108,30 @@ export const hubRecebeApi = {
         infinite_tap_enabled?: boolean;
         doc_number?: string | null;
       } | null;
+      mercadopago?: HubRecebeMercadoPagoStatus;
+      providers?: HubRecebeProviderStatus[];
     }>;
+  },
+
+  startMercadoPagoOAuth(body: { clinic_id: string }) {
+    return apiRequest('/api/hub/recebe/mercadopago/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }) as Promise<{ authorization_url: string; expires_at: string }>;
+  },
+
+  deactivateMercadoPago(clinicId: string) {
+    return apiRequest('/api/hub/recebe/mercadopago/deactivate', {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId }),
+    }) as Promise<{ connection: HubRecebeMercadoPagoConnection }>;
+  },
+
+  disconnectMercadoPago(clinicId: string) {
+    return apiRequest('/api/hub/recebe/mercadopago/disconnect', {
+      method: 'POST',
+      body: JSON.stringify({ clinic_id: clinicId }),
+    }) as Promise<{ connection: HubRecebeMercadoPagoConnection }>;
   },
 
   putInfinitePayConfig(body: {

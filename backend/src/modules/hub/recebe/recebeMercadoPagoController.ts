@@ -87,6 +87,21 @@ export const getRecebeMercadoPagoConnection = asyncHandler(async (req: Request, 
   }
 });
 
+/** POST /api/hub/recebe/mercadopago/deactivate */
+export const postRecebeMercadoPagoDeactivate = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = z.object({ clinic_id: z.string().uuid() }).safeParse(req.body);
+  if (!parsed.success) throw new ValidationError(parsed.error.message);
+  try {
+    const connection = await connectionService().deactivateCharges(parsed.data.clinic_id);
+    res.json({
+      connection,
+      note: 'Novas cobranças ficam bloqueadas. As credenciais seguem disponíveis para conciliar operações existentes.',
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 /** POST /api/hub/recebe/mercadopago/disconnect */
 export const postRecebeMercadoPagoDisconnect = asyncHandler(async (req: Request, res: Response) => {
   const parsed = z.object({ clinic_id: z.string().uuid() }).safeParse(req.body);
@@ -113,14 +128,18 @@ export const getPublicRecebeMercadoPagoOAuthCallback = asyncHandler(async (req: 
       error: typeof req.query.error === 'string' ? req.query.error : null,
     });
     if (hub) {
-      return res.redirect(`${hub}/recebe?mp_oauth=ok&mp_status=${encodeURIComponent(connection.status)}`);
+      return res.redirect(
+        `${hub}/hub/configuracoes-sistema/petmi-recebe?mp_oauth=ok&mp_status=${encodeURIComponent(connection.status)}`,
+      );
     }
     return res.json({ connection });
   } catch (error) {
     const err = error as Error & { code?: string };
+    const cancelled = String(req.query.error || '') === 'access_denied';
     if (hub) {
+      const result = cancelled ? 'cancel' : 'error';
       return res.redirect(
-        `${hub}/recebe?mp_oauth=error&code=${encodeURIComponent(err.code || 'RECEBE_MP_OAUTH_CALLBACK_INVALID')}`,
+        `${hub}/hub/configuracoes-sistema/petmi-recebe?mp_oauth=${result}&code=${encodeURIComponent(err.code || 'RECEBE_MP_OAUTH_CALLBACK_INVALID')}`,
       );
     }
     return sendError(res, error);

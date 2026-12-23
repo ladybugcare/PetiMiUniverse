@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { supabaseAdmin } from '../../../config/supabase.js';
 import type { EncryptedSecretBlob } from './recebeSecrets.js';
+import {
+  normalizeRecebeMpUserId,
+  recebeMpAccountInUseError,
+  recebeMpAccountOccupiesBinding,
+} from './recebeMercadoPagoUniqueness.js';
 
 export type RecebeMpConnectionStatus =
   | 'not_connected'
@@ -155,6 +160,42 @@ export function createMemoryRecebeMercadoPagoStore(): RecebeMercadoPagoStore & {
   const history = new Map<string, Array<{ id: string; pending?: boolean }>>();
   const events = new Map<string, RecebeMpConnectEventRecord>();
   const keyOf = (clinicId: string, unitId?: string | null) => `${clinicId}::${unitId || ''}`;
+  let writeChain = Promise.resolve();
+  const withWriteLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = writeChain.then(fn, fn);
+    writeChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+  const occupyingClinicId = (userId: string, exceptClinicId?: string) => {
+    const matches = [...configs.values()].filter(
+      (row) =>
+        row.clinic_id !== exceptClinicId &&
+        recebeMpAccountOccupiesBinding({
+          connectionStatus: row.connection_status,
+          publicConfig: row.public_config,
+          unitId: row.unit_id,
+        }) &&
+        normalizeRecebeMpUserId(row.public_config.mp_user_id) === userId,
+    );
+    return matches[0]?.clinic_id ?? null;
+  };
+    const assertAccountAvailable = (record: Pick<RecebeMpConfigRecord, 'clinic_id' | 'unit_id' | 'connection_status' | 'public_config'>) => {
+    const userId = normalizeRecebeMpUserId(record.public_config.mp_user_id);
+    if (
+      !userId ||
+      !recebeMpAccountOccupiesBinding({
+        connectionStatus: record.connection_status,
+        publicConfig: record.public_config,
+        unitId: record.unit_id,
+      })
+    ) {
+      return;
+    }
+    if (occupyingClinicId(userId, record.clinic_id)) throw recebeMpAccountInUseError();
+  };
 
   const store: RecebeMercadoPagoStore & {
     seedFinancialHistory(clinicId: string, ids: string[], pendingIds?: string[]): void;
@@ -171,8 +212,11 @@ export function createMemoryRecebeMercadoPagoStore(): RecebeMercadoPagoStore & {
       return row ? { ...row, public_config: { ...row.public_config } } : null;
     },
     async upsertConfig(record) {
-      configs.set(keyOf(record.clinic_id, record.unit_id), { ...record, public_config: { ...record.public_config } });
-      return record;
+      return withWriteLock(async () => {
+        assertAccountAvailable(record);
+        configs.set(keyOf(record.clinic_id, record.unit_id), { ...record, public_config: { ...record.public_config } });
+        return record;
+      });
     },
     async createVersion(input) {
       const current = [...versions.values()].filter((row) => row.config_id === input.configId);
@@ -211,62 +255,77 @@ export function createMemoryRecebeMercadoPagoStore(): RecebeMercadoPagoStore & {
       }
     },
     async rotateCredentials(input) {
-      const config = await store.getConfig(input.clinicId, null);
-      if (!config || config.id !== input.configId) stale('RECEBE_MP_NOT_CONNECTED', 'Configuração Mercado Pago não encontrada');
-      if (config.connection_epoch !== input.expectedEpoch || config.current_version_id !== input.expectedVersionId) {
-        stale('RECEBE_MP_STALE_WRITER', 'Escritor obsoleto da conexão Mercado Pago');
-      }
-      if (config.connection_status === 'disconnected' || config.connection_status === 'revoked') {
-        stale('RECEBE_MP_STATUS_BLOCKED', 'Conexão Mercado Pago não aceita persistência neste estado');
-      }
-      if (input.requireLease) {
+      return withWriteLock(async () => {
+        const config = configs.get(keyOf(input.clinicId, null));
+        if (!config || config.id !== input.configId) stale('RECEBE_MP_NOT_CONNECTED', 'Configuração Mercado Pago não encontrada');
+        if (config.connection_epoch !== input.expectedEpoch || config.current_version_id !== input.expectedVersionId) {
+          stale('RECEBE_MP_STALE_WRITER', 'Escritor obsoleto da conexão Mercado Pago');
+        }
+        if (config.connection_status === 'disconnected' || config.connection_status === 'revoked') {
+          stale('RECEBE_MP_STATUS_BLOCKED', 'Conexão Mercado Pago não aceita persistência neste estado');
+        }
+        if (input.requireLease) {
+          if (
+            config.refresh_lease_owner !== input.leaseOwner ||
+            !config.refresh_lease_until ||
+            config.refresh_lease_until <= input.nowIso
+          ) {
+            stale('RECEBE_MP_LEASE_EXPIRED', 'Lease de renovação ausente ou expirado');
+          }
+        }
         if (
-          config.refresh_lease_owner !== input.leaseOwner ||
-          !config.refresh_lease_until ||
-          config.refresh_lease_until <= input.nowIso
+          !input.access.ciphertext_b64 ||
+          !input.refresh.ciphertext_b64 ||
+          !input.access.aad.includes('oauth_access_token') ||
+          !input.refresh.aad.includes('oauth_refresh_token') ||
+          !input.access.aad.toLowerCase().includes(input.newVersionId.toLowerCase()) ||
+          !input.refresh.aad.toLowerCase().includes(input.newVersionId.toLowerCase())
         ) {
-          stale('RECEBE_MP_LEASE_EXPIRED', 'Lease de renovação ausente ou expirado');
+          stale('RECEBE_MP_RPC_CIPHERTEXT_REQUIRED', 'Persistência OAuth recusa token em texto puro');
         }
-      }
-      if (
-        !input.access.ciphertext_b64 ||
-        !input.refresh.ciphertext_b64 ||
-        !input.access.aad.includes('oauth_access_token') ||
-        !input.refresh.aad.includes('oauth_refresh_token') ||
-        !input.access.aad.toLowerCase().includes(input.newVersionId.toLowerCase()) ||
-        !input.refresh.aad.toLowerCase().includes(input.newVersionId.toLowerCase())
-      ) {
-        stale('RECEBE_MP_RPC_CIPHERTEXT_REQUIRED', 'Persistência OAuth recusa token em texto puro');
-      }
-      const version = await store.createVersion({
-        id: input.newVersionId,
-        configId: config.id,
-        clinicId: input.clinicId,
-        publicConfig: input.publicConfig,
-        actorUserId: input.actorUserId,
-      });
-      await store.saveSecrets({
-        clinicId: input.clinicId,
-        configVersionId: version.id,
-        secrets: [
-          { purpose: 'oauth_access_token', blob: input.access },
-          { purpose: 'oauth_refresh_token', blob: input.refresh },
-        ],
-      });
-      for (const row of [...versions.values()]) {
-        if (row.config_id === config.id && row.id !== version.id) {
-          await store.deleteSecrets(input.clinicId, row.id);
+        assertAccountAvailable({
+          clinic_id: input.clinicId,
+          unit_id: null,
+          connection_status: input.connectionStatus,
+          public_config: input.publicConfig,
+        });
+        const currentVersions = [...versions.values()].filter((row) => row.config_id === config.id);
+        const version = {
+          id: input.newVersionId,
+          config_id: config.id,
+          clinic_id: input.clinicId,
+          version_number: currentVersions.length + 1,
+        };
+        versions.set(version.id, version);
+        secrets.set(
+          `${input.clinicId}::${version.id}`,
+          [
+            { purpose: 'oauth_access_token' as const, blob: input.access },
+            { purpose: 'oauth_refresh_token' as const, blob: input.refresh },
+          ].map((item) => ({
+            ...item.blob,
+            clinic_id: input.clinicId,
+            config_version_id: version.id,
+            purpose: item.purpose,
+          })),
+        );
+        for (const row of [...versions.values()]) {
+          if (row.config_id === config.id && row.id !== version.id) {
+            secrets.delete(`${input.clinicId}::${row.id}`);
+          }
         }
-      }
-      return store.upsertConfig({
-        ...config,
-        current_version_id: version.id,
-        public_config: input.publicConfig,
-        connection_status: input.connectionStatus,
-        connection_epoch: config.connection_epoch + 1,
-        refresh_lease_until: null,
-        refresh_lease_owner: null,
-        verification_required: input.connectionStatus === 'verification_required',
+        const saved = {
+          ...config,
+          current_version_id: version.id,
+          public_config: { ...input.publicConfig },
+          connection_status: input.connectionStatus,
+          connection_epoch: config.connection_epoch + 1,
+          refresh_lease_until: null,
+          refresh_lease_owner: null,
+          verification_required: input.connectionStatus === 'verification_required',
+        };
+        configs.set(keyOf(input.clinicId, null), saved);
+        return { ...saved, public_config: { ...saved.public_config } };
       });
     },
     async insertState(record) {
@@ -314,7 +373,12 @@ export function createMemoryRecebeMercadoPagoStore(): RecebeMercadoPagoStore & {
     },
     async findClinicIdByUserId(userId) {
       const matches = [...configs.values()].filter(
-        (row) => row.public_config.mp_user_id === userId && row.connection_status !== 'disconnected',
+        (row) =>
+          recebeMpAccountOccupiesBinding({
+            connectionStatus: row.connection_status,
+            publicConfig: row.public_config,
+            unitId: row.unit_id,
+          }) && normalizeRecebeMpUserId(row.public_config.mp_user_id) === normalizeRecebeMpUserId(userId),
       );
       if (matches.length !== 1) return null;
       return matches[0].clinic_id;
@@ -348,12 +412,26 @@ function mapConfig(row: Record<string, unknown>): RecebeMpConfigRecord {
   };
 }
 
-function rpcError(error: { message?: string; hint?: string }): never {
+function rpcError(error: { message?: string; hint?: string; code?: string }): never {
   const hint = String(error.hint || '');
+  if (hint === 'RECEBE_MP_ACCOUNT_IN_USE' || error.code === '23505') {
+    throw recebeMpAccountInUseError();
+  }
   throw Object.assign(new Error(error.message || 'Falha na persistência OAuth'), {
     status: 409,
     code: hint || 'RECEBE_MP_PERSIST_FAILED',
   });
+}
+
+function throwIfAccountConflict(error: { message?: string; code?: string; hint?: string } | null) {
+  if (!error) return;
+  if (
+    error.code === '23505' ||
+    error.hint === 'RECEBE_MP_ACCOUNT_IN_USE' ||
+    String(error.message || '').includes('uniq_hub_recebe_mp_user_occupying')
+  ) {
+    throw recebeMpAccountInUseError();
+  }
 }
 
 export function createSupabaseRecebeMercadoPagoStore(): RecebeMercadoPagoStore {
@@ -396,7 +474,10 @@ export function createSupabaseRecebeMercadoPagoStore(): RecebeMercadoPagoStore {
           .insert(payload)
           .select('*')
           .single();
-        if (error) throw error;
+        if (error) {
+          throwIfAccountConflict(error);
+          throw error;
+        }
         return mapConfig(data as Record<string, unknown>);
       }
       const { data, error } = await supabaseAdmin
@@ -406,7 +487,10 @@ export function createSupabaseRecebeMercadoPagoStore(): RecebeMercadoPagoStore {
         .eq('clinic_id', record.clinic_id)
         .select('*')
         .single();
-      if (error) throw error;
+      if (error) {
+        throwIfAccountConflict(error);
+        throw error;
+      }
       return mapConfig(data as Record<string, unknown>);
     },
 
@@ -641,14 +725,25 @@ export function createSupabaseRecebeMercadoPagoStore(): RecebeMercadoPagoStore {
         .eq('provider', 'mercadopago');
       if (error) throw error;
       for (const row of data || []) {
-        if (
-          row.accounting_status === 'unallocated' ||
-          row.accounting_status === 'needs_review' ||
-          row.provider_status === 'paid'
-        ) {
-          if (row.accounting_status !== 'allocated' && row.accounting_status !== 'allocated_via_credit') {
-            pending.push({ id: String(row.id) });
-          }
+        const accountingOpen = !['allocated', 'allocated_via_credit'].includes(String(row.accounting_status));
+        const refundOpen = row.provider_status === 'refund_reported';
+        if (accountingOpen || refundOpen || row.accounting_status === 'partially_allocated') {
+          pending.push({ id: String(row.id) });
+        }
+      }
+      const exceptions = await supabaseAdmin
+        .from('hub_payment_exceptions')
+        .select('id, intent_id, provider_transaction_id, status')
+        .eq('clinic_id', clinicId)
+        .eq('status', 'open');
+      if (exceptions.error) throw exceptions.error;
+      const intentIds = new Set(historyRows.map((row) => row.id));
+      const transactionIds = new Set((data || []).map((row) => String(row.id)));
+      for (const row of exceptions.data || []) {
+        const intentId = row.intent_id ? String(row.intent_id) : '';
+        const transactionId = row.provider_transaction_id ? String(row.provider_transaction_id) : '';
+        if ((intentId && intentIds.has(intentId)) || (transactionId && transactionIds.has(transactionId))) {
+          pending.push({ id: String(row.id) });
         }
       }
       return pending;
@@ -657,14 +752,19 @@ export function createSupabaseRecebeMercadoPagoStore(): RecebeMercadoPagoStore {
     async findClinicIdByUserId(userId) {
       const { data, error } = await supabaseAdmin
         .from('hub_tutor_payment_provider_configs')
-        .select('clinic_id, public_config, connection_status')
+        .select('clinic_id, public_config, connection_status, unit_id')
         .eq('provider', 'mercadopago')
         .is('unit_id', null);
       if (error) throw error;
-      const matches = (data || []).filter((row) => {
-        const pc = (row.public_config || {}) as RecebeMpPublicConnection;
-        return pc.mp_user_id === userId && row.connection_status !== 'disconnected';
-      });
+      const matches = (data || []).filter((row) =>
+        recebeMpAccountOccupiesBinding({
+          connectionStatus: row.connection_status as RecebeMpConnectionStatus,
+          publicConfig: (row.public_config || {}) as RecebeMpPublicConnection,
+          unitId: (row.unit_id as string | null) ?? null,
+        }) &&
+        normalizeRecebeMpUserId((row.public_config as RecebeMpPublicConnection | null)?.mp_user_id) ===
+          normalizeRecebeMpUserId(userId),
+      );
       if (matches.length !== 1) return null;
       return String(matches[0].clinic_id);
     },

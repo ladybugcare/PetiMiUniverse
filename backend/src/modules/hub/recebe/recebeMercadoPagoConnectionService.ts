@@ -28,18 +28,36 @@ import {
   type RecebeMpPublicConnection,
   type RecebeMpRotateInput,
 } from './recebeMercadoPagoStore.js';
+import {
+  RECEBE_MP_ACCOUNT_IN_USE_CODE,
+  RECEBE_MP_ACCOUNT_IN_USE_MESSAGE,
+} from './recebeMercadoPagoUniqueness.js';
+
+export type RecebeMpConnectionPublicStatus = RecebeMpConnectionStatus | 'status_unavailable';
 
 export type RecebeMpConnectionPublicView = {
-  status: RecebeMpConnectionStatus;
+  status: RecebeMpConnectionPublicStatus;
   account_nickname: string | null;
   user_id_suffix: string | null;
-  live_mode: boolean | null;
-  scopes: string[];
-  connected_at: string | null;
   charges_available: false;
   verification_required: boolean;
   manual_reconciliation_required: boolean;
+  pending_operations: boolean;
+  disconnect_blocked: boolean;
 };
+
+export function unavailableRecebeMpConnectionView(): RecebeMpConnectionPublicView {
+  return {
+    status: 'status_unavailable',
+    account_nickname: null,
+    user_id_suffix: null,
+    charges_available: false,
+    verification_required: false,
+    manual_reconciliation_required: false,
+    pending_operations: false,
+    disconnect_blocked: false,
+  };
+}
 
 export type RecebeMpConnectNotification = {
   notificationId?: string | null;
@@ -68,18 +86,22 @@ function suffixOf(userId: string | null | undefined): string | null {
   return value.slice(-4);
 }
 
-function publicView(config: RecebeMpConfigRecord | null): RecebeMpConnectionPublicView {
+function publicView(
+  config: RecebeMpConfigRecord | null,
+  pendingOperations = false,
+): RecebeMpConnectionPublicView {
   const pc = config?.public_config || {};
+  const status = config?.connection_status || 'not_connected';
+  const holdsCredentials = !['not_connected', 'disconnected', 'authorization_in_progress'].includes(status);
   return {
-    status: config?.connection_status || 'not_connected',
+    status,
     account_nickname: pc.nickname ?? null,
     user_id_suffix: suffixOf(pc.mp_user_id),
-    live_mode: pc.live_mode ?? null,
-    scopes: pc.scopes ?? [],
-    connected_at: pc.connected_at ?? null,
     charges_available: false,
-    verification_required: config?.verification_required === true || config?.connection_status === 'verification_required',
+    verification_required: config?.verification_required === true || status === 'verification_required',
     manual_reconciliation_required: config?.manual_reconciliation_required === true,
+    pending_operations: pendingOperations,
+    disconnect_blocked: pendingOperations && holdsCredentials,
   };
 }
 
@@ -180,15 +202,19 @@ export function createRecebeMercadoPagoConnectionService(deps: {
   const getGrant = deps.getGrant ?? getRecebeGrant;
   const persist = deps.persistTokensImpl ?? persistTokens;
 
-  async function assertClinicCanManage(clinicId: string) {
+  async function assertClinicRecebeActive(clinicId: string) {
     if (!isRecebeFeatureEnabled(env)) {
       fail('Petmi Recebe desabilitado neste ambiente', 403, 'RECEBE_FLAG_DISABLED');
     }
-    assertRecebeMercadoPagoOAuthEnabled(env);
     const grant = await getGrant(clinicId);
     if (!grant || grant.status !== 'active') {
       fail('Ative o add-on Petmi Recebe antes de conectar o Mercado Pago', 403, 'RECEBE_GRANT_REQUIRED');
     }
+  }
+
+  async function assertClinicCanAuthorize(clinicId: string) {
+    await assertClinicRecebeActive(clinicId);
+    assertRecebeMercadoPagoOAuthEnabled(env);
   }
 
   function appConfig(): RecebeMercadoPagoAppConfig {
@@ -227,7 +253,8 @@ export function createRecebeMercadoPagoConnectionService(deps: {
   return {
     async getPublicConnection(clinicId: string): Promise<RecebeMpConnectionPublicView> {
       const config = await deps.store.getConfig(clinicId, null);
-      return publicView(config);
+      const pending = await deps.store.listPendingFinancialOperations(clinicId);
+      return publicView(config, pending.length > 0);
     },
 
     async startAuthorization(input: {
@@ -235,7 +262,7 @@ export function createRecebeMercadoPagoConnectionService(deps: {
       actorUserId: string;
       unitId?: string | null;
     }): Promise<{ authorization_url: string; expires_at: string }> {
-      await assertClinicCanManage(input.clinicId);
+      await assertClinicCanAuthorize(input.clinicId);
       if (!input.actorUserId) fail('usuário autenticado é obrigatório', 401, 'RECEBE_MP_ACTOR_REQUIRED');
       const app = appConfig();
       const config = await ensureRecebeMpConfig(deps.store, input.clinicId);
@@ -361,6 +388,18 @@ export function createRecebeMercadoPagoConnectionService(deps: {
         );
       }
 
+      const occupyingClinicId = await deps.store.findClinicIdByUserId(String(identity.id));
+      if (occupyingClinicId && occupyingClinicId !== consumed.clinic_id) {
+        const restoreStatus =
+          previousUserId && config.connection_status !== 'disconnected'
+            ? 'reconnect_required'
+            : config.public_config.disconnected_at
+              ? 'disconnected'
+              : 'not_connected';
+        await markStatus(consumed.clinic_id, restoreStatus);
+        fail(RECEBE_MP_ACCOUNT_IN_USE_MESSAGE, 409, RECEBE_MP_ACCOUNT_IN_USE_CODE);
+      }
+
       const expiresAt = new Date(now().getTime() + Math.max(0, tokens.expires_in) * 1000).toISOString();
       const publicConfig: RecebeMpPublicConnection = {
         mp_user_id: String(identity.id),
@@ -392,6 +431,17 @@ export function createRecebeMercadoPagoConnectionService(deps: {
         });
         return publicView(saved);
       } catch (error) {
+        const code = (error as { code?: string }).code;
+        if (code === RECEBE_MP_ACCOUNT_IN_USE_CODE) {
+          const restoreStatus =
+            previousUserId && config.connection_status !== 'disconnected'
+              ? 'reconnect_required'
+              : config.public_config.disconnected_at
+                ? 'disconnected'
+                : 'not_connected';
+          await markStatus(consumed.clinic_id, restoreStatus);
+          fail(RECEBE_MP_ACCOUNT_IN_USE_MESSAGE, 409, RECEBE_MP_ACCOUNT_IN_USE_CODE);
+        }
         const current = await deps.store.getConfig(consumed.clinic_id, null);
         if (current?.connection_status !== 'disconnected' && current?.connection_status !== 'revoked') {
           await markStatus(consumed.clinic_id, 'reconnect_required');
@@ -540,7 +590,7 @@ export function createRecebeMercadoPagoConnectionService(deps: {
     },
 
     async deactivateCharges(clinicId: string): Promise<RecebeMpConnectionPublicView> {
-      await assertClinicCanManage(clinicId);
+      await assertClinicRecebeActive(clinicId);
       const config = await ensureRecebeMpConfig(deps.store, clinicId);
       if (!(await hasValidOauthCredentials(config)) && config.connection_status !== 'connected') {
         if (config.connection_status === 'disconnected' || config.connection_status === 'not_connected') {
@@ -568,7 +618,7 @@ export function createRecebeMercadoPagoConnectionService(deps: {
     },
 
     async disconnectDefinitively(clinicId: string): Promise<RecebeMpConnectionPublicView> {
-      await assertClinicCanManage(clinicId);
+      await assertClinicRecebeActive(clinicId);
       const pending = await deps.store.listPendingFinancialOperations(clinicId);
       if (pending.length > 0) {
         fail(
@@ -579,10 +629,20 @@ export function createRecebeMercadoPagoConnectionService(deps: {
       }
       const historyBefore = await deps.store.listFinancialHistory(clinicId);
       await deps.store.deleteAllOauthSecrets(clinicId);
-      const saved = await markStatus(clinicId, 'disconnected', { disconnected_at: now().toISOString() }, {
-        manual_reconciliation_required: false,
-        verification_required: false,
-      });
+      const saved = await markStatus(
+        clinicId,
+        'disconnected',
+        {
+          disconnected_at: now().toISOString(),
+          mp_user_id: null,
+          nickname: null,
+          token_expires_at: null,
+        },
+        {
+          manual_reconciliation_required: false,
+          verification_required: false,
+        },
+      );
       const remaining = await deps.store.listClinicOauthSecrets(clinicId);
       if (remaining.length > 0) {
         fail('Desconexão definitiva precisa remover os segredos OAuth de todas as versões', 500, 'RECEBE_MP_SECRET_WIPE_FAILED');

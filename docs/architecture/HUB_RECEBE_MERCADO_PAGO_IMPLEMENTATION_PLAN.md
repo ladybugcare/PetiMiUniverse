@@ -1,6 +1,6 @@
 # Plano de implementação — Mercado Pago no PetMi Recebe
 
-**Status:** A1 aprovada. Checkpoint independente: `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 aprovadas para commit, com ressalva de homologação PostgreSQL no schema real do Hub. A3 autorizada após o checkpoint da A2. A4 a A9 continuam sem autorização.  
+**Status:** A1 aprovada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`, com ressalva de homologação PostgreSQL no schema real do Hub. A3 e A3.1 aprovadas para commit, incluindo a unicidade da conta Mercado Pago. A4 a A9 continuam sem autorização.  
 **Data:** 22/12/2026.  
 **Branch:** `feat/hub-recebe-mercadopago`.  
 **Discovery:** [HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md](./HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md).  
@@ -129,8 +129,8 @@ Cada fase de produto fecha com testes do módulo. Smoke E2E filtrado, deploy de 
 |---|---|---|---|
 | A0 | Aprovação deste plano | Discovery e laboratório preservados | Aprovação registrada. Sem código de produto. |
 | A1 | Base multiprovedor, flag Mercado Pago desligada no backend e proteções estruturais de recebível compartilhado | A0 | InfinitePay e InfiniteTap sem regressão. Mercado Pago indisponível com a flag desligada. |
-| A2 | OAuth, PKCE, cofre, renovação e revogação | A1 | Conexão só com mock. Isolada do billing. Cobrança continua bloqueada. A2.1 corrige renovação, persistência atômica, eventos e desconexão. Aprovada para commit, com homologação PostgreSQL pendente. |
-| A3 | Isolamento por estabelecimento e unidade; interface de conexão | A2 | Clínica A não lê token, intent nem webhook da clínica B. |
+| A2 | OAuth, PKCE, cofre, renovação e revogação | A1 | Checkpoint `ffb51644cc953ec885b712323a438b5d02a172e1`. Homologação PostgreSQL no schema real do Hub permanece gate futuro. |
+| A3 | Isolamento por estabelecimento e unidade; interface de conexão | A2 | Tela única do Petmi Recebe lista InfinitePay e Mercado Pago. Cobrança Mercado Pago continua bloqueada. Aguardando aprovação. |
 | A4 | Adapter Orders, link no drawer e na página pública | A1, A3 | Link gerado com fixture. Checkout externo continua bloqueado pela flag. |
 | A5 | Cenários completos de concorrência, idempotência e regressão financeira | A1, A4 | Nenhuma origem, lote, Tap ou baixa manual gera duas cobranças ativas sobre o mesmo recebível. |
 | A6 | Webhook, consulta, conciliação e estorno com fixtures | A4, A5 | Pagamento mockado alocado uma única vez. Método desconhecido não vira Pix. |
@@ -191,6 +191,8 @@ A5 continua responsável pelos cenários completos de concorrência, idempotênc
 ### A2 — evidências desta entrega
 
 - Checkpoint A1: `0107c7656d8857cce14b438ae9e1184dc1a479dd`.
+- Checkpoint A2/A2.1: `ffb51644cc953ec885b712323a438b5d02a172e1`.
+- Migrations 230–233 entram nesse checkpoint e continuam sem aplicação remota. A homologação PostgreSQL no schema real do Hub permanece gate obrigatório futuro.
 - Flag de conexão: `HUB_RECEBE_MERCADOPAGO_OAUTH_ENABLED`, fail-closed e independente de `HUB_RECEBE_MERCADOPAGO_ENABLED`.
 - Credenciais próprias: `HUB_RECEBE_MP_CLIENT_ID`, `HUB_RECEBE_MP_CLIENT_SECRET`, `HUB_RECEBE_MP_REDIRECT_URI`, `HUB_RECEBE_MP_WEBHOOK_SECRET`, `HUB_RECEBE_MP_ENVIRONMENT`. Sem fallback para o billing.
 - Callback: `/api/public/recebe/mercadopago/oauth/callback`.
@@ -200,7 +202,7 @@ A5 continua responsável pelos cenários completos de concorrência, idempotênc
 
 ### A2.1 — correções desta entrega
 
-- A revisão da A2 foi aceita. Somente as correções da A2.1 foram autorizadas. O commit definitivo da A2 ainda aguarda aprovação.
+- A revisão da A2 foi aceita. As correções da A2.1 foram incluídas no checkpoint `ffb51644cc953ec885b712323a438b5d02a172e1`.
 - Renovação: o lease é adquirido antes da leitura da versão usada; a configuração é relida depois do lease; token já rotacionado não é renovado de novo; escritor obsoleto e lease expirado recusam persistência; renovação em andamento não sobrescreve reconexão nem desconexão posterior.
 - Persistência: a RPC `hub_recebe_mp_rotate_oauth_credentials` grava versão, blobs cifrados e versão ativa na mesma transação. A RPC não recebe token em texto puro. Rotação remota sem persistência local continua em `reconnect_required`.
 - Eventos `mp-connect`: processamento idempotente por `notification_id`. Evento antigo de `application.deauthorized` não invalida conexão mais recente. Ordem ou autenticidade indeterminada vai para `verification_required`. `application.authorized` isolado não marca a conta como conectada.
@@ -218,7 +220,64 @@ A5 continua responsável pelos cenários completos de concorrência, idempotênc
 - Tela PetMi Recebe passa a listar InfinitePay e Mercado Pago, com conectar, reconectar e desconectar.
 - RBAC: `hub.recebe.manage` para conexão; `hub.recebe.create` não conecta conta.
 
+### A3 — evidências desta entrega
+
+- Checkpoint A2: `ffb51644cc953ec885b712323a438b5d02a172e1`.
+- A interface reutiliza Configurações → Petmi Recebe. Não há segunda extensão.
+- A InfinitePay permanece com InfiniteTag, API Key, validade do link e aproximação.
+- Mercado Pago aparece com status próprio, conectar, reconectar, desativar novas cobranças e desconectar definitivamente.
+- O retorno OAuth volta para `/hub/configuracoes-sistema/petmi-recebe` com sucesso, cancelamento ou falha.
+- A conta aparece pelo apelido e pelo final do identificador. Tokens e Client Secret não vão para a tela.
+- `hub.recebe.manage` continua obrigatório nas ações sensíveis. `hub.recebe.create` não conecta conta.
+- A flag de conexão permanece independente da flag de cobrança. Mercado Pago continua indisponível para criar cobrança.
+- A regra de unicidade da conta Mercado Pago foi aprovada e implementada no código da A3, ainda sem aplicação remota da migration 234.
+- Jest Recebe + billing: 26 suítes PASS, 166 testes PASS, 20 testes PostgreSQL skipped. Vitest Recebe: 11 PASS. Vitest hub-ui completo: 759 PASS e 2 falhas pré-existentes em `comandaListPreview.test.ts`. `tsc --noEmit` do backend: PASS. Os arquivos da A3 não aparecem nos erros pré-existentes do `tsc` do hub-web.
+- A migration 234 de unicidade foi criada e permanece sem aplicação remota, junto com 227–233.
+- Testes A3 cobrem sucesso, cancelamento, erro de callback, reconexão, revogação, verificação, desativação com pendência, desconexão permitida e bloqueada, grant ausente, isolamento, InfinitePay, flags e ausência de credencial na visão pública.
+
 **Aceite:** testes de isolamento entre clínicas e unidades. A clínica sem grant ou sem flag não acessa a conexão.
+
+### A3.1 — unicidade da conta Mercado Pago
+
+Regra de produto aprovada e implementada nesta entrega. Não aplicada em staging nem em produção.
+
+**Avaliação da restrição parcial.** Um índice único parcial só por lista de status **não** é suficiente. `authorization_in_progress` e `not_connected` podem conservar `mp_user_id` durante reconexão ou falha de callback. O predicado adotado ocupa a conta enquanto houver `mp_user_id` e `connection_status` for distinto de `disconnected`, com `provider = mercadopago` e `unit_id` nulo. A desconexão definitiva limpa o `mp_user_id` da configuração atual, sem apagar o histórico financeiro.
+
+- Unidade: a conexão permanece no escopo da clínica. Unidades do mesmo estabelecimento compartilham a conexão com `unit_id` nulo.
+- Unicidade: uma conta Mercado Pago ocupa no máximo um estabelecimento independente por vez.
+- Reconectar a mesma conta no mesmo estabelecimento é permitido. Troca silenciosa continua bloqueada.
+- `charges_disabled`, revogação externa e necessidade de reconexão **não** liberam o vínculo.
+- A liberação exige desconexão definitiva e ausência de operação financeira pendente, inclusive pagamento aberto, estorno, contestação e pendência em aberto.
+- Conflito devolve: `Esta conta Mercado Pago já está vinculada a outro estabelecimento no PetMi.` A mensagem não revela o outro estabelecimento.
+- A clínica que perde a disputa não persiste credencial operacional. A conexão original permanece intacta.
+- Banco: migration `234`, índice `uniq_hub_recebe_mp_user_occupying`, lock transacional por `mp_user_id` e a RPC `hub_recebe_mp_rotate_oauth_credentials` atualizada. O próximo número livre conferido foi 234, depois da 233.
+- Transferência futura: só depois da desconexão definitiva na origem. Não há transferência automática.
+
+#### Histórico financeiro após transferência
+
+A implementação financeira completa permanece nas fases A4–A6. O contrato desta fase é:
+
+- O dono de uma cobrança histórica é o `clinic_id`, o provedor e a versão da conexão gravados no intent no momento da criação.
+- O `mp_user_id` atual **não** determina o proprietário de pagamento, estorno ou contestação anteriores.
+- Webhook financeiro futuro deve localizar o intent pela referência da cobrança e só então usar a clínica e a versão registradas nesse intent.
+- Consulta ou estorno no provedor depois da transferência ficam bloqueados se a clínica de origem não tiver mais credencial operacional. Não se usa o token da clínica que passou a deter a conta para agir em nome da origem.
+- Se não houver caminho seguro para um cenário, a transferência correspondente permanece bloqueada até a resolução das operações abertas.
+
+### A3 — plano de homologação controlada em staging
+
+Este plano **não** deve ser executado sem autorização específica. A H1 cobre só pré-checagens somente leitura.
+
+1. **SHA efetivo.** Confirmar branch `feat/hub-recebe-mercadopago` e o SHA aprovado. Staging API só com `./scripts/hub-staging-api-deploy.sh deploy <sha>`. Conferir `commitHash` e health. Não usar `railway up`.
+2. **Migrations.** Ordem: 227, 228, 229, 230, 231, 232, 233, 234. A 234 depende de 227, 232 e 233. Nenhuma delas está aplicada remotamente nesta entrega.
+3. **Pré-checagens somente leitura.** Conferir ausência de linhas `mercadopago` duplicadas por `mp_user_id`; conferir grants atuais de configs, secrets, states e da RPC 233; conferir que InfinitePay continua com `connection_status` nulo.
+4. **Compatibilidade.** O backend A2 publicado não grava conexão Mercado Pago. A 234 não altera InfinitePay. Aplicar migrations antes do backend novo, ou no mesmo janela controlada, sem ligar cobrança Mercado Pago.
+5. **Grants e RLS.** RPC 234 só `service_role`. `anon` e `authenticated` sem EXECUTE. Tabelas de states, secrets e configs permanecem sem acesso direto do cliente.
+6. **Atomicidade das RPCs.** Rotação grava versão, secrets e `mp_user_id` na mesma transação. Falha de unicidade faz rollback e não deixa secret da clínica perdedora.
+7. **Concorrência e unicidade.** Dois callbacks da mesma conta em clínicas diferentes: uma conecta, a outra recebe o conflito. Reconexão na origem continua válida. Conta desativada, revogada ou com reconexão necessária não libera o vínculo.
+8. **RBAC autenticado.** `hub.recebe.manage` para conectar, reconectar, desativar e desconectar. `hub.recebe.create` não conecta. Leitura com `hub.recebe.read`.
+9. **Regressão InfinitePay e InfiniteTap.** Link, aproximação, drawer e webhook InfinitePay inalterados. Flag de cobrança Mercado Pago permanece desligada.
+10. **Rollback.** Desligar flags `HUB_RECEBE_MERCADOPAGO_OAUTH_ENABLED` e `HUB_RECEBE_MERCADOPAGO_ENABLED`. Reverter 234: dropar o índice e restaurar a RPC da 233. Não apagar histórico financeiro.
+11. **Mercado Pago bloqueado para cobranças.** Mesmo com conta conectada, `HUB_RECEBE_MERCADOPAGO_ENABLED` permanece falso. Nenhuma Order, Preference ou chamada financeira.
 
 ### A4 — Adapter Orders e links
 
@@ -303,6 +362,7 @@ Migrations propostas, ainda não aplicadas em staging nem em produção:
 | 231 | States OAuth de uso único e lease de renovação, já com RLS e grants restritos | A2 |
 | 232 | Estados internos da conexão Mercado Pago, inclusive `charges_disabled` e `verification_required` | A2 |
 | 233 | RPC atômica de rotação OAuth, época da conexão e eventos `mp-connect` idempotentes | A2.1 |
+| 234 | Unicidade operacional de `mp_user_id` e RPC de rotação com conflito seguro | A3 |
 
 As fases seguintes criarão migrations incrementais com o próximo número livre na data da implementação.
 
@@ -366,9 +426,9 @@ Durante cada fase: testes do módulo. Playwright só filtrado, em chat de smoke.
 - Planejar a ordem de aplicação da migration 229 e do deploy do backend, para evitar classificação incorreta de métodos por versões antigas.
 - Manter a matriz completa de concorrência multiprovedor como gate da A5.
 - Os testes PostgreSQL da A1 usaram schemas simplificados em cluster temporário e não homologam o schema real do Hub.
-- As migrations 227, 228, 229, 230, 231, 232 e 233 permanecem sem aplicação remota.
+- As migrations 227, 228, 229, 230, 231, 232, 233 e 234 permanecem sem aplicação remota.
 - A RPC 233, os grants e o lock transacional ainda precisam de validação no PostgreSQL real do Hub, sem cluster improvisado.
 
 ## Aprovação
 
-A1 foi aprovada e registrada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 foram aprovadas para commit, com ressalva explícita de que a homologação PostgreSQL no schema real do Hub permanece gate obrigatório futuro. A3 fica autorizada somente depois desse checkpoint. A4 a A9, migration em staging ou produção e nova experimentação financeira no laboratório continuam sem autorização.
+A1 foi aprovada e registrada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 foram aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`, com ressalva explícita de que a homologação PostgreSQL no schema real do Hub permanece gate obrigatório futuro. A3 e A3.1 foram aprovadas para commit, incluindo a unicidade da conta Mercado Pago. A4 a A9, migration em staging ou produção e nova experimentação financeira no laboratório continuam sem autorização.
