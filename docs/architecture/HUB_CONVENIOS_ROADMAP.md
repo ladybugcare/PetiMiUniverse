@@ -2,7 +2,7 @@
 
 Fonte de verdade de fases, gates e branches. Testes: [HUB_CONVENIOS_TEST_MATRIX.md](./HUB_CONVENIOS_TEST_MATRIX.md).
 
-**Nenhuma publicação está autorizada.** A Fase 0 foi encerrada e aprovada. A Fase 1A ficou autorizada apenas para implementação local, em branch própria. Homologação em staging, push e deploy continuam sem autorização.
+**Nenhuma publicação está autorizada.** A Fase 0 foi encerrada e aprovada. A Fase 1A foi implementada localmente em `fix/hub-operational-service-dedupe`. Homologação em staging, push e deploy continuam sem autorização.
 
 Loop do Hub: [HUB_DEV_LOOP.md](./HUB_DEV_LOOP.md). Não misturar produto, deploy e matriz E2E no mesmo chat.
 
@@ -31,13 +31,13 @@ Estado no início da Fase 0: `staging` = `origin/staging` = `efa3bdab`, working 
 
 ## Fase 1A — Deduplicação operacional
 
-Independente. Gate próprio. Publicável sozinha após aceite. Implementação local autorizada em `fix/hub-operational-service-dedupe`.
+Independente. Gate próprio. Implementação local concluída em `fix/hub-operational-service-dedupe`. Gate G1A: GO técnico local. Homologação em staging depende de autorização explícita.
 
-Entregáveis: testes de caracterização; identidade canônica; correção dos três pontos; regressão particular.
+Entregáveis locais: testes de caracterização; identidade canônica T03; correção dos três pontos; regressão particular.
 
-Critérios de aceite: seção “Proposta da Fase 1A” abaixo.
+Critérios de aceite: seção “Fase 1A — resultado local” abaixo.
 
-Rollback: reverter o commit da correção; testes de caracterização permanecem.
+Rollback: reverter o commit da correção; testes de caracterização permanecem; nenhuma migration foi criada.
 
 Complexidade: M.
 
@@ -161,56 +161,63 @@ E01–E06 não bloqueiam 0, 1A, 1B, 1C. E01 bloqueia regra comercial fixa da Pet
 
 ---
 
-## Proposta da Fase 1A (não iniciar agora)
+## Fase 1A — resultado local
 
 ### Objetivo
 
 Corrigir a deduplicação para identidade da execução, preservando a proteção contra cobrança duplicada entre agenda, clínica e comanda.
 
-### Identidade canônica proposta (T03)
+### Identidade canônica (T03)
 
-Ver [HUB_CONVENIOS_ARCHITECTURE.md](./HUB_CONVENIOS_ARCHITECTURE.md) §5.
+Ver [HUB_CONVENIOS_ARCHITECTURE.md](./HUB_CONVENIOS_ARCHITECTURE.md) §5. Não foi criada entidade global nova.
 
-### Comportamento atual **[Código]**
+### Comportamento anterior **[Código, caracterização]**
 
-- `findAppointmentServiceDedupe(appointmentId, serviceTypeId)` busca a **primeira** linha da agenda daquele tipo (`order_index`, `limit 1`). Consulta e cirurgia chamam isso ao lançar o mesmo tipo.
-- Unique `uniq_hub_encounter_services_appt_svc` / `uniq_hub_surgery_services_appt_svc`: uma linha da agenda só é adotada uma vez. Se a segunda execução do mesmo tipo tentar adotar a primeira linha já adotada, o insert pode falhar ou a segunda execução perde identidade própria.
-- `applyEncounterServiceLinesToComandaItems` e `applySurgeryServiceLinesToComandaItems`: removem espelho da agenda pelo `origin_id` **ou** pelo `hub_service_type_id`; depois pulam a segunda linha clínica do mesmo tipo (`seenTypeIds`).
-- `loadSurgeryLines` em `hubSurgeryFromAppointment.ts`: `seen` por `hub_service_type_id`; a segunda linha cirúrgica da agenda some do espelho.
-- Sync da comanda já evita duplicar origem faturada por `origin_type:origin_id`. **[Schema]** não há unique em `hub_comanda_items (comanda_id, origin_type, origin_id)`.
+- `findAppointmentServiceDedupe` buscava a **primeira** linha da agenda daquele tipo (`limit 1`).
+- Unique de adoção impedia duas adoções da mesma linha; a segunda execução do mesmo tipo tentava readotar a primeira.
+- Merge da comanda removia espelho da agenda por `origin_id` **ou** `hub_service_type_id` e pulava a segunda linha clínica do mesmo tipo.
+- `loadSurgeryLines` usava `seen` por tipo; a segunda linha cirúrgica sumia.
+- Sync já evitava re-lançar origem faturada. Não havia unique em `(comanda_id, origin_type, origin_id)`.
 
-### Primeira entrega
+Evidência pré-correção (testes do comportamento desejado, SHA de base `4ab17e68`): merge B/C/D/E/H/J falhavam; A/F/G/H2 e a proteção consulta+hemograma passavam. Integração: A passava; D falhava (segundo curativo reutilizava o mesmo `hub_appointment_service_id`); B/C falhavam (sync mantinha 1 de 2); E falhava (espelho mantinha 1 de 2).
 
-1. Testes de caracterização do comportamento **atual** (devem falhar no desejo de produto e passar no hoje, documentando o bug):
-   - dois serviços iguais na agenda; lançar o mesmo tipo na consulta duas vezes; a segunda não pode adotar a primeira linha nem sumir
-   - merge da comanda com dois `encounter_service` do mesmo tipo
-   - merge cirúrgico idem
-   - `loadSurgeryLines` com dois serviços cirúrgicos iguais na agenda
-   - re-sync da mesma `origin_id` não duplica item
-   - adoção explícita `hub_appointment_service_id` continua evitando duas cobranças
-2. Correção mínima:
-   - `findAppointmentServiceDedupe` deixa de escolher “o primeiro do tipo”; só adota linha da agenda ainda não adotada, de preferência a correspondência explícita
-   - merge deixa de remover/pular por `hub_service_type_id`; usa `origin_id` / `hub_appointment_service_id`
-   - espelho cirúrgico deixa de `seen` por tipo e preserva `hub_appointment_service_id` se ainda não estiver na ficha
-3. Unique de aplicação/schema para `(comanda_id, origin_type, origin_id)` onde origem existir — só depois dos testes; avaliar impacto em itens manuais sem origem
-4. Sem UPDATE/DELETE histórico
-5. Regressão: consulta + hemograma; cirurgia que substitui espelho da agenda; internação; particular E2E filtrado
+### Correção implementada
+
+- adoção da próxima linha da agenda ainda livre daquele tipo
+- merge por IDs de origem/adoção, sem skip por tipo
+- espelho cirúrgico preserva cada linha e o `hub_appointment_service_id`
+- retry após unique: próxima linha livre; se não houver, execução sem adoção
+- unique de origem na comanda **não** introduzido
+- sem UPDATE/DELETE histórico e sem backfill financeiro
 
 ### Critérios de aceite da Fase 1A
 
-- Dois curativos no mesmo serviço geram duas linhas clínicas e dois itens de comanda
-- Sincronizar de novo não cria terceiro item nem segunda cobrança
-- Agenda com um serviço e consulta que adota essa linha continua gerando uma cobrança só
-- Cirurgia espelhada da agenda não perde a segunda linha do mesmo tipo
-- Unique de adoção da linha da agenda permanece
-- Testes novos de caracterização passam a exigir o comportamento correto
-- Regressão particular (unitário + PG se houver + E2E filtrado) verde
+- Dois curativos no mesmo serviço geram duas linhas clínicas e dois itens de comanda — atendido nos testes locais
+- Sincronizar de novo não cria terceiro item nem segunda cobrança — atendido
+- Agenda com um serviço e consulta que adota essa linha continua gerando uma cobrança só — atendido
+- Cirurgia espelhada da agenda não perde a segunda linha do mesmo tipo — atendido no teste E da 1A
+- Unique de adoção da linha da agenda permanece — atendido, inclusive em PostgreSQL local
+- Testes de caracterização passam a exigir o comportamento correto — atendido
+- Regressão particular unitária/integração mock verde nos fluxos alterados; E2E filtrado e staging **não** executados nesta etapa
 - Nenhum dado histórico reescrito
 - Sem mudança de convênio, saldo ou fiscal
 
 ### Fora da 1A
 
-Parcelas, convênio, comissão, fórmulas 1C, importação, UI nova.
+Parcelas, convênio, comissão (política), fórmulas 1C, importação, UI nova, correção do executor (1B).
+
+### Rollback local
+
+Reverter o commit da Fase 1A. Não há migration para desfazer. Homologação e produção não foram alteradas.
+
+### Riscos residuais
+
+- `hub_replace_appointment_services` apaga e reinsere linhas da agenda; os IDs não sobrevivem a essa troca.
+- Re-sync de ficha cirúrgica já existente atualiza só o cabeçalho; não reespelha linhas novas da agenda.
+- Pareamento histórico ambíguo não associa; uma sync posterior pode manter espelho da agenda e linha clínica sem vínculo.
+- Duplo lançamento sequencial do mesmo tipo, depois de esgotar as linhas da agenda, vira execução extra — o mesmo critério do cenário D.
+- Internação ainda remove espelho da agenda por tipo/grupo; fora do escopo da 1A.
+- Sem unique de origem na comanda; a idempotência depende do rebuild e do RPC G-04.
 
 ---
 

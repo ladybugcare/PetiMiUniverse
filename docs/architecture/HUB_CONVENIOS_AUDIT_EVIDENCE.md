@@ -53,3 +53,16 @@ O PDF de referência é `Dra. Thalita Souza.pdf`, impressão do ERP Saúde Petlo
 ## Conclusão das auditorias (histórica)
 
 A gestão manual cabe na arquitetura atual se serviço, procedimento e responsabilidade financeira permanecerem distintos; se o particular não usar zero como indisponibilidade; e se a cobertura financeira passar a ser por parcela, sem abandonar a proteção contra cobrança duplicada.
+
+## Caracterização da Fase 1A (23/12/2026)
+
+Este bloco não substitui as auditorias acima. Registra a evidência local antes e depois da correção.
+
+**Antes da correção**, no código de `4ab17e68`:
+
+- adoção pegava só a primeira linha da agenda daquele tipo
+- merge da comanda colapsava a segunda execução do mesmo tipo
+- espelho cirúrgico descartava a segunda linha do mesmo tipo
+- testes do comportamento desejado falharam em B/C/D/E/H/J no merge e em D/B/C/E na integração; A e as proteções de adoção explícita / consulta+hemograma já passavam
+
+**Depois da correção**, a identidade passou a ser a linha de origem. Unique de adoção preservado. Sem migration. Sem backfill. Detalhe em [HUB_CONVENIOS_ARCHITECTURE.md](./HUB_CONVENIOS_ARCHITECTURE.md) §5 e [HUB_CONVENIOS_TEST_MATRIX.md](./HUB_CONVENIOS_TEST_MATRIX.md).

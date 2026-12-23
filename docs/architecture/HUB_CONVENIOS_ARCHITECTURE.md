@@ -2,7 +2,7 @@
 
 Fonte de verdade arquitetural. Invariantes financeiros: [HUB_CONVENIOS_FINANCIAL_INVARIANTS.md](./HUB_CONVENIOS_FINANCIAL_INVARIANTS.md). Decisões: [HUB_CONVENIOS_DECISIONS.md](./HUB_CONVENIOS_DECISIONS.md).
 
-**Status:** Fase 0 encerrada e aprovada. Nomes físicos são preliminares (T02). Fundação de convênios, múltiplos pagadores e catálogo reversível ainda não estão implementados. A Fase 1A trata só da identidade operacional da execução.
+**Status:** Fase 0 encerrada e aprovada. Nomes físicos são preliminares (T02). Fundação de convênios, múltiplos pagadores e catálogo reversível ainda não estão implementados. A Fase 1A implementou localmente a identidade operacional da execução (T03).
 
 ---
 
@@ -110,22 +110,30 @@ Particular histórico: parcela implícita 100% tutor. Sem backfill financeiro au
 
 ### Identidade da execução (T03, Fase 1A)
 
-**[Proposta]** A identidade canônica da execução cobrável é a linha de origem, não o tipo:
+**[Código]** Implementado localmente na Fase 1A. A identidade canônica da execução cobrável é a linha de origem, não o tipo:
 
 | Camada | Identidade |
 |--------|------------|
+| Catálogo | `hub_service_type_id` (não identifica execução) |
 | Agenda | `hub_appointment_services.id` |
 | Consulta | `hub_encounter_services.id` |
 | Cirurgia | `hub_surgery_services.id` |
 | Comanda | `(origin_type, origin_id)` |
 | Adoção agenda ↔ clínica | `hub_appointment_service_id` explícito |
 
-Regras:
+Regras implementadas:
 
 - duas linhas com o mesmo `hub_service_type_id` são execuções distintas, salvo adoção explícita da mesma linha da agenda
-- re-sync da mesma origem não cria segundo item
-- unique atual de adoção (`uniq_hub_*_appt_svc`) permanece
-- unique de origem na comanda deve ser avaliado na 1A; hoje a proteção é de aplicação
+- `findAppointmentServiceDedupe` adota a próxima linha da agenda ainda não adotada daquele tipo
+- o merge da comanda substitui o espelho da agenda só pelos IDs adotados; reinsere cada linha clínica pelo `origin_id`
+- o espelho cirúrgico preserva todas as linhas da agenda e grava `hub_appointment_service_id`
+- re-sync da mesma origem não cria segundo item; o ID do item da comanda não sobrevive à sync, o ID de origem sim
+- unique atual de adoção (`uniq_hub_*_appt_svc`) permanece; corrida no unique retenta a próxima linha livre e, se não houver, grava execução sem adoção
+- pareamento histórico só ocorre quando resta exatamente uma linha da agenda e exatamente uma execução clínica sem vínculo para o mesmo tipo e pet; pareamento ambíguo não associa automaticamente
+- unique de origem na comanda **não** foi criado: não houve evidência de duplicata em banco compartilhado (sem acesso a staging/produção) e o schema atual ainda admite origem repetida; a proteção continua sendo rebuild + skip de origem faturada + RPC G-04
+- `hub_appointment_services` não tem `clinic_id`; o isolamento segue o agendamento e o `clinic_id` dos chamadores
+
+Alternativas descartadas: dedupe só por tipo; identidade por nome, valor, posição no array ou timestamp; nova entidade global de execução.
 
 ### API pública da comanda
 

@@ -135,6 +135,48 @@ describe('hubInventoryStockUtils', () => {
     expect(err).toBeNull();
   });
 
+  it('1A: duas execuções com reference_id distintos geram duas baixas; repetir a mesma origem não duplica', async () => {
+    stockFixture([
+      {
+        clinic_id: CLINIC_ID,
+        item_id: ITEM_ID,
+        lot_id: LOT_ID,
+        movement_type: 'purchase_in',
+        qty: 5,
+      },
+    ]);
+    const first = await createEncounterStockOut({
+      clinicId: CLINIC_ID,
+      itemId: ITEM_ID,
+      lotId: LOT_ID,
+      qty: 1,
+      referenceType: 'encounter_service',
+      referenceId: 'dddddddd-dddd-4ddd-8ddd-dddddddd00a1',
+    });
+    const second = await createEncounterStockOut({
+      clinicId: CLINIC_ID,
+      itemId: ITEM_ID,
+      lotId: LOT_ID,
+      qty: 1,
+      referenceType: 'encounter_service',
+      referenceId: 'dddddddd-dddd-4ddd-8ddd-dddddddd00a2',
+    });
+    const replay = await createEncounterStockOut({
+      clinicId: CLINIC_ID,
+      itemId: ITEM_ID,
+      lotId: LOT_ID,
+      qty: 1,
+      referenceType: 'encounter_service',
+      referenceId: 'dddddddd-dddd-4ddd-8ddd-dddddddd00a1',
+    });
+    expect('id' in first && 'id' in second).toBe(true);
+    expect('skipped' in replay && replay.skipped).toBe(true);
+    const outs = (getMockSupabaseClient()._state.tables.hub_stock_movements ?? []).filter(
+      (r) => r.movement_type === 'encounter_out',
+    );
+    expect(outs).toHaveLength(2);
+  });
+
   it('createEncounterStockOut registra encounter_out com colunas corretas', async () => {
     stockFixture([
       {

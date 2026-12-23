@@ -193,7 +193,7 @@ Não são decisões de produto. Precisam de proposta e aprovação antes da fase
 |----|------|----------|
 | T01 | Persistência da disponibilidade particular e do preço “não configurado”, sem assumir `sale_amount` anulável | Fase 3 |
 | T02 | Nomes físicos das tabelas de convênio, parcelas e responsáveis | Fase 2–3 |
-| T03 | Identidade canônica da execução e regra final de adoção agenda ↔ clínica | Fase 1A |
+| T03 | Resolvida na Fase 1A: identidade pela linha de origem; adoção por `hub_appointment_service_id`; pareamento histórico só 1:1 não ambíguo | Fase 1A |
 | T04 | Fórmulas canônicas e evolução compatível dos campos atuais `paid_total` / `balance_due` | Fase 1C e 2 |
 | T05 | Mapa Petlove P/M/G/GG ↔ portes do Hub | Fase 4–5 |
 | T06 | Escopo unidade: o que herda da clínica e o que pode ter override | Fase 3 |
@@ -229,3 +229,4 @@ Correções 1A, 1B e 1C **não** dependem de E01–E06.
 |------|-----------|
 | 23/12/2026 | D01–D08 registradas como aprovadas. Fase 0 documental aberta. |
 | 23/12/2026 | Fase 0 encerrada e aprovada. T01–T12 e E01–E06 permanecem abertas. Fase 1A autorizada só para implementação local da deduplicação. |
+| 23/12/2026 | T03 resolvida na implementação local da Fase 1A. T01–T02, T04–T12 e E01–E06 permanecem abertas. Fases 1B, 1C e 2 não iniciadas. |

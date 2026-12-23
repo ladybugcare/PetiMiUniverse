@@ -9,6 +9,10 @@ import {
   type ServicePriceModeRow,
 } from './hubVariablePrice';
 import { isHospitalizationClosed } from './hubHospitalizationBilling';
+import {
+  APPOINTMENT_ADOPTION_MAX_ATTEMPTS,
+  shouldRetryAppointmentAdoption,
+} from './hubOperationalServiceIdentity';
 
 const HOSPITALIZATION_CHARGE_BLOCKED_STATUSES = new Set([
   'discharged',
@@ -139,19 +143,37 @@ async function syncEncounterComandaFromHospitalization(
 async function findAppointmentServiceDedupe(
   appointmentId: string,
   serviceTypeId: string,
+  adoption: { table: 'hub_encounter_services' | 'hub_surgery_services' },
 ): Promise<{ id: string; sale_amount_applied: number | null } | null> {
-  const { data } = await supabaseAdmin
+  const { data: appointmentRows } = await supabaseAdmin
     .from('hub_appointment_services')
-    .select('id, sale_amount_applied, hub_service_type_id')
+    .select('id, sale_amount_applied, hub_service_type_id, order_index')
     .eq('appointment_id', appointmentId)
     .eq('hub_service_type_id', serviceTypeId)
-    .order('order_index', { ascending: true })
-    .limit(1)
-    .maybeSingle();
-  if (!data) return null;
+    .order('order_index', { ascending: true });
+  const candidates = (appointmentRows ?? []) as Array<{
+    id: string;
+    sale_amount_applied: number | null;
+  }>;
+  if (candidates.length === 0) return null;
+
+  const candidateIds = candidates.map((row) => row.id);
+  const { data: adoptedRows } = await supabaseAdmin
+    .from(adoption.table)
+    .select('hub_appointment_service_id')
+    .in('hub_appointment_service_id', candidateIds)
+    .is('deleted_at', null);
+  const adopted = new Set(
+    ((adoptedRows ?? []) as Array<{ hub_appointment_service_id?: string | null }>)
+      .map((row) => row.hub_appointment_service_id)
+      .filter((id): id is string => Boolean(id)),
+  );
+
+  const next = candidates.find((row) => !adopted.has(row.id));
+  if (!next) return null;
   return {
-    id: data.id as string,
-    sale_amount_applied: data.sale_amount_applied == null ? null : Number(data.sale_amount_applied),
+    id: next.id,
+    sale_amount_applied: next.sale_amount_applied == null ? null : Number(next.sale_amount_applied),
   };
 }
 
@@ -218,7 +240,9 @@ export const createHubSurgeryService = async (req: Request, res: Response) => {
   let unitOverride = b.unit_amount;
   const apptId = (surgery as { hub_appointment_id?: string | null }).hub_appointment_id ?? null;
   if (apptId) {
-    const dedupe = await findAppointmentServiceDedupe(apptId, b.hub_service_type_id);
+    const dedupe = await findAppointmentServiceDedupe(apptId, b.hub_service_type_id, {
+      table: 'hub_surgery_services',
+    });
     if (dedupe) {
       hub_appointment_service_id = dedupe.id;
       if (unitOverride == null && dedupe.sale_amount_applied != null) {
@@ -234,37 +258,48 @@ export const createHubSurgeryService = async (req: Request, res: Response) => {
     unitAmountOverride: unitOverride,
   });
 
-  const { data, error } = await supabaseAdmin
-    .from('hub_surgery_services')
-    .insert({
-      clinic_id: b.clinic_id,
-      surgery_id: surgeryId.data,
-      hub_service_type_id: b.hub_service_type_id,
-      hub_appointment_service_id,
-      service_name: service.name,
-      quantity: b.quantity,
-      unit_amount: resolved.unit_amount,
-      pricing_source: resolved.pricing_source,
-      price_status: hub_appointment_service_id ? 'confirmed' : resolved.price_status,
-      proposed_by_user_id: req.user?.id ?? null,
-      approved_by_user_id:
-        (hub_appointment_service_id || resolved.price_status === 'confirmed') && req.user?.id
-          ? req.user.id
-          : null,
-      approved_at:
-        hub_appointment_service_id || resolved.price_status === 'confirmed'
-          ? new Date().toISOString()
-          : null,
-      billing_mode: b.billing_mode,
-      notes: b.notes ?? null,
-      sort_order: b.sort_order ?? 0,
-    })
-    .select('*')
-    .single();
-  if (error) return res.status(500).json({ error: error.message });
-
-  await syncEncounterComandaFromSurgery(surgeryId.data, b.clinic_id);
-  return res.status(201).json({ service: data });
+  let lastError: { message: string } | null = null;
+  for (let attempt = 0; attempt < APPOINTMENT_ADOPTION_MAX_ATTEMPTS; attempt++) {
+    const priceStatus = hub_appointment_service_id ? 'confirmed' : resolved.price_status;
+    const { data, error } = await supabaseAdmin
+      .from('hub_surgery_services')
+      .insert({
+        clinic_id: b.clinic_id,
+        surgery_id: surgeryId.data,
+        hub_service_type_id: b.hub_service_type_id,
+        hub_appointment_service_id,
+        service_name: service.name,
+        quantity: b.quantity,
+        unit_amount: resolved.unit_amount,
+        pricing_source: resolved.pricing_source,
+        price_status: priceStatus,
+        proposed_by_user_id: req.user?.id ?? null,
+        approved_by_user_id:
+          (hub_appointment_service_id || priceStatus === 'confirmed') && req.user?.id ? req.user.id : null,
+        approved_at: hub_appointment_service_id || priceStatus === 'confirmed' ? new Date().toISOString() : null,
+        billing_mode: b.billing_mode,
+        notes: b.notes ?? null,
+        sort_order: b.sort_order ?? 0,
+      })
+      .select('*')
+      .single();
+    if (!error) {
+      await syncEncounterComandaFromSurgery(surgeryId.data, b.clinic_id);
+      return res.status(201).json({ service: data });
+    }
+    lastError = error;
+    if (!shouldRetryAppointmentAdoption(error, hub_appointment_service_id) || !apptId) {
+      return res.status(500).json({ error: error.message });
+    }
+    const next = await findAppointmentServiceDedupe(apptId, b.hub_service_type_id, {
+      table: 'hub_surgery_services',
+    });
+    hub_appointment_service_id = next?.id ?? null;
+    if (next && b.unit_amount == null && next.sale_amount_applied != null) {
+      unitOverride = next.sale_amount_applied;
+    }
+  }
+  return res.status(500).json({ error: lastError?.message ?? 'Não foi possível lançar o serviço cirúrgico' });
 };
 
 export const patchHubSurgeryService = async (req: Request, res: Response) => {
@@ -719,6 +754,7 @@ export async function insertSurgeryServicesBatch(opts: {
   userId: string | null | undefined;
   services: Array<{
     hub_service_type_id: string;
+    hub_appointment_service_id?: string | null;
     unit_amount?: number | null;
     quantity?: number;
     billing_mode?: 'charge' | 'included';
@@ -728,10 +764,12 @@ export async function insertSurgeryServicesBatch(opts: {
   let sort = 0;
   for (const svc of opts.services) {
     const service = await loadServiceType(opts.clinicId, svc.hub_service_type_id, 'cirurgia');
-    let hub_appointment_service_id: string | null = null;
+    let hub_appointment_service_id: string | null = svc.hub_appointment_service_id ?? null;
     let unitOverride = svc.unit_amount;
-    if (opts.appointmentId) {
-      const dedupe = await findAppointmentServiceDedupe(opts.appointmentId, svc.hub_service_type_id);
+    if (!hub_appointment_service_id && opts.appointmentId) {
+      const dedupe = await findAppointmentServiceDedupe(opts.appointmentId, svc.hub_service_type_id, {
+        table: 'hub_surgery_services',
+      });
       if (dedupe) {
         hub_appointment_service_id = dedupe.id;
         if (unitOverride == null && dedupe.sale_amount_applied != null) {
@@ -746,7 +784,7 @@ export async function insertSurgeryServicesBatch(opts: {
       unitAmountOverride: unitOverride,
     });
     const price_status = hub_appointment_service_id ? 'confirmed' : resolved.price_status;
-    await supabaseAdmin.from('hub_surgery_services').insert({
+    const insertRow = {
       clinic_id: opts.clinicId,
       surgery_id: opts.surgeryId,
       hub_service_type_id: svc.hub_service_type_id,
@@ -762,7 +800,30 @@ export async function insertSurgeryServicesBatch(opts: {
       billing_mode: svc.billing_mode ?? 'charge',
       notes: svc.notes ?? null,
       sort_order: sort++,
-    });
+    };
+    let inserted = false;
+    for (let attempt = 0; attempt < APPOINTMENT_ADOPTION_MAX_ATTEMPTS; attempt++) {
+      const priceStatus = hub_appointment_service_id ? 'confirmed' : resolved.price_status;
+      const first = await supabaseAdmin.from('hub_surgery_services').insert({
+        ...insertRow,
+        hub_appointment_service_id,
+        price_status: priceStatus,
+        approved_by_user_id: priceStatus === 'confirmed' ? opts.userId ?? null : null,
+        approved_at: priceStatus === 'confirmed' ? new Date().toISOString() : null,
+      });
+      if (!first.error) {
+        inserted = true;
+        break;
+      }
+      if (!shouldRetryAppointmentAdoption(first.error, hub_appointment_service_id) || !opts.appointmentId) {
+        throw new Error(first.error.message);
+      }
+      const next = await findAppointmentServiceDedupe(opts.appointmentId, svc.hub_service_type_id, {
+        table: 'hub_surgery_services',
+      });
+      hub_appointment_service_id = next?.id ?? null;
+    }
+    if (!inserted) throw new Error('Não foi possível espelhar o serviço cirúrgico da agenda');
   }
 }
 
@@ -848,7 +909,9 @@ export const createHubEncounterService = async (req: Request, res: Response) => 
   let unitOverride = b.unit_amount;
   const apptId = (enc as { hub_appointment_id?: string | null }).hub_appointment_id ?? null;
   if (apptId) {
-    const dedupe = await findAppointmentServiceDedupe(apptId, b.hub_service_type_id);
+    const dedupe = await findAppointmentServiceDedupe(apptId, b.hub_service_type_id, {
+      table: 'hub_encounter_services',
+    });
     if (dedupe) {
       hub_appointment_service_id = dedupe.id;
       if (unitOverride == null && dedupe.sale_amount_applied != null) {
@@ -864,37 +927,45 @@ export const createHubEncounterService = async (req: Request, res: Response) => 
     unitAmountOverride: unitOverride,
   });
 
-  const { data, error } = await supabaseAdmin
-    .from('hub_encounter_services')
-    .insert({
-      clinic_id: b.clinic_id,
-      hub_encounter_id: encounterId.data,
-      hub_service_type_id: b.hub_service_type_id,
-      hub_appointment_service_id,
-      service_name: service.name,
-      quantity: b.quantity,
-      unit_amount: resolved.unit_amount,
-      pricing_source: resolved.pricing_source,
-      price_status: hub_appointment_service_id ? 'confirmed' : resolved.price_status,
-      proposed_by_user_id: req.user?.id ?? null,
-      approved_by_user_id:
-        (hub_appointment_service_id || resolved.price_status === 'confirmed') && req.user?.id
-          ? req.user.id
-          : null,
-      approved_at:
-        hub_appointment_service_id || resolved.price_status === 'confirmed'
-          ? new Date().toISOString()
-          : null,
-      billing_mode: b.billing_mode,
-      notes: b.notes ?? null,
-      sort_order: b.sort_order ?? 0,
-    })
-    .select('*')
-    .single();
-  if (error) return res.status(500).json({ error: error.message });
-
-  await syncOpenComandasAfterEncounterChargeableChange(b.clinic_id, encounterId.data);
-  return res.status(201).json({ service: data });
+  let lastError: { message: string } | null = null;
+  for (let attempt = 0; attempt < APPOINTMENT_ADOPTION_MAX_ATTEMPTS; attempt++) {
+    const priceStatus = hub_appointment_service_id ? 'confirmed' : resolved.price_status;
+    const { data, error } = await supabaseAdmin
+      .from('hub_encounter_services')
+      .insert({
+        clinic_id: b.clinic_id,
+        hub_encounter_id: encounterId.data,
+        hub_service_type_id: b.hub_service_type_id,
+        hub_appointment_service_id,
+        service_name: service.name,
+        quantity: b.quantity,
+        unit_amount: resolved.unit_amount,
+        pricing_source: resolved.pricing_source,
+        price_status: priceStatus,
+        proposed_by_user_id: req.user?.id ?? null,
+        approved_by_user_id:
+          (hub_appointment_service_id || priceStatus === 'confirmed') && req.user?.id ? req.user.id : null,
+        approved_at: hub_appointment_service_id || priceStatus === 'confirmed' ? new Date().toISOString() : null,
+        billing_mode: b.billing_mode,
+        notes: b.notes ?? null,
+        sort_order: b.sort_order ?? 0,
+      })
+      .select('*')
+      .single();
+    if (!error) {
+      await syncOpenComandasAfterEncounterChargeableChange(b.clinic_id, encounterId.data);
+      return res.status(201).json({ service: data });
+    }
+    lastError = error;
+    if (!shouldRetryAppointmentAdoption(error, hub_appointment_service_id) || !apptId) {
+      return res.status(500).json({ error: error.message });
+    }
+    const next = await findAppointmentServiceDedupe(apptId, b.hub_service_type_id, {
+      table: 'hub_encounter_services',
+    });
+    hub_appointment_service_id = next?.id ?? null;
+  }
+  return res.status(500).json({ error: lastError?.message ?? 'Não foi possível lançar o serviço clínico' });
 };
 
 export const patchHubEncounterService = async (req: Request, res: Response) => {

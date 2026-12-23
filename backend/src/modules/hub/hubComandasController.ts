@@ -312,6 +312,7 @@ import {
   loadHospitalizationComandaItems,
   mergeHospitalizationItemsIntoSnapshot,
 } from './hubHospitalizationBilling';
+import { resolveAdoptedAppointmentServiceIds } from './hubOperationalServiceIdentity';
 
 async function loadServiceGroupByIds(
   serviceTypeIds: string[],
@@ -2427,8 +2428,8 @@ type SurgeryComandaServiceRow = {
 
 /**
  * Carrega serviços cirúrgicos confirmados e os mescla na comanda:
- * - substitui o espelho `appointment_service` quando há vínculo (mesma cobrança);
- * - não duplica por `hub_service_type_id` já coberto por outra linha cirúrgica;
+ * - substitui o espelho `appointment_service` quando a linha cirúrgica adotou aquela execução;
+ * - não trata duas linhas como duplicadas só porque compartilham o tipo de serviço;
  * - preços pendentes ficam de fora (só `confirmed` + `charge`).
  */
 async function loadConfirmedSurgeryServiceRows(opts: {
@@ -2516,24 +2517,18 @@ export function applySurgeryServiceLinesToComandaItems(opts: {
     });
   }
 
-  const replaceApptIds = new Set(
-    surgSvcList
-      .map((row) => row.hub_appointment_service_id)
-      .filter((id): id is string => Boolean(id)),
-  );
-  const replaceTypeIds = new Set(
-    surgSvcList
-      .map((row) => row.hub_service_type_id)
-      .filter((id): id is string => Boolean(id)),
-  );
+  const replaceApptIds = resolveAdoptedAppointmentServiceIds({
+    items,
+    clinicalLines: surgSvcList,
+    clinicalPetId: petId,
+  });
 
   let subtotal = 0;
   const kept: Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[] = [];
   for (const it of items) {
     if (it.origin_type === 'appointment_service') {
       const oid = it.origin_id;
-      const typeId = it.hub_service_type_id;
-      if ((oid && replaceApptIds.has(oid)) || (typeId && replaceTypeIds.has(typeId))) {
+      if (oid && replaceApptIds.has(oid)) {
         continue;
       }
     }
@@ -2546,18 +2541,11 @@ export function applySurgeryServiceLinesToComandaItems(opts: {
   }
 
   const seenSurgerySvc = new Set<string>();
-  const seenTypeIds = new Set(
-    kept
-      .map((it) => it.hub_service_type_id)
-      .filter((id): id is string => Boolean(id)),
-  );
 
   for (const row of surgSvcList) {
     if (seenSurgerySvc.has(row.id)) continue;
     seenSurgerySvc.add(row.id);
     const typeId = row.hub_service_type_id;
-    if (typeId && seenTypeIds.has(typeId)) continue;
-    if (typeId) seenTypeIds.add(typeId);
     const qty = Number(row.quantity ?? 1) || 1;
     const unit = Number(row.unit_amount ?? 0);
     const lineTotal = round2(qty * unit);
@@ -2647,24 +2635,18 @@ export function applyEncounterServiceLinesToComandaItems(opts: {
     };
   }
 
-  const replaceApptIds = new Set(
-    encSvcList
-      .map((row) => row.hub_appointment_service_id)
-      .filter((id): id is string => Boolean(id)),
-  );
-  const replaceTypeIds = new Set(
-    encSvcList
-      .map((row) => row.hub_service_type_id)
-      .filter((id): id is string => Boolean(id)),
-  );
+  const replaceApptIds = resolveAdoptedAppointmentServiceIds({
+    items,
+    clinicalLines: encSvcList,
+    clinicalPetId: petId,
+  });
 
   let subtotal = 0;
   const kept: Omit<ComandaItemInsert, 'clinic_id' | 'comanda_id'>[] = [];
   for (const it of items) {
     if (it.origin_type === 'appointment_service') {
       const oid = it.origin_id;
-      const typeId = it.hub_service_type_id;
-      if ((oid && replaceApptIds.has(oid)) || (typeId && replaceTypeIds.has(typeId))) {
+      if (oid && replaceApptIds.has(oid)) {
         continue;
       }
     }
@@ -2674,18 +2656,11 @@ export function applyEncounterServiceLinesToComandaItems(opts: {
   }
 
   const seenEncSvc = new Set<string>();
-  const seenTypeIds = new Set(
-    kept
-      .map((it) => it.hub_service_type_id)
-      .filter((id): id is string => Boolean(id)),
-  );
 
   for (const row of encSvcList) {
     if (seenEncSvc.has(row.id)) continue;
     seenEncSvc.add(row.id);
     const typeId = row.hub_service_type_id;
-    if (typeId && seenTypeIds.has(typeId)) continue;
-    if (typeId) seenTypeIds.add(typeId);
     const qty = Number(row.quantity ?? 1) || 1;
     const unit = Number(row.unit_amount ?? 0);
     const lineTotal = round2(qty * unit);

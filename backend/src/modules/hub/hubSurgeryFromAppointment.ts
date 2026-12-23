@@ -27,16 +27,25 @@ type ApptRow = {
   deleted_at: string | null;
 };
 
-type SurgeryLine = { hub_service_type_id: string; name: string; sale_amount: number | null };
+type SurgeryLine = {
+  appointment_service_id: string;
+  hub_service_type_id: string;
+  name: string;
+  sale_amount: number | null;
+};
 
 async function loadSurgeryLines(clinicId: string, appointmentId: string): Promise<SurgeryLine[]> {
   const { data: lines, error } = await supabaseAdmin
     .from('hub_appointment_services')
-    .select('hub_service_type_id, sale_amount_applied, order_index')
+    .select('id, hub_service_type_id, sale_amount_applied, order_index')
     .eq('appointment_id', appointmentId)
     .order('order_index', { ascending: true });
   if (error) throw new Error(error.message);
-  const rows = (lines ?? []) as Array<{ hub_service_type_id: string; sale_amount_applied: number | null }>;
+  const rows = (lines ?? []) as Array<{
+    id: string;
+    hub_service_type_id: string;
+    sale_amount_applied: number | null;
+  }>;
   if (rows.length === 0) return [];
 
   const typeIds = [...new Set(rows.map((r) => r.hub_service_type_id))];
@@ -51,13 +60,11 @@ async function loadSurgeryLines(clinicId: string, appointmentId: string): Promis
   );
 
   const out: SurgeryLine[] = [];
-  const seen = new Set<string>();
   for (const row of rows) {
     const type = byId.get(row.hub_service_type_id);
     if (!type || type.service_group !== SURGERY_SERVICE_GROUP) continue;
-    if (seen.has(row.hub_service_type_id)) continue;
-    seen.add(row.hub_service_type_id);
     out.push({
+      appointment_service_id: row.id,
       hub_service_type_id: row.hub_service_type_id,
       name: type.name,
       sale_amount: row.sale_amount_applied == null ? null : Number(row.sale_amount_applied),
@@ -172,7 +179,11 @@ export async function syncSurgeryForAppointment(opts: {
     surgeryId,
     appointmentId,
     userId,
-    services: lines.map((l) => ({ hub_service_type_id: l.hub_service_type_id, unit_amount: l.sale_amount })),
+    services: lines.map((l) => ({
+      hub_service_type_id: l.hub_service_type_id,
+      hub_appointment_service_id: l.appointment_service_id,
+      unit_amount: l.sale_amount,
+    })),
   });
 
   // Agendamento usa `note`; `surgery_performed` fica reservado para a conclusão.

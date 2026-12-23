@@ -2,7 +2,7 @@
 
 Fonte de verdade das fórmulas e proteções. Modelo físico: [HUB_CONVENIOS_ARCHITECTURE.md](./HUB_CONVENIOS_ARCHITECTURE.md).
 
-**Status:** contrato aprovado na Fase 0. A Fase 1C deve tornar canônicas as fórmulas **antes** da Fase 2. A Fase 1A não altera fórmulas, cobertura nem saldos.
+**Status:** contrato aprovado na Fase 0. A Fase 1C deve tornar canônicas as fórmulas **antes** da Fase 2. A Fase 1A local não alterou fórmulas, cobertura, saldos, checkout, settle nem o índice `uniq_hub_receivable_lines_comanda_item_cover`.
 
 ---
 

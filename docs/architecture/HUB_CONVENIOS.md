@@ -15,11 +15,11 @@
 ## Estado
 
 - **Fase 0:** encerrada e aprovada em 23/12/2026. Gate G0: GO documental.
-- **Fase 1A:** autorizada somente no chat de implementação local da deduplicação operacional.
-- **Fases 1B, 1C e 2–8:** não autorizadas nesta etapa.
+- **Fase 1A:** implementação local concluída em `fix/hub-operational-service-dedupe`. Gate G1A: GO técnico local; homologação em staging **não** autorizada.
+- **Fases 1B, 1C e 2–8:** não iniciadas e não autorizadas.
 - **Publicação / push / deploy:** não autorizados.
 - **Gates fiscais:** permanecem fechados.
-- **T01–T12 e E01–E06:** permanecem abertas até suas resoluções. T03 é o tema da Fase 1A.
+- **T03:** resolvida na Fase 1A (identidade pela linha de origem). **T01–T02, T04–T12 e E01–E06** permanecem abertas.
 
 ## Legenda
 

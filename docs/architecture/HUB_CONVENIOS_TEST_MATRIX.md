@@ -15,7 +15,7 @@ Camadas: **U** unitário · **PG** integração PostgreSQL · **C** contrato API
 | Gate | Quando | GO | NO-GO |
 |------|--------|----|-------|
 | G0 | Fim da Fase 0 | Docs revisados e aprovados; D01–D08 registrados | Qualquer código/schema alterado na Fase 0 |
-| G1A | Fase 1A | Aceite da 1A no roadmap | Dedupe ainda por tipo; histórico reescrito |
+| G1A | Fase 1A | Aceite da 1A no roadmap | Dedupe ainda por tipo; histórico reescrito. Resultado local em 23/12/2026: GO técnico local; staging não homologado |
 | G1B | Fase 1B | Faturar/caixa sem executor; comissão única no backfill | Qualquer bloqueio financeiro por executor |
 | G1C | Fase 1C | Fórmulas canônicas iguais nos consumidores particulares | Lista ≠ detalhe; bundle ignora refund |
 | G2 | Fase 2 | Unique por parcela; particular = 100% tutor | Índice 182 removido sem substituto |
@@ -84,6 +84,32 @@ Camadas: **U** unitário · **PG** integração PostgreSQL · **C** contrato API
 | T-54 | CSV/Excel genérico | Mapeamento + prévia + confirmação | U E | Fase 4 |
 | T-55 | Procedimento sem vínculo | Visível na tabela; bloqueado no atendimento | U E | Fase 3–5 |
 | T-56 | Caracterização 1A (estado atual) | Documenta colapso por tipo antes da correção | U | G1A |
+
+---
+
+## Resultado local da Fase 1A (23/12/2026)
+
+Branch `fix/hub-operational-service-dedupe`, base `4ab17e68`. Sem push, sem staging, sem migration.
+
+| Suíte | Resultado |
+|-------|-----------|
+| `operationalServiceDedupe.characterization.test.ts` | PASS |
+| `operationalServiceDedupe.integration.test.ts` | PASS |
+| `hubOperationalServiceIdentity.test.ts` | PASS |
+| `operationalServiceDedupe.pg.integration.test.ts` (`HUB_1A_PG_IT=1`, Postgres local `127.0.0.1:55441`) | PASS (7) |
+| `encounterComandaMerge.test.ts` / `surgeryComandaMerge.test.ts` | PASS |
+| Sync de comanda, appointment mirror, cancelamento, internação | PASS |
+| Comissão (accrual, executor gate, P202, atribuição) | PASS |
+| Estoque (`comandaStockOut`, vaccination, deworming, inventory utils, refund restock) | PASS |
+| Checkout/settle unitário (types, preview, origin divergence, checkout scope, finance handoff, edit scopes) | PASS |
+| `tsc --noEmit` e `npm run build` no backend | PASS |
+| Lint backend | não há script de lint no backend |
+| `hubSurgeryFromAppointment.integration.test.ts` | FAIL pré-existente: POST `/appointments` 403 (suíte sem mock de entitlement) |
+| `hubAppointmentsBatch.integration.test.ts` | FAIL pré-existente em 2 casos: esperado 400, recebido 403 |
+| `comandaSettle.pg.integration.test.ts` | não executado: aponta para staging QA compartilhado |
+| Playwright / E2E | não executado nesta fatia |
+
+Homologação manual em staging permanece pendente de autorização. Roteiro: cenários A–K do pedido da 1A, em clínica particular, sem re-sync destrutivo de comandas históricas ambíguas.
 
 ---
 
