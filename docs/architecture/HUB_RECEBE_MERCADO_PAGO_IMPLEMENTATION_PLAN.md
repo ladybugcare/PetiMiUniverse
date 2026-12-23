@@ -1,6 +1,6 @@
 # Plano de implementação — Mercado Pago no PetMi Recebe
 
-**Status:** A1 aprovada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`, com ressalva de homologação PostgreSQL no schema real do Hub. A3 e A3.1 no SHA `cde7fc0cec7c6715cc9605050b7e91c9a4c50251`. H1 e H1.1 atualizam as pré-checagens de staging. A4 a A9 continuam sem autorização.  
+**Status:** A1 aprovada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`. A3 e A3.1 no SHA `cde7fc0cec7c6715cc9605050b7e91c9a4c50251`. H1 e H1.1 atualizam as pré-checagens de staging. H2 publicou o SHA `a9cf70f5febf76e001cf67214c6f90c1c4e83b10` em staging. A H3 foi aprovada e encerrada formalmente. A migration 235 e a correção de `handle_user_delete()` ficam em commit independente da integração Mercado Pago. A4 está autorizada. A5 a A9 continuam sem autorização.  
 **Data:** 23/12/2026.  
 **Branch:** `feat/hub-recebe-mercadopago`.  
 **Discovery:** [HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md](./HUB_RECEBE_MERCADO_PAGO_DISCOVERY.md).  
@@ -562,9 +562,119 @@ Durante cada fase: testes do módulo. Playwright só filtrado, em chat de smoke.
 - Planejar a ordem de aplicação da migration 229 e do deploy do backend, para evitar classificação incorreta de métodos por versões antigas.
 - Manter a matriz completa de concorrência multiprovedor como gate da A5.
 - Os testes PostgreSQL da A1 usaram schemas simplificados em cluster temporário e não homologam o schema real do Hub.
-- As migrations 227, 228, 229, 230, 231, 232, 233 e 234 permanecem sem aplicação remota.
-- A RPC 233, os grants e o lock transacional ainda precisam de validação no PostgreSQL real do Hub, sem cluster improvisado.
+- As migrations 227–234 foram aplicadas em staging na H2. A H3 validou a RPC 234, os grants e a unicidade no PostgreSQL real. Produção permanece sem essas migrations.
+- A página publicada do Recebe em staging foi homologada manualmente pela responsável pelo produto. A proteção da Vercel não foi alterada.
+- A migration 235 corrige `handle_user_delete()` só no staging. A mesma definição defeituosa aparece no histórico e nos dumps do repositório; produção não foi acessada. Levar a correção a produção exige avaliação e entrega futura e independente. `handle_new_user()` permanece dívida técnica separada e não entra nesta correção.
+
+## H3 — Homologação funcional da base multiprovedor em staging
+
+**Data:** 23/12/2026.  
+**SHA de referência:** `a9cf70f5febf76e001cf67214c6f90c1c4e83b10`.  
+**Escopo:** fixtures isoladas, PostgreSQL real, RBAC autenticado, regressão local e tentativa de abrir a página publicada. Sem produção, sem OAuth externo, sem flag Mercado Pago, sem Order, Preference ou cobrança.
+
+### Pré-condições
+
+| Checagem | Evidência | Resultado |
+|---|---|---|
+| SHA Railway, Vercel e `origin/staging` | API `commitHash`, deployment `PetMi / staging` e `origin/staging` em `a9cf70f5` | PASS |
+| `origin/main` preservada | `16ad6f350674ba76e5405aa17d49594d4cc2d97a` | PASS |
+| Guarda fail-closed | `OK staging_ref=afstcbhcbrkvbihtjbww database=postgres` | PASS |
+| Projeto staging | URL e sessão efetiva em `afstcbhcbrkvbihtjbww`. O vínculo local do diretório continua `jmfvoabsjxjjrxuzhxzh` e não foi usado | PASS |
+| Migrations 227–234 | RPC 234, índice `uniq_hub_recebe_mp_user_occupying`, states 231, events 233, `connection_status` e `connection_epoch` presentes | PASS |
+| Flags | `HUB_RECEBE_ENABLED=true`, `HUB_RECEBE_TAP_ENABLED=true`, flags Mercado Pago OAuth e cobrança ausentes | PASS |
+| Dump lógico da H2 | arquivo modo `600`, diretório `700`, 3528863 bytes, sha256 `085bc526f7b9895fd98a03e7c09eea3c2fbce3cc330f314ebcb4b93786a948fb`. `pg_restore -l` com cliente 18 listou o TOC. Restore não executado | PASS |
+
+### Fixtures
+
+Clínicas H3 `46bcea64-744f-401f-b45e-6756be25a543` e `c83f5f2a-6d86-461f-8d58-026b42296722`, CNPJs fictícios `39000000000191` e `39000000000272`, usuários `h3.homolog.*@petmi.test`. Sem tutor, pet, pagamento real ou credencial Mercado Pago. Contas fictícias `h3-fictitious-mp-user-900001` e `h3-fictitious-mp-user-900002`. Blobs sintéticos apenas.
+
+### Matriz
+
+| Requisito | Teste | Camada | Evidência | Resultado |
+|---|---|---|---|---|
+| Grants da RPC | `routine_privileges` e `SET ROLE` | PostgreSQL real | EXECUTE só `postgres` e `service_role`. `anon` e `authenticated` recusados | PASS |
+| Rotação e ponteiro | duas rotações na clínica A | PostgreSQL real | ponteiro avançou, época 1→2, versão anterior sem segredo OAuth | PASS |
+| Atomicidade e rollback | CHECK inválido no meio da RPC e escritor obsoleto | PostgreSQL real | versões, segredos e ponteiro intactos após a falha | PASS |
+| Concorrência | duas clínicas e o mesmo `mp_user_id` fictício | PostgreSQL real | A venceu, B perdeu, B sem segredo operacional | PASS |
+| Reconexão na origem | mesma conta na clínica vencedora | PostgreSQL real | status `connected` na origem | PASS |
+| Estados que ocupam | `charges_disabled`, `revoked`, `reconnect_required` | PostgreSQL real | a outra clínica continuou bloqueada e sem segredo | PASS |
+| Pendência impede desconexão | `POST /disconnect` com intent MP `open` | autenticado | HTTP 409 `RECEBE_MP_DISCONNECT_BLOCKED_PENDING_OPS` | PASS |
+| Liberação segura | `POST /disconnect` sem pendência | autenticado | HTTP 200, `disconnected`, segredos 0, vínculo livre | PASS |
+| Histórico financeiro | intent da origem depois da transferência do vínculo | PostgreSQL real | intent permaneceu na clínica A e na versão original | PASS |
+| `hub.recebe.read` | CASSISTANT `GET /recebe/status` | autenticado | HTTP 200, flags MP falsas | PASS |
+| `hub.recebe.manage` com flag OAuth desligada | CADMIN `POST /oauth/start` | autenticado | HTTP 403 `RECEBE_MERCADOPAGO_OAUTH_DISABLED`, zero state | PASS |
+| `hub.recebe.create` não conecta nem desconecta | CASSISTANT em start e disconnect | autenticado | HTTP 403 | PASS |
+| Isolamento | CADMIN B lê status, conexão e intents da clínica A | autenticado | HTTP 403 | PASS |
+| Segredos fechados | PostgREST e `SET ROLE` no cofre | autenticado + PostgreSQL | SELECT vazio ou zero linhas | PASS |
+| API sem credencial | `GET` status e connection | autenticado | nenhum token, ciphertext ou secret na resposta | PASS |
+| Cobrança MP com flag desligada | CFINANCE `POST /recebe/intents` `provider=mercadopago` | autenticado | HTTP 403 `RECEBE_MERCADOPAGO_DISABLED`, zero intent novo. A recusa ocorre antes do adapter | PASS |
+| InfinitePay | Jest `infinitePayProvider` e `recebeSecrets`; leitura SQL de metadados; config preexistente | local + PostgreSQL | testes PASS; 3 segredos `api_key` com last4; config `9e0921c0-...` permaneceu `ready` | PASS |
+| InfiniteTap | Jest Tap do módulo Recebe; `GET` status H3 | local + autenticado | suíte PASS; `tap_env_enabled=true`, `tap_enabled=false` na fixture sem InfinitePay | PASS |
+| Billing SaaS | Jest billing; `GET /subscription` da clínica H3 | local + autenticado | 16 testes PASS; leitura autenticada sem campo do Recebe | PASS |
+| Página publicada | validação manual da responsável pelo produto em staging | interface publicada | desktop, mobile, expansão dos cards, InfinitePay, bloqueio de conexão Mercado Pago e ausência de credenciais. Proteção da Vercel não foi alterada nem contornada | PASS |
+| Teste PG placeholder | `recebeMercadoPagoUniqueness.pg.integration.test.ts` | não executado | o arquivo continua `describe.skip`; a H3 executou o equivalente no schema real por SQL/API | não executado |
+| Concorrência Tap em cluster local | `recebeTapConcurrency.pg.integration.test.ts` | não executado | exige banco descartável local; fora do staging compartilhado | não executado |
+
+Jest Recebe local: 24 suítes, 150 testes, PASS. Vitest hub-ui Recebe: 8 testes, PASS. Billing: 2 suítes, 16 testes, PASS.
+
+### Limpeza
+
+Configs, versões, secrets, states, events, intents, grants, unidades e clínicas H3 foram removidos pelos IDs registrados. Clínicas voltaram a 12, intents a 12, hashes de IDs preexistentes iguais ao baseline, InfinitePay intacta, zero cobrança e zero config Mercado Pago. Flags Mercado Pago continuaram ausentes.
+
+A primeira exclusão dos quatro usuários Auth H3 falhou: Admin API `Database error deleting user` e `record "old" has no field "user_metadata"` no trigger `on_auth_user_deleted` / `handle_user_delete()`. Os usuários foram banidos até a correção.
+
+### Investigação do trigger `handle_user_delete()`
+
+| Item | Achado |
+|---|---|
+| Função vigente no staging, antes da 235 | `SECURITY DEFINER`, owner `postgres`, sem `search_path`. Lia `OLD.raw_user_meta_data->>'role'` e, se nulo, `OLD.user_metadata->>'role'`. Se o papel fosse `clinic` ou `vet`, só atualizava `updated_at`. |
+| Trigger | `on_auth_user_deleted` BEFORE DELETE em `auth.users`, habilitado. |
+| Estrutura real de `auth.users` | Existe `raw_user_meta_data`. Não existe `user_metadata`. |
+| Referências `OLD`/`NEW` | `OLD.raw_user_meta_data`, `OLD.user_metadata`, `OLD.id`. Não usa `NEW`. |
+| Causa | Os quatro usuários H3 não tinham `role` em `raw_user_meta_data`, então a função sempre lia o campo inexistente e abortava a exclusão. |
+| Origem | `backend/database_migrations/petimi_vet/create_auth_triggers.sql`, commit inicial `7c6b8b33` de 29/10/2025. Preexistente à integração Mercado Pago. |
+| Efeitos | Não apaga clínica, veterinário, `clinic_users` nem histórico. Os IDs H3 já não tinham vínculo residual nessas tabelas. |
+| Produção | A mesma referência inválida está em `supabase/migrations/petivet_prod_structure.sql` e nos bootstraps do repositório. O banco de produção não foi acessado nem alterado. |
+| `handle_new_user()` | Também lê `NEW.user_metadata`, mas engole o erro em `EXCEPTION`. Não foi alterada nesta correção pontual. |
+
+### Migration 235 e limpeza Auth
+
+A próxima numeração livre conferida no repositório foi **235**. Não havia arquivo `235_*`. A migration `backend/database_migrations/petimi_hub/235_fix_handle_user_delete_auth_metadata.sql` é independente do Mercado Pago. Remove só a leitura de `OLD.user_metadata`, preserva a lógica de clínica e veterinário, `SECURITY DEFINER`, grants e o trigger, e define `search_path = public`. Testes: `backend/src/__tests__/handleUserDeleteMigration.unit.test.ts`, 5 PASS.
+
+Aplicada somente em staging, depois da guarda fail-closed e da confirmação de `afstcbhcbrkvbihtjbww`. Em seguida, os quatro IDs registrados foram excluídos pela Admin API do Supabase Auth, sem `DELETE` SQL e sem filtro por e-mail.
+
+| ID Auth H3 | Resultado Admin API |
+|---|---|
+| `0661be49-e592-4c7e-8a08-23f0a4abac26` | HTTP 200 |
+| `67952b73-84ff-4713-a049-4545bd2ca95a` | HTTP 200 |
+| `f763cde7-88fd-4c73-9238-a28424094aa6` | HTTP 200 |
+| `9c2d25c7-e104-4f09-aa48-fb7c577048d2` | HTTP 200 |
+
+Ausência confirmada: os quatro usuários, identities, sessions, refresh tokens, `clinic_users`, clínicas H3 e clínicas cujo `id` coincidia com esses usuários.
+
+### Baseline final do staging
+
+| Item | Valor |
+|---|---|
+| Clínicas | 12, hash de IDs igual ao baseline da H3 |
+| Intents | 12, hash de IDs igual ao baseline da H3 |
+| Config InfinitePay | `9e0921c0-d148-4d89-b5d5-b90251bfbd68` / clínica `d1a0a111-1111-4111-8111-111111111111` / `ready` |
+| Configs, secrets OAuth e intents Mercado Pago | 0 |
+| Usuários Auth | 36, antes 40; a diferença são só os quatro IDs H3 |
+| Flags | Recebe e Tap `true`; OAuth e cobrança Mercado Pago ausentes |
+| SHA API / `origin/staging` | `a9cf70f5febf76e001cf67214c6f90c1c4e83b10` |
+| `origin/main` | `16ad6f350674ba76e5405aa17d49594d4cc2d97a` |
+
+### Checkpoint final da H3
+
+**Aprovação:** 23/12/2026. A H3 está **oficialmente aprovada e encerrada**.
+
+Os resultados técnicos da H3 permanecem aceitos: PostgreSQL real, RBAC, concorrência, isolamento e bloqueio de cobrança. A homologação visual manual da responsável pelo produto está **PASS**. A migration 235 foi aplicada somente no staging `afstcbhcbrkvbihtjbww`. A limpeza integral das fixtures, inclusive os quatro usuários Auth, está concluída. O baseline financeiro foi preservado: 12 clínicas e 12 intents com hashes iguais ao baseline, InfinitePay intacta, zero configuração e zero cobrança Mercado Pago.
+
+A correção de `handle_user_delete()`, os testes `handleUserDeleteMigration.unit.test.ts` e esta documentação entram em commit independente da implementação Mercado Pago. O laboratório permanece fora desse commit. Produção e `main` não foram alteradas.
+
+Levar a correção de `handle_user_delete()` para produção exige avaliação futura e entrega independente, depois de conferir a definição efetiva em produção. `handle_new_user()` permanece dívida técnica separada, com a mesma referência inválida hoje mascarada pelo `EXCEPTION`, e não será corrigida nesta entrega.
 
 ## Aprovação
 
-A1 foi aprovada e registrada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 foram aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`, com ressalva explícita de que a homologação PostgreSQL no schema real do Hub permanece gate obrigatório futuro. A3 e A3.1 foram registradas no SHA `cde7fc0cec7c6715cc9605050b7e91c9a4c50251`. A H1.1 corrige o `dirty` e prepara a homologação. A4 a A9, migration em staging ou produção e nova experimentação financeira no laboratório continuam sem autorização.
+A1 foi aprovada e registrada no SHA `0107c7656d8857cce14b438ae9e1184dc1a479dd`. A2 e A2.1 foram aprovadas e registradas no SHA `ffb51644cc953ec885b712323a438b5d02a172e1`. A3 e A3.1 foram registradas no SHA `cde7fc0cec7c6715cc9605050b7e91c9a4c50251`. A H2 publicou `a9cf70f5febf76e001cf67214c6f90c1c4e83b10` em staging. A H3 foi aprovada e encerrada formalmente, com homologação visual manual, migration 235 em staging, limpeza das fixtures e baseline financeiro preservado. A A4 está autorizada. A5 a A9, deploy de aplicação e experimentação financeira no laboratório continuam sem autorização.
